@@ -467,14 +467,18 @@ fun ApexHome() {
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).height(52.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp).height(54.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box {
-                        Surface(color = Color(0xFF252629), shape = RoundedCornerShape(15.dp)) {
-                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(width = 50.dp, height = 46.dp)) {
-                                Icon(Icons.Default.Menu, "Menü", tint = Color.White, modifier = Modifier.size(27.dp))
+                        Surface(
+                            color = Color(0xFF202329),
+                            shape = RoundedCornerShape(15.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343A43))
+                        ) {
+                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(width = 54.dp, height = 50.dp)) {
+                                Icon(Icons.Default.Menu, "Menü", tint = Color(0xFFF4F6F8), modifier = Modifier.size(26.dp))
                             }
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -485,15 +489,22 @@ fun ApexHome() {
                             DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
                         }
                     }
-                    Row(
-                        modifier = Modifier.background(Color(0xFF252629), RoundedCornerShape(16.dp)).padding(horizontal = 5.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        color = Color(0xFF202329),
+                        shape = RoundedCornerShape(15.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343A43))
                     ) {
-                        IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(42.dp)) {
-                            Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color.White, modifier = Modifier.size(23.dp))
-                        }
-                        IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(42.dp)) {
-                            Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color.White, modifier = Modifier.size(23.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color(0xFFF4F6F8), modifier = Modifier.size(24.dp))
+                            }
+                            Box(Modifier.width(1.dp).height(23.dp).background(Color(0xFF414750)))
+                            IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color(0xFFF4F6F8), modifier = Modifier.size(23.dp))
+                            }
                         }
                     }
                 }
@@ -502,12 +513,36 @@ fun ApexHome() {
                 ) {
                     if (chatMessages.isEmpty() && taskEvents.isEmpty()) {
                         Column(
-                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(bottom = 36.dp),
+                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(13.dp)
+                            verticalArrangement = Arrangement.spacedBy(15.dp)
                         ) {
-                            Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(76.dp))
-                            Text("Bugün neyi birlikte başaralım?", color = Color(0xFFE9EAED), fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                            Box(
+                                modifier = Modifier.size(112.dp).background(
+                                    Brush.radialGradient(listOf(Color(0x3341DDF3), Color(0x142B75A0), Color.Transparent)),
+                                    RoundedCornerShape(56.dp)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.apex_logo),
+                                    contentDescription = "APEX",
+                                    modifier = Modifier.size(82.dp)
+                                )
+                            }
+                            Text(
+                                "Aklında ne var?",
+                                color = Color(0xFFF1F3F5),
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.35).sp
+                            )
+                            Text(
+                                "Fikrini yaz. Birlikte gerçeğe dönüştürelim.",
+                                color = Color(0xFF858B96),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal
+                            )
                         }
                     }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {

@@ -7,7 +7,6 @@ on:
       - 'assets/apex-studio-icon.svg'
       - 'assets/apex-studio-logo.svg'
       - '.github/workflows/studio-android-build.yml'
-      - '.github/workflows/studio-android-build.yml'
   workflow_dispatch:
 permissions:
   contents: write

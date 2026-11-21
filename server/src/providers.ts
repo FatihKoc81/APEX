@@ -46,37 +46,55 @@ const omniRouteModel = process.env.OMNIROUTE_MODEL?.trim() || "auto/coding";
 export async function askOpenRouterWithTools(system: string, prompt: string): Promise<string> {
  const targets = [
    ...(omniRouteBase && omniRouteKey ? [{url:omniRouteBase + "/v1/chat/completions",key:omniRouteKey,model:omniRouteModel,name:"OmniRoute"}] : []),
-   ...(keys.openrouter ? [{url:OPENROUTER_URL,key:keys.openrouter,model:OPENROUTER_MODEL,name:"OpenRouter"}] : [])
+   ...(keys.openrouter ? [{url:OPENROUTER_URL,key:keys.openrouter,model:OPENROUTER_MODEL,name:"OpenRouter"}] : []),
+   ...(keys.gemini ? [{url:"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",key:keys.gemini,model:process.env.GEMINI_MODEL || "gemini-2.5-flash",name:"Gemini"}] : []),
+   ...(keys.openai ? [{url:"https://api.openai.com/v1/chat/completions",key:keys.openai,model:process.env.OPENAI_MODEL || "gpt-6-luna",name:"OpenAI"}] : [])
  ];
- if (!targets.length) throw new Error("OMNIROUTE bağlantısı veya OPENROUTER_API_KEY yapılandırılmamış");
+ if (!targets.length) throw new Error("Kullanılabilir hiçbir AI sağlayıcısı yapılandırılmamış");
  const messages: any[] = [{role:"system",content:system},{role:"user",content:prompt}];
  let finalText = "";
  let targetIndex = 0;
+ let lastError = "";
  for (let round=0; round<8; round++) {
+   let response: Response | undefined;
+   let data: any = null;
+   let selected = false;
+   for (let attempt=0; attempt<targets.length; attempt++) {
+     const target = targets[targetIndex];
+     const headers: Record<string,string> = {authorization:"Bearer " + target.key,"content-type":"application/json"};
+     if (target.name === "OpenRouter" || target.name === "OmniRoute") {
+       headers["HTTP-Referer"]=process.env.APP_URL || "https://github.com/FatihKoc81/APEX";
+       headers["X-Title"]="APEX";
+     }
+     try {
+       const candidate = await fetch(target.url, {method:"POST",headers,body:JSON.stringify({model:target.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
+       const candidateData: any = await candidate.json();
+       if (!candidate.ok) {
+         lastError = target.name + ": " + (candidateData.error?.message || ("HTTP " + candidate.status));
+         targetIndex = (targetIndex + 1) % targets.length;
+         continue;
+       }
+       response = candidate;
+       data = candidateData;
+       selected = true;
+       break;
+     } catch (error: any) {
+       lastError = target.name + ": " + (error?.message || String(error));
+       targetIndex = (targetIndex + 1) % targets.length;
+     }
+   }
+   if (!selected || !data) throw new Error("Tüm kullanılabilir sağlayıcılar denendi; son hata: " + lastError);
    const target = targets[targetIndex];
-   const headers: Record<string,string> = {authorization:"Bearer " + target.key,"content-type":"application/json"};
-   if (target.name === "OpenRouter") {
-     headers["HTTP-Referer"]=process.env.APP_URL || "https://github.com/FatihKoc81/APEX";
-     headers["X-Title"]="APEX";
-   }
-   let response: Response;
-   try {
-     response = await fetch(target.url, {method:"POST",headers,body:JSON.stringify({model:target.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
-   } catch (error) {
-     if (targetIndex === 0 && targets.length > 1) { targetIndex++; round--; continue; }
-     throw error;
-   }
-   const data: any = await response.json();
-   if (!response.ok) {
-     if (targetIndex === 0 && targets.length > 1) { targetIndex++; round--; continue; }
-     throw new Error(data.error?.message || (target.name + " HTTP " + response.status));
-   }
    const message=data.choices?.[0]?.message;
-   if (!message) throw new Error("OpenRouter boş yanıt verdi");
+   if (!message) {
+     lastError = target.name + " boş yanıt verdi";
+     targetIndex = (targetIndex + 1) % targets.length;
+     continue;
+   }
    messages.push(message);
    if (message.content) finalText += message.content;
    const calls=message.tool_calls || [];
-   if (!calls.length) return finalText || "(OpenRouter metin yanıtı üretmedi)";
+   if (!calls.length) return finalText || "(" + target.name + " metin yanıtı üretmedi)";
    for (const call of calls) {
      let result: string;
      try {

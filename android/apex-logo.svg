@@ -1,15 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
 <defs>
- <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#70F7FF"/><stop offset=".52" stop-color="#24B8F4"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
- <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#77EFFF"/></linearGradient>
- <filter id="g" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="10" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#111D38"/><stop offset="1" stop-color="#050B19"/></linearGradient>
+ <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFFFFF"/><stop offset=".22" stop-color="#B9D5E8"/><stop offset=".48" stop-color="#526D91"/><stop offset=".72" stop-color="#F4FBFF"/><stop offset="1" stop-color="#7188A8"/></linearGradient>
+ <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8AFBFF"/><stop offset=".48" stop-color="#14C8F5"/><stop offset="1" stop-color="#8C62FF"/></linearGradient>
+ <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
-<rect width="512" height="512" rx="118" fill="#080F25"/>
-<rect x="10" y="10" width="492" height="492" rx="108" fill="none" stroke="#243653" stroke-width="4"/>
-<g filter="url(#g)">
- <path d="M91 353 256 91 421 353h-91L256 211 182 353Z" fill="url(#b)" stroke="#B8F8FF" stroke-width="5" stroke-linejoin="round"/>
- <path d="m256 201-55 82 38-14v122h34V269l38 14Z" fill="url(#a)" stroke="#B8FFFF" stroke-width="4" stroke-linejoin="round"/>
- <path d="M93 219q163-176 326 0" fill="none" stroke="url(#a)" stroke-width="11" stroke-linecap="round"/>
- <circle cx="93" cy="219" r="14" fill="#55EFFF"/><circle cx="419" cy="219" r="14" fill="#A78BFA"/>
+<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<rect x="9" y="9" width="494" height="494" rx="103" fill="none" stroke="#314563" stroke-width="3"/>
+<g filter="url(#shadow)">
+ <path d="M105 356 256 100 407 356h-76L256 235 181 356Z" fill="url(#metal)" stroke="#E7F8FF" stroke-width="5" stroke-linejoin="round"/>
+ <path d="m256 214-52 91 37-14v91h31v-91l37 14z" fill="url(#cyan)" stroke="#B8FBFF" stroke-width="4" stroke-linejoin="round"/>
+ <path d="M86 220C174 91 339 73 427 202" fill="none" stroke="url(#cyan)" stroke-width="12" stroke-linecap="round"/>
+ <path d="M397 185 430 202 403 229" fill="none" stroke="#8CFBFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+ <circle cx="86" cy="220" r="12" fill="#65F2FF"/><circle cx="427" cy="202" r="12" fill="#A58AFF"/>
 </g>
 </svg>

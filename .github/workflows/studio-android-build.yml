@@ -25,6 +25,8 @@ jobs:
         run: base64 -d nexora-debug.keystore.b64 > ../studio-android/app/nexora-debug.keystore
       - name: Build APEX STUDIO debug APK
         working-directory: studio-android
+        env:
+          STUDIO_OWNER_TOKEN: ${{ secrets.STUDIO_OWNER_TOKEN }}
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:

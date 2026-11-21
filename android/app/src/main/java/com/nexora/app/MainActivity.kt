@@ -169,7 +169,7 @@ fun ApexHome() {
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     val chatMessages = remember { mutableStateListOf<Pair<String, String>>() }
-    var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf(null) }
+    var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     val tts = remember { TextToSpeech(activity, null) }
     var providers by remember { mutableStateOf(mapOf("openai" to false, "gemini" to false)) }
     var taskId by remember { mutableStateOf("") }

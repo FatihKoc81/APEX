@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 fun ApexHome() {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
     var command by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("SUNUCU BAĞLANTISI DENETLENİYOR") }
     var menuExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
@@ -174,6 +175,11 @@ fun ApexHome() {
     fun startTask() {
         if (command.isBlank()) { status = "ÖNCE BİR TALİMAT YAZIN"; return }
         val instruction = command.trim()
+        if (isSending) return
+        isSending = true
+        command = ""
+        chatMessages = chatMessages + ("user" to instruction)
+        status = "APEX ekibi çalışıyor..."
         Thread {
             try {
                 val json = JSONObject().put("instruction", instruction).toString()
@@ -188,8 +194,6 @@ fun ApexHome() {
                 }
                 activity.runOnUiThread {
                     taskId = id
-                    chatMessages = chatMessages + ("user" to instruction)
-                    command = ""
                     status = "APEX ekibi çalışıyor..."
                 }
                 while (true) {
@@ -221,10 +225,14 @@ fun ApexHome() {
                             if (voiceEnabled) (activity as? MainActivity)?.speak(answer.takeLast(3500))
                         }
                     }
-                    if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) break
+                    if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) {
+                        activity.runOnUiThread { isSending = false }
+                        break
+                    }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
+                    isSending = false
                     status = "GÖREV GÖNDERİLEMEDİ • ${e.message ?: "Bağlantı hatası"}"
                 }
             }
@@ -285,7 +293,7 @@ fun ApexHome() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101A31), Night)))) {
             val compact = maxHeight < 700.dp
             Column(
-                modifier = Modifier.fillMaxSize().padding(start = if (compact) 14.dp else 20.dp, end = if (compact) 14.dp else 20.dp, top = if (compact) 8.dp else 12.dp, bottom = 0.dp),
+                modifier = Modifier.fillMaxSize().imePadding().padding(start = if (compact) 14.dp else 20.dp, end = if (compact) 14.dp else 20.dp, top = if (compact) 8.dp else 12.dp, bottom = 0.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
             ) {
                 Row(Modifier.fillMaxWidth().height(if (compact) 54.dp else 64.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -373,7 +381,7 @@ fun ApexHome() {
                             }
                         }
                         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            if (command.isBlank()) Text("Mesaj yazın veya konuşun", color = Color(0xFFB7BAC5), fontSize = 15.sp)
+                            if (command.isBlank()) Text("APEX ile konuşun", color = Color(0xFFB7BAC5), fontSize = 15.sp)
                             BasicTextField(
                                 value = command,
                                 onValueChange = { command = it },
@@ -395,7 +403,7 @@ fun ApexHome() {
                             shape = RoundedCornerShape(50),
                             modifier = Modifier.size(48.dp)
                         ) {
-                            IconButton(onClick = {
+                            IconButton(enabled = !isSending, onClick = {
                                 if (command.isNotBlank()) startTask() else voiceEnabled = !voiceEnabled
                             }) {
                                 Text("≋", color = Color(0xFF171923), fontSize = 27.sp, fontWeight = FontWeight.Bold)

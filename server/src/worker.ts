@@ -56,6 +56,24 @@ export async function workerLoop() {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
         const missing=(["openai","gemini"] as ProviderName[]).filter(p=>!configured.includes(p));
         if(missing.length) throw new Error(`Eksik API anahtarı: ${missing.join(", ")}`);
+        // Fast path: ordinary questions bypass the multi-agent execution loop.
+        const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir)\b/i.test(task.instruction);
+        if (!executionIntent) {
+          step = 1;
+          event(task.id,"fast_chat","running","Hızlı yanıt için GPT bağlantısı kuruluyor","openai");
+          let answer:string;
+          try {
+            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",task.instruction)).text;
+          } catch (openAiError:any) {
+            event(task.id,"fast_chat","warning","GPT erişilemedi; Gemini'ye geçiliyor: "+(openAiError.message||openAiError),"openai");
+            answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Bilmediğin şeyi uydurma.",task.instruction)).text;
+          }
+          cp.transcript.push("APEX YANITI: "+answer);
+          saveCheckpoint(task.id,step,cp);
+          db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
+          event(task.id,"fast_chat","ok","Yanıt hazır; çoklu ajan döngüsü atlandı");
+          continue;
+        }
         let terminal=false;
         while(!terminal && step<MAX_STEPS) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;

@@ -3,6 +3,9 @@ package com.nexora.app
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +19,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -154,6 +164,13 @@ fun ApexHome() {
     var menuExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
+    var webSearchEnabled by remember { mutableStateOf(true) }
+    var connectorsOpen by remember { mutableStateOf(false) }
+    var projectInfoOpen by remember { mutableStateOf(false) }
+    var liveVoice by remember { mutableStateOf(false) }
+    val chatMessages = remember { mutableStateListOf<Pair<String, String>>() }
+    var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val tts = remember { TextToSpeech(activity, null) }
     var providers by remember { mutableStateOf(mapOf("openai" to false, "gemini" to false)) }
     var taskId by remember { mutableStateOf("") }
     var taskEvents by remember { mutableStateOf(listOf<String>()) }
@@ -268,7 +285,13 @@ fun ApexHome() {
                     }
                     if (taskStatus == "completed") {
                         val answerText = task.optString("result", "").trim()
-                        if (answerText.isNotBlank()) visibleEvents.add(answerText.takeLast(5000))
+                        if (answerText.isNotBlank()) {
+                            visibleEvents.add(answerText.takeLast(5000))
+                            activity.runOnUiThread {
+                                chatMessages.add("assistant" to answerText)
+                                if (liveVoice) tts.speak(answerText, TextToSpeech.QUEUE_FLUSH, null, "apex-live-reply")
+                            }
+                        }
                     }
                     val message = when (taskStatus) {
                         "completed" -> "GÖREV TAMAMLANDI • ${step} TUR"
@@ -294,6 +317,18 @@ fun ApexHome() {
     }
 
     LaunchedEffect(deviceToken) { if (deviceToken.isNotBlank()) refreshProviders() else status = "BU CİHAZ HENÜZ YETKİLENDİRİLMEDİ" }
+    LaunchedEffect(tts) {
+        tts.language = Locale("tr", "TR")
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                activity.runOnUiThread { if (liveVoice) startVoiceCapture?.invoke() }
+            }
+            override fun onError(utteranceId: String?) {
+                activity.runOnUiThread { status = "SESLİ YANIT OKUNAMADI" }
+            }
+        })
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) attachmentLabel = "Fotoğraf seçildi (henüz sunucuya aktarılmıyor)"
@@ -307,10 +342,20 @@ fun ApexHome() {
     val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) {
-            command = listOf(command, spoken).filter { it.isNotBlank() }.joinToString(" ")
-            status = "SESLİ EMİR ALGILANDI • GÖNDERİLİYOR"
+            status = if (liveVoice) "CANLI SOHBET • YANIT HAZIRLANIYOR" else "SESLİ MESAJ GÖNDERİLİYOR"
+            chatMessages.add("user" to spoken)
             startTask(spoken)
         }
+    }
+
+    startVoiceCapture = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "APEX ile konuşun")
+        }
+        try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI"; liveVoice = false }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Cyan, secondary = Violet)) {
@@ -325,6 +370,20 @@ fun ApexHome() {
                 confirmButton = { TextButton(onClick = { enrollThisDevice() }, enabled = !enrollmentBusy) { Text(if (enrollmentBusy) "BAĞLANIYOR..." else "YETKİLENDİR") } },
                 dismissButton = { TextButton(onClick = { enrollmentOpen = false }, enabled = !enrollmentBusy) { Text("İPTAL") } }
             )
+        }
+        if (connectorsOpen) {
+            AlertDialog(onDismissRequest = { connectorsOpen = false }, title = { Text("Bağdaştırıcılar") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bağlı sağlayıcılar", color = Color.White)
+                    Text("OpenAI / GPT: ${if (providers["openai"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
+                    Text("Gemini: ${if (providers["gemini"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
+                    Text("Diğer servisler sunucu tarafında yapılandırılır.", color = Color.Gray, fontSize = 12.sp)
+                } }, confirmButton = { TextButton(onClick = { connectorsOpen = false }) { Text("Kapat") } })
+        }
+        if (projectInfoOpen) {
+            AlertDialog(onDismissRequest = { projectInfoOpen = false }, title = { Text("Projeye ekle") },
+                text = { Text("Henüz bu sohbete bağlı bir proje yok. Proje alanı hazır olduğunda buradan seçilebilecek.") },
+                confirmButton = { TextButton(onClick = { projectInfoOpen = false }) { Text("Tamam") } })
         }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             val compact = maxHeight < 700.dp
@@ -395,6 +454,18 @@ fun ApexHome() {
                             Text("Gemini", color = Color(0xFFBFC5D1), fontSize = 11.sp)
                         }
                     }
+                    chatMessages.forEach { (role, message) ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (role == "user") Arrangement.End else Arrangement.Start) {
+                            Surface(
+                                modifier = Modifier.widthIn(max = 320.dp),
+                                color = if (role == "user") Color(0xFF25272B) else Color.Transparent,
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Text(message, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp,
+                                    modifier = Modifier.padding(horizontal = if (role == "user") 15.dp else 2.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
                     if (taskEvents.isNotEmpty()) {
                         Text("CANLI AJAN AKIŞI", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         taskEvents.takeLast(10).forEachIndexed { index, line ->
@@ -406,60 +477,105 @@ fun ApexHome() {
                     }
                 }
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
                     color = Color.Black,
                     shape = RoundedCornerShape(0.dp)
                 ) {
                     Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         color = Color(0xFF292A2D),
                         shape = RoundedCornerShape(30.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF55565A))
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 7.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box {
-                                IconButton(onClick = { addExpanded = true }, modifier = Modifier.size(40.dp)) {
-                                    Icon(Icons.Default.Add, contentDescription = "Dosya ekle", tint = Color.White, modifier = Modifier.size(27.dp))
-                                }
-                                DropdownMenu(expanded = addExpanded, onDismissRequest = { addExpanded = false }) {
-                                    DropdownMenuItem(text = { Text("Kamera") }, onClick = { addExpanded = false; cameraCapture.launch(null) })
-                                    DropdownMenuItem(text = { Text("Fotoğraflar") }, onClick = { addExpanded = false; photoPicker.launch("image/*") })
-                                    DropdownMenuItem(text = { Text("Dosyalar") }, onClick = { addExpanded = false; filePicker.launch(arrayOf("*/*")) })
-                                }
+                            IconButton(onClick = { addExpanded = true }, modifier = Modifier.size(42.dp)) {
+                                Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(29.dp))
                             }
-                            Box(Modifier.weight(1f).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
-                                if (command.isEmpty()) Text("APEX'e mesaj yaz", color = Color(0xFFBFC0C5), fontSize = 15.sp)
+                            Box(Modifier.weight(1f).heightIn(min = 38.dp, max = 118.dp).padding(vertical = 7.dp), contentAlignment = Alignment.CenterStart) {
+                                if (command.isEmpty()) Text("APEX'e mesaj yaz", color = Color(0xFFBFC0C5), fontSize = 16.sp)
                                 BasicTextField(
                                     value = command,
                                     onValueChange = { command = it },
                                     modifier = Modifier.fillMaxWidth(),
-                                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+                                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 22.sp),
                                     maxLines = 5
                                 )
                             }
                             if (command.isBlank()) {
-                                IconButton(onClick = {
-                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "APEX için talimatınızı söyleyin")
-                                    }
-                                    try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI" }
-                                }, modifier = Modifier.size(40.dp)) {
-                                    Icon(Icons.Default.Mic, "Sesli talimat", tint = Color.White, modifier = Modifier.size(24.dp))
+                                IconButton(onClick = { liveVoice = false; startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Default.Mic, "Sesli mesaj", tint = Color.White, modifier = Modifier.size(25.dp))
+                                }
+                                FilledIconButton(
+                                    onClick = {
+                                        if (liveVoice) { liveVoice = false; tts.stop(); status = "CANLI SOHBET DURDURULDU" }
+                                        else { liveVoice = true; status = "CANLI SESLİ SOHBET BAŞLATILDI"; startVoiceCapture?.invoke() }
+                                    },
+                                    modifier = Modifier.size(42.dp),
+                                    shape = RoundedCornerShape(50),
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF315FEA), contentColor = Color.White)
+                                ) {
+                                    Icon(if (liveVoice) Icons.Default.Stop else Icons.Default.GraphicEq,
+                                        contentDescription = if (liveVoice) "Canlı sohbeti durdur" else "Canlı sohbet", modifier = Modifier.size(24.dp))
                                 }
                             } else {
                                 FilledIconButton(
-                                    onClick = { startTask(); command = "" },
-                                    modifier = Modifier.size(38.dp),
+                                    onClick = { chatMessages.add("user" to command); startTask(); command = "" },
+                                    modifier = Modifier.size(40.dp),
                                     shape = RoundedCornerShape(50),
                                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black)
                                 ) { Icon(Icons.Default.Send, contentDescription = "Gönder") }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if (addExpanded) {
+            ModalBottomSheet(onDismissRequest = { addExpanded = false }, containerColor = Color(0xFF1B1B1D), contentColor = Color.White) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(36.dp))
+                        Text("Sohbete ekle", modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = { addExpanded = false }) { Text("×", fontSize = 26.sp, color = Color.White) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf("Kamera", "Fotoğraflar", "Dosyalar").forEachIndexed { index, title ->
+                            val icon = when (index) { 0 -> Icons.Default.CameraAlt; 1 -> Icons.Default.Image; else -> Icons.Default.Description }
+                            Surface(Modifier.weight(1f).height(112.dp), color = Color(0xFF252527), shape = RoundedCornerShape(20.dp), onClick = {
+                                addExpanded = false
+                                when (index) { 0 -> cameraCapture.launch(null); 1 -> photoPicker.launch("image/*"); else -> filePicker.launch(arrayOf("*/*")) }
+                            }) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Surface(color = Color(0xFF3A3A3C), shape = RoundedCornerShape(50), modifier = Modifier.size(48.dp)) {
+                                        Box(contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(25.dp)) }
+                                    }
+                                    Spacer(Modifier.height(8.dp)); Text(title, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(18.dp), onClick = { addExpanded = false; projectInfoOpen = true }) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(28.dp)); Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) { Text("Projeye ekle", fontSize = 17.sp); Text("Henüz bağlı proje yok", color = Color.Gray, fontSize = 12.sp) }
+                            Text("›", color = Color.Gray, fontSize = 26.sp)
+                        }
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp)) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Public, null, tint = Color.White, modifier = Modifier.size(27.dp)); Spacer(Modifier.width(14.dp))
+                            Text("Web araması", modifier = Modifier.weight(1f), fontSize = 17.sp)
+                            Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
+                        }
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp, topStart = 4.dp, topEnd = 4.dp), onClick = { addExpanded = false; connectorsOpen = true }) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(27.dp)); Spacer(Modifier.width(14.dp))
+                            Text("Bağdaştırıcılar", modifier = Modifier.weight(1f), fontSize = 17.sp); Text("›", color = Color.Gray, fontSize = 26.sp)
                         }
                     }
                 }

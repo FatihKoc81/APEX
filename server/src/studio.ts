@@ -27,13 +27,17 @@ function addEvent(jobId:string,stage:string,status:string,detail:string) {
   db.prepare("INSERT INTO studio_events(job_id,at,stage,status,detail) VALUES(?,?,?,?,?)")
     .run(jobId,new Date().toISOString(),stage,status,detail);
 }
-export function createStudioJob(input:{mode?:StudioMode;topic?:string;durationSeconds?:number}) {
+export function createStudioJob(input:{mode?:StudioMode;topic?:string;durationSeconds?:number;aspectRatio?:string;platforms?:string[];referenceUri?:string}) {
   const id=randomUUID(), now=new Date().toISOString();
   const mode=input.mode==="custom"?"custom":"hourly";
   const topic=(input.topic||"").trim() || "Tarih, teknoloji, genel kültür, otomobil ve ilginç bilgiler arasından güncel ve ilgi çekici bir konu seç";
   const duration=Math.max(15,Math.min(600,Number(input.durationSeconds)||60));
-  db.prepare("INSERT INTO studio_jobs(id,mode,topic,duration_seconds,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
-    .run(id,mode,topic,duration,"queued",now,now);
+  const aspectRatio=input.aspectRatio==="16:9"?"16:9":"9:16";
+  const allowed=new Set(["YouTube","Instagram","TikTok"]);
+  const platforms=[...new Set((input.platforms||["YouTube","Instagram","TikTok"]).filter(x=>allowed.has(x)))];
+  const referenceUri=String(input.referenceUri||"").slice(0,2048) || null;
+  db.prepare("INSERT INTO studio_jobs(id,mode,topic,duration_seconds,status,created_at,updated_at,aspect_ratio,platforms,reference_uri) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run(id,mode,topic,duration,"queued",now,now,aspectRatio,JSON.stringify(platforms),referenceUri);
   addEvent(id,"queued","ok",mode==="hourly"?"Saatlik video üretim görevi kuyruğa alındı":"Özel video talimatı kuyruğa alındı");
   return id;
 }
@@ -44,7 +48,7 @@ export function getStudioJob(id:string) {
   return {...row,events};
 }
 export function listStudioJobs(limit=30) {
-  return db.prepare("SELECT id,mode,topic,duration_seconds,status,title,video_url,publish_status,error,created_at,updated_at FROM studio_jobs ORDER BY created_at DESC LIMIT ?").all(Math.max(1,Math.min(100,limit)));
+  return db.prepare("SELECT id,mode,topic,duration_seconds,status,title,video_url,publish_status,error,created_at,updated_at,aspect_ratio,platforms,reference_uri FROM studio_jobs ORDER BY created_at DESC LIMIT ?").all(Math.max(1,Math.min(100,limit)));
 }
 export function studioWebhookAuthorized(secret:string) {
   const expected=process.env.STUDIO_WEBHOOK_SECRET?.trim();

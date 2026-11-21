@@ -33,7 +33,7 @@ app.get("/studio/config",(_req,res)=>res.json(studioConfig()));
 app.get("/studio/jobs",(req,res)=>res.json(listStudioJobs(Number(req.query.limit)||30)));
 app.post("/studio/jobs",(req,res)=>{
  const topic=String(req.body?.topic||"").trim();
- const id=createStudioJob({mode:"custom",topic,durationSeconds:Number(req.body?.durationSeconds)||60});
+ const id=createStudioJob({mode:"custom",topic,durationSeconds:Number(req.body?.durationSeconds)||60,aspectRatio:String(req.body?.aspectRatio||"9:16"),platforms:Array.isArray(req.body?.platforms)?req.body.platforms.map(String):undefined,referenceUri:String(req.body?.referenceUri||"")});
  return res.status(202).json({id,status:"queued"});
 });
 app.get("/studio/jobs/:id",(req,res)=>{

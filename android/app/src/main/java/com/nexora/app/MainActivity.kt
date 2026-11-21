@@ -266,6 +266,10 @@ fun ApexHome() {
                         val detail = ev.optString("detail", "")
                         visibleEvents.add(listOf(stage, provider, detail).filter { it.isNotBlank() }.joinToString(" • "))
                     }
+                    if (taskStatus == "completed") {
+                        val answerText = task.optString("result", "").trim()
+                        if (answerText.isNotBlank()) visibleEvents.add(answerText.takeLast(5000))
+                    }
                     val message = when (taskStatus) {
                         "completed" -> "GÖREV TAMAMLANDI • ${step} TUR"
                         "blocked" -> "GÖREV ENGELDE • ${task.optString("error")}"

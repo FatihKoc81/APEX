@@ -25,10 +25,3 @@ export function requireAdmin(req:Request,res:Response,next:NextFunction){
  next();
 }
 
-export function requireStudioOwner(req:Request,res:Response,next:NextFunction){
- const expected=process.env.STUDIO_OWNER_TOKEN?.trim();
- const supplied=String(req.header("x-studio-owner")||"").trim();
- if(!expected||!supplied||!safeEqual(hash(supplied),hash(expected)))
-   return res.status(403).json({error:"Studio owner access is not configured"});
- next();
-}

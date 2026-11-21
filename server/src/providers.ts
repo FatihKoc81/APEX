@@ -56,7 +56,6 @@ export async function askOpenRouterWithTools(system: string, prompt: string): Pr
  let targetIndex = 0;
  let lastError = "";
  for (let round=0; round<8; round++) {
-   let response: Response | undefined;
    let data: any = null;
    let selected = false;
    for (let attempt=0; attempt<targets.length; attempt++) {
@@ -74,7 +73,6 @@ export async function askOpenRouterWithTools(system: string, prompt: string): Pr
          targetIndex = (targetIndex + 1) % targets.length;
          continue;
        }
-       response = candidate;
        data = candidateData;
        selected = true;
        break;

@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createTask,getTask,setTaskControl,workerLoop } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { enrollDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
+import { enrollDevice,listDevices,requireAdmin,requireDevice,requireStudioOwner,revokeDevice } from "./auth.js";
 import { createStudioJob,getStudioJob,listStudioJobs,recordStudioRenderWebhook,studioConfig,studioWebhookAuthorized } from "./studio.js";
 dotenv.config();
 const app=express(); app.use(cors({origin:false})); app.use(express.json({limit:"1mb"}));
@@ -26,8 +26,8 @@ app.post("/auth/enroll",(req,res)=>{
  if(!enrolled)return res.status(403).json({error:"Davet kodu geçersiz veya sunucuda tanımlı değil"});
  return res.status(201).json(enrolled);
 });
-app.use(requireDevice);
-app.get("/providers",(_req,res)=>res.json(providerStatus()));
+app.use("/studio",requireStudioOwner);
+app.get("/providers",requireDevice,(_req,res)=>res.json(providerStatus()));
 app.get("/studio/config",(_req,res)=>res.json(studioConfig()));
 app.get("/studio/jobs",(req,res)=>res.json(listStudioJobs(Number(req.query.limit)||30)));
 app.post("/studio/jobs",(req,res)=>{
@@ -39,13 +39,13 @@ app.get("/studio/jobs/:id",(req,res)=>{
  const job=getStudioJob(String(req.params.id));
  return job?res.json(job):res.status(404).json({error:"studio job not found"});
 });
-app.post("/tasks",(req,res)=>{
+app.post("/tasks",requireDevice,(req,res)=>{
  const instruction=String(req.body?.instruction||"").trim();
  if(!instruction)return res.status(400).json({error:"instruction zorunlu"});
  const id=createTask(instruction); return res.status(202).json({id,status:"queued"});
 });
-app.get("/tasks/:id",(req,res)=>{const t=getTask(req.params.id);return t?res.json(t):res.status(404).json({error:"not found"});});
-app.post("/tasks/:id/:action",(req,res)=>{
+app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(req.params.id);return t?res.json(t):res.status(404).json({error:"not found"});});
+app.post("/tasks/:id/:action",requireDevice,(req,res)=>{
  const action=req.params.action;
  if(!["pause","resume","cancel"].includes(action))return res.status(400).json({error:"invalid action"});
  return setTaskControl(req.params.id,action as any)?res.json({ok:true}):res.status(404).json({error:"not found"});

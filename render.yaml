@@ -20,6 +20,8 @@ services:
       - key: MAX_TASK_MINUTES
         value: 1080
 
+      - key: STUDIO_OWNER_TOKEN
+        sync: false
       - key: STUDIO_TIMEZONE
         value: Europe/Istanbul
       - key: STUDIO_TOPICS

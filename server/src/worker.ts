@@ -7,6 +7,15 @@ const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
 type Checkpoint = { notes: string; transcript: string[] };
+type TaskAttachment = { name:string; mimeType:string; data:string };
+function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[]} {
+  try {
+    const parsed=JSON.parse(raw);
+    if (parsed && typeof parsed.instruction === "string")
+      return {instruction:parsed.instruction,attachments:Array.isArray(parsed.attachments)?parsed.attachments:[]};
+  } catch {}
+  return {instruction:raw,attachments:[]};
+}
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
   try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[]}; }
@@ -16,10 +25,10 @@ function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
   db.prepare("UPDATE tasks SET step=?,result=?,updated_at=? WHERE id=?")
     .run(step,JSON.stringify(cp),new Date().toISOString(),id);
 }
-export function createTask(instruction:string) {
+export function createTask(instruction:string,attachments:TaskAttachment[] = []) {
   const id=randomUUID(), now=new Date().toISOString();
   db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES(?,?,?,?,?)")
-    .run(id,instruction,"queued",now,now);
+    .run(id,JSON.stringify({instruction,attachments}),"queued",now,now);
   event(id,"queued","ok","Görev kuyruğa alındı; otomatik devam motoru başlatıldı");
   return id;
 }
@@ -50,6 +59,7 @@ export async function workerLoop() {
       const started=Date.now();
       let step=Number(task.step||0);
       const cp=readCheckpoint(task.result);
+      const taskInput=unpackInstruction(task.instruction);
       db.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
       event(task.id,"orchestrator","running","GPT otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");
       try {
@@ -57,13 +67,13 @@ export async function workerLoop() {
         const missing=(["openai","gemini"] as ProviderName[]).filter(p=>!configured.includes(p));
         if(missing.length) throw new Error(`Eksik API anahtarı: ${missing.join(", ")}`);
         // Fast path: ordinary questions bypass the multi-agent execution loop.
-        const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir)\b/i.test(task.instruction);
+        const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir)\b/i.test(taskInput.instruction);
         if (!executionIntent) {
           step = 1;
           event(task.id,"fast_chat","running","Hızlı yanıt için GPT bağlantısı kuruluyor","openai");
           let answer:string;
           try {
-            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",task.instruction)).text;
+            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",taskInput.instruction,taskInput.attachments)).text;
           } catch (openAiError:any) {
             event(task.id,"fast_chat","warning","GPT erişilemedi; Gemini'ye geçiliyor: "+(openAiError.message||openAiError),"openai");
             answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Bilmediğin şeyi uydurma.",task.instruction)).text;
@@ -82,7 +92,7 @@ export async function workerLoop() {
           if((Date.now()-started)/60000>MAX_MINUTES) throw new Error("Güvenli çalışma süresi sınırına ulaşıldı; kayıt korundu.");
           step++;
           event(task.id,"iteration","running",`GPT'ye devam talimatı gönderiliyor • tur ${step}/${MAX_STEPS}`);
-          const prompt=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${task.instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}\n\nÖNCEKİ TUR KAYITLARININ SON BÖLÜMÜ:\n${cp.transcript.slice(-6).join("\n\n").slice(-18000)||"(Yok)"}\n\nŞİMDİ DEVAM ET. Önceki cevabınla yetinme. Kalan işi somut biçimde ilerlet, kendi çıktını kontrol et, eksikleri düzelt. Bu otomatik döngüde kullanıcıdan "devam et" bekleme; görev tamamlanmadıysa bir sonraki turda devam edilmek üzere açık ve uygulanabilir not bırak. Yapmadığın dış işlemi yapılmış gibi söyleme. Harici araç/erişim gerektiren işte bunu açıkça belirt.\n\nYanıtının sonunda tam olarak bir durum etiketi ver:\nTASK_STATUS: CONTINUE (iş sürüyorsa)\nTASK_STATUS: COMPLETE (bütün istekler gerçekten bitip kontrol edildiyse)\nTASK_STATUS: BLOCKED (izin/erişim/insan kararı olmadan ilerlenemiyorsa).`;
+          const prompt=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${taskInput.instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}\n\nÖNCEKİ TUR KAYITLARININ SON BÖLÜMÜ:\n${cp.transcript.slice(-6).join("\n\n").slice(-18000)||"(Yok)"}\n\nŞİMDİ DEVAM ET. Önceki cevabınla yetinme. Kalan işi somut biçimde ilerlet, kendi çıktını kontrol et, eksikleri düzelt. Bu otomatik döngüde kullanıcıdan "devam et" bekleme; görev tamamlanmadıysa bir sonraki turda devam edilmek üzere açık ve uygulanabilir not bırak. Yapmadığın dış işlemi yapılmış gibi söyleme. Harici araç/erişim gerektiren işte bunu açıkça belirt.\n\nYanıtının sonunda tam olarak bir durum etiketi ver:\nTASK_STATUS: CONTINUE (iş sürüyorsa)\nTASK_STATUS: COMPLETE (bütün istekler gerçekten bitip kontrol edildiyse)\nTASK_STATUS: BLOCKED (izin/erişim/insan kararı olmadan ilerlenemiyorsa).`;
           // Planner decomposes the immutable user request before execution.
           const planner=await askProvider("openai",
             "Sen APEX baş planlama ajanısın. Kullanıcı emrini küçük, bağımlılıkları belli iş paketlerine ayır. Her paket için amaç, gereken uzmanlık, kabul ölçütü ve risk yaz. Gereksiz iş üretme; en fazla 8 paket. Sadece plan döndür.",

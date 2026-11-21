@@ -8,24 +8,17 @@ services:
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
-        value: 22
+        value: "22"
       - key: PORT
-        value: 30000
+        value: "30000"
       - key: OPENAI_API_KEY
         sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: MAX_STEPS_PER_TASK
-        value: 300
+        value: "300"
       - key: MAX_TASK_MINUTES
-        value: 1080
-
-        sync: false
-        value: Europe/Istanbul
-        value: Tarih, teknoloji, genel kültür, otomobil, ilginç bilgiler
-        sync: false
-        sync: false
-        sync: false
+        value: "1080"
       - key: FREELLMAPI_BASE_URL
         sync: false
       - key: FREELLMAPI_API_KEY
@@ -33,12 +26,4 @@ services:
       - key: NINEROUTER_BASE_URL
         sync: false
       - key: NINEROUTER_API_KEY
-        sync: false
-        sync: false
-        sync: false
-        sync: false
-        sync: false
-        sync: false
-        sync: false
-        sync: false
         sync: false

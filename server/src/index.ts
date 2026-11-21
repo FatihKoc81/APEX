@@ -44,11 +44,11 @@ app.post("/tasks",requireDevice,(req,res)=>{
  if(!instruction)return res.status(400).json({error:"instruction zorunlu"});
  const id=createTask(instruction); return res.status(202).json({id,status:"queued"});
 });
-app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(req.params.id);return t?res.json(t):res.status(404).json({error:"not found"});});
+app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(String(req.params.id));return t?res.json(t):res.status(404).json({error:"not found"});});
 app.post("/tasks/:id/:action",requireDevice,(req,res)=>{
- const action=req.params.action;
+ const action=String(req.params.action);
  if(!["pause","resume","cancel"].includes(action))return res.status(400).json({error:"invalid action"});
- return setTaskControl(req.params.id,action as any)?res.json({ok:true}):res.status(404).json({error:"not found"});
+ return setTaskControl(String(req.params.id),action as any)?res.json({ok:true}):res.status(404).json({error:"not found"});
 });
 app.get("/admin/devices",requireAdmin,(_req,res)=>res.json(listDevices()));
 app.post("/admin/devices/:id/revoke",requireAdmin,(req,res)=>revokeDevice(String(req.params.id))?res.json({ok:true}):res.status(404).json({error:"device not found or already revoked"}));

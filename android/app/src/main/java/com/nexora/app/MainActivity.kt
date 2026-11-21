@@ -255,7 +255,8 @@ fun ApexHome() {
 
     fun startTask(voiceInstruction: String? = null) {
         val instruction = (voiceInstruction ?: command).trim()
-        if (instruction.isBlank()) { status = "ÖNCE BİR TALİMAT YAZIN"; return }
+        val fileToSend = attachmentUri
+        if (instruction.isBlank() && fileToSend == null) { status = "ÖNCE BİR TALİMAT YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         taskEvents = listOf("Emir alındı • sunucuya gönderiliyor")
         status = "EMİR SUNUCUYA GÖNDERİLİYOR..."

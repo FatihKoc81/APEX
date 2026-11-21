@@ -11,14 +11,19 @@ CREATE TABLE IF NOT EXISTS tasks (
  result TEXT, error TEXT, paused INTEGER NOT NULL DEFAULT 0,
  attempts INTEGER NOT NULL DEFAULT 0
 );
--- Safe migration for databases created by earlier releases.
-try { db.exec("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"); } catch {}
-
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at TEXT NOT NULL,
  stage TEXT NOT NULL, provider TEXT, status TEXT NOT NULL, detail TEXT
 );
 `);
+
+// Safe migration for databases created by earlier releases.
+try {
+  db.exec("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+} catch (error: any) {
+  if (!String(error?.message || error).includes("duplicate column name")) throw error;
+}
+
 export function event(taskId:string, stage:string, status:string, detail:string, provider?:string) {
  db.prepare("INSERT INTO events(task_id,at,stage,provider,status,detail) VALUES(?,?,?,?,?,?)")
    .run(taskId,new Date().toISOString(),stage,provider||null,status,detail);

@@ -105,7 +105,7 @@ export async function askOpenRouterWithTools(system: string, prompt: string): Pr
  return finalText + "\nAraç çağrısı tur sınırına ulaşıldı; kalan işlem sonraki görev turunda sürdürülecek.";
 }
 
-export async function askProvider(provider: ProviderName, system: string, prompt: string): Promise<ProviderReply> {
+export async function askProvider(provider: ProviderName, system: string, prompt: string, attachments:{name:string;mimeType:string;data:string}[]=[]): Promise<ProviderReply> {
  const key=keys[provider];
  if (!key) throw new Error(`${provider} API anahtarı yapılandırılmamış`);
  const url=provider==="openai" ? "https://api.openai.com/v1/chat/completions" : provider==="gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : OPENROUTER_URL;
@@ -115,7 +115,16 @@ export async function askProvider(provider: ProviderName, system: string, prompt
    headers["HTTP-Referer"]=process.env.APP_URL || "https://github.com/FatihKoc81/APEX";
    headers["X-Title"]="APEX";
  }
- const response=await fetch(url,{method:"POST",headers,body:JSON.stringify({model,temperature:0.2,messages:[{role:"system",content:system},{role:"user",content:prompt}]})});
+ const content:any[]=[{type:"text",text:prompt}];
+ for (const attachment of attachments) {
+   if (!attachment.mimeType.startsWith("image/")) {
+     content.push({type:"text",text:`Ek dosya: ${attachment.name} (${attachment.mimeType}); bu dosya türü henüz görsel analizine dönüştürülemiyor.`});
+     continue;
+   }
+   content.push({type:"image_url",image_url:{url:`data:${attachment.mimeType};base64,${attachment.data}`}});
+ }
+ const userContent=attachments.length?content:prompt;
+ const response=await fetch(url,{method:"POST",headers,body:JSON.stringify({model,temperature:0.2,messages:[{role:"system",content:system},{role:"user",content:userContent}]})});
  const data: any=await response.json();
  if (!response.ok) throw new Error(data.error?.message || `${provider} HTTP ${response.status}`);
  return {provider,text:data.choices?.[0]?.message?.content || ""};

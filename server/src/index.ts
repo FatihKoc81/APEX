@@ -19,7 +19,8 @@ app.get("/providers",requireDevice,(_req,res)=>res.json(providerStatus()));
 app.post("/tasks",requireDevice,(req,res)=>{
  const instruction=String(req.body?.instruction||"").trim();
  if(!instruction) return res.status(400).json({error:"instruction zorunlu"});
- const id=createTask(instruction); return res.status(202).json({id,status:"queued"});
+ const attachments=Array.isArray(req.body?.attachments)?req.body.attachments:[];
+ const id=createTask(instruction,attachments); return res.status(202).json({id,status:"queued"});
 });
 app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(req.params.id); return t?res.json(t):res.status(404).json({error:"not found"});});
 app.post("/tasks/:id/:action",requireDevice,(req,res)=>{

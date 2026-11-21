@@ -103,9 +103,17 @@ export async function workerLoop() {
           event(task.id,"checkpoint_limit","warning","Tur sınırında güvenli duraklatma; çalışma notları saklandı");
         }
       } catch(e:any) {
-        db.prepare("UPDATE tasks SET status='queued',error=?,updated_at=? WHERE id=?").run(e.message||String(e),new Date().toISOString(),task.id);
-        event(task.id,"retry","warning",`Geçici hata; görev kaldığı yerden yeniden denenecek: ${e.message||String(e)}`);
-        await sleep(5000);
+        const detail = e?.message || String(e);
+        const row = db.prepare("SELECT attempts FROM tasks WHERE id=?").get(task.id) as any;
+        const attempts = Number(row?.attempts || 0) + 1;
+        const terminal = attempts >= 3;
+        db.prepare("UPDATE tasks SET status=?,attempts=?,error=?,updated_at=? WHERE id=?")
+          .run(terminal ? "failed" : "queued", attempts, detail, new Date().toISOString(), task.id);
+        event(task.id, terminal ? "failed" : "retry", terminal ? "error" : "warning",
+          terminal
+            ? `Görev 3 denemede tamamlanamadı: ${detail}`
+            : `Geçici hata; ${attempts}/3 deneme. 5 saniye sonra yeniden denenecek: ${detail}`);
+        if (!terminal) await sleep(5000);
       }
     }
   } finally { busy=false; }

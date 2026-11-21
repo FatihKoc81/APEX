@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createTask,getTask,setTaskControl,workerLoop } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { enrollDevice,listDevices,requireAdmin,requireDevice,requireStudioOwner,revokeDevice } from "./auth.js";
+import { enrollDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
 dotenv.config();
 const app=express(); app.use(cors({origin:false})); app.use(express.json({limit:"12mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));

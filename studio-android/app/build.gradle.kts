@@ -13,6 +13,7 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 100
         versionName = "0.2.0"
         buildConfigField("String", "API_BASE_URL", "\"https://apex-oknl.onrender.com/\"")
+        buildConfigField("String", "STUDIO_OWNER_TOKEN", "\"${System.getenv("STUDIO_OWNER_TOKEN") ?: ""}\"")
     }
     signingConfigs {
         create("stableDebug") {

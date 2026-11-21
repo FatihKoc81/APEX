@@ -520,17 +520,31 @@ fun ApexHome() {
                         ) {
                             Box(
                                 modifier = Modifier.size(112.dp).background(
-                                    Brush.radialGradient(listOf(Color(0x3341DDF3), Color(0x142B75A0), Color.Transparent)),
+                                    Brush.radialGradient(listOf(Color(0x33F18A32), Color(0x142B75A0), Color.Transparent)),
                                     RoundedCornerShape(56.dp)
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
                                     painter = painterResource(R.drawable.apex_logo),
-                                    contentDescription = "APEX",
-                                    modifier = Modifier.size(82.dp)
+                                    contentDescription = "APEX Yapay Zeka Üssü",
+                                    modifier = Modifier.size(88.dp)
                                 )
                             }
+                            Text(
+                                "APEX",
+                                color = Color(0xFFE6EBF0),
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 4.sp
+                            )
+                            Text(
+                                "Y A P A Y   Z E K A   Ü S S Ü",
+                                color = Color(0xFFF18A32),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.2.sp
+                            )
                             Text(
                                 "Aklında ne var?",
                                 color = Color(0xFFF1F3F5),

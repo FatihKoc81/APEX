@@ -8,8 +8,12 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS tasks (
  id TEXT PRIMARY KEY, instruction TEXT NOT NULL, status TEXT NOT NULL,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0,
- result TEXT, error TEXT, paused INTEGER NOT NULL DEFAULT 0
+ result TEXT, error TEXT, paused INTEGER NOT NULL DEFAULT 0,
+ attempts INTEGER NOT NULL DEFAULT 0
 );
+-- Safe migration for databases created by earlier releases.
+try { db.exec("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"); } catch {}
+
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at TEXT NOT NULL,
  stage TEXT NOT NULL, provider TEXT, status TEXT NOT NULL, detail TEXT

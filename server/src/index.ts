@@ -6,7 +6,7 @@ import { providerStatus } from "./providers.js";
 import { enrollDevice,listDevices,requireAdmin,requireDevice,requireStudioOwner,revokeDevice } from "./auth.js";
 import { createStudioJob,getStudioJob,listStudioJobs,recordStudioRenderWebhook,studioConfig,studioWebhookAuthorized } from "./studio.js";
 dotenv.config();
-const app=express(); app.use(cors({origin:false})); app.use(express.json({limit:"1mb"}));
+const app=express(); app.use(cors({origin:false})); app.use(express.json({limit:"12mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));
 app.get("/auth/status",(_req,res)=>res.json({enrollmentConfigured:Boolean(process.env.APEX_ENROLLMENT_CODE?.trim())}));
 app.post("/studio/trigger/hourly",(req,res)=>{
@@ -43,7 +43,8 @@ app.get("/studio/jobs/:id",(req,res)=>{
 app.post("/tasks",requireDevice,(req,res)=>{
  const instruction=String(req.body?.instruction||"").trim();
  if(!instruction)return res.status(400).json({error:"instruction zorunlu"});
- const id=createTask(instruction); return res.status(202).json({id,status:"queued"});
+ const attachments=Array.isArray(req.body?.attachments)?req.body.attachments:[];
+ const id=createTask(instruction,attachments); return res.status(202).json({id,status:"queued"});
 });
 app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(String(req.params.id));return t?res.json(t):res.status(404).json({error:"not found"});});
 app.post("/tasks/:id/:action",requireDevice,(req,res)=>{

@@ -61,7 +61,7 @@ export async function askOpenAIWithTools(system:string,prompt:string):Promise<st
  }
  return finalText+"\nAraç çağrısı tur sınırına ulaşıldı; kalan işlem bir sonraki görev turunda sürdürülecek.";
 }
-export async function askProvider(provider:ProviderName,system:string,prompt:string):Promise<ProviderReply> {
+export async function askProvider(provider:ProviderName,system:string,prompt:string,attachments:{name:string;mimeType:string;data:string}[]=[]):Promise<ProviderReply> {
  const key=keys[provider]; if(!key) throw new Error(`${provider} API anahtarı yapılandırılmamış`);
  let url:string, model:string;
  if(provider==="openai") { url="https://api.openai.com/v1/chat/completions"; model="gpt-4.1-mini"; }
@@ -69,10 +69,19 @@ export async function askProvider(provider:ProviderName,system:string,prompt:str
  else {
    const config=gatewayConfigs[provider];
    if(!config.baseUrl) throw new Error(`${provider} BASE_URL yapılandırılmamış`);
-   url=`${config.baseUrl.replace(/\/+$/,"")}/chat/completions`;
+   url=`${config.baseUrl.replace(/\\/+$/, "")}/chat/completions`;
    model=config.model;
  }
- const response=await fetch(url,{method:"POST",headers:{authorization:`Bearer ${key}`,"content-type":"application/json"},body:JSON.stringify({model,temperature:0.2,messages:[{role:"system",content:system},{role:"user",content:prompt}]})});
+ const content:any[]=[{type:"text",text:prompt}];
+ for (const attachment of attachments) {
+   if (!attachment.mimeType.startsWith("image/")) {
+     content.push({type:"text",text:`Ek dosya: ${attachment.name} (${attachment.mimeType}); bu dosya türü henüz görsel analizine dönüştürülemiyor.`});
+     continue;
+   }
+   content.push({type:"image_url",image_url:{url:`data:${attachment.mimeType};base64,${attachment.data}`}});
+ }
+ const userContent=attachments.length?content:prompt;
+ const response=await fetch(url,{method:"POST",headers:{authorization:`Bearer ${key}`,"content-type":"application/json"},body:JSON.stringify({model,temperature:0.2,messages:[{role:"system",content:system},{role:"user",content:userContent}]})});
  const data:any=await response.json(); if(!response.ok) throw new Error(data.error?.message||`${provider} HTTP ${response.status}`);
  return {provider,text:data.choices?.[0]?.message?.content||""};
 }

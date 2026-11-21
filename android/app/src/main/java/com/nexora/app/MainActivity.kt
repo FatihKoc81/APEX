@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApexHome() {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
@@ -545,10 +546,10 @@ fun ApexHome() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf("Kamera", "Fotoğraflar", "Dosyalar").forEachIndexed { index, title ->
                             val icon = when (index) { 0 -> Icons.Default.CameraAlt; 1 -> Icons.Default.Image; else -> Icons.Default.Description }
-                            Surface(Modifier.weight(1f).height(112.dp), color = Color(0xFF252527), shape = RoundedCornerShape(20.dp), onClick = {
+                            Surface(onClick = {
                                 addExpanded = false
                                 when (index) { 0 -> cameraCapture.launch(null); 1 -> photoPicker.launch("image/*"); else -> filePicker.launch(arrayOf("*/*")) }
-                            }) {
+                            }, modifier = Modifier.weight(1f).height(112.dp), color = Color(0xFF252527), shape = RoundedCornerShape(20.dp)) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                     Surface(color = Color(0xFF3A3A3C), shape = RoundedCornerShape(50), modifier = Modifier.size(48.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(25.dp)) }
@@ -558,7 +559,7 @@ fun ApexHome() {
                             }
                         }
                     }
-                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(18.dp), onClick = { addExpanded = false; projectInfoOpen = true }) {
+                    Surface(onClick = { addExpanded = false; projectInfoOpen = true }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(18.dp)) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(28.dp)); Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) { Text("Projeye ekle", fontSize = 17.sp); Text("Henüz bağlı proje yok", color = Color.Gray, fontSize = 12.sp) }
@@ -572,7 +573,7 @@ fun ApexHome() {
                             Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
                         }
                     }
-                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp, topStart = 4.dp, topEnd = 4.dp), onClick = { addExpanded = false; connectorsOpen = true }) {
+                    Surface(onClick = { addExpanded = false; connectorsOpen = true }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp, topStart = 4.dp, topEnd = 4.dp)) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(27.dp)); Spacer(Modifier.width(14.dp))
                             Text("Bağdaştırıcılar", modifier = Modifier.weight(1f), fontSize = 17.sp); Text("›", color = Color.Gray, fontSize = 26.sp)

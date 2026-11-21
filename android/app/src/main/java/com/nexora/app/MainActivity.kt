@@ -499,12 +499,12 @@ fun ApexHome() {
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color(0xFFF4F6F8), modifier = Modifier.size(24.dp))
-                            }
-                            Box(Modifier.width(1.dp).height(23.dp).background(Color(0xFF414750)))
                             IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color(0xFFF4F6F8), modifier = Modifier.size(23.dp))
+                            }
+                            Box(Modifier.width(1.dp).height(23.dp).background(Color(0xFF414750)))
+                            IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color(0xFFF4F6F8), modifier = Modifier.size(24.dp))
                             }
                         }
                     }

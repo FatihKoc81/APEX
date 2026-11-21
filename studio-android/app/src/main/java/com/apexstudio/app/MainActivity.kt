@@ -1,6 +1,7 @@
 package com.apexstudio.app
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -32,6 +33,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+
+private val http = OkHttpClient()
 
 private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle: String) {
     Thread {

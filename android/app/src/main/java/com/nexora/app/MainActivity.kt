@@ -327,7 +327,25 @@ fun ApexHome() {
         }.start()
     }
 
-    LaunchedEffect(deviceToken) { if (deviceToken.isNotBlank()) refreshProviders() else status = "BU CİHAZ HENÜZ YETKİLENDİRİLMEDİ" }
+    LaunchedEffect(deviceToken) {
+        if (deviceToken.isNotBlank()) refreshProviders()
+        else Thread {
+            try {
+                val req = Request.Builder().url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/status").get().build()
+                val result = http.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) throw Exception("HTTP ${response.code}")
+                    JSONObject(response.body?.string() ?: "{}")
+                }
+                activity.runOnUiThread {
+                    status = if (result.optBoolean("enrollmentConfigured")) "BU CİHAZ HENÜZ YETKİLENDİRİLMEDİ • DAVET KODU GEREKLİ"
+                    else "SUNUCUDA DAVET KODU TANIMLI DEĞİL • YÖNETİCİ AYARI GEREKLİ"
+                    if (!result.optBoolean("enrollmentConfigured")) enrollmentOpen = false
+                }
+            } catch (_: Exception) {
+                activity.runOnUiThread { status = "YETKİ SUNUCUSUNA ULAŞILAMIYOR" }
+            }
+        }.start()
+    }
     LaunchedEffect(tts) {
         tts.language = Locale("tr", "TR")
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
@@ -462,8 +463,10 @@ fun ApexHome() {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box {
-                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(46.dp)) {
-                            Icon(Icons.Default.Menu, "Menü", tint = Color.White, modifier = Modifier.size(27.dp))
+                        Surface(color = Color(0xFF252629), shape = RoundedCornerShape(15.dp)) {
+                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(width = 50.dp, height = 46.dp)) {
+                                Icon(Icons.Default.Menu, "Menü", tint = Color.White, modifier = Modifier.size(27.dp))
+                            }
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
@@ -473,15 +476,32 @@ fun ApexHome() {
                             DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
                         }
                     }
-                    Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(34.dp))
-                    IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(46.dp)) {
-                        Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color.White, modifier = Modifier.size(24.dp))
+                    Row(
+                        modifier = Modifier.background(Color(0xFF252629), RoundedCornerShape(16.dp)).padding(horizontal = 5.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(42.dp)) {
+                            Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color.White, modifier = Modifier.size(23.dp))
+                        }
+                        IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(42.dp)) {
+                            Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color.White, modifier = Modifier.size(23.dp))
+                        }
                     }
                 }
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(13.dp)
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
+                    if (chatMessages.isEmpty() && taskEvents.isEmpty()) {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(bottom = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(13.dp)
+                        ) {
+                            Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(76.dp))
+                            Text("Bugün neyi birlikte başaralım?", color = Color(0xFFE9EAED), fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                     if (taskId.isNotBlank()) {
                         Text("AKTİF GÖREV  •  ${taskId.take(8)}", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
@@ -505,6 +525,7 @@ fun ApexHome() {
                                 Text(line, color = if (index == taskEvents.lastIndex) Color.White else Color(0xFF9EA9BC), fontSize = 11.sp, lineHeight = 16.sp)
                             }
                         }
+                    }
                     }
                 }
                 if (listening) {
@@ -552,7 +573,7 @@ fun ApexHome() {
                                     maxLines = 5
                                 )
                             }
-                            if (command.isBlank()) {
+                            if (command.isBlank() && attachmentUri == null) {
                                 IconButton(onClick = { liveVoice = false; startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Mic, "Sesli mesaj", tint = Color.White, modifier = Modifier.size(25.dp))
                                 }
@@ -570,7 +591,14 @@ fun ApexHome() {
                                 }
                             } else {
                                 FilledIconButton(
-                                    onClick = { chatMessages.add("user" to command); startTask(); command = "" },
+                                    onClick = {
+                                        val message = command.ifBlank { "Eklediğim dosyayı incele." }
+                                        chatMessages.add("user" to (message + if (attachmentLabel.isNotBlank()) "\n📎 " + attachmentLabel else ""))
+                                        startTask(message)
+                                        command = ""
+                                        attachmentUri = null
+                                        attachmentLabel = ""
+                                    },
                                     modifier = Modifier.size(40.dp),
                                     shape = RoundedCornerShape(50),
                                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black)

@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'studio-android/**'
+      - 'assets/apex-studio-icon.svg'
+      - 'assets/apex-studio-logo.svg'
       - '.github/workflows/studio-android-build.yml'
   workflow_dispatch:
 permissions:

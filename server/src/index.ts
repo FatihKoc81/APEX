@@ -8,6 +8,7 @@ import { createStudioJob,getStudioJob,listStudioJobs,recordStudioRenderWebhook,s
 dotenv.config();
 const app=express(); app.use(cors({origin:false})); app.use(express.json({limit:"1mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));
+app.get("/auth/status",(_req,res)=>res.json({enrollmentConfigured:Boolean(process.env.APEX_ENROLLMENT_CODE?.trim())}));
 app.post("/studio/trigger/hourly",(req,res)=>{
  const secret=String(req.header("x-studio-hook")||"");
  if(!studioWebhookAuthorized(secret))return res.status(403).json({error:"Studio webhook yetkisi geçersiz"});

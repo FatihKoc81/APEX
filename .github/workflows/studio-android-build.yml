@@ -7,7 +7,7 @@ on:
       - '.github/workflows/studio-android-build.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,6 +20,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore stable signing key
+        working-directory: android
+        run: base64 -d nexora-debug.keystore.b64 > ../studio-android/app/nexora-debug.keystore
       - name: Build APEX STUDIO debug APK
         working-directory: studio-android
         run: gradle assembleDebug --stacktrace
@@ -29,3 +32,11 @@ jobs:
           path: studio-android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APEX STUDIO update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: studio-v${{ github.run_number }}
+          name: APEX STUDIO v${{ github.run_number }}
+          files: studio-android/app/build/outputs/apk/debug/app-debug.apk
+          generate_release_notes: true

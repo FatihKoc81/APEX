@@ -1,6 +1,7 @@
 package com.nexora.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -84,6 +85,52 @@ fun ApexHome() {
     var taskId by remember { mutableStateOf("") }
     var chatMessages by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var voiceEnabled by remember { mutableStateOf(true) }
+    var updateDialog by remember { mutableStateOf(false) }
+    var updateDownloadUrl by remember { mutableStateOf("") }
+    var updateMessage by remember { mutableStateOf("") }
+
+    fun checkForUpdates() {
+        status = "GÜNCELLEME DENETLENİYOR..."
+        Thread {
+            try {
+                val request = Request.Builder()
+                    .url("https://api.github.com/repos/FatihKoc81/APEX/releases/latest")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "APEX-Android")
+                    .get().build()
+                val release = http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw Exception("Sürüm bilgisi alınamadı (HTTP ${response.code})")
+                    JSONObject(response.body?.string() ?: "{}")
+                }
+                val tag = release.optString("tag_name")
+                val buildNumber = Regex("apex-build-(\\d+)").find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: throw Exception("Yayın etiketi tanınmadı")
+                val currentVersion = activity.packageManager.getPackageInfo(activity.packageName, 0).versionCode
+                val assets = release.optJSONArray("assets") ?: JSONArray()
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    if (asset.optString("name").endsWith(".apk", true)) {
+                        apkUrl = asset.optString("browser_download_url")
+                        break
+                    }
+                }
+                if (apkUrl.isBlank()) throw Exception("Yayında APK dosyası bulunamadı")
+                activity.runOnUiThread {
+                    if (buildNumber + 100 > currentVersion) {
+                        updateDownloadUrl = apkUrl
+                        updateMessage = "Yeni APEX sürümü hazır. Mevcut sürüm: $currentVersion • Yeni sürüm: ${buildNumber + 100}"
+                        updateDialog = true
+                        status = "YENİ GÜNCELLEME BULUNDU"
+                    } else {
+                        status = "APEX GÜNCEL • YENİ SÜRÜM YOK"
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread { status = "GÜNCELLEME DENETLENEMEDİ • ${e.message ?: "Bağlantı hatası"}" }
+            }
+        }.start()
+    }
 
     fun refreshProviders() {
         Thread {
@@ -200,6 +247,27 @@ fun ApexHome() {
         }
     }
 
+    if (updateDialog) {
+        AlertDialog(
+            onDismissRequest = { updateDialog = false },
+            title = { Text("APEX güncellemesi") },
+            text = { Text(updateMessage) },
+            confirmButton = {
+                TextButton(onClick = {
+                    updateDialog = false
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
+                    } catch (_: Exception) {
+                        status = "İNDİRME BAĞLANTISI AÇILAMADI"
+                    }
+                }) { Text("İNDİR VE KUR") }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateDialog = false }) { Text("DAHA SONRA") }
+            }
+        )
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Cyan, secondary = Violet)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101A31), Night)))) {
             val compact = maxHeight < 700.dp
@@ -222,7 +290,7 @@ fun ApexHome() {
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
                                 menuExpanded = false
-                                status = "GÜNCELLEME SERVİSİ HENÜZ ETKİN DEĞİL"
+                                checkForUpdates()
                             })
                             DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; refreshProviders() })
                         }

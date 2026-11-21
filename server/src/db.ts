@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS events (
  stage TEXT NOT NULL, provider TEXT, status TEXT NOT NULL, detail TEXT
 );
 `);
+for (const column of [
+ "ALTER TABLE studio_jobs ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT '9:16'",
+ "ALTER TABLE studio_jobs ADD COLUMN platforms TEXT NOT NULL DEFAULT '[\\\"YouTube\\\",\\\"Instagram\\\",\\\"TikTok\\\"]'",
+ "ALTER TABLE studio_jobs ADD COLUMN reference_uri TEXT"
+]) { try { db.exec(column); } catch { /* Column already exists. */ } }
 export function event(taskId:string, stage:string, status:string, detail:string, provider?:string) {
  db.prepare("INSERT INTO events(task_id,at,stage,provider,status,detail) VALUES(?,?,?,?,?,?)")
    .run(taskId,new Date().toISOString(),stage,provider||null,status,detail);

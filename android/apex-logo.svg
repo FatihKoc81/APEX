@@ -1,8 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
-<defs><linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#42DFFF"/><stop offset=".55" stop-color="#287BFF"/><stop offset="1" stop-color="#FF9B37"/></linearGradient><linearGradient id="steel" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#F4FAFF"/><stop offset=".5" stop-color="#91B5D0"/><stop offset="1" stop-color="#354B66"/></linearGradient><filter id="glow"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
-<rect width="512" height="512" rx="112" fill="#080D18"/><rect x="12" y="12" width="488" height="488" rx="102" fill="none" stroke="url(#rim)" stroke-width="12"/>
-<g filter="url(#glow)"><circle cx="256" cy="256" r="202" fill="#101A2B" stroke="#42DFFF" stroke-width="9"/><circle cx="256" cy="256" r="164" fill="#253B55" stroke="#8AAFC8" stroke-width="6"/>
-<path d="M92 211 184 124 250 159 315 117 409 181 345 194 398 226 332 238 374 272 291 275 255 343 211 306 151 333 179 274 111 266 173 237Z" fill="url(#steel)"/>
-<path d="m183 145 68 34 59-37 53 41-69 24-52 18-59-12Z" fill="#91B5D0"/><path d="m236 221 103-16-45 37 66 18-83 13-42 45-25-42Z" fill="#0A1425"/>
-<path d="m280 211 64 4-44 20-29-6Z" fill="#FF9B37"/><path d="m284 216 42 2-30 9Z" fill="#FFF4C7"/>
-<circle cx="120" cy="90" r="18" fill="#62E8FF"/><circle cx="392" cy="387" r="18" fill="#62E8FF"/><circle cx="395" cy="100" r="12" fill="#FF9B37"/><path d="M88 388Q256 488 424 388" fill="none" stroke="#62E8FF" stroke-width="8" stroke-linecap="round"/></g></svg>
+<defs>
+ <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#071426"/><stop offset=".55" stop-color="#10152d"/><stop offset="1" stop-color="#210d2b"/></linearGradient>
+ <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5cf7ff"/><stop offset=".52" stop-color="#168dff"/><stop offset="1" stop-color="#7b45ff"/></linearGradient>
+ <linearGradient id="pink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff4d91"/><stop offset="1" stop-color="#ff9a27"/></linearGradient>
+ <radialGradient id="brain"><stop stop-color="#2265a8"/><stop offset=".72" stop-color="#14274d"/><stop offset="1" stop-color="#081329"/></radialGradient>
+ <linearGradient id="chip" x2="0" y2="1"><stop stop-color="#7ef8ff"/><stop offset=".5" stop-color="#168dff"/><stop offset="1" stop-color="#4932a7"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<rect x="12" y="12" width="488" height="488" rx="102" fill="none" stroke="url(#cyan)" stroke-width="9"/>
+<rect x="23" y="23" width="466" height="466" rx="91" fill="none" stroke="#ffffff" stroke-opacity=".13" stroke-width="2"/>
+<g filter="url(#glow)">
+ <ellipse cx="256" cy="258" rx="192" ry="176" fill="#07172b" stroke="url(#pink)" stroke-width="5"/>
+ <path d="M246 101c-25-34-75-30-91 8-43-3-70 36-55 73-34 25-28 76 7 93-13 42 18 80 57 78 13 41 60 53 91 24V101Z" fill="url(#brain)" stroke="#41dfff" stroke-width="7"/>
+ <path d="M266 101c25-34 75-30 91 8 43-3 70 36 55 73 34 25 28 76-7 93 13 42-18 80-57 78-13 41-60 53-91 24V101Z" fill="url(#brain)" stroke="#ff4b9a" stroke-width="7"/>
+ <path d="M256 102v282" stroke="#a5edff" stroke-width="5" stroke-dasharray="8 10"/>
+ <g fill="none" stroke="#60eaff" stroke-width="6" stroke-linecap="round"><path d="M145 163l45 30-15 40 48 25-29 51 48 31"/><path d="M366 163l-45 30 15 40-48 25 29 51-48 31"/></g>
+ <g fill="none" stroke="#ff9b55" stroke-width="5"><path d="M115 228h54l20 22M397 228h-54l-20 22M146 333h54l19-24M366 333h-54l-19-24"/></g>
+ <rect x="174" y="181" width="164" height="148" rx="26" fill="#071426" stroke="url(#cyan)" stroke-width="12"/>
+ <rect x="191" y="198" width="130" height="114" rx="17" fill="#102d54" stroke="#8cefff" stroke-width="4"/>
+ <rect x="211" y="218" width="90" height="74" rx="12" fill="url(#chip)" stroke="#c9ffff" stroke-width="3"/>
+ <text x="256" y="266" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" font-size="42" fill="#ffffff">AI</text>
+ <path d="M256 160v20M256 330v22M153 255h21M338 255h21M199 174l-13-15M313 174l13-15M199 336l-13 15M313 336l13 15" stroke="#68edff" stroke-width="8" stroke-linecap="round"/>
+ <circle cx="119" cy="118" r="12" fill="#5df4ff"/><circle cx="393" cy="115" r="12" fill="#ff9b52"/><circle cx="103" cy="380" r="10" fill="#a66dff"/><circle cx="409" cy="380" r="10" fill="#5df4ff"/>
+</g>
+</svg>

@@ -7,6 +7,15 @@ const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 180);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
 type Checkpoint = { notes: string; transcript: string[] };
+type TaskAttachment = { name:string; mimeType:string; data:string };
+function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[]} {
+  try {
+    const parsed=JSON.parse(raw);
+    if (parsed && typeof parsed.instruction === "string")
+      return {instruction:parsed.instruction,attachments:Array.isArray(parsed.attachments)?parsed.attachments:[]};
+  } catch {}
+  return {instruction:raw,attachments:[]};
+}
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
   try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[]}; }
@@ -16,10 +25,10 @@ function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
   db.prepare("UPDATE tasks SET step=?,result=?,updated_at=? WHERE id=?")
     .run(step,JSON.stringify(cp),new Date().toISOString(),id);
 }
-export function createTask(instruction:string) {
+export function createTask(instruction:string,attachments:TaskAttachment[] = []) {
   const id=randomUUID(), now=new Date().toISOString();
   db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES(?,?,?,?,?)")
-    .run(id,instruction,"queued",now,now);
+    .run(id,JSON.stringify({instruction,attachments}),"queued",now,now);
   event(id,"queued","ok","Görev kuyruğa alındı; otomatik devam motoru başlatıldı");
   return id;
 }
@@ -50,12 +59,28 @@ export async function workerLoop() {
       const started=Date.now();
       let step=Number(task.step||0);
       const cp=readCheckpoint(task.result);
+      const taskInput=unpackInstruction(task.instruction);
       db.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
       event(task.id,"orchestrator","running","OpenRouter otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");
       try {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
         const missing=(["openrouter","gemini"] as ProviderName[]).filter(p=>!configured.includes(p));
         if(missing.length) throw new Error(`Eksik API anahtarı: ${missing.join(", ")}`);
+        if (taskInput.attachments.length) {
+          event(task.id,"vision","running","Eklenen görsel GPT/Gemini görsel analizine aktarılıyor");
+          let answer:string;
+          try {
+            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+          } catch (primaryError:any) {
+            event(task.id,"vision","warning","GPT görsel analizi kullanılamadı; Gemini deneniyor: "+(primaryError.message||primaryError));
+            answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+          }
+          cp.transcript.push("APEX GÖRSEL YANITI: "+answer);
+          saveCheckpoint(task.id,step,cp);
+          db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
+          event(task.id,"vision","ok","Görsel incelendi ve yanıt hazır");
+          continue;
+        }
         let terminal=false;
         while(!terminal && step<MAX_STEPS) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;

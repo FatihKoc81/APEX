@@ -69,7 +69,7 @@ export async function askProvider(provider:ProviderName,system:string,prompt:str
  else {
    const config=gatewayConfigs[provider];
    if(!config.baseUrl) throw new Error(`${provider} BASE_URL yapılandırılmamış`);
-   url=`${config.baseUrl.replace(/\\/+$/, "")}/chat/completions`;
+   url=`${config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
    model=config.model;
  }
  const content:any[]=[{type:"text",text:prompt}];

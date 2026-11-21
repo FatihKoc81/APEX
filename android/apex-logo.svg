@@ -1,66 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
 <defs>
  <radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop stop-color="#10283e"/><stop offset=".58" stop-color="#06111f"/><stop offset="1" stop-color="#02060c"/></radialGradient>
- <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e9faff"/><stop offset=".18" stop-color="#20caff"/><stop offset=".42" stop-color="#657bff"/><stop offset=".62" stop-color="#ff9a37"/><stop offset=".82" stop-color="#eaf8ff"/><stop offset="1" stop-color="#00bfff"/></linearGradient>
- <linearGradient id="brainL" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d9fbff"/><stop offset=".45" stop-color="#23d6ff"/><stop offset="1" stop-color="#0878d9"/></linearGradient>
- <linearGradient id="brainR" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4df"/><stop offset=".45" stop-color="#ffb14d"/><stop offset="1" stop-color="#e66c18"/></linearGradient>
- <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffffff"/><stop offset=".28" stop-color="#aebdce"/><stop offset=".55" stop-color="#34475b"/><stop offset=".78" stop-color="#e7f3ff"/><stop offset="1" stop-color="#71869d"/></linearGradient>
- <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe0a0"/><stop offset="1" stop-color="#ff791e"/></linearGradient>
+ <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e9faff"/><stop offset=".22" stop-color="#20caff"/><stop offset=".55" stop-color="#7386b9"/><stop offset=".78" stop-color="#ff9a37"/><stop offset="1" stop-color="#eaf8ff"/></linearGradient>
+ <linearGradient id="left" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d9fbff"/><stop offset=".5" stop-color="#23d6ff"/><stop offset="1" stop-color="#0878d9"/></linearGradient>
+ <linearGradient id="right" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4df"/><stop offset=".5" stop-color="#ffb14d"/><stop offset="1" stop-color="#e66c18"/></linearGradient>
+ <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".3" stop-color="#aebdce"/><stop offset=".58" stop-color="#34475b"/><stop offset=".82" stop-color="#e7f3ff"/><stop offset="1" stop-color="#71869d"/></linearGradient>
  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
- <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2"/></filter>
 </defs>
-<rect width="512" height="512" fill="#02060c"/>
-<circle cx="256" cy="256" r="247" fill="url(#bg)"/>
-<circle cx="256" cy="256" r="238" fill="none" stroke="#152e45" stroke-width="12"/>
-<circle cx="256" cy="256" r="237" fill="none" stroke="url(#ring)" stroke-width="5" filter="url(#glow)"/>
-<path d="M75 190 Q256 65 437 190 M65 220 Q256 105 447 220" fill="none" stroke="#29cfff" stroke-width="1.2" opacity=".35"/>
-<!-- holographic globe -->
-<circle cx="256" cy="175" r="113" fill="#061a2d" stroke="#1a9dd7" stroke-width="2" opacity=".9"/>
-<ellipse cx="256" cy="175" rx="48" ry="112" fill="none" stroke="#168ac5" stroke-width="1" opacity=".38"/>
-<ellipse cx="256" cy="175" rx="83" ry="112" fill="none" stroke="#168ac5" stroke-width="1" opacity=".32"/>
-<ellipse cx="256" cy="175" rx="111" ry="37" fill="none" stroke="#168ac5" stroke-width="1" opacity=".38"/>
-<ellipse cx="256" cy="175" rx="111" ry="75" fill="none" stroke="#168ac5" stroke-width="1" opacity=".32"/>
-<path d="M145 175 H367 M256 63 V287" stroke="#168ac5" stroke-width="1" opacity=".28"/>
-<!-- orbit rings -->
-<ellipse cx="256" cy="205" rx="184" ry="35" fill="none" stroke="#27cfff" stroke-width="3" opacity=".8" filter="url(#glow)"/>
-<ellipse cx="256" cy="205" rx="190" ry="25" fill="none" stroke="#ff9b39" stroke-width="1.5" opacity=".8"/>
-<!-- digital brain, two lobes -->
-<g filter="url(#glow)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
- <path d="M252 105 C240 87 218 88 207 103 C187 103 179 119 183 135 C166 147 171 170 185 178 C180 197 196 211 214 207 L246 207 L252 228" stroke="url(#brainL)"/>
- <path d="M260 105 C272 87 294 88 305 103 C325 103 333 119 329 135 C346 147 341 170 327 178 C332 197 316 211 298 207 L266 207 L260 228" stroke="url(#brainR)"/>
- <path d="M256 98 V228" stroke="#d9f7ff" stroke-width="4"/>
- <path d="M240 117 L225 132 L225 153 L207 168 M240 145 L211 145 M239 178 L215 190 M272 117 L287 132 L287 153 L305 168 M272 145 L301 145 M273 178 L297 190" stroke="#9eeaff" stroke-width="3"/>
+<rect width="512" height="512" rx="72" fill="url(#bg)"/>
+<rect x="9" y="9" width="494" height="494" rx="68" fill="none" stroke="url(#ring)" stroke-width="5"/>
+<!-- AI globe -->
+<circle cx="256" cy="167" r="111" fill="#061a2d" stroke="#1a9dd7" stroke-width="2"/>
+<g fill="none" stroke="#168ac5" opacity=".42">
+ <ellipse cx="256" cy="167" rx="48" ry="110"/><ellipse cx="256" cy="167" rx="82" ry="110"/>
+ <ellipse cx="256" cy="167" rx="110" ry="36"/><ellipse cx="256" cy="167" rx="110" ry="74"/>
+ <path d="M146 167H366 M256 57V277"/>
 </g>
-<g filter="url(#glow)">
- <g fill="#b9f5ff"><circle cx="225" cy="132" r="4"/><circle cx="207" cy="168" r="4"/><circle cx="211" cy="145" r="4"/><circle cx="215" cy="190" r="4"/></g>
- <g fill="#ffd09a"><circle cx="287" cy="132" r="4"/><circle cx="305" cy="168" r="4"/><circle cx="301" cy="145" r="4"/><circle cx="297" cy="190" r="4"/></g>
+<path d="M74 194 Q256 75 438 194" fill="none" stroke="#27cfff" stroke-width="2" opacity=".65"/>
+<ellipse cx="256" cy="207" rx="181" ry="34" fill="none" stroke="#27cfff" stroke-width="3" filter="url(#glow)"/>
+<ellipse cx="256" cy="207" rx="186" ry="25" fill="none" stroke="#ff9b39" stroke-width="1.5"/>
+<!-- split digital brain -->
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)">
+ <path d="M252 91 C238 74 215 77 204 94 C184 94 175 111 180 128 C163 142 169 164 184 173 C178 193 195 207 214 202 L247 202 L252 225" stroke="url(#left)" stroke-width="5"/>
+ <path d="M260 91 C274 74 297 77 308 94 C328 94 337 111 332 128 C349 142 343 164 328 173 C334 193 317 207 298 202 L265 202 L260 225" stroke="url(#right)" stroke-width="5"/>
+ <path d="M256 84V225" stroke="#e8f8ff" stroke-width="4"/>
+ <path d="M240 111L222 129V151L204 166 M240 143H210 M240 177L215 190 M272 111L290 129V151L308 166 M272 143H302 M272 177L297 190" stroke="#a8edff" stroke-width="3"/>
 </g>
-<!-- command platform -->
-<path d="M89 260 Q105 228 148 230 H364 Q407 228 423 260 L442 299 Q256 333 70 299 Z" fill="#07111d" stroke="url(#metal)" stroke-width="5"/>
-<path d="M91 263 Q256 291 421 263 L411 289 Q256 319 101 289 Z" fill="#10273a" stroke="#3ecbff" stroke-width="2"/>
-<path d="M110 287 Q256 314 402 287 L390 309 Q256 339 122 309 Z" fill="#07111b" stroke="#6e879e" stroke-width="3"/>
-<path d="M143 309 L369 309 L395 333 L117 333 Z" fill="#101d2b" stroke="url(#metal)" stroke-width="3"/>
-<path d="M175 318 H337 L355 329 H157 Z" fill="#06101b" stroke="#ff9b35" stroke-width="2"/>
-<path d="M230 320 H282 L293 330 H219 Z" fill="#1bcfff" filter="url(#glow)"/>
-<!-- four agent tiles -->
+<g filter="url(#glow)"><g fill="#b9f5ff"><circle cx="222" cy="129" r="4"/><circle cx="204" cy="166" r="4"/><circle cx="210" cy="143" r="4"/><circle cx="215" cy="190" r="4"/></g><g fill="#ffd09a"><circle cx="290" cy="129" r="4"/><circle cx="308" cy="166" r="4"/><circle cx="302" cy="143" r="4"/><circle cx="297" cy="190" r="4"/></g></g>
+<!-- command hub -->
+<path d="M86 255 Q102 225 146 228H366Q410 225 426 255L443 294Q256 329 69 294Z" fill="#07111d" stroke="url(#metal)" stroke-width="5"/>
+<path d="M91 260Q256 291 421 260L411 286Q256 317 101 286Z" fill="#10273a" stroke="#3ecbff" stroke-width="2"/>
+<path d="M112 287Q256 315 400 287L388 307Q256 338 124 307Z" fill="#07111b" stroke="#71869d" stroke-width="3"/>
+<!-- four model tiles -->
 <g>
- <rect x="120" y="250" width="61" height="42" rx="7" fill="#081a2a" stroke="#31caff" stroke-width="2"/>
- <rect x="185" y="253" width="61" height="42" rx="7" fill="#081a2a" stroke="#31caff" stroke-width="2"/>
- <rect x="266" y="253" width="61" height="42" rx="7" fill="#081a2a" stroke="#ff9a37" stroke-width="2"/>
- <rect x="331" y="250" width="61" height="42" rx="7" fill="#081a2a" stroke="#ff9a37" stroke-width="2"/>
- <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M142 262 C131 253 123 269 136 274 C124 281 139 291 148 282 C158 292 170 278 158 271 C170 260 154 252 147 263" stroke="#eaf8ff"/>
-  <path d="M215 261 L215 283 M204 272 H226 M207 264 L223 280 M223 264 L207 280" stroke="#28d2ff"/>
-  <path d="M286 263 L307 283 M307 263 L286 283" stroke="#eaf8ff"/>
-  <path d="M361 260 L361 282 M350 271 H372 M353 263 L369 279 M369 263 L353 279" stroke="#ff9a37"/>
+ <rect x="119" y="246" width="62" height="43" rx="8" fill="#081a2a" stroke="#31caff" stroke-width="2"/>
+ <rect x="185" y="249" width="62" height="43" rx="8" fill="#081a2a" stroke="#31caff" stroke-width="2"/>
+ <rect x="265" y="249" width="62" height="43" rx="8" fill="#081a2a" stroke="#ff9a37" stroke-width="2"/>
+ <rect x="331" y="246" width="62" height="43" rx="8" fill="#081a2a" stroke="#ff9a37" stroke-width="2"/>
+ <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+  <path d="M142 258C130 250 124 265 136 271C125 279 139 288 148 280C158 289 169 276 158 269C169 258 154 251 147 260" stroke="#eaf8ff"/>
+  <path d="M216 258L216 281M205 270H227M208 262L224 278M224 262L208 278" stroke="#28d2ff"/>
+  <path d="M286 260L306 280M306 260L286 280" stroke="#eaf8ff"/>
+  <path d="M362 257V281M350 269H374M354 261L370 277M370 261L354 277" stroke="#ff9a37"/>
  </g>
 </g>
-<!-- title -->
-<text x="256" y="399" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="67" font-weight="bold" letter-spacing="-3" fill="url(#metal)" stroke="#07111b" stroke-width="1.5" paint-order="stroke">APEX</text>
-<path d="M111 414 H401" stroke="#ff982f" stroke-width="1.5" opacity=".85"/>
-<text x="256" y="431" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" letter-spacing="4" fill="#e8f1f8">YAPAY ZEKA ÜSSÜ</text>
-<g filter="url(#glow)" stroke="#ff9a35" stroke-width="2.5" stroke-linecap="round">
- <path d="M235 448 V455 M246 443 V460 M256 438 V465 M266 443 V460 M277 448 V455"/>
-</g>
-<path d="M120 451 H205 M307 451 H392" stroke="#ff9a35" stroke-width="1.4" opacity=".9"/>
+<path d="M146 309L366 309L389 331H123Z" fill="#101d2b" stroke="url(#metal)" stroke-width="3"/>
+<path d="M177 317H335L351 328H161Z" fill="#06101b" stroke="#ff9b35" stroke-width="2"/>
+<path d="M230 320H282L293 329H219Z" fill="#1bcfff" filter="url(#glow)"/>
+<text x="256" y="397" text-anchor="middle" font-family="DejaVu Sans,sans-serif" font-size="66" font-weight="bold" letter-spacing="-3" fill="url(#metal)" stroke="#07111b" stroke-width="1.5" paint-order="stroke">APEX</text>
+<text x="256" y="429" text-anchor="middle" font-family="DejaVu Sans,sans-serif" font-size="14" font-weight="bold" letter-spacing="4" fill="#e8f1f8">YAPAY ZEKA ÜSSÜ</text>
+<g filter="url(#glow)" stroke="#ff9a35" stroke-width="3" stroke-linecap="round"><path d="M236 449V456M246 443V461M256 437V466M266 443V461M276 449V456"/></g>
+<path d="M119 451H203M309 451H393" stroke="#ff9a35" stroke-width="1.5"/>
 </svg>

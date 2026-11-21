@@ -1,7 +1,10 @@
 package com.nexora.app
 
 import android.content.Intent
+import android.app.DownloadManager
+import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -256,9 +259,19 @@ fun ApexHome() {
                 TextButton(onClick = {
                     updateDialog = false
                     try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
-                    } catch (_: Exception) {
-                        status = "İNDİRME BAĞLANTISI AÇILAMADI"
+                        val downloadManager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val request = DownloadManager.Request(Uri.parse(updateDownloadUrl))
+                            .setTitle("APEX güncellemesi")
+                            .setDescription("Yeni APEX APK dosyası indiriliyor")
+                            .setMimeType("application/vnd.android.package-archive")
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            .setAllowedOverMetered(true)
+                            .setAllowedOverRoaming(false)
+                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "APEX-update.apk")
+                        downloadManager.enqueue(request)
+                        status = "APEX APK İNDİRİLİYOR • TAMAMLANINCA BİLDİRİMDEN AÇIN"
+                    } catch (e: Exception) {
+                        status = "İNDİRME BAŞLATILAMADI • ${e.message ?: "İzin veya bağlantı hatası"}"
                     }
                 }) { Text("İNDİR VE KUR") }
             },

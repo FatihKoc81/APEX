@@ -1,8 +1,11 @@
 package com.nexora.app
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -42,6 +47,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.*
+import androidx.compose.runtime.DisposableEffect
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -169,6 +176,9 @@ fun ApexHome() {
     var connectorsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    var speechPreview by remember { mutableStateOf("") }
+    var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
     val chatMessages = remember { mutableStateListOf<Pair<String, String>>() }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     val tts = remember { TextToSpeech(activity, null) }
@@ -340,23 +350,59 @@ fun ApexHome() {
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         attachmentLabel = if (bitmap != null) "Kamera görüntüsü alındı (henüz sunucuya aktarılmıyor)" else "Kamera işlemi iptal edildi"
     }
-    val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) {
-            status = if (liveVoice) "CANLI SOHBET • YANIT HAZIRLANIYOR" else "SESLİ MESAJ GÖNDERİLİYOR"
-            chatMessages.add("user" to spoken)
-            startTask(spoken)
-        }
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceCapture?.invoke() else { status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false }
     }
-
+    DisposableEffect(activity) {
+        val recognizer = if (SpeechRecognizer.isRecognitionAvailable(activity)) SpeechRecognizer.createSpeechRecognizer(activity) else null
+        speechRecognizer = recognizer
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { listening = true; speechPreview = "Seni dinliyorum…" }
+            override fun onBeginningOfSpeech() { listening = true }
+            override fun onRmsChanged(rmsdB: Float) { }
+            override fun onBufferReceived(buffer: ByteArray?) { }
+            override fun onEndOfSpeech() { }
+            override fun onError(error: Int) {
+                listening = false
+                if (liveVoice && error != SpeechRecognizer.ERROR_CLIENT) status = "TEKRAR DİNLEMEYE HAZIR"
+                else { liveVoice = false; status = "SESLİ GİRİŞ TAMAMLANAMADI ($error)" }
+            }
+            override fun onResults(results: Bundle?) {
+                listening = false
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                speechPreview = ""
+                if (spoken.isNotBlank()) {
+                    chatMessages.add("user" to spoken)
+                    status = if (liveVoice) "CANLI SOHBET • YANIT HAZIRLANIYOR" else "SESLİ MESAJ GÖNDERİLİYOR"
+                    startTask(spoken)
+                } else if (liveVoice) startVoiceCapture?.invoke()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                speechPreview = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) { }
+        })
+        onDispose { recognizer?.destroy(); speechRecognizer = null }
+    }
     startVoiceCapture = {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "APEX ile konuşun")
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            val recognizer = speechRecognizer
+            if (recognizer == null) {
+                status = "BU CİHAZDA SES TANIMA HİZMETİ BULUNAMADI"
+                liveVoice = false
+            } else {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+                try { speechPreview = "Seni dinliyorum…"; recognizer.startListening(intent) }
+                catch (_: Exception) { listening = false; liveVoice = false; status = "MİKROFON BAŞLATILAMADI" }
+            }
         }
-        try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI"; liveVoice = false }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Cyan, secondary = Violet)) {
@@ -393,43 +439,25 @@ fun ApexHome() {
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(54.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).height(52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(40.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("APEX", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = 2.sp)
-                        Text("MULTI-AGENT", fontSize = 8.sp, color = Cyan, letterSpacing = 1.8.sp)
-                    }
-                    Surface(color = Color(0xFF102B35), shape = RoundedCornerShape(50)) {
-                        Text("● ONLINE", Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
                     Box {
-                        IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.Menu, "Menü", tint = Color.White) }
+                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(46.dp)) {
+                            Icon(Icons.Default.Menu, "Menü", tint = Color.White, modifier = Modifier.size(27.dp))
+                        }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
-                                menuExpanded = false
-                                checkApkUpdate(activity, "apex-", "APEX")
+                                menuExpanded = false; checkApkUpdate(activity, "apex-", "APEX")
                             })
                             DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
                             DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
                         }
                     }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = Color(0xFF151923),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("APEX KOMUTA SİSTEMİ", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("GPT planlar • Ajanlar üretir • Gemini denetler", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).background(if (deviceToken.isNotBlank()) Color(0xFF43D6A0) else Color(0xFFFFB454), RoundedCornerShape(50)))
-                            Spacer(Modifier.width(7.dp))
-                            Text(status, color = Color(0xFFB8C1D4), fontSize = 9.sp, maxLines = 2)
-                        }
+                    Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(34.dp))
+                    IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(46.dp)) {
+                        Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color.White, modifier = Modifier.size(24.dp))
                     }
                 }
                 Column(
@@ -438,22 +466,6 @@ fun ApexHome() {
                 ) {
                     if (taskId.isNotBlank()) {
                         Text("AKTİF GÖREV  •  ${taskId.take(8)}", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    } else {
-                        Spacer(Modifier.height(2.dp))
-                        Text("Nasıl yardımcı olabilirim?", color = Color.White, fontSize = if (compact) 22.sp else 25.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Bir görev yaz. APEX ekibi üzerinde çalışmaya başlasın.", color = Color(0xFF9CA3AF), fontSize = 13.sp)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).background(if (providers["openai"] == true) Color(0xFF43D6A0) else Color.Gray, RoundedCornerShape(50)))
-                            Spacer(Modifier.width(6.dp))
-                            Text("GPT", color = Color(0xFFBFC5D1), fontSize = 11.sp)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).background(if (providers["gemini"] == true) Color(0xFF43D6A0) else Color.Gray, RoundedCornerShape(50)))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Gemini", color = Color(0xFFBFC5D1), fontSize = 11.sp)
-                        }
                     }
                     chatMessages.forEach { (role, message) ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (role == "user") Arrangement.End else Arrangement.Start) {
@@ -473,6 +485,22 @@ fun ApexHome() {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Box(Modifier.padding(top = 4.dp).size(7.dp).background(if (index == taskEvents.lastIndex) Cyan else Color(0xFF536078), RoundedCornerShape(50)))
                                 Text(line, color = if (index == taskEvents.lastIndex) Color.White else Color(0xFF9EA9BC), fontSize = 11.sp, lineHeight = 16.sp)
+                            }
+                        }
+                    }
+                }
+                if (listening) {
+                    val pulse = rememberInfiniteTransition(label = "voice-pulse")
+                    val scale by pulse.animateFloat(initialValue = 0.94f, targetValue = 1.08f, animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "voice-scale")
+                    Surface(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), color = Color(0xFF17191E), shape = RoundedCornerShape(24.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size((78 * scale).dp).background(Color(0xFF2456D8), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.GraphicEq, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                            }
+                            Text("APEX DİNLİYOR", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
+                            Text(speechPreview.ifBlank { "Konuşmaya başlayabilirsin…" }, color = Color.LightGray, fontSize = 13.sp)
+                            TextButton(onClick = { speechRecognizer?.cancel(); listening = false; liveVoice = false; speechPreview = "" }) {
+                                Icon(Icons.Default.Close, null); Spacer(Modifier.width(6.dp)); Text("Durdur")
                             }
                         }
                     }

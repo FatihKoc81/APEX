@@ -7,7 +7,7 @@ android {
     namespace = "com.apexstudio.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.apexstudio.mobile"
+        applicationId = "com.apexstudio.studio"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 100

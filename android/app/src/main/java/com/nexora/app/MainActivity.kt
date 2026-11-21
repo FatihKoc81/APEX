@@ -73,7 +73,7 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
                 if (downloadUrl.isNullOrBlank()) {
                     android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
                 } else {
-                    androidx.appcompat.app.AlertDialog.Builder(activity)
+                    android.app.AlertDialog.Builder(activity)
                         .setTitle("$appTitle güncellemesi")
                         .setMessage("$releaseName sürümü indirilsin ve kurulsun mu?")
                         .setNegativeButton("Şimdi değil", null)

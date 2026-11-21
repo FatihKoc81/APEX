@@ -342,7 +342,6 @@ fun ApexHome() {
     val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) {
-            command = listOf(command, spoken).filter { it.isNotBlank() }.joinToString(" ")
             status = if (liveVoice) "CANLI SOHBET • YANIT HAZIRLANIYOR" else "SESLİ MESAJ GÖNDERİLİYOR"
             chatMessages.add("user" to spoken)
             startTask(spoken)

@@ -40,6 +40,94 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+
+private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle: String) {
+    Thread {
+        try {
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/FatihKoc81/APEX/releases?per_page=30")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "APEX-Android-Updater")
+                .get().build()
+            val releases = http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IllegalStateException("Güncelleme sunucusu: HTTP ${response.code}")
+                JSONArray(response.body?.string() ?: "[]")
+            }
+            var downloadUrl: String? = null
+            var releaseName = ""
+            for (i in 0 until releases.length()) {
+                val release = releases.getJSONObject(i)
+                if (!release.optString("tag_name").startsWith(prefix)) continue
+                val assets = release.optJSONArray("assets") ?: JSONArray()
+                for (j in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(j)
+                    if (asset.optString("name").endsWith(".apk", true)) {
+                        downloadUrl = asset.optString("browser_download_url")
+                        releaseName = release.optString("name", release.optString("tag_name"))
+                        break
+                    }
+                }
+                if (downloadUrl != null) break
+            }
+            activity.runOnUiThread {
+                if (downloadUrl.isNullOrBlank()) {
+                    android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    androidx.appcompat.app.AlertDialog.Builder(activity)
+                        .setTitle("$appTitle güncellemesi")
+                        .setMessage("$releaseName sürümü indirilsin ve kurulsun mu?")
+                        .setNegativeButton("Şimdi değil", null)
+                        .setPositiveButton("İndir ve kur") { _, _ ->
+                            try {
+                                if (android.os.Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+                                    val settings = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        android.net.Uri.parse("package:" + activity.packageName))
+                                    activity.startActivity(settings)
+                                    android.widget.Toast.makeText(activity, "Bu uygulama için APK yükleme iznini açıp tekrar Güncelle'ye dokunun.", android.widget.Toast.LENGTH_LONG).show()
+                                } else {
+                                    val manager = activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                                    val req = android.app.DownloadManager.Request(android.net.Uri.parse(downloadUrl))
+                                        .setTitle("$appTitle güncellemesi")
+                                        .setDescription("APK indiriliyor")
+                                        .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                        .setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, "$prefix-update.apk")
+                                    val downloadId = manager.enqueue(req)
+                                    val receiver = object : android.content.BroadcastReceiver() {
+                                        override fun onReceive(context: android.content.Context, intent: Intent) {
+                                            if (intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != downloadId) return
+                                            try {
+                                                val apkUri = manager.getUriForDownloadedFile(downloadId) ?: throw IllegalStateException("İndirilen APK bulunamadı")
+                                                val install = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                activity.startActivity(install)
+                                            } catch (e: Exception) {
+                                                android.widget.Toast.makeText(activity, e.message ?: "Kurulum başlatılamadı", android.widget.Toast.LENGTH_LONG).show()
+                                            } finally {
+                                                try { activity.unregisterReceiver(this) } catch (_: Exception) {}
+                                            }
+                                        }
+                                    }
+                                    val filter = android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+                                    if (android.os.Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+                                    else @Suppress("DEPRECATION") activity.registerReceiver(receiver, filter)
+                                    android.widget.Toast.makeText(activity, "APK indiriliyor. Tamamlanınca kurulum açılacak.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            } catch (e: Exception) {
+                                android.widget.Toast.makeText(activity, e.message ?: "Güncelleme başlatılamadı", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }.show()
+                }
+            }
+        } catch (e: Exception) {
+            activity.runOnUiThread {
+                android.widget.Toast.makeText(activity, e.message ?: "Güncelleme kontrol edilemedi", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }.start()
+}
+
 private val Night = Color(0xFF080B14)
 private val Panel = Color(0xFF141A29)
 private val Cyan = Color(0xFF65E5FF)
@@ -258,7 +346,7 @@ fun ApexHome() {
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
                                 menuExpanded = false
-                                status = "GÜNCELLEME SERVİSİ HENÜZ ETKİN DEĞİL"
+                                checkApkUpdate(activity, "apex-", "APEX")
                             })
                             DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
                             DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })

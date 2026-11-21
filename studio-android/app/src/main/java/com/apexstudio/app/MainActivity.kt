@@ -197,7 +197,8 @@ class MainActivity : ComponentActivity() {
             fun send() {
                 val prompt = message.trim()
                 if (prompt.isBlank() && selectedMedia.isBlank()) return
-                chat.add("user" to (prompt.ifBlank { "Eklenen referans dosyası" }))
+                val reference = selectedMedia
+                chat.add("user" to (prompt.ifBlank { "Referans dosyası seçildi" }))
                 val fullPrompt = buildString {
                     append(prompt)
                     if (selectedMedia.isNotBlank()) append("\n\nReferans dosyası URI: ").append(selectedMedia)
@@ -214,6 +215,7 @@ class MainActivity : ComponentActivity() {
                             .put("durationSeconds", 60)
                             .put("aspectRatio", if (aspect.startsWith("Geniş")) "16:9" else "9:16")
                             .put("platforms", JSONArray(platforms.toList()))
+                            .put("referenceUri", reference)
                         withContext(Dispatchers.IO) { api("/studio/jobs", "POST", payload.toString()) }
                         chat.add("assistant" to "Video görevin kuyruğa alındı. Üretim ve yayın durumu görev geçmişinde görünecek.")
                         status = "Video görevi kuyruğa alındı"

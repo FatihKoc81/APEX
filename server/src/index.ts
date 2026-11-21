@@ -22,9 +22,9 @@ app.post("/tasks",requireDevice,(req,res)=>{
  const attachments=Array.isArray(req.body?.attachments)?req.body.attachments:[];
  const id=createTask(instruction,attachments); return res.status(202).json({id,status:"queued"});
 });
-app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(req.params.id); return t?res.json(t):res.status(404).json({error:"not found"});});
+app.get("/tasks/:id",requireDevice,(req,res)=>{const t=getTask(String(req.params.id)); return t?res.json(t):res.status(404).json({error:"not found"});});
 app.post("/tasks/:id/:action",requireDevice,(req,res)=>{
- const action=req.params.action;
+ const action=String(req.params.action);
  if(!["pause","resume","cancel"].includes(action)) return res.status(400).json({error:"invalid action"});
  return setTaskControl(req.params.id,action as any)?res.json({ok:true}):res.status(404).json({error:"not found"});
 });

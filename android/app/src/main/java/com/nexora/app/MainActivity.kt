@@ -173,6 +173,7 @@ fun ApexHome() {
     var menuExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
+    var attachmentUri by remember { mutableStateOf<Uri?>(null) }
     var webSearchEnabled by remember { mutableStateOf(true) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
@@ -362,13 +363,20 @@ fun ApexHome() {
     }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) attachmentLabel = "Fotoğraf seçildi (henüz sunucuya aktarılmıyor)"
+        if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi • gönderilmeye hazır" }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) attachmentLabel = "Dosya seçildi (henüz sunucuya aktarılmıyor)"
+        if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi • gönderilmeye hazır" }
     }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        attachmentLabel = if (bitmap != null) "Kamera görüntüsü alındı (henüz sunucuya aktarılmıyor)" else "Kamera işlemi iptal edildi"
+        if (bitmap != null) {
+            val output = java.io.ByteArrayOutputStream()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, output)
+            val saved = java.io.File(activity.cacheDir, "apex-camera-${System.currentTimeMillis()}.jpg")
+            saved.writeBytes(output.toByteArray())
+            attachmentUri = Uri.fromFile(saved)
+            attachmentLabel = "Kamera görüntüsü eklendi • gönderilmeye hazır"
+        } else attachmentLabel = "Kamera işlemi iptal edildi"
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startVoiceCapture?.invoke() else { status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false }

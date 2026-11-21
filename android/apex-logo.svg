@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
 <defs>
- <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#63F4FF"/><stop offset=".55" stop-color="#287BFF"/><stop offset="1" stop-color="#B34DFF"/></linearGradient>
- <linearGradient id="core" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#F7FFFF"/><stop offset=".55" stop-color="#68EFFF"/><stop offset="1" stop-color="#388BFF"/></linearGradient>
- <filter id="glow"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#70F7FF"/><stop offset=".52" stop-color="#24B8F4"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+ <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#77EFFF"/></linearGradient>
+ <filter id="g" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="10" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
-<rect width="512" height="512" rx="112" fill="#080F25"/>
-<rect x="13" y="13" width="486" height="486" rx="102" fill="none" stroke="url(#edge)" stroke-width="12"/>
-<g filter="url(#glow)">
- <path d="M84 354 256 92 428 354 350 354 256 211 162 354Z" fill="url(#core)" stroke="#B8F9FF" stroke-width="5" stroke-linejoin="round"/>
- <path d="M256 203 205 278 239 265 239 390 273 390 273 265 307 278Z" fill="#00E9FF" stroke="#C8FFFF" stroke-width="5" stroke-linejoin="round"/>
- <circle cx="102" cy="226" r="17" fill="#00E9FF"/><circle cx="410" cy="226" r="17" fill="#C44DFF"/>
- <path d="M102 226 Q256 70 410 226" fill="none" stroke="url(#edge)" stroke-width="12" stroke-linecap="round"/>
+<rect width="512" height="512" rx="118" fill="#080F25"/>
+<rect x="10" y="10" width="492" height="492" rx="108" fill="none" stroke="#243653" stroke-width="4"/>
+<g filter="url(#g)">
+ <path d="M91 353 256 91 421 353h-91L256 211 182 353Z" fill="url(#b)" stroke="#B8F8FF" stroke-width="5" stroke-linejoin="round"/>
+ <path d="m256 201-55 82 38-14v122h34V269l38 14Z" fill="url(#a)" stroke="#B8FFFF" stroke-width="4" stroke-linejoin="round"/>
+ <path d="M93 219q163-176 326 0" fill="none" stroke="url(#a)" stroke-width="11" stroke-linecap="round"/>
+ <circle cx="93" cy="219" r="14" fill="#55EFFF"/><circle cx="419" cy="219" r="14" fill="#A78BFA"/>
 </g>
 </svg>

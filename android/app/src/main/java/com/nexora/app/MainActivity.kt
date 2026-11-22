@@ -518,21 +518,12 @@ fun ApexHome() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            // Show the complete approved APEX artwork at a readable size.
-                            // The artwork already contains the APEX name and Yapay Zeka Üssü wordmark.
-                            Box(
-                                modifier = Modifier.size(260.dp).background(
-                                    Brush.radialGradient(listOf(Color(0x2242CFFF), Color(0x18F18A32), Color.Transparent)),
-                                    RoundedCornerShape(130.dp)
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.apex_logo),
-                                    contentDescription = "APEX Yapay Zeka Üssü",
-                                    modifier = Modifier.size(248.dp)
-                                )
-                            }
+                            // Compact centered welcome mark; keep the launcher icon separate.
+                            Image(
+                                painter = painterResource(R.drawable.apex_logo),
+                                contentDescription = "APEX Yapay Zeka Üssü",
+                                modifier = Modifier.size(124.dp)
+                            )
                             Text(
                                 "Aklında ne var?",
                                 color = Color(0xFFF1F3F5),

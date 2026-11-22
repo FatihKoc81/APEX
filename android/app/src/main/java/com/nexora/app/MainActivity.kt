@@ -28,6 +28,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -541,10 +548,11 @@ fun ApexHome() {
                     onDismissRequest = { addExpanded = false },
                     containerColor = Color(0xFF171717),
                     contentColor = Color.White,
+                    shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
                     dragHandle = {
                         Box(
                             Modifier.padding(top = 8.dp, bottom = 12.dp)
-                                .width(64.dp).height(5.dp)
+                                .width(36.dp).height(5.dp)
                                 .background(Color(0xFF55565D), RoundedCornerShape(50))
                         )
                     }
@@ -552,99 +560,131 @@ fun ApexHome() {
                     Column(
                         Modifier.fillMaxWidth()
                             .navigationBarsPadding()
-                            .imePadding()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 12.dp)
                             .padding(bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().height(40.dp).padding(bottom = 2.dp),
+                            Modifier.fillMaxWidth().height(48.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { addExpanded = false }) {
-                                Text("×", color = Color.White, fontSize = 34.sp)
+                            IconButton(
+                                onClick = { addExpanded = false },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Text("×", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light)
                             }
                             Spacer(Modifier.weight(1f))
                             Text("Sohbete ekle", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
                             Spacer(Modifier.width(48.dp))
                         }
+
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Kamera", "Fotoğraflar", "Dosyalar").forEachIndexed { index, label ->
-                                Surface(
-                                    modifier = Modifier.weight(1f).height(108.dp),
-                                    color = Color(0xFF222222),
-                                    shape = RoundedCornerShape(22.dp),
-                                    onClick = {
-                                        addExpanded = false
-                                        when (index) {
-                                            0 -> cameraCapture.launch(null)
-                                            1 -> photoPicker.launch("image/*")
-                                            else -> filePicker.launch(arrayOf("*/*"))
-                                        }
+                            val tileModifier = Modifier.weight(1f).height(108.dp)
+                            Surface(
+                                modifier = tileModifier,
+                                color = Color(0xFF222222),
+                                shape = RoundedCornerShape(22.dp),
+                                onClick = { addExpanded = false; cameraCapture.launch(null) }
+                            ) {
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Box(Modifier.size(46.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp))
                                     }
-                                ) {
-                                    Column(
-                                        Modifier.fillMaxSize().padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Box(
-                                            Modifier.size(52.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                when (index) { 0 -> "📷"; 1 -> "▧"; else -> "📄" },
-                                                fontSize = 27.sp
-                                            )
-                                        }
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Kamera", color = Color.White, fontSize = 16.sp)
+                                }
+                            }
+                            Surface(
+                                modifier = tileModifier,
+                                color = Color(0xFF222222),
+                                shape = RoundedCornerShape(22.dp),
+                                onClick = { addExpanded = false; photoPicker.launch("image/*") }
+                            ) {
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Box(Modifier.size(46.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp))
                                     }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Fotoğraflar", color = Color.White, fontSize = 16.sp)
+                                }
+                            }
+                            Surface(
+                                modifier = tileModifier,
+                                color = Color(0xFF222222),
+                                shape = RoundedCornerShape(22.dp),
+                                onClick = { addExpanded = false; filePicker.launch(arrayOf("*/*")) }
+                            ) {
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Box(Modifier.size(46.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.InsertDriveFile, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp))
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Dosyalar", color = Color.White, fontSize = 16.sp)
                                 }
                             }
                         }
+
                         Surface(
                             modifier = Modifier.fillMaxWidth().height(70.dp),
                             color = Color(0xFF222222),
                             shape = RoundedCornerShape(22.dp),
                             onClick = { attachmentLabel = "Projeye eklenecek proje bulunamadı" }
                         ) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("▤", color = Color.White, fontSize = 28.sp)
-                                Spacer(Modifier.width(18.dp))
-                                Column(Modifier.weight(1f)) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(42.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Inventory2, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                                     Text("Projeye ekle", color = Color.White, fontSize = 18.sp)
                                     Text("Yok", color = Color(0xFFB7B7B7), fontSize = 14.sp)
                                 }
-                                Text("›", color = Color.LightGray, fontSize = 28.sp)
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(24.dp))
                             }
                         }
+
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(62.dp),
+                            modifier = Modifier.fillMaxWidth().height(60.dp),
                             color = Color(0xFF222222),
                             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
                         ) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("◎", color = Color.White, fontSize = 27.sp)
-                                Spacer(Modifier.width(18.dp))
+                            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(42.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
                                 Text("Web araması", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                                Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF3478D4), uncheckedThumbColor = Color.LightGray, uncheckedTrackColor = Color(0xFF444444)))
+                                Switch(
+                                    checked = webSearchEnabled,
+                                    onCheckedChange = { webSearchEnabled = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = Color(0xFF3478D4),
+                                        uncheckedThumbColor = Color.LightGray,
+                                        uncheckedTrackColor = Color(0xFF444444)
+                                    )
+                                )
                             }
                         }
+
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            modifier = Modifier.fillMaxWidth().height(60.dp),
                             color = Color(0xFF222222),
-                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp, topStart = 4.dp, topEnd = 4.dp)
+                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp, topStart = 4.dp, topEnd = 4.dp),
+                            onClick = { attachmentLabel = "Bağdaştırıcılar" }
                         ) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("▦", color = Color.White, fontSize = 27.sp)
-                                Spacer(Modifier.width(18.dp))
+                            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(42.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Extension, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
                                 Text("Bağdaştırıcılar", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                                Text("›", color = Color.LightGray, fontSize = 28.sp)
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(24.dp))
                             }
                         }
                     }

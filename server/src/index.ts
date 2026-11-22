@@ -3,13 +3,12 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createTask,getTask,setTaskControl,workerLoop } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { enrollFirstDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
+import { enrollDeviceWithoutInvite,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
 dotenv.config();
 const app=express(); app.use(cors()); app.use(express.json({limit:"12mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));
 app.post("/auth/claim",(req,res)=>{
  const claimed=enrollFirstDevice(String(req.body?.deviceName||"APEX kişisel telefon"));
- if(!claimed)return res.status(409).json({error:"APEX başka bir cihaza zaten bağlanmış"});
  return res.status(201).json(claimed);
 });
 app.get("/providers",requireDevice,(_req,res)=>res.json(providerStatus()));

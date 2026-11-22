@@ -316,12 +316,11 @@ fun ApexHome() {
 
     MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Panel, primary = Cyan, secondary = Violet)) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(Color.Black)
+            Modifier.fillMaxSize().background(Color.Black).imePadding()
         ) {
             val compact = maxHeight < 700.dp
             Column(
                 modifier = Modifier.fillMaxSize()
-                    .imePadding()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 // Minimal top bar from the approved APEX reference.

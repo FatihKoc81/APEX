@@ -68,10 +68,10 @@ export async function workerLoop() {
           event(task.id,"vision","running","Eklenen görsel GPT/Gemini görsel analizine aktarılıyor");
           let answer:string;
           try {
-            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+            answer=(await askProvider("freellmapi","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
           } catch (primaryError:any) {
             event(task.id,"vision","warning","GPT görsel analizi kullanılamadı; Gemini deneniyor: "+(primaryError.message||primaryError));
-            answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+            answer=(await askProvider("freellmapi","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
           }
           cp.transcript.push("APEX GÖRSEL YANITI: "+answer);
           saveCheckpoint(task.id,step,cp);
@@ -81,7 +81,7 @@ export async function workerLoop() {
         }
         const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|kod yaz|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|çalıştır|çalışır hale getir|çalışan hale getir|tamir et|onar|hazırla|sunucu)\b/i.test(taskInput.instruction);
         if (!executionIntent) {
-          const candidates: ProviderName[] = ["openrouter","openai","gemini","kimi","deepseek"];
+          const candidates: ProviderName[] = ["freellmapi","openrouter"];
           const available = candidates.filter(provider => configured.includes(provider));
           if (!available.length) throw new Error("Kullanılabilir AI sağlayıcısı yok. Render üzerinde en az bir sağlayıcının API anahtarını tanımlayın.");
           let answer = "";
@@ -104,8 +104,7 @@ export async function workerLoop() {
           event(task.id,"fast_chat","ok","Yanıt hazır; çoklu ajan döngüsü atlandı");
           continue;
         }
-        const missing=(["openrouter","gemini"] as ProviderName[]).filter(provider=>!configured.includes(provider));
-        if(missing.length) throw new Error(`Geliştirme görevleri için eksik API sağlayıcısı: ${missing.join(", ")}`);
+        if(!configured.includes("freellmapi") && !configured.includes("openrouter")) throw new Error("Geliştirme için FreeLLMAPI veya ücretsiz OpenRouter bağlantısı gerekli.");
         let terminal=false;
         while(!terminal && step<MAX_STEPS) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;
@@ -119,10 +118,10 @@ export async function workerLoop() {
           const gpt={provider:"openrouter" as const,text:gptText};
           cp.transcript.push(`TUR ${step} • GPT\n${gpt.text}`);
           event(task.id,"gpt","ok",`OpenRouter tur ${step} yanıtını verdi`,"openrouter");
-          const gem=await askProvider("gemini","Sen bağımsız kalite denetçisisin. OpenRouter'ın yaptığı işi denetle; eksiklerini ve doğrulama gereksinimlerini belirt. Kullanıcı emrinin tamamlanıp tamamlanmadığını değerlendir.",`ANA EMİR:\n${task.instruction}\n\nGPT TUR ${step} ÇIKTISI:\n${gpt.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKısa denetim yaz: somut eksikler, doğrulama ve devam için sonraki adım. Gerçekten bitmediyse tamamlandı deme.`);
+          const gem=await askProvider("freellmapi","Sen bağımsız kalite denetçisisin. OpenRouter'ın yaptığı işi denetle; eksiklerini ve doğrulama gereksinimlerini belirt. Kullanıcı emrinin tamamlanıp tamamlanmadığını değerlendir.",`ANA EMİR:\n${task.instruction}\n\nGPT TUR ${step} ÇIKTISI:\n${gpt.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKısa denetim yaz: somut eksikler, doğrulama ve devam için sonraki adım. Gerçekten bitmediyse tamamlandı deme.`);
           cp.transcript.push(`TUR ${step} • GEMINI DENETİMİ\n${gem.text}`);
           event(task.id,"gemini","ok",`Gemini tur ${step} denetimini tamamladı`,"gemini");
-          const optionalReviewers: ProviderName[] = ["openai","kimi","deepseek"];
+          const optionalReviewers: ProviderName[] = [];
           for (const reviewer of optionalReviewers) {
             if (!configured.includes(reviewer)) continue;
             try {
@@ -133,7 +132,7 @@ export async function workerLoop() {
               event(task.id,reviewer,"warning",`${reviewer} denetimi başarısız: ${err.message || String(err)}`,reviewer);
             }
           }
-          const review=await askProvider("openrouter","Sen son karar veren görev yöneticisisin. Gemini denetimini dikkate al. Erken tamamlandı deme. Görev tamamlanmadıysa CONTINUE seç.",`KULLANICI EMRİ:\n${task.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nÖnceki çalışma notları:\n${cp.notes}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim/izin olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`);
+          const review=await askProvider(configured.includes("freellmapi") ? "freellmapi" : "openrouter","Sen son karar veren görev yöneticisisin. Gemini denetimini dikkate al. Erken tamamlandı deme. Görev tamamlanmadıysa CONTINUE seç.",`KULLANICI EMRİ:\n${task.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nÖnceki çalışma notları:\n${cp.notes}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim/izin olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`);
           cp.notes=review.text;
           cp.transcript.push(`TUR ${step} • OPENROUTER DEVAM KARARI\n${review.text}`);
           saveCheckpoint(task.id,step,cp);

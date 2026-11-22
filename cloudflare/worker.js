@@ -40,6 +40,10 @@ function providerList(env) {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     key: env.GEMINI_API_KEY
   });
+  if (env.OMNIROUTE_API_KEY && env.OMNIROUTE_BASE_URL) list.push({
+    name: "OmniRoute", model: env.OMNIROUTE_MODEL || "auto",
+    url: env.OMNIROUTE_BASE_URL.replace(/\/$/, "") + "/chat/completions", key: env.OMNIROUTE_API_KEY
+  });
   if (env.OPENAI_API_KEY) list.push({
     name: "OpenAI", model: env.OPENAI_MODEL || "gpt-4o-mini",
     url: "https://api.openai.com/v1/chat/completions", key: env.OPENAI_API_KEY

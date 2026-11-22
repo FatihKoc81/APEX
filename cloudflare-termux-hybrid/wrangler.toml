@@ -1,0 +1,7 @@
+name = "apex-merkezi-hybrid"
+main = "worker.js"
+compatibility_date = "2026-11-23"
+
+[[kv_namespaces]]
+binding = "APEX_QUEUE"
+id = "CREATE_KV_NAMESPACE_AND_PASTE_ID_HERE"

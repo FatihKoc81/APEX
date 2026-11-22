@@ -3,6 +3,16 @@ import type { Request, Response, NextFunction } from "express";
 import { db } from "./db.js";
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 function safeEqual(a:string,b:string){const aa=Buffer.from(a),bb=Buffer.from(b);return aa.length===bb.length&&timingSafeEqual(aa,bb);}
+export function enrollFirstDevice(name:string){
+ const claim=db.transaction(()=>{
+  const count=Number((db.prepare("SELECT COUNT(*) AS count FROM devices").get() as any)?.count||0);
+  if(count>0)return null;
+  const id=randomUUID(),token=randomBytes(32).toString("base64url"),now=new Date().toISOString();
+  db.prepare("INSERT INTO devices(id,name,token_hash,created_at) VALUES(?,?,?,?)").run(id,name.slice(0,80)||"APEX kişisel cihaz",hash(token),now);
+  return {id,token};
+ });
+ return claim();
+}
 export function enrollDevice(inviteCode:string,name:string){
  const expected=process.env.APEX_ENROLLMENT_CODE?.trim();
  if(!expected||!safeEqual(hash(inviteCode),hash(expected)))return null;

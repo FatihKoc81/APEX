@@ -86,6 +86,7 @@ fun ApexHome() {
     var status by remember { mutableStateOf("SUNUCU BAĞLANTISI DENETLENİYOR") }
     var menuExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
+    var webSearchEnabled by remember { mutableStateOf(true) }
     var attachmentLabel by remember { mutableStateOf("") }
     var providers by remember { mutableStateOf(mapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false)) }
     var taskId by remember { mutableStateOf("") }
@@ -534,11 +535,118 @@ fun ApexHome() {
                 Spacer(Modifier.height(4.dp))
             }
 
-            Box {
-                DropdownMenu(expanded = addExpanded, onDismissRequest = { addExpanded = false }) {
-                    DropdownMenuItem(text = { Text("Kamera") }, onClick = { addExpanded = false; cameraCapture.launch(null) })
-                    DropdownMenuItem(text = { Text("Fotoğraflar") }, onClick = { addExpanded = false; photoPicker.launch("image/*") })
-                    DropdownMenuItem(text = { Text("Dosyalar") }, onClick = { addExpanded = false; filePicker.launch(arrayOf("*/*")) })
+            if (addExpanded) {
+                ModalBottomSheet(
+                    onDismissRequest = { addExpanded = false },
+                    containerColor = Color(0xFF171717),
+                    contentColor = Color.White,
+                    dragHandle = {
+                        Box(
+                            Modifier.padding(top = 8.dp, bottom = 12.dp)
+                                .width(64.dp).height(5.dp)
+                                .background(Color(0xFF55565D), RoundedCornerShape(50))
+                        )
+                    }
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { addExpanded = false }) {
+                                Text("×", color = Color.White, fontSize = 34.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("Sohbete ekle", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.width(48.dp))
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            listOf("Kamera", "Fotoğraflar", "Dosyalar").forEachIndexed { index, label ->
+                                Surface(
+                                    modifier = Modifier.weight(1f).height(132.dp),
+                                    color = Color(0xFF222222),
+                                    shape = RoundedCornerShape(22.dp),
+                                    onClick = {
+                                        addExpanded = false
+                                        when (index) {
+                                            0 -> cameraCapture.launch(null)
+                                            1 -> photoPicker.launch("image/*")
+                                            else -> filePicker.launch(arrayOf("*/*"))
+                                        }
+                                    }
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxSize().padding(vertical = 14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            Modifier.size(56.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                when (index) { 0 -> "📷"; 1 -> "▧"; else -> "📄" },
+                                                fontSize = 27.sp
+                                            )
+                                        }
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(label, color = Color.White, fontSize = 15.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(82.dp),
+                            color = Color(0xFF222222),
+                            shape = RoundedCornerShape(22.dp),
+                            onClick = { attachmentLabel = "Projeye eklenecek proje bulunamadı" }
+                        ) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("▤", color = Color.White, fontSize = 28.sp)
+                                Spacer(Modifier.width(18.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Projeye ekle", color = Color.White, fontSize = 18.sp)
+                                    Text("Yok", color = Color(0xFFB7B7B7), fontSize = 14.sp)
+                                }
+                                Text("›", color = Color.LightGray, fontSize = 28.sp)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            color = Color(0xFF222222),
+                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+                        ) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("◎", color = Color.White, fontSize = 27.sp)
+                                Spacer(Modifier.width(18.dp))
+                                Text("Web araması", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                                Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            color = Color(0xFF222222),
+                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp, topStart = 4.dp, topEnd = 4.dp)
+                        ) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("▦", color = Color.White, fontSize = 27.sp)
+                                Spacer(Modifier.width(18.dp))
+                                Text("Bağdaştırıcılar", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                                Text("›", color = Color.LightGray, fontSize = 28.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

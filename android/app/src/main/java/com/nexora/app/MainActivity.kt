@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
@@ -289,104 +291,183 @@ fun ApexHome() {
         )
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Cyan, secondary = Violet)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101A31), Night)))) {
+    MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Panel, primary = Cyan, secondary = Violet)) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(Color.Black)
+        ) {
             val compact = maxHeight < 700.dp
             Column(
-                modifier = Modifier.fillMaxSize().imePadding().padding(start = if (compact) 14.dp else 20.dp, end = if (compact) 14.dp else 20.dp, top = if (compact) 8.dp else 12.dp, bottom = 0.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
+                modifier = Modifier.fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 10.dp)
             ) {
-                Row(Modifier.fillMaxWidth().height(if (compact) 54.dp else 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(if (compact) 48.dp else 58.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("APEX", fontSize = if (compact) 27.sp else 32.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = 3.sp)
-                        Text("MULTI-INTELLIGENCE COMMAND", fontSize = 9.sp, color = Cyan, letterSpacing = 1.5.sp)
+                // Minimal top bar from the approved APEX reference.
+                Row(
+                    Modifier.fillMaxWidth().height(62.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(color = Color(0xFF20232B), shape = RoundedCornerShape(18.dp)) {
+                        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(Icons.Default.Menu, contentDescription = "Menü", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
                     }
-                    Surface(color = Color(0x332DE5FF), shape = RoundedCornerShape(50)) {
-                        Text("● ONLINE", Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Surface(color = Color(0xFF20232B), shape = RoundedCornerShape(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                if (!isSending) {
+                                    chatMessages = emptyList()
+                                    command = ""
+                                    taskId = ""
+                                    status = "YENİ SOHBET HAZIR"
+                                }
+                            }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Yeni sohbet", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                            Box(Modifier.width(1.dp).height(30.dp).background(Color(0xFF454954)))
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Diğer işlemler", tint = Color.White)
+                            }
+                        }
                     }
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.Menu, "Menü", tint = Color.White) }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
-                                menuExpanded = false
-                                checkForUpdates()
-                            })
-                            DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; refreshProviders() })
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Bağlantıları yenile") },
+                            onClick = { menuExpanded = false; refreshProviders() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Güncellemeleri denetle") },
+                            onClick = { menuExpanded = false; checkForUpdates() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Sesli yanıt: ${if (voiceEnabled) "Açık" else "Kapalı"}") },
+                            onClick = { menuExpanded = false; voiceEnabled = !voiceEnabled }
+                        )
+                        DropdownMenuItem(
+                            enabled = false,
+                            text = {
+                                Column {
+                                    Text("APEX EKİBİ", fontWeight = FontWeight.Bold, color = Cyan)
+                                    Text("GPT: ${if (providers["openai"] == true) "Hazır" else "Kapalı"}  •  Gemini: ${if (providers["gemini"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
+                                    Text("Router: ${if (providers["openrouter"] == true) "Hazır" else "Kapalı"}  •  Kimi: ${if (providers["kimi"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
+                                    Text("DeepSeek: ${if (providers["deepseek"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
+                                    Text(status, fontSize = 10.sp, color = Cyan, maxLines = 2)
+                                }
+                            },
+                            onClick = {}
+                        )
+                    }
+                }
+
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (chatMessages.isEmpty()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.apex_logo),
+                                contentDescription = "APEX resmi logosu",
+                                modifier = Modifier.size(if (compact) 112.dp else 128.dp)
+                            )
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                "Aklında ne var?",
+                                color = Color(0xFFF5F5F7),
+                                fontSize = if (compact) 25.sp else 29.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                "Fikrini yaz. Birlikte gerçeğe dönüştürelim.",
+                                color = Color(0xFF858894),
+                                fontSize = if (compact) 13.sp else 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            items(chatMessages) { message ->
+                                if (message.first == "user") {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        Surface(
+                                            color = Color(0xFF292B31),
+                                            shape = RoundedCornerShape(22.dp),
+                                            modifier = Modifier.widthIn(max = 310.dp)
+                                        ) {
+                                            Text(
+                                                message.second,
+                                                Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                                                color = Color.White,
+                                                fontSize = 15.sp,
+                                                lineHeight = 23.sp
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(Modifier.fillMaxWidth().padding(end = 6.dp)) {
+                                        Image(
+                                            painter = painterResource(R.drawable.apex_logo),
+                                            contentDescription = "APEX",
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            message.second,
+                                            color = Color(0xFFE8E9ED),
+                                            fontSize = 15.sp,
+                                            lineHeight = 24.sp
+                                        )
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            TextButton(onClick = { (activity as? MainActivity)?.speak(message.second) }) {
+                                                Icon(Icons.Default.Mic, null, tint = Cyan)
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Sesli oku", color = Cyan)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (isSending) item {
+                                Text(status, color = Cyan, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                            }
                         }
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("APEX EKİBİ", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text(status, color = Cyan, fontSize = 9.sp, maxLines = 1)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ProviderPill("GPT", providers["openai"] == true)
-                    ProviderPill("Gemini", providers["gemini"] == true)
-                    ProviderPill("Router", providers["openrouter"] == true)
-                    ProviderPill("Kimi", providers["kimi"] == true)
-                    ProviderPill("DeepSeek", providers["deepseek"] == true)
-                }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (chatMessages.isEmpty()) item {
-                        Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(68.dp))
-                            Spacer(Modifier.height(18.dp))
-                            Text("Merhaba, ben APEX.", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Nasıl yardımcı olabilirim?", color = Color.LightGray, fontSize = 13.sp)
-                        }
-                    }
-                    items(chatMessages) { message ->
-                        if (message.first == "user") {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                Surface(color = Color(0xFF303642), shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = 310.dp)) {
-                                    Text(message.second, Modifier.padding(15.dp), color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
-                                }
-                            }
-                        } else {
-                            Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX", modifier = Modifier.size(26.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("APEX", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = { (activity as? MainActivity)?.speak(message.second) }) { Icon(Icons.Default.Mic, "Yanıtı sesli oku", tint = Cyan) }
-                                }
-                                Text(message.second, color = Color(0xFFE6E8ED), fontSize = 14.sp, lineHeight = 23.sp)
-                            }
-                        }
-                    }
-                }
+                // Rounded composer, matching the approved black APEX chat screen.
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Panel.copy(alpha = .99f),
-                    shape = RoundedCornerShape(30.dp)
+                    color = Color(0xFF25262C),
+                    shape = RoundedCornerShape(38.dp)
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 92.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box {
-                            FilledTonalIconButton(onClick = { addExpanded = true }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.Add, "Dosya veya fotoğraf ekle")
-                            }
-                            DropdownMenu(expanded = addExpanded, onDismissRequest = { addExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Kamera") }, onClick = { addExpanded = false; cameraCapture.launch(null) })
-                                DropdownMenuItem(text = { Text("Fotoğraflar") }, onClick = { addExpanded = false; photoPicker.launch("image/*") })
-                                DropdownMenuItem(text = { Text("Dosyalar") }, onClick = { addExpanded = false; filePicker.launch(arrayOf("*/*")) })
+                        Surface(color = Color(0xFF3C354B), shape = RoundedCornerShape(50)) {
+                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                IconButton(onClick = { addExpanded = true }) {
+                                    Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(27.dp))
+                                }
                             }
                         }
                         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            if (command.isBlank()) Text("APEX ile konuşun", color = Color(0xFFB7BAC5), fontSize = 15.sp)
+                            if (command.isBlank()) {
+                                Text("APEX'e mesaj yaz", color = Color(0xFFB8B9C2), fontSize = 16.sp)
+                            }
                             BasicTextField(
                                 value = command,
                                 onValueChange = { command = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp),
                                 maxLines = 4
                             )
                         }
@@ -397,20 +478,31 @@ fun ApexHome() {
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Konuşmaya başlayın")
                             }
                             try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI" }
-                        }) { Icon(Icons.Default.Mic, "Sesli mesaj", tint = Cyan) }
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            IconButton(enabled = !isSending, onClick = {
-                                if (command.isNotBlank()) startTask() else voiceEnabled = !voiceEnabled
-                            }) {
-                                Text("≋", color = Color(0xFF171923), fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                        }) {
+                            Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(27.dp))
+                        }
+                        Surface(color = Color(0xFF315BEA), shape = RoundedCornerShape(50), modifier = Modifier.size(50.dp)) {
+                            IconButton(
+                                enabled = !isSending,
+                                onClick = {
+                                    if (command.isNotBlank()) startTask() else voiceEnabled = !voiceEnabled
+                                }
+                            ) {
+                                Text("∿", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                }            }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            Box {
+                DropdownMenu(expanded = addExpanded, onDismissRequest = { addExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Kamera") }, onClick = { addExpanded = false; cameraCapture.launch(null) })
+                    DropdownMenuItem(text = { Text("Fotoğraflar") }, onClick = { addExpanded = false; photoPicker.launch("image/*") })
+                    DropdownMenuItem(text = { Text("Dosyalar") }, onClick = { addExpanded = false; filePicker.launch(arrayOf("*/*")) })
+                }
+            }
         }
     }
 }

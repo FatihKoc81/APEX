@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 import { executeGithubTool } from "./github.js";
 dotenv.config();
 
-export type ProviderName = "openai" | "openrouter" | "gemini" | "kimi" | "deepseek";
+export type ProviderName = "freellmapi" | "openai" | "openrouter" | "gemini" | "kimi" | "deepseek";
 export type ProviderReply = { provider: ProviderName; text: string };
 function firstConfigured(names: string[]) {
   for (const name of names) {
@@ -28,7 +28,7 @@ export function providerStatus() {
       sourceEnv: provider === "openai" ? openaiConfig.envName ?? null : provider === "gemini" ? geminiConfig.envName ?? null : openrouterConfig.envName ?? null,
       model: provider === "openai" ? (process.env.OPENAI_MODEL || "gpt-6-luna") : provider === "gemini" ? (process.env.GEMINI_MODEL || "gemini-2.5-flash") : provider === "openrouter" ? OPENROUTER_MODEL : provider === "kimi" ? (kimiModel || null) : (deepseekModel || null)
     })),
-    { provider: "omniroute", configured: Boolean(omniRouteBase && omniRouteKey), sourceEnv: omniRouteBase && omniRouteKey ? "OMNIROUTE_BASE_URL + OMNIROUTE_API_KEY" : null, model: omniRouteModel }
+    { provider: "omniroute", configured: false, sourceEnv: null, model: "disabled in zero-cost mode" }
   ];
 }
 const githubTools = [

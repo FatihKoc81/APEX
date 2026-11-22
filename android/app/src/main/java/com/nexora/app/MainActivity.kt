@@ -554,11 +554,11 @@ fun ApexHome() {
                             .navigationBarsPadding()
                             .imePadding()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            Modifier.fillMaxWidth().height(40.dp).padding(bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(onClick = { addExpanded = false }) {
@@ -575,7 +575,7 @@ fun ApexHome() {
                         ) {
                             listOf("Kamera", "Fotoğraflar", "Dosyalar").forEachIndexed { index, label ->
                                 Surface(
-                                    modifier = Modifier.weight(1f).height(132.dp),
+                                    modifier = Modifier.weight(1f).height(108.dp),
                                     color = Color(0xFF222222),
                                     shape = RoundedCornerShape(22.dp),
                                     onClick = {
@@ -593,7 +593,7 @@ fun ApexHome() {
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Box(
-                                            Modifier.size(56.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)),
+                                            Modifier.size(52.dp).background(Color(0xFF3A3A3A), RoundedCornerShape(50)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -601,14 +601,14 @@ fun ApexHome() {
                                                 fontSize = 27.sp
                                             )
                                         }
-                                        Spacer(Modifier.height(12.dp))
-                                        Text(label, color = Color.White, fontSize = 15.sp, maxLines = 1)
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1)
                                     }
                                 }
                             }
                         }
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(82.dp),
+                            modifier = Modifier.fillMaxWidth().height(70.dp),
                             color = Color(0xFF222222),
                             shape = RoundedCornerShape(22.dp),
                             onClick = { attachmentLabel = "Projeye eklenecek proje bulunamadı" }
@@ -624,7 +624,7 @@ fun ApexHome() {
                             }
                         }
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            modifier = Modifier.fillMaxWidth().height(62.dp),
                             color = Color(0xFF222222),
                             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
                         ) {
@@ -632,7 +632,7 @@ fun ApexHome() {
                                 Text("◎", color = Color.White, fontSize = 27.sp)
                                 Spacer(Modifier.width(18.dp))
                                 Text("Web araması", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                                Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
+                                Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF3478D4), uncheckedThumbColor = Color.LightGray, uncheckedTrackColor = Color(0xFF444444)))
                             }
                         }
                         Surface(

@@ -51,3 +51,43 @@ paths:
           description: Invalid APEX token
         "502":
           description: All configured providers failed
+
+  /agent/status:
+    get:
+      operationId: apexTermuxStatus
+      summary: Check optional Termux power module connection
+      responses:
+        "200":
+          description: Termux connection and local OmniRoute health
+  /agent/command:
+    post:
+      operationId: apexTermuxCommand
+      summary: Queue a safe, allow-listed local Termux diagnostic command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command]
+              properties:
+                command:
+                  type: string
+                  enum: [device_status, battery_status, storage_status, wifi_status, termux_info]
+      responses:
+        "202":
+          description: Command queued
+  /agent/command/{id}:
+    get:
+      operationId: apexTermuxCommandResult
+      summary: Check the status or result of a queued Termux command
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Queued, running, or completed result
+        "404":
+          description: Task not found

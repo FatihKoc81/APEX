@@ -3,17 +3,14 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createTask,getTask,setTaskControl,workerLoop } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { enrollDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
+import { enrollFirstDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
 dotenv.config();
 const app=express(); app.use(cors()); app.use(express.json({limit:"12mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));
-app.get("/auth/status",(_req,res)=>res.json({enrollmentConfigured:Boolean(process.env.APEX_ENROLLMENT_CODE?.trim())}));
-app.post("/auth/enroll",(req,res)=>{
- const invite=String(req.body?.inviteCode||""),name=String(req.body?.deviceName||"Android cihaz");
- if(!invite)return res.status(400).json({error:"Davet kodu gerekli"});
- const enrolled=enrollDevice(invite,name);
- if(!enrolled)return res.status(403).json({error:"Davet kodu geçersiz veya sunucuda tanımlı değil"});
- return res.status(201).json(enrolled);
+app.post("/auth/claim",(req,res)=>{
+ const claimed=enrollFirstDevice(String(req.body?.deviceName||"APEX kişisel telefon"));
+ if(!claimed)return res.status(409).json({error:"APEX başka bir cihaza zaten bağlanmış"});
+ return res.status(201).json(claimed);
 });
 app.get("/providers",requireDevice,(_req,res)=>res.json(providerStatus()));
 app.post("/tasks",requireDevice,(req,res)=>{

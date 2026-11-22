@@ -13,6 +13,10 @@ function firstConfigured(names:string[]):{key?:string;envName?:string} {
 }
 const openaiConfig=firstConfigured(["OPENAI_API_KEY","OPENAI_KEY"]);
 const geminiConfig=firstConfigured(["GEMINI_API_KEY","GOOGLE_API_KEY","GOOGLE_GENERATIVE_AI_API_KEY"]);
+// Optional Cloudflare gateway for ordinary OpenAI chat requests. Tool-enabled
+// execution remains on the direct OpenAI API because the gateway is chat-only.
+const apexGatewayUrl=process.env.APEX_GATEWAY_URL?.trim();
+const apexMasterKey=process.env.APEX_MASTER_KEY?.trim();
 const gatewayConfigs = {
   omniroute: { baseUrl: process.env.OMNIROUTE_BASE_URL?.trim(), key: process.env.OMNIROUTE_API_KEY?.trim(), model: process.env.OMNIROUTE_MODEL?.trim() || "auto" },
   freellmapi: { baseUrl: process.env.FREELLMAPI_BASE_URL?.trim(), key: process.env.FREELLMAPI_API_KEY?.trim(), model: process.env.FREELLMAPI_MODEL?.trim() || "auto" },
@@ -47,7 +51,7 @@ export async function askOpenAIWithTools(system:string,prompt:string):Promise<st
  const messages:any[]=[{role:"system",content:system},{role:"user",content:prompt}];
  let finalText="";
  for(let round=0;round<8;round++) {
-   const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{authorization:`Bearer ${key}`,"content-type":"application/json"},body:JSON.stringify({model:"gpt-4.1-mini",temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
+   const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{authorization:`Bearer ${requestKey}`,"content-type":"application/json"},body:JSON.stringify({model:"gpt-4.1-mini",temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
    const data:any=await response.json(); if(!response.ok) throw new Error(data.error?.message||`OpenAI HTTP ${response.status}`);
    const message=data.choices?.[0]?.message; if(!message) throw new Error("OpenAI boş yanıt verdi");
    messages.push(message); if(message.content) finalText+=message.content;
@@ -63,8 +67,18 @@ export async function askOpenAIWithTools(system:string,prompt:string):Promise<st
 }
 export async function askProvider(provider:ProviderName,system:string,prompt:string,attachments:{name:string;mimeType:string;data:string}[]=[]):Promise<ProviderReply> {
  const key=keys[provider]; if(!key) throw new Error(`${provider} API anahtarı yapılandırılmamış`);
- let url:string, model:string;
- if(provider==="openai") { url="https://api.openai.com/v1/chat/completions"; model="gpt-4.1-mini"; }
+ let url:string, model:string, requestKey=key;
+ if(provider==="openai") {
+   if (apexGatewayUrl || apexMasterKey) {
+     if (!apexGatewayUrl || !apexMasterKey) throw new Error("APEX_GATEWAY_URL ve APEX_MASTER_KEY birlikte yapılandırılmalı");
+     url=apexGatewayUrl;
+     model=process.env.APEX_GATEWAY_MODEL?.trim() || "gpt-4.1-mini";
+     requestKey=apexMasterKey;
+   } else {
+     url="https://api.openai.com/v1/chat/completions";
+     model="gpt-4.1-mini";
+   }
+ }
  else if(provider==="gemini") { url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"; model="gemini-2.5-flash"; }
  else {
    const config=gatewayConfigs[provider];

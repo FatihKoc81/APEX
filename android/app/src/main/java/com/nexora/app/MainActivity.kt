@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApexHome() {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity

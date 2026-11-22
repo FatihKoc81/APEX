@@ -32,14 +32,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y imagemagick librsvg2-bin
           mkdir -p android/app/src/main/res/drawable-nodpi
+          # Launcher icon is a simplified symbol; keep the detailed welcome logo separate.
+          rsvg-convert -w 1024 -h 1024 android/apex-icon.svg -o /tmp/apex-icon.png
+          rsvg-convert -w 1024 -h 1024 android/apex-icon-foreground.svg -o /tmp/apex-icon-foreground.png
           rsvg-convert -w 1024 -h 1024 android/apex-logo.svg -o /tmp/apex-logo.png
           for spec in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
             set -- $spec
             mkdir -p android/app/src/main/res/mipmap-$1
-            convert /tmp/apex-logo.png -resize $2x$2! android/app/src/main/res/mipmap-$1/ic_launcher.png
+            convert /tmp/apex-icon.png -resize $2x$2! android/app/src/main/res/mipmap-$1/ic_launcher.png
           done
           convert /tmp/apex-logo.png -resize 512x512! android/app/src/main/res/drawable-nodpi/apex_logo.png
-          convert /tmp/apex-logo.png -resize 512x512! android/app/src/main/res/drawable-nodpi/apex_icon_foreground.png
+          convert /tmp/apex-icon-foreground.png -resize 512x512! android/app/src/main/res/drawable-nodpi/apex_icon_foreground.png
       - name: Build debug APK
         working-directory: android
         run: gradle assembleDebug --stacktrace

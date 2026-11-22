@@ -95,6 +95,24 @@ fun ApexHome() {
     var updateDownloadUrl by remember { mutableStateOf("") }
     var updateMessage by remember { mutableStateOf("") }
 
+    fun ensureDeviceToken(): String {
+        val prefs = activity.getSharedPreferences("apex_private", Context.MODE_PRIVATE)
+        val saved = prefs.getString("device_token", null)
+        if (!saved.isNullOrBlank()) return saved
+        val payload = JSONObject().put("deviceName", android.os.Build.MODEL).toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder()
+            .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/claim")
+            .post(payload).build()
+        return http.newCall(request).execute().use { response ->
+            val data = JSONObject(response.body?.string() ?: "{}")
+            if (!response.isSuccessful) throw Exception(data.optString("error", "Cihaz kaydı yapılamadı"))
+            val token = data.getString("token")
+            prefs.edit().putString("device_token", token).apply()
+            token
+        }
+    }
+
     fun checkForUpdates() {
         status = "GÜNCELLEME DENETLENİYOR..."
         Thread {
@@ -141,8 +159,10 @@ fun ApexHome() {
     fun refreshProviders() {
         Thread {
             try {
+                val deviceToken = ensureDeviceToken()
                 val req = Request.Builder()
                     .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/providers")
+                    .header("Authorization", "Bearer " + deviceToken)
                     .get().build()
                 val result = http.newCall(req).execute().use { response ->
                     if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
@@ -184,10 +204,12 @@ fun ApexHome() {
         status = "APEX ekibi çalışıyor..."
         Thread {
             try {
+                val deviceToken = ensureDeviceToken()
                 val json = JSONObject().put("instruction", instruction).toString()
                 val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder()
                     .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks")
+                    .header("Authorization", "Bearer " + deviceToken)
                     .post(body).build()
                 val id = http.newCall(req).execute().use { response ->
                     val result = JSONObject(response.body?.string() ?: "{}")
@@ -202,6 +224,7 @@ fun ApexHome() {
                     Thread.sleep(2500)
                     val poll = Request.Builder()
                         .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks/" + id)
+                        .header("Authorization", "Bearer " + deviceToken)
                         .get().build()
                     val task = http.newCall(poll).execute().use { response ->
                         if (!response.isSuccessful) throw Exception("Görev durumu alınamadı: HTTP ${response.code}")

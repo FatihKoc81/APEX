@@ -330,7 +330,7 @@ fun ApexHome() {
             val compact = maxHeight < 700.dp
             Column(
                 modifier = Modifier.fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp).padding(top = 8.dp)
             ) {
                 // Minimal top bar from the approved APEX reference.
                 Row(
@@ -540,7 +540,7 @@ fun ApexHome() {
                         }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+
             }
 
             if (addExpanded) {

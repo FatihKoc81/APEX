@@ -27,14 +27,14 @@ jobs:
         working-directory: android
         run: |
           base64 -d nexora-debug.keystore.b64 > app/nexora-debug.keystore
-      - name: Generate APEX launcher icons from approved artwork
+      - name: Generate APEX launcher icons from approved SVG artwork
         run: |
           sudo apt-get update
           sudo apt-get install -y imagemagick
           for spec in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
             set -- $spec
             mkdir -p android/app/src/main/res/mipmap-$1
-            convert android/apex-icon.webp -resize $2x$2 android/app/src/main/res/mipmap-$1/ic_launcher.png
+            convert -background none -density 300 android/apex-icon.svg -resize $2x$2 android/app/src/main/res/mipmap-$1/ic_launcher.png
           done
       - name: Generate APEX in-app logo
         run: |

@@ -24,8 +24,7 @@ jobs:
   claude:
     if: >-
       ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event.issue.pull_request &&
-           contains(github.event.comment.body, '@claude') &&
+          (contains(github.event.comment.body, '@claude') &&
            (github.event.comment.author_association == 'OWNER' ||
             github.event.comment.author_association == 'MEMBER' ||
             github.event.comment.author_association == 'COLLABORATOR')) }}
@@ -35,7 +34,7 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          prompt: ${{ github.event.inputs.task }}
+          prompt: ${{ github.event_name == 'workflow_dispatch' && inputs.task || '' }}
           claude_args: |
             --max-turns 12
             --allowedTools "Bash(npm install),Bash(npm run build),Bash(npm test),Bash(./gradlew test),Bash(./gradlew assembleDebug),Read,Edit,Write,Glob,Grep"

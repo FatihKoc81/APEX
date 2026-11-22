@@ -13,6 +13,12 @@ services:
         value: "30000"
       - key: OPENAI_API_KEY
         sync: false
+      - key: APEX_GATEWAY_URL
+        sync: false
+      - key: APEX_MASTER_KEY
+        sync: false
+      - key: APEX_GATEWAY_MODEL
+        value: "gpt-4.1-mini"
       - key: GEMINI_API_KEY
         sync: false
       - key: MAX_STEPS_PER_TASK

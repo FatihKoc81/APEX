@@ -480,7 +480,7 @@ fun ApexHome() {
                             }
                             try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI" }
                         }) {
-                            Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(27.dp))
+                            Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                         Surface(color = Color(0xFF315BEA), shape = RoundedCornerShape(50), modifier = Modifier.size(44.dp)) {
                             IconButton(

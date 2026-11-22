@@ -3,7 +3,7 @@ dotenv.config();
 
 const ownerRepo = (process.env.GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
 const token = process.env.GITHUB_TOKEN;
-const branch = process.env.GITHUB_BRANCH || "main";
+const branch = process.env.GITHUB_BRANCH || "apex/free-multi-provider";
 const allowedRoots = ["android/", "server/src/", "server/package.json", "server/tsconfig.json", ".github/workflows/", "README.md", "docs/"];
 
 function assertAllowed(path:string) {

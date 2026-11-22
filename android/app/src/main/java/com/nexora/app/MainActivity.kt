@@ -299,7 +299,7 @@ fun ApexHome() {
             Column(
                 modifier = Modifier.fillMaxSize()
                     .imePadding()
-                    .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 // Minimal top bar from the approved APEX reference.
                 Row(
@@ -376,14 +376,14 @@ fun ApexHome() {
                             Text(
                                 "Aklında ne var?",
                                 color = Color(0xFFF5F5F7),
-                                fontSize = if (compact) 25.sp else 29.sp,
+                                fontSize = 25.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 "Fikrini yaz. Birlikte gerçeğe dönüştürelim.",
                                 color = Color(0xFF858894),
-                                fontSize = if (compact) 13.sp else 15.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -445,17 +445,18 @@ fun ApexHome() {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Color(0xFF25262C),
-                    shape = RoundedCornerShape(38.dp)
+                    shape = RoundedCornerShape(38.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF55565D))
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(color = Color(0xFF3C354B), shape = RoundedCornerShape(50)) {
-                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                                 IconButton(onClick = { addExpanded = true }) {
-                                    Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(27.dp))
+                                    Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
@@ -481,7 +482,7 @@ fun ApexHome() {
                         }) {
                             Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(27.dp))
                         }
-                        Surface(color = Color(0xFF315BEA), shape = RoundedCornerShape(50), modifier = Modifier.size(50.dp)) {
+                        Surface(color = Color(0xFF315BEA), shape = RoundedCornerShape(50), modifier = Modifier.size(44.dp)) {
                             IconButton(
                                 enabled = !isSending,
                                 onClick = {

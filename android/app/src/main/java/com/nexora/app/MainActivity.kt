@@ -185,7 +185,7 @@ fun ApexHome() {
     val chatMessages = remember { mutableStateListOf<Pair<String, String>>() }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     val tts = remember { TextToSpeech(activity, null) }
-    var providers by remember { mutableStateOf(mapOf("openai" to false, "gemini" to false)) }
+    var providers by remember { mutableStateOf(mapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false, "omniroute" to false)) }
     var taskId by remember { mutableStateOf("") }
     var taskEvents by remember { mutableStateOf(listOf<String>()) }
     val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
@@ -229,23 +229,19 @@ fun ApexHome() {
                     if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
                     JSONArray(response.body?.string() ?: "[]")
                 }
-                val state = mutableMapOf("openai" to false, "gemini" to false)
-                val missing = mutableListOf<String>()
+                val state = mutableMapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false, "omniroute" to false)
                 for (i in 0 until result.length()) {
                     val item = result.getJSONObject(i)
                     val provider = item.optString("provider")
                     val configured = item.optBoolean("configured")
                     if (provider in state.keys) state[provider] = configured
-                    if (!configured) {
-                        val expected = if (provider == "openai") "OPENAI_API_KEY" else "GEMINI_API_KEY"
-                        missing.add(expected)
-                    }
                 }
                 activity.runOnUiThread {
                     providers = state
-                    status = if (state["openai"] == true && state["gemini"] == true)
-                        "SUNUCU BAĞLI • GPT VE GEMINI HAZIR"
-                    else "SUNUCU BAĞLI • EKSİK: " + missing.joinToString(", ")
+                    val readyCount = state.values.count { it }
+                    status = if (readyCount > 0)
+                        "SUNUCU BAĞLI • $readyCount AI SAĞLAYICISI HAZIR"
+                    else "SUNUCU BAĞLI • AI API ANAHTARI GEREKLİ"
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
@@ -264,7 +260,21 @@ fun ApexHome() {
         status = "EMİR SUNUCUYA GÖNDERİLİYOR..."
         Thread {
             try {
-                val json = JSONObject().put("instruction", instruction).toString()
+                val attachments = JSONArray()
+                if (fileToSend != null) {
+                    val mimeType = activity.contentResolver.getType(fileToSend) ?: "application/octet-stream"
+                    val fileName = fileToSend.lastPathSegment?.substringAfterLast('/')?.take(120) ?: "ek-dosya"
+                    if (mimeType.startsWith("image/")) {
+                        val bytes = activity.contentResolver.openInputStream(fileToSend)?.use { it.readBytes() }
+                            ?: throw Exception("Eklenen görsel okunamadı")
+                        if (bytes.size > 8 * 1024 * 1024) throw Exception("Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin.")
+                        val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", encoded))
+                    } else {
+                        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", ""))
+                    }
+                }
+                val json = JSONObject().put("instruction", instruction).put("attachments", attachments).toString()
                 val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val req = Request.Builder()
                     .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks")
@@ -452,7 +462,10 @@ fun ApexHome() {
                 text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Bağlı sağlayıcılar", color = Color.White)
                     Text("OpenAI / GPT: ${if (providers["openai"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
+                    Text("OpenRouter: ${if (providers["openrouter"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
                     Text("Gemini: ${if (providers["gemini"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
+                    Text("Kimi: ${if (providers["kimi"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
+                    Text("DeepSeek: ${if (providers["deepseek"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
                     Text("Diğer servisler sunucu tarafında yapılandırılır.", color = Color.Gray, fontSize = 12.sp)
                 } }, confirmButton = { TextButton(onClick = { connectorsOpen = false }) { Text("Kapat") } })
         }

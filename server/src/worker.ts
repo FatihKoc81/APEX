@@ -79,7 +79,7 @@ export async function workerLoop() {
           event(task.id,"vision","ok","Görsel incelendi ve yanıt hazır");
           continue;
         }
-        const executionIntent = /\\b(yap|uygula|geliştir|düzelt|kodla|kod yaz|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|çalıştır|çalışır hale getir|çalışan hale getir|tamir et|onar|hazırla|sunucu)\\b/i.test(taskInput.instruction);
+        const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|kod yaz|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|çalıştır|çalışır hale getir|çalışan hale getir|tamir et|onar|hazırla|sunucu)\b/i.test(taskInput.instruction);
         if (!executionIntent) {
           const candidates: ProviderName[] = ["openrouter","openai","gemini","kimi","deepseek"];
           const available = candidates.filter(provider => configured.includes(provider));

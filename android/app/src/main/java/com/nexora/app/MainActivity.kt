@@ -96,7 +96,7 @@ fun ApexHome() {
     var addExpanded by remember { mutableStateOf(false) }
     var webSearchEnabled by remember { mutableStateOf(true) }
     var attachmentLabel by remember { mutableStateOf("") }
-    var providers by remember { mutableStateOf(mapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false)) }
+    var providers by remember { mutableStateOf(mapOf("freellmapi" to false, "openrouter" to false)) }
     var taskId by remember { mutableStateOf("") }
     var chatMessages by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var voiceEnabled by remember { mutableStateOf(true) }
@@ -177,7 +177,7 @@ fun ApexHome() {
                     if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
                     JSONArray(response.body?.string() ?: "[]")
                 }
-                val state = mutableMapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false)
+                val state = mutableMapOf("freellmapi" to false, "openrouter" to false)
                 val missing = mutableListOf<String>()
                 for (i in 0 until result.length()) {
                     val item = result.getJSONObject(i)
@@ -185,15 +185,15 @@ fun ApexHome() {
                     val configured = item.optBoolean("configured")
                     if (provider in state.keys) state[provider] = configured
                     if (!configured) {
-                        val expected = when(provider) { "openai" -> "OPENAI_API_KEY"; "openrouter" -> "OPENROUTER_API_KEY"; "gemini" -> "GEMINI_API_KEY"; else -> provider.uppercase() + "_MODEL (:free gerekli)" }
+                        val expected = when(provider) { "freellmapi" -> "FREELLMAPI_BASE_URL + FREELLMAPI_API_KEY"; "openrouter" -> "OPENROUTER_API_KEY (yalnızca ücretsiz model)"; else -> provider.uppercase() }
                         missing.add(expected)
                     }
                 }
                 activity.runOnUiThread {
                     providers = state
-                    status = if (state["openai"] == true && state["openrouter"] == true && state["gemini"] == true)
-                        "SUNUCU BAĞLI • OPENAI, OPENROUTER VE GEMINI HAZIR"
-                    else "SUNUCU BAĞLI • EKSİK: " + missing.joinToString(", ")
+                    status = if (state.values.any { it })
+                        "SUNUCU BAĞLI • ÜCRETSİZ: " + state.filterValues { it }.keys.joinToString(", ").uppercase()
+                    else "SUNUCU BAĞLI • ÜCRETSİZ SAĞLAYICI EKSİK: " + missing.joinToString(", ")
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
@@ -381,9 +381,8 @@ fun ApexHome() {
                             text = {
                                 Column {
                                     Text("APEX EKİBİ", fontWeight = FontWeight.Bold, color = Cyan)
-                                    Text("GPT: ${if (providers["openai"] == true) "Hazır" else "Kapalı"}  •  Gemini: ${if (providers["gemini"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
-                                    Text("Router: ${if (providers["openrouter"] == true) "Hazır" else "Kapalı"}  •  Kimi: ${if (providers["kimi"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
-                                    Text("DeepSeek: ${if (providers["deepseek"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
+                                    Text("FreeLLMAPI: ${if (providers["freellmapi"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
+                                    Text("OpenRouter Free: ${if (providers["openrouter"] == true) "Hazır" else "Kapalı"}", fontSize = 11.sp)
                                     Text(status, fontSize = 10.sp, color = Cyan, maxLines = 2)
                                 }
                             },

@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: APEX Merkezi Hybrid API
+  version: 2.0.0
+  description: APEX central gateway with optional Termux local power module and multi-provider fallback.
+servers:
+  - url: https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev
+components:
+  securitySchemes:
+    ApexToken:
+      type: http
+      scheme: bearer
+security:
+  - ApexToken: []
+paths:
+  /health:
+    get:
+      operationId: apexHealth
+      summary: Check APEX gateway
+      security: []
+      responses:
+        "200":
+          description: Gateway status
+  /v1/chat/completions:
+    post:
+      operationId: apexChat
+      summary: Send a prompt to APEX multi-provider router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: {type: string, enum: [system, user, assistant]}
+                      content: {type: string}
+                provider:
+                  type: string
+                  description: Optional preferred provider, e.g. OpenAI, Gemini, OmniRoute, FreeLLMAPI, 9Router.
+      responses:
+        "200":
+          description: AI response with provider metadata
+        "401":
+          description: Invalid APEX token
+        "502":
+          description: All configured providers failed

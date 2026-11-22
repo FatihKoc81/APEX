@@ -535,7 +535,7 @@ fun ApexHome() {
                                     if (command.isNotBlank()) startTask() else voiceEnabled = !voiceEnabled
                                 }
                             ) {
-                                Text("∿", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                                Text(if (command.isNotBlank()) "↑" else "∿", color = Color.White, fontSize = if (command.isNotBlank()) 32.sp else 29.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: APEX Merkezi API
+  version: 1.0.0
+  description: APEX multi-provider AI gateway. Sends chat requests to configured providers and automatically fails over when a provider is unavailable.
+servers:
+  - url: https://YOUR-WORKER-NAME.YOUR-SUBDOMAIN.workers.dev
+    description: Replace with your deployed Cloudflare Worker URL
+components:
+  securitySchemes:
+    ApexBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: APEX_ACCESS_TOKEN
+security:
+  - ApexBearer: []
+paths:
+  /health:
+    get:
+      operationId: apexHealth
+      summary: Check APEX gateway status
+      security: []
+      responses:
+        "200":
+          description: Gateway is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  service: { type: string }
+                  version: { type: string }
+  /v1/chat/completions:
+    post:
+      operationId: apexChat
+      summary: Send a message to APEX and receive an AI response
+      description: Routes the conversation to the configured AI providers. If the preferred provider fails, APEX tries the remaining configured providers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [system, user, assistant]
+                      content:
+                        type: string
+                provider:
+                  type: string
+                  description: Optional preferred provider, such as Gemini or OpenAI.
+                temperature:
+                  type: number
+                  minimum: 0
+                  maximum: 2
+                max_tokens:
+                  type: integer
+                  minimum: 1
+                  maximum: 8192
+      responses:
+        "200":
+          description: AI completion and APEX provider metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  object: { type: string }
+                  model: { type: string }
+                  choices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        message:
+                          type: object
+                          properties:
+                            role: { type: string }
+                            content: { type: string }
+                  apex:
+                    type: object
+                    properties:
+                      provider: { type: string }
+                      model: { type: string }
+                      fallback_used: { type: boolean }
+                      failed_providers:
+                        type: array
+                        items: { type: object }
+        "401":
+          description: Missing or invalid APEX access token
+        "502":
+          description: All configured providers failed

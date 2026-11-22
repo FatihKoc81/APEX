@@ -51,7 +51,7 @@ export async function askOpenAIWithTools(system:string,prompt:string):Promise<st
  const messages:any[]=[{role:"system",content:system},{role:"user",content:prompt}];
  let finalText="";
  for(let round=0;round<8;round++) {
-   const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{authorization:`Bearer ${requestKey}`,"content-type":"application/json"},body:JSON.stringify({model:"gpt-4.1-mini",temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
+   const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{authorization:`Bearer ${key}`,"content-type":"application/json"},body:JSON.stringify({model:"gpt-4.1-mini",temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
    const data:any=await response.json(); if(!response.ok) throw new Error(data.error?.message||`OpenAI HTTP ${response.status}`);
    const message=data.choices?.[0]?.message; if(!message) throw new Error("OpenAI boş yanıt verdi");
    messages.push(message); if(message.content) finalText+=message.content;

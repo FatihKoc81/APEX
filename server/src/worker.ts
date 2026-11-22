@@ -61,17 +61,17 @@ export async function workerLoop() {
       const cp=readCheckpoint(task.result);
       const taskInput=unpackInstruction(task.instruction);
       db.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
-      event(task.id,"orchestrator","running","OpenRouter otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");
+      event(task.id,"orchestrator","running","Ücretsiz sağlayıcılarla otomatik devam döngüsü başlatıldı; FreeLLMAPI kalite denetimini yürütüyor");
       try {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
         if (taskInput.attachments.length) {
-          event(task.id,"vision","running","Eklenen görsel GPT/Gemini görsel analizine aktarılıyor");
+          event(task.id,"vision","running","Eklenen görsel ücretsiz sağlayıcı üzerinden analiz ediliyor");
           let answer:string;
           try {
             answer=(await askProvider("freellmapi","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
           } catch (primaryError:any) {
-            event(task.id,"vision","warning","GPT görsel analizi kullanılamadı; Gemini deneniyor: "+(primaryError.message||primaryError));
-            answer=(await askProvider("freellmapi","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+            event(task.id,"vision","warning","FreeLLMAPI görsel analizi kullanılamadı; ücretsiz OpenRouter deneniyor: "+(primaryError.message||primaryError));
+            answer=(await askProvider("openrouter","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
           }
           cp.transcript.push("APEX GÖRSEL YANITI: "+answer);
           saveCheckpoint(task.id,step,cp);

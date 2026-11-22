@@ -60,7 +60,7 @@ export default {async fetch(req,env){
   let b;try{b=await req.json();}catch{return j({error:{message:"Geçersiz JSON"}},400);}
   if(!Array.isArray(b.messages)||!b.messages.length||b.messages.some(m=>!m||!["system","user","assistant"].includes(m.role)||typeof m.content!=="string"))return j({error:{message:"messages geçersiz"}},400);
   const state=JSON.parse(await env.APEX_QUEUE.get("agent:state")||'{"online":false}');
-  let list=providers(env,state.online===true);
+  let list=providers(env,state.online===true&&state.omniroute===true);
   if(!list.length)return j({error:{message:"Hiçbir sağlayıcı yapılandırılmamış"}},503);
   if(b.provider){const i=list.findIndex(x=>x.name.toLowerCase()===String(b.provider).toLowerCase());if(i>0)list=[list[i],...list.slice(0,i),...list.slice(i+1)];}
   const failures=[];

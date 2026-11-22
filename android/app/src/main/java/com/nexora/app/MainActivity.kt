@@ -461,50 +461,73 @@ fun ApexHome() {
                 text = { Text("Henüz bu sohbete bağlı bir proje yok. Proje alanı hazır olduğunda buradan seçilebilecek.") },
                 confirmButton = { TextButton(onClick = { projectInfoOpen = false }) { Text("Tamam") } })
         }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101A31), Color(0xFF0B1121), Color(0xFF080D19))))) {
             val compact = maxHeight < 700.dp
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp).height(54.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(15.dp)
                 ) {
-                    Box {
-                        Surface(
-                            color = Color(0xFF202329),
-                            shape = RoundedCornerShape(15.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343A43))
-                        ) {
-                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(width = 54.dp, height = 50.dp)) {
-                                Icon(Icons.Default.Menu, "Menü", tint = Color(0xFFF4F6F8), modifier = Modifier.size(26.dp))
+                    Row(
+                        Modifier.fillMaxWidth().height(72.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.apex_logo),
+                            contentDescription = "APEX logosu",
+                            modifier = Modifier.size(62.dp)
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("APEX", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
+                            Text("MULTI-INTELLIGENCE", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.1.sp)
+                        }
+                        Surface(color = Color(0xFF123F55), shape = RoundedCornerShape(30.dp)) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).background(Color(0xFF55E8FF), RoundedCornerShape(50)))
+                                Spacer(Modifier.width(7.dp))
+                                Text("ONLINE", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
-                                menuExpanded = false; checkApkUpdate(activity, "apex-", "APEX")
-                            })
-                            DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
-                            DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
+                        Box {
+                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Default.Menu, "Menü", tint = Color.White, modifier = Modifier.size(29.dp))
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                DropdownMenuItem(text = { Text("Yeni sohbet") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = {
+                                    menuExpanded = false; command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET"
+                                })
+                                DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
+                                    menuExpanded = false; checkApkUpdate(activity, "apex-", "APEX")
+                                })
+                                DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
+                                DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
+                                DropdownMenuItem(text = { Text("Bağdaştırıcılar") }, onClick = { menuExpanded = false; connectorsOpen = true })
+                            }
                         }
                     }
-                    Surface(
-                        color = Color(0xFF202329),
-                        shape = RoundedCornerShape(15.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343A43))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("APEX EKİBİ", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                        Text(status, color = Cyan, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = { command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET" }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.Edit, "Yeni sohbet", tint = Color(0xFFF4F6F8), modifier = Modifier.size(23.dp))
-                            }
-                            Box(Modifier.width(1.dp).height(23.dp).background(Color(0xFF414750)))
-                            IconButton(onClick = { connectorsOpen = true }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.MoreVert, "Diğer seçenekler", tint = Color(0xFFF4F6F8), modifier = Modifier.size(24.dp))
+                        listOf("GPT", "Gemini", "Router", "Kimi", "DeepSeek").forEach { provider ->
+                            Surface(color = Color(0xFF141F33), shape = RoundedCornerShape(20.dp)) {
+                                Row(Modifier.padding(horizontal = 9.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(7.dp).background(
+                                        if ((provider == "GPT" && providers["openai"] == true) || (provider == "Gemini" && providers["gemini"] == true)) Color(0xFF48D597) else Color(0xFF7E8796),
+                                        RoundedCornerShape(50)
+                                    ))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(provider, color = Color(0xFFD7DCE6), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                     }
@@ -584,14 +607,14 @@ fun ApexHome() {
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
-                    color = Color.Black,
-                    shape = RoundedCornerShape(0.dp)
+                    color = Color(0xFF0B1121),
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        color = Color(0xFF292A2D),
+                        color = Color(0xFF141C2E),
                         shape = RoundedCornerShape(30.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF55565A))
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2A43))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 7.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),

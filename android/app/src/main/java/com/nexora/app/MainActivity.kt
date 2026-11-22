@@ -514,37 +514,25 @@ fun ApexHome() {
                 ) {
                     if (chatMessages.isEmpty() && taskEvents.isEmpty()) {
                         Column(
-                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 28.dp),
+                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(15.dp)
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
+                            // Show the complete approved APEX artwork at a readable size.
+                            // The artwork already contains the APEX name and Yapay Zeka Üssü wordmark.
                             Box(
-                                modifier = Modifier.size(112.dp).background(
-                                    Brush.radialGradient(listOf(Color(0x33F18A32), Color(0x142B75A0), Color.Transparent)),
-                                    RoundedCornerShape(56.dp)
+                                modifier = Modifier.size(260.dp).background(
+                                    Brush.radialGradient(listOf(Color(0x2242CFFF), Color(0x18F18A32), Color.Transparent)),
+                                    RoundedCornerShape(130.dp)
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
                                     painter = painterResource(R.drawable.apex_logo),
                                     contentDescription = "APEX Yapay Zeka Üssü",
-                                    modifier = Modifier.size(88.dp)
+                                    modifier = Modifier.size(248.dp)
                                 )
                             }
-                            Text(
-                                "APEX",
-                                color = Color(0xFFE6EBF0),
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 4.sp
-                            )
-                            Text(
-                                "Y A P A Y   Z E K A   Ü S S Ü",
-                                color = Color(0xFFF18A32),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 1.2.sp
-                            )
                             Text(
                                 "Aklında ne var?",
                                 color = Color(0xFFF1F3F5),

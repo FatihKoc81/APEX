@@ -96,6 +96,18 @@ export default {async fetch(req,env){
   const taskId=id();await env.APEX_QUEUE.put("task:queued:"+taskId,JSON.stringify({id:taskId,type:"local_command",command:b.command,created:Date.now()}),{expirationTtl:120});
   return j({id:taskId,status:"queued"},202);
  }
+ if(p.startsWith("/agent/command/")&&req.method==="GET"){
+  if(!auth(req,env))return j({error:"Unauthorized"},401);
+  const taskId=p.slice("/agent/command/".length);
+  if(!/^[a-f0-9-]{36}$/i.test(taskId))return j({error:"Geçersiz görev kimliği"},400);
+  const result=await env.APEX_QUEUE.get("task:result:"+taskId);
+  if(result)return j({id:taskId,status:"completed",result:JSON.parse(result)});
+  const running=await env.APEX_QUEUE.get("task:running:"+taskId);
+  if(running)return j({id:taskId,status:"running"});
+  const queued=await env.APEX_QUEUE.get("task:queued:"+taskId);
+  if(queued)return j({id:taskId,status:"queued"});
+  return j({id:taskId,status:"not_found"},404);
+ }
  if(p==="/agent/status"&&req.method==="GET"){
   if(!auth(req,env))return j({error:"Unauthorized"},401);
   const state=JSON.parse(await env.APEX_QUEUE.get("agent:state")||'{"online":false}');

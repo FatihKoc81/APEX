@@ -467,45 +467,60 @@ fun ApexHome() {
                 // Rounded composer, matching the approved black APEX chat screen.
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF25262C),
-                    shape = RoundedCornerShape(38.dp),
+                    color = Color(0xFF27282D),
+                    shape = RoundedCornerShape(40.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF55565D))
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Surface(color = Color(0xFF3C354B), shape = RoundedCornerShape(50)) {
-                            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                                IconButton(onClick = { addExpanded = true }) {
-                                    Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(21.dp))
-                                }
-                            }
+                        IconButton(
+                            onClick = { addExpanded = true },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(34.dp))
                         }
-                        Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Box(Modifier.weight(1f).padding(vertical = 7.dp)) {
                             if (command.isBlank()) {
-                                Text("APEX'e mesaj yaz", color = Color(0xFFB8B9C2), fontSize = 16.sp)
+                                Text(
+                                    "APEX'e mesaj yaz",
+                                    color = Color(0xFFB8B9C2),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                             BasicTextField(
                                 value = command,
                                 onValueChange = { command = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
                                 maxLines = 4
                             )
                         }
-                        IconButton(onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Konuşmaya başlayın")
-                            }
-                            try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI" }
-                        }) {
-                            Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(22.dp))
+                        IconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Konuşmaya başlayın")
+                                }
+                                try { speechInput.launch(intent) } catch (_: Exception) { status = "SES TANIMA HİZMETİ BULUNAMADI" }
+                            },
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = "Sesli mesaj", tint = Color.White, modifier = Modifier.size(29.dp))
                         }
-                        Surface(color = Color(0xFF315BEA), shape = RoundedCornerShape(50), modifier = Modifier.size(44.dp)) {
+                        Surface(
+                            color = Color(0xFF315BEA),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.size(44.dp)
+                        ) {
                             IconButton(
                                 enabled = !isSending,
                                 onClick = {

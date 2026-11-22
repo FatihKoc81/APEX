@@ -64,8 +64,6 @@ export async function workerLoop() {
       event(task.id,"orchestrator","running","OpenRouter otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");
       try {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
-        const missing=(["openrouter","gemini"] as ProviderName[]).filter(p=>!configured.includes(p));
-        if(missing.length) throw new Error(`Eksik API anahtarı: ${missing.join(", ")}`);
         if (taskInput.attachments.length) {
           event(task.id,"vision","running","Eklenen görsel GPT/Gemini görsel analizine aktarılıyor");
           let answer:string;
@@ -81,21 +79,33 @@ export async function workerLoop() {
           event(task.id,"vision","ok","Görsel incelendi ve yanıt hazır");
           continue;
         }
-        if (taskInput.attachments.length) {
-          event(task.id,"vision","running","Eklenen görsel GPT/Gemini görsel analizine aktarılıyor");
-          let answer:string;
-          try {
-            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
-          } catch (primaryError:any) {
-            event(task.id,"vision","warning","GPT görsel analizi kullanılamadı; Gemini deneniyor: "+(primaryError.message||primaryError));
-            answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcının eklediği görselleri dikkatle incele. Görseldeki nesne, yazı ve ayrıntılar hakkında Türkçe, açık ve doğru yanıt ver. Görmediğin ayrıntıyı uydurma.",taskInput.instruction,taskInput.attachments)).text;
+        const executionIntent = /\\b(yap|uygula|geliştir|düzelt|kodla|kod yaz|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|çalıştır|çalışır hale getir|çalışan hale getir|tamir et|onar|hazırla|sunucu)\\b/i.test(taskInput.instruction);
+        if (!executionIntent) {
+          const candidates: ProviderName[] = ["openrouter","openai","gemini","kimi","deepseek"];
+          const available = candidates.filter(provider => configured.includes(provider));
+          if (!available.length) throw new Error("Kullanılabilir AI sağlayıcısı yok. Render üzerinde en az bir sağlayıcının API anahtarını tanımlayın.");
+          let answer = "";
+          for (const provider of available) {
+            try {
+              event(task.id,"fast_chat","running",`${provider} hızlı sohbet bağlantısı kuruluyor`,provider);
+              const reply = await askProvider(provider,"Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",taskInput.instruction,taskInput.attachments);
+              if (!reply.text.trim()) throw new Error("Boş yanıt alındı");
+              answer = reply.text.trim();
+              event(task.id,"fast_chat","ok",`${provider} yanıtı hazırladı`,provider);
+              break;
+            } catch (error:any) {
+              event(task.id,"fast_chat","warning",`${provider} yanıt veremedi; sıradaki sağlayıcı deneniyor: ${error.message || String(error)}`,provider);
+            }
           }
-          cp.transcript.push("APEX GÖRSEL YANITI: "+answer);
+          if (!answer) throw new Error("Hiçbir AI sağlayıcısından yanıt alınamadı. API anahtarlarını ve sağlayıcı limitlerini kontrol edin.");
+          cp.transcript.push("APEX YANITI: " + answer);
           saveCheckpoint(task.id,step,cp);
           db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
-          event(task.id,"vision","ok","Görsel incelendi ve yanıt hazır");
+          event(task.id,"fast_chat","ok","Yanıt hazır; çoklu ajan döngüsü atlandı");
           continue;
         }
+        const missing=(["openrouter","gemini"] as ProviderName[]).filter(provider=>!configured.includes(provider));
+        if(missing.length) throw new Error(`Geliştirme görevleri için eksik API sağlayıcısı: ${missing.join(", ")}`);
         let terminal=false;
         while(!terminal && step<MAX_STEPS) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;

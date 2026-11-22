@@ -5,13 +5,17 @@
 - `apex-openapi.yaml`: Custom GPT Action schema.
 - `wrangler.toml`: Wrangler project configuration.
 
-## 1. Deploy from the Cloudflare dashboard (phone-friendly)
+## 1. Deploy by connecting GitHub (phone-friendly)
 1. Open https://dash.cloudflare.com/ and sign in.
-2. Open **Workers & Pages** → **Create** → **Create Worker**.
-3. Name it `apex-merkezi` and deploy the starter.
-4. Open the Worker → **Edit code**. Replace the starter code with the complete contents of `worker.js` from this folder, then **Deploy**.
-5. Open **Settings** → **Variables and Secrets**. Add the secrets below. Choose **Secret** for every key/token.
-6. Deploy/save the changes.
+2. Open **Workers & Pages** → **Create application** → **GitHub**.
+3. Authorize Cloudflare to access GitHub if prompted.
+4. Select repository **FatihKoc81/APEX**, branch **main**.
+5. Set **Worker name** to `apex-merkezi` and **Root directory** to `cloudflare`.
+6. Leave **Build command** empty. Set **Deploy command** to `npx wrangler deploy`.
+7. Select **Save and Deploy**. Cloudflare should deploy the `worker.js` in the connected `cloudflare` folder.
+8. Open the new Worker → **Settings** → **Variables and Secrets** and add the runtime secrets listed below.
+
+The repository already contains `cloudflare/wrangler.toml`; its Worker name is `apex-merkezi`. The dashboard Worker name must match it. Cloudflare's Git integration deploys future commits to `main` automatically.
 
 ## 2. Required secrets
 Create a long random value for `APEX_ACCESS_TOKEN` (at least 32 characters). Keep it private.

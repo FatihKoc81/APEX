@@ -9,7 +9,7 @@
 - **Other providers** can be added through the provider registry.
 - **Termux local power module** is optional: local OmniRoute bridge, device health, and a strict allow-list of local commands.
 
-## Three non-negotiable rules
+## Proposed safety rules (added as implementation defaults)
 1. **Cloud first:** APEX's central API remains on Cloudflare; Termux is an optional connected worker, never a single point of failure.
 2. **Safe local execution:** the cloud cannot send arbitrary shell commands. Only named, allow-listed operations can execute on the phone.
 3. **Secrets stay server-side:** provider keys and device credentials never ship in the Android APK, browser, GitHub source, or GPT instructions.

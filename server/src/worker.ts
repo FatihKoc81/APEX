@@ -16,15 +16,6 @@ function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttac
   } catch {}
   return {instruction:raw,attachments:[]};
 }
-type TaskAttachment = { name:string; mimeType:string; data:string };
-function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[]} {
-  try {
-    const parsed=JSON.parse(raw);
-    if (parsed && typeof parsed.instruction === "string")
-      return {instruction:parsed.instruction,attachments:Array.isArray(parsed.attachments)?parsed.attachments:[]};
-  } catch {}
-  return {instruction:raw,attachments:[]};
-}
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
   try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[]}; }
@@ -68,7 +59,6 @@ export async function workerLoop() {
       const started=Date.now();
       let step=Number(task.step||0);
       const cp=readCheckpoint(task.result);
-      const taskInput=unpackInstruction(task.instruction);
       const taskInput=unpackInstruction(task.instruction);
       db.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
       event(task.id,"orchestrator","running","OpenRouter otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");

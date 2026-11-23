@@ -1094,7 +1094,7 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
     }
     val hint = when {
         caption.isNotBlank() -> caption
-        state == "listening" -> "Sohbete devam etmek için şimdi konuşun"
+        state == "listening" -> "Sohbete devam etmek için konuşun"
         state == "speaking" -> "Sözünü kesmek için mikrofona dokunun"
         else -> ""
     }
@@ -1123,7 +1123,6 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
             }
             Spacer(Modifier.height(28.dp))
             Text(hint, color = Color(0xFFE8EAED), fontSize = 20.sp, lineHeight = 27.sp, textAlign = TextAlign.Center, maxLines = 4,
-                style = androidx.compose.ui.text.TextStyle(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp))
             Spacer(Modifier.weight(1f))
             // Fixed break so the two lines are balanced (top line not longer than the bottom one).

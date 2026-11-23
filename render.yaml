@@ -3,7 +3,7 @@ services:
     name: apex-api
     runtime: node
     rootDir: server
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -11,19 +11,42 @@ services:
         value: "22"
       - key: PORT
         value: "30000"
+      # Device access. Set strong random values in the Render dashboard.
+      - key: APEX_ENROLLMENT_CODE
+        sync: false
+      - key: APEX_TOKEN_SECRET
+        sync: false
+      - key: APEX_ADMIN_TOKEN
+        sync: false
+      # AI providers (configure any subset; at least one is required).
       - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: MAX_STEPS_PER_TASK
-        value: "300"
-      - key: MAX_TASK_MINUTES
-        value: "1080"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
       - key: FREELLMAPI_BASE_URL
         sync: false
       - key: FREELLMAPI_API_KEY
+        sync: false
+      - key: OMNIROUTE_BASE_URL
+        sync: false
+      - key: OMNIROUTE_API_KEY
         sync: false
       - key: NINEROUTER_BASE_URL
         sync: false
       - key: NINEROUTER_API_KEY
         sync: false
+      # Agent task worker (GitHub tools)
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: MAX_STEPS_PER_TASK
+        value: "300"
+      - key: MAX_TASK_MINUTES
+        value: "1080"

@@ -1047,65 +1047,99 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
     }
 }
 
+private val ThinkingOrange = Color(0xFFD97757)
+private val ThinkingWords = listOf("Düşünüyor", "Tartıyor", "Araştırıyor", "Bağlantı kuruyor", "Yanıtı hazırlıyor", "Gözden geçiriyor")
+
+/** Claude-style "thinking" line: animated dots and a rotating verb in warm orange. */
 @Composable
 private fun TypingIndicator(taskEvents: List<String>) {
-    val transition = rememberInfiniteTransition(label = "typing")
-    val pulse by transition.animateFloat(0.55f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "mark")
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Image(
-            painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX düşünüyor",
-            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).graphicsLayer { alpha = pulse }
-        )
+    var wordIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2200); wordIndex = (wordIndex + 1) % ThinkingWords.size } }
+    val transition = rememberInfiniteTransition(label = "thinking")
+    val phase by transition.animateFloat(0f, 3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "dots")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            repeat(3) { i ->
+                val on = phase.toInt() == i
+                Box(Modifier.padding(end = 4.dp).size(5.dp).clip(CircleShape).background(ThinkingOrange.copy(alpha = if (on) 1f else 0.35f)))
+            }
+            Spacer(Modifier.width(8.dp))
+            androidx.compose.animation.Crossfade(targetState = ThinkingWords[wordIndex], label = "word") { word ->
+                Text("$word…", color = ThinkingOrange, fontSize = 16.sp)
+            }
+        }
         taskEvents.takeLast(6).forEach { line -> Text("• $line", color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp) }
     }
 }
 
-/** Full-screen voice conversation: listen → think → speak → listen again. */
+private val LiveCanvas = Color(0xFF202124)
+private val LiveButton = Color(0xFF303134)
+
+/**
+ * Full-screen voice conversation (listen → think → speak → listen again), laid out like a
+ * live-search screen: big status line, four rounded level bars, hint text, mic + close buttons.
+ */
 @Composable
 private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: String, onTap: () -> Unit, onEnd: () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "voice")
-    val breathe by transition.animateFloat(0.92f, 1.06f, infiniteRepeatable(tween(if (state == "speaking") 420 else 1300), RepeatMode.Reverse), label = "breathe")
-    val glowSpin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(if (state == "thinking") 1400 else 6000, easing = LinearEasing)), label = "glow")
-    val level by animateFloatAsState(if (state == "listening") (rms.coerceIn(0f, 10f) / 10f) else 0f, tween(120), label = "level")
-    val scale = when (state) { "listening" -> 0.95f + level * 0.25f; "error", "idle" -> 0.9f; else -> breathe }
-    val label = when (state) {
-        "listening" -> "Dinliyorum…"
-        "thinking" -> "Düşünüyorum…"
-        "speaking" -> "Konuşuyor • kesmek için dokun"
+    val transition = rememberInfiniteTransition(label = "live")
+    val phase by transition.animateFloat(0f, (2 * Math.PI).toFloat(),
+        infiniteRepeatable(tween(if (state == "speaking") 900 else 1600, easing = LinearEasing)), label = "phase")
+    val level by animateFloatAsState(if (state == "listening") ((rms + 2f) / 12f).coerceIn(0f, 1f) else 0f, tween(110), label = "level")
+    val title = when (state) {
+        "listening" -> "Dinleniyor…"
+        "thinking" -> "Düşünüyor…"
+        "speaking" -> "Konuşuyor…"
         "error" -> "Bir sorun oldu"
         else -> "Hazır"
     }
-    Box(Modifier.fillMaxSize().background(ApexCanvas).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Sesli sohbet", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            Text(model, color = TextMuted, fontSize = 12.sp)
+    val hint = when {
+        caption.isNotBlank() -> caption
+        state == "listening" -> "Sohbete devam etmek için şimdi konuşun"
+        state == "speaking" -> "Sözünü kesmek için mikrofona dokunun"
+        else -> ""
+    }
+    Box(Modifier.fillMaxSize().background(LiveCanvas).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX", modifier = Modifier.padding(top = 8.dp).size(44.dp).clip(RoundedCornerShape(10.dp)))
+            Text(model, color = TextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.weight(1f))
-            Box(
-                Modifier.size(210.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-                    .clip(CircleShape).clickable(onClick = onTap),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = glowSpin }.background(
-                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFF4FD8FF), Color(0xFF5B6CFF), Color(0xFF9B6BFF), Color(0xFF4FD8FF))), CircleShape))
-                Box(Modifier.fillMaxSize(0.86f).background(
-                    androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF1B1F3A), Color(0xFF101327))), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(painter = painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.fillMaxSize(0.82f).clip(RoundedCornerShape(30.dp)))
+            Text(title, color = if (state == "error") ErrorRed else Color(0xFFE8EAED), fontSize = 40.sp, fontWeight = FontWeight.Normal)
+            Spacer(Modifier.height(36.dp))
+            Row(Modifier.height(160.dp).clickable(onClick = onTap), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                val weights = listOf(0.78f, 1f, 0.95f, 0.72f)
+                weights.forEachIndexed { i, w ->
+                    val wave = kotlin.math.sin(phase + i * 0.9f)
+                    val h = when (state) {
+                        "listening" -> 0.42f + w * (0.18f + level * 0.55f) + wave * 0.03f
+                        "thinking" -> 0.45f + 0.18f * wave
+                        "speaking" -> 0.55f + 0.32f * wave * w
+                        else -> 0.4f
+                    }.coerceIn(0.3f, 1f)
+                    Box(
+                        Modifier.width(56.dp).fillMaxHeight(h).clip(RoundedCornerShape(28.dp))
+                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF4C8DF6), Color(0xFF3F7BF2), Color(0xFF9AA5FF))))
+                    )
                 }
             }
             Spacer(Modifier.height(28.dp))
-            Text(label, color = if (state == "error") ErrorRed else TextMain, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(10.dp))
-            Text(caption, color = TextMuted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, maxLines = 5,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp))
+            Text(hint, color = Color(0xFFE8EAED), fontSize = 20.sp, lineHeight = 27.sp, textAlign = TextAlign.Center, maxLines = 4,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp))
             Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(60.dp).clip(CircleShape).background(CardColor).clickable(onClick = onTap), contentAlignment = Alignment.Center) {
-                    Icon(if (state == "speaking") Icons.Default.Stop else Icons.Default.Mic, contentDescription = "Kes / tekrar dinle", tint = TextMain, modifier = Modifier.size(26.dp))
+            Text("APEX yapay zekâ olduğundan hata yapabilir. Bu nedenle yanıtları doğrulayın.",
+                color = Color(0xFF9AA0A6), fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+            Spacer(Modifier.height(24.dp))
+            Box(Modifier.fillMaxWidth().height(64.dp)) {
+                Box(
+                    Modifier.align(Alignment.Center).size(width = 80.dp, height = 64.dp).clip(RoundedCornerShape(32.dp)).background(LiveButton).clickable(onClick = onTap),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(if (state == "speaking") Icons.Default.Stop else Icons.Default.Mic, contentDescription = "Kes / tekrar dinle", tint = Color(0xFFE8EAED), modifier = Modifier.size(28.dp))
                 }
-                Box(Modifier.size(60.dp).clip(CircleShape).background(Color(0xFFE5484D)).clickable(onClick = onEnd), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Close, contentDescription = "Sesli sohbeti bitir", tint = Color.White, modifier = Modifier.size(28.dp))
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(54.dp).clip(CircleShape).background(Color.White).clickable(onClick = onEnd),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Sesli sohbeti bitir", tint = Color(0xFF202124), modifier = Modifier.size(28.dp))
                 }
             }
         }

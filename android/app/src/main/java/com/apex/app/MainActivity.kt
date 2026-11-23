@@ -58,6 +58,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -813,6 +814,64 @@ fun ApexHome() {
                 dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("İptal") } })
         }
 
+        // ChatGPT-style side drawer: swipe right (or tap the menu button) to open the
+        // chat history on the left; settings live at the bottom of the drawer.
+        val drawerState = rememberDrawerState(DrawerValue.Closed)
+        val scope = rememberCoroutineScope()
+        fun closeDrawer() { scope.launch { drawerState.close() } }
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = !liveVoice,
+            scrimColor = Color.Black.copy(alpha = 0.55f),
+            drawerContent = {
+                ModalDrawerSheet(drawerContainerColor = ApexCanvas, drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp), modifier = Modifier.width(312.dp)) {
+                    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(Modifier.padding(start = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Image(painter = painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)))
+                            Spacer(Modifier.width(10.dp))
+                            Text("APEX", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        DrawerRow(Icons.Outlined.Edit, "Yeni sohbet", enabled = !sending) { newChat(); closeDrawer() }
+                        Text("Sohbet geçmişi", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp))
+                        val fmt = remember { java.text.SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (chatMessages.isNotEmpty()) item(key = "current") {
+                                val title = chatMessages.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Şu anki sohbet"
+                                Surface(color = CardColor, shape = RoundedCornerShape(14.dp), onClick = { closeDrawer() }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        Text("Şu anki sohbet", color = TextMuted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            if (archive.isEmpty() && chatMessages.isEmpty()) item(key = "empty") {
+                                Text("Henüz kayıtlı sohbet yok.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+                            }
+                            items(archive, key = { it.id }) { chat ->
+                                Surface(color = Color.Transparent, shape = RoundedCornerShape(14.dp), onClick = { openSavedChat(chat); closeDrawer() }, modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(chat.title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(fmt.format(java.util.Date(chat.updatedAt)), color = TextMuted, fontSize = 12.sp)
+                                        }
+                                        IconButton(onClick = { deleteSavedChat(chat) }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "Sohbeti sil", tint = TextMuted, modifier = Modifier.size(19.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                        DrawerRow(Icons.Default.Person, "Hitap adı") { closeDrawer(); nameInput = userName; nameDialog = true }
+                        DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true }
+                        DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() }
+                        DrawerRow(Icons.Default.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true }
+                        DrawerRow(Icons.Default.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") }
+                        Text(status, fontSize = 11.sp, color = if (isErrorStatus(status)) ErrorRed else TextMuted, maxLines = 2, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
+                    }
+                }
+            }
+        ) {
         Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 10.dp)) {
                 // Top bar: menu left, model title centred, action pill right.
@@ -820,20 +879,10 @@ fun ApexHome() {
                 Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(TopSlotWidth)) {
                         Surface(color = CardColor, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
-                            IconButton(onClick = { menuExpanded = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() },
+                            IconButton(onClick = { scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() },
                                 modifier = Modifier.size(width = 58.dp, height = 46.dp)) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menü", tint = TextMain, modifier = Modifier.size(23.dp))
+                                Icon(Icons.Default.Menu, contentDescription = "Sohbet geçmişi ve ayarlar", tint = TextMain, modifier = Modifier.size(23.dp))
                             }
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = CardColor) {
-                            DropdownMenuItem(text = { Text("Hitap adı") }, onClick = { menuExpanded = false; nameInput = userName; nameDialog = true })
-                            DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
-                            DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
-                            DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, onClick = { menuExpanded = false; checkApkUpdate(activity, "apex-v", "APEX") })
-                            HorizontalDivider(color = CardBorder)
-                            DropdownMenuItem(enabled = false, onClick = {}, text = {
-                                Text(status, fontSize = 11.sp, color = if (isErrorStatus(status)) ErrorRed else TextMuted, maxLines = 3)
-                            })
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -872,7 +921,7 @@ fun ApexHome() {
                                 }
                                 Box(Modifier.width(1.dp).height(22.dp).background(CardBorder))
                                 IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(width = 46.dp, height = 46.dp)) {
-                                    Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = "Sohbet geçmişi ve seçenekler", tint = TextMain, modifier = Modifier.size(22.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = "Seçenekler", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
                             }
                         }
@@ -994,29 +1043,7 @@ fun ApexHome() {
                     dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).width(36.dp).height(5.dp).background(CardBorder, RoundedCornerShape(50))) }
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Sohbet geçmişi", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
-                        if (archive.isEmpty()) {
-                            Text("Henüz kayıtlı sohbet yok. Kaleme bastığınızda mevcut sohbet buraya kaydedilir.",
-                                color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
-                        } else {
-                            val fmt = remember { java.text.SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
-                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(archive, key = { it.id }) { chat ->
-                                    Surface(color = ApexCanvas, shape = RoundedCornerShape(16.dp), onClick = { openSavedChat(chat) }, modifier = Modifier.fillMaxWidth()) {
-                                        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(chat.title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                                Text(fmt.format(java.util.Date(chat.updatedAt)) + " • ${chat.messages.size} mesaj", color = TextMuted, fontSize = 12.sp)
-                                            }
-                                            IconButton(onClick = { deleteSavedChat(chat) }) {
-                                                Icon(Icons.Outlined.Delete, contentDescription = "Sohbeti sil", tint = TextMuted, modifier = Modifier.size(20.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 4.dp))
+                        Text("Seçenekler", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
                         SheetRow(Icons.Outlined.Share, "Sohbeti paylaş", "Mevcut sohbeti metin olarak gönder veya kaydet", enabled = chatMessages.isNotEmpty()) { historyOpen = false; shareChat() }
                         SheetRow(Icons.Default.GraphicEq, "Sesli sohbet", "APEX ile konuşarak sohbet et") { historyOpen = false; startVoiceMode() }
                         SheetRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları", "Modeller ve bağlantı testi") { historyOpen = false; connectorsOpen = true }
@@ -1052,6 +1079,7 @@ fun ApexHome() {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1095,6 +1123,17 @@ private fun DictationWaveform(levels: List<Float>, modifier: Modifier = Modifier
 
 private fun isErrorStatus(s: String) =
     listOf("HATA", "ALINAMADI", "GEÇERSİZ", "ULAŞILAMIYOR", "BAŞARISIZ", "TANIMLI DEĞİL", "GEREKLİ").any { s.contains(it) }
+
+@Composable
+private fun DrawerRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(color = Color.Transparent, shape = RoundedCornerShape(14.dp), enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(14.dp))
+            Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 15.sp)
+        }
+    }
+}
 
 @Composable
 private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, enabled: Boolean = true, onClick: () -> Unit) {

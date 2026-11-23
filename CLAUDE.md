@@ -97,7 +97,6 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Android: chat via `/chat`, typing indicator, double-send guard, error bubble with retry,
   persistent history, model picker, provider test dialog, 401 → re-enroll.
 - Renamed NEXORA leftovers (source package, project name, docs); removed the dead import workflow.
-
 - APEX command structure (Claude CEO → managers → specialists → workers) in the task worker,
   `GET /agents`, tool loop on any OpenAI-compatible provider (unit tests only; not yet run against
   real providers in production).
@@ -118,8 +117,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
 5. Web search toggle is disabled in the app until a server-side search provider exists.
-7. Show the `/agents` org chart and per-tier task events in the Android app.
 6. Non-image attachments are sent by name only; add PDF/text extraction.
+7. Show the `/agents` org chart and per-tier task events in the Android app.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

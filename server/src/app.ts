@@ -8,6 +8,7 @@ import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } 
 import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
+import { fetchMarketAnalysis, isTraderSymbol, TRADER_SYMBOLS } from "./trader.js";
 
 export const VERSION = "0.2.0";
 const startedAt = Date.now();
@@ -107,6 +108,37 @@ export function createApp() {
       }
       log.error("chat.unexpected", { requestId: (req as any).requestId, error: sanitizeError(e?.message) });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
+  // APEX AI Trader: read-only public market analysis. No exchange credentials or orders.
+  app.get("/trader/config", requireDevice, (_req, res) => res.json({
+    mode: "paper",
+    liveTradingEnabled: false,
+    automaticOrdersEnabled: false,
+    virtualStartingBalance: 10_000,
+    quoteAsset: "USDT",
+    symbols: TRADER_SYMBOLS,
+    interval: "5m",
+    indicators: ["EMA 9", "EMA 21", "RSI 14"],
+    riskPerTradePct: 0.5,
+    dailyLossLimitPct: 2,
+    leverage: 0,
+    status: "analysis_only",
+  }));
+  app.post("/trader/analyze", requireDevice, rateLimit({ name: "trader-analysis", windowMs: 60_000, max: 20, key: deviceKey }), async (req, res) => {
+    const symbol = req.body?.symbol;
+    if (!isTraderSymbol(symbol)) return res.status(400).json({
+      error: "Desteklenmeyen işlem çifti",
+      code: "invalid_symbol",
+      allowed: TRADER_SYMBOLS,
+    });
+    try {
+      const analysis = await fetchMarketAnalysis(symbol);
+      return res.json(analysis);
+    } catch (e: any) {
+      log.warn("trader.market_unavailable", { requestId: (req as any).requestId, symbol, error: sanitizeError(e?.message) });
+      return res.status(502).json({ error: "Canlı piyasa verisi şu anda alınamadı", code: "market_unavailable" });
     }
   });
 

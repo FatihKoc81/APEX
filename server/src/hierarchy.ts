@@ -1,24 +1,37 @@
 // APEX multi-agent command structure.
 //
-//   Claude Code (CEO, the only paid model)
+//   Claude Code (CEO, the only approved paid model)
 //     └─ Tier 1: general managers (GPT, Gemini, Software, System, Quality, Security)
 //          └─ Tier 2: domain specialists (Android, Web, Backend, ...)
 //               └─ Tier 3: workers (code, review, bug finding, fixing, tests, ...)
 //
 // Rules (from the approved APEX diagram):
 // - Claude is always the highest authority: it plans, assigns and takes the final decision.
-// - Every agent except the CEO runs on free / free-quota providers. Anthropic is never used
-//   for a non-CEO lane, so no paid call happens without the owner's approval (setting
-//   ANTHROPIC_API_KEY in Render is that approval).
+// - Every agent except the CEO runs on free / free-quota providers. Paid providers (Anthropic,
+//   DeepSeek) are never used by a non-CEO lane, so no paid call happens without the owner's
+//   approval. The CEO may use Anthropic (setting ANTHROPIC_API_KEY is that approval); any other
+//   paid provider needs APEX_APPROVED_PAID_PROVIDERS (e.g. "deepseek").
 // - When a provider's quota runs out or it fails, the agent moves on to the next candidate.
 import { providerConfigs, providerHealth, type ProviderId } from "./llm.js";
 import { askProvider } from "./providers.js";
 
-export const PAID_PROVIDERS: ProviderId[] = ["anthropic"];
+/** Pay-per-token providers. DeepSeek bills every call from a prepaid balance. */
+export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek"];
 /** Free / free-quota providers in the default preference order. */
-export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "deepseek", "openrouter", "freellmapi", "omniroute", "9router"];
+export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "freellmapi", "omniroute", "9router"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
-export const TOOL_PROVIDERS: ProviderId[] = ["groq", "deepseek", "openai", "openrouter", "gemini"];
+export const TOOL_PROVIDERS: ProviderId[] = ["groq", "openai", "openrouter", "gemini", "deepseek"];
+
+/** Paid providers the owner approved for every lane, via APEX_APPROVED_PAID_PROVIDERS=deepseek,... */
+export function approvedPaidProviders(): ProviderId[] {
+  return (process.env.APEX_APPROVED_PAID_PROVIDERS ?? "").split(",").map(s => s.trim().toLowerCase())
+    .filter((s): s is ProviderId => PAID_PROVIDERS.includes(s as ProviderId));
+}
+/** A paid provider is usable only if the owner approved it, or it is the paid agent's own provider. */
+function paidAllowed(p: ProviderId, agent?: Agent): boolean {
+  if (!PAID_PROVIDERS.includes(p)) return true;
+  return approvedPaidProviders().includes(p) || (!!agent?.paid && agent.providers.includes(p));
+}
 
 export type Agent = {
   id: string;
@@ -40,10 +53,10 @@ export const CEO: Agent = {
 export const MANAGERS: Agent[] = [
   { id: "gpt", tier: 1, parent: "ceo", title: "GPT Yöneticisi", duty: "Analiz, planlama, mantık ve çözüm.", providers: ["openai"] },
   { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
-  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq", "deepseek"] },
+  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq"] },
   { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
   { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["freellmapi", "omniroute", "9router", "openrouter", "groq"] },
-  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["omniroute", "9router", "freellmapi", "deepseek", "openrouter"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["omniroute", "9router", "freellmapi", "openrouter", "groq"] },
 ];
 
 export const SPECIALISTS: Agent[] = [
@@ -78,11 +91,12 @@ function configuredIds(): ProviderId[] {
 /**
  * Ordered providers an agent may use: its preferred providers first, then every other
  * configured free provider (rotated by `offset` so parallel agents spread the load).
- * Healthy providers come before providers in cooldown. Only the CEO may use a paid provider.
+ * Healthy providers come before providers in cooldown. Paid providers need the owner's approval.
  */
 export function candidatesFor(agent: Agent, configured: ProviderId[] = configuredIds(), offset = 0): ProviderId[] {
-  const allowed = (p: ProviderId) => configured.includes(p) && (agent.paid || !PAID_PROVIDERS.includes(p));
-  const rotated = FREE_PROVIDERS.map((_, i) => FREE_PROVIDERS[(i + offset) % FREE_PROVIDERS.length]);
+  const allowed = (p: ProviderId) => configured.includes(p) && paidAllowed(p, agent);
+  const pool = [...FREE_PROVIDERS, ...approvedPaidProviders()];
+  const rotated = pool.map((_, i) => pool[(i + offset) % pool.length]);
   const list = [...new Set([...agent.providers, ...rotated])].filter(allowed);
   return [...list.filter(p => providerHealth(p).healthy), ...list.filter(p => !providerHealth(p).healthy)];
 }
@@ -91,7 +105,7 @@ export function candidatesFor(agent: Agent, configured: ProviderId[] = configure
 export function executorCandidates(configured: ProviderId[] = configuredIds()): ProviderId[] {
   const raw = process.env.APEX_EXECUTOR_ORDER?.trim();
   const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => TOOL_PROVIDERS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...TOOL_PROVIDERS])].filter(p => configured.includes(p));
+  return [...new Set([...custom, ...TOOL_PROVIDERS])].filter(p => configured.includes(p) && paidAllowed(p));
 }
 
 export type AgentReply = { agent: Agent; provider: ProviderId; text: string; fallbackUsed: boolean };
@@ -135,7 +149,7 @@ export function orgChart() {
   return {
     rules: [
       "Claude Code her zaman en üst otoritedir.",
-      "Claude Code hariç tüm servisler ücretsizdir.",
+      "Claude Code hariç tüm servisler ücretsizdir; DeepSeek gibi ücretli servisler onaysız kullanılmaz.",
       "Kotalar dolarsa otomatik alternatif modele geçilir.",
       "Ücretli işleme, sahibin onayı olmadan geçilmez.",
     ],

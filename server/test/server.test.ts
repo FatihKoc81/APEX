@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -281,6 +281,20 @@ test("only the CEO may use the paid provider; others fall back to free providers
   assert.ok(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "gpt")!, [...configured]).length > 0);
   // Without Anthropic the CEO is still served by a free model.
   assert.equal(hierarchy.candidatesFor(hierarchy.CEO, ["gemini"])[0], "gemini");
+});
+
+test("DeepSeek is paid: unused by every lane until the owner approves it", () => {
+  const configured = ["anthropic", "deepseek", "groq", "openai"] as const;
+  for (const a of hierarchy.ALL_AGENTS)
+    assert.ok(!hierarchy.candidatesFor(a, [...configured]).includes("deepseek"), `${a.id} must not use deepseek`);
+  assert.ok(!hierarchy.executorCandidates([...configured]).includes("deepseek"));
+  assert.deepEqual(hierarchy.executorCandidates(["deepseek"]), [], "no free executor -> task is blocked, not billed");
+  process.env.APEX_EXECUTOR_ORDER = "deepseek,groq";
+  assert.ok(!hierarchy.executorCandidates([...configured]).includes("deepseek"), "order override does not bypass approval");
+  process.env.APEX_APPROVED_PAID_PROVIDERS = "deepseek";
+  assert.equal(hierarchy.executorCandidates([...configured])[0], "deepseek");
+  assert.ok(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("deepseek"));
+  assert.ok(!hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("anthropic"), "approving deepseek does not open anthropic");
 });
 
 test("specialists come from the CEO's EKİP line, else from keywords", () => {

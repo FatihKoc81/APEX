@@ -29,13 +29,15 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   bounded by steps, minutes and `MAX_TASK_ATTEMPTS`.
 - `server/src/hierarchy.ts` — APEX command structure (approved diagram, 2026-11-23). Claude Code is
   CEO (plan, assignment, final decision; the only paid lane, `anthropic`). Tier 1 managers: GPT
-  (openai), Gemini (gemini), Yazılım (groq/deepseek — executes GitHub tools), Sistem (openrouter),
+  (openai), Gemini (gemini), Yazılım (groq — executes GitHub tools), Sistem (openrouter),
   Kalite and Güvenlik (free gateways). Tier 2: 8 domain specialists picked from the CEO's
   `EKİP:` line or by keywords (`APEX_MAX_SPECIALISTS`, default 3). Tier 3: 8 worker roles carried
-  inside the manager prompts. Rules: non-CEO lanes never use `anthropic`; on quota/error an agent
+  inside the manager prompts. Rules: `PAID_PROVIDERS` = anthropic, deepseek (DeepSeek bills per
+  token, owner decision 2026-11-23); no lane uses a paid provider unless it is the CEO's own
+  (`anthropic`) or listed in `APEX_APPROVED_PAID_PROVIDERS`; on quota/error an agent
   moves to the next free provider; paid steps make the CEO return `BLOCKED` for owner approval.
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
-  `APEX_EXECUTOR_ORDER` (default groq, deepseek, openai, openrouter, gemini); it never falls back
+  `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
@@ -112,8 +114,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    merge b8b9652 went live). `apex/free-multi-provider` still holds Android composer/attachment
    work that `main` lacks; port it if still wanted.
 2. In Render set `APEX_ENROLLMENT_CODE`, `APEX_TOKEN_SECRET`, `APEX_ADMIN_TOKEN` and the provider
-   keys (live on 2026-11-23: openai, gemini, openrouter, freellmapi — no `ANTHROPIC_API_KEY`, so the
-   CEO lane runs on a free model; no Groq/DeepSeek, so the executor uses OpenAI); then `POST /admin/providers/test` to verify each provider with a real reply.
+   keys (live on 2026-11-23: openai, anthropic, gemini, openrouter, groq, deepseek, freellmapi;
+   DeepSeek stays unused until approved); then `POST /admin/providers/test` to verify each provider with a real reply.
 3. `apexai.com.tr` returned 502 from this environment; point DNS / Cloudflare at the Render
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).

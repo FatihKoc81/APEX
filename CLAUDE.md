@@ -108,11 +108,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    (at least one "APEX kişisel telefon" row was created by the verification request). The APK
    built from that branch has no invite-code screen, so after a Render disk reset it cannot get
    a new token; install the APK from `main` (invite-code screen) once this work is merged.
-1. Decide the canonical branch. Render deploys `apex/free-multi-provider` (its `github.ts`
-   defaults `GITHUB_BRANCH` to it), not `main`; that branch has Android UI work (composer and
-   attachment sheet) that `main` lacks. Merge or port it into `main`, then point Render at `main`.
+1. Render service `APEX` (srv-dbscfm8n74is739fqv70) auto-deploys `main` (verified 2026-11-23:
+   merge b8b9652 went live). `apex/free-multi-provider` still holds Android composer/attachment
+   work that `main` lacks; port it if still wanted.
 2. In Render set `APEX_ENROLLMENT_CODE`, `APEX_TOKEN_SECRET`, `APEX_ADMIN_TOKEN` and the provider
-   keys; then `POST /admin/providers/test` to verify each provider with a real reply.
+   keys (live on 2026-11-23: openai, gemini, openrouter, freellmapi — no `ANTHROPIC_API_KEY`, so the
+   CEO lane runs on a free model; no Groq/DeepSeek, so the executor uses OpenAI); then `POST /admin/providers/test` to verify each provider with a real reply.
 3. `apexai.com.tr` returned 502 from this environment; point DNS / Cloudflare at the Render
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).

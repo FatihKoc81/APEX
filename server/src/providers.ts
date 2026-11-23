@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { executeGithubTool } from "./github.js";
+import { sanitizeError } from "./logger.js";
 import { chat, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
 
@@ -25,27 +26,38 @@ const githubTools = [
  {type:"function",function:{name:"dispatch_workflow",description:"Dispatch an existing GitHub Actions workflow file on the configured branch.",parameters:{type:"object",properties:{workflow:{type:"string"},inputs:{type:"object"}},required:["workflow"],additionalProperties:false}}}
 ] as const;
 
-/** OpenAI tool-calling loop used by the long-running task worker (GitHub tools). */
-export async function askOpenAIWithTools(system:string,prompt:string):Promise<string> {
- const cfg=providerConfigs().find(c=>c.id==="openai")!;
- if(!cfg.configured) throw new Error("OpenAI API anahtarı yapılandırılmamış");
+/** Thrown by the tool loop; `toolsExecuted` tells callers whether a fallback would repeat writes. */
+export class ToolLoopError extends Error {
+ constructor(public provider:ProviderName,public toolsExecuted:boolean,message:string){ super(message); }
+}
+
+/** Tool-calling loop (GitHub tools) on any OpenAI-compatible provider. */
+export async function askWithTools(system:string,prompt:string,provider:ProviderName="openai"):Promise<string> {
+ const cfg=providerConfigs().find(c=>c.id===provider)!;
+ if(!cfg || cfg.kind!=="openai" || !cfg.configured) throw new ToolLoopError(provider,false,`${provider} araç çağrısı için yapılandırılmamış`);
  const messages:any[]=[{role:"system",content:system},{role:"user",content:prompt}];
- let finalText="";
+ let finalText="", toolsExecuted=false;
  for(let round=0;round<8;round++) {
-   const response=await fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
-   const data:any=await response.json().catch(()=>({})); if(!response.ok) throw new Error(data.error?.message||`OpenAI HTTP ${response.status}`);
-   const message=data.choices?.[0]?.message; if(!message) throw new Error("OpenAI boş yanıt verdi");
+   let data:any;
+   try {
+     const response=await fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
+     data=await response.json().catch(()=>({})); if(!response.ok) throw new Error(sanitizeError(data.error?.message||`${cfg.label} HTTP ${response.status}`));
+   } catch(e:any) { throw new ToolLoopError(provider,toolsExecuted,e?.message||String(e)); }
+   const message=data.choices?.[0]?.message; if(!message) throw new ToolLoopError(provider,toolsExecuted,`${cfg.label} boş yanıt verdi`);
    messages.push(message); if(message.content) finalText+=message.content;
-   const calls=message.tool_calls||[]; if(!calls.length) return finalText||"(GPT metin yanıtı üretmedi)";
+   const calls=message.tool_calls||[]; if(!calls.length) return finalText||"(Yürütücü metin yanıtı üretmedi)";
    for(const call of calls) {
      let result:string;
      try { const args=JSON.parse(call.function.arguments||"{}"); result=await executeGithubTool(call.function.name,args); }
      catch(e:any) { result=JSON.stringify({success:false,error:e.message||String(e)}); }
+     toolsExecuted=true;
      messages.push({role:"tool",tool_call_id:call.id,content:result});
    }
  }
  return finalText+"\nAraç çağrısı tur sınırına ulaşıldı; kalan işlem bir sonraki görev turunda sürdürülecek.";
 }
+/** Backwards-compatible name. */
+export const askOpenAIWithTools=(system:string,prompt:string)=>askWithTools(system,prompt,"openai");
 
 /** Single-provider call (no fallback) used by the task worker's specialist/reviewer lanes. */
 export async function askProvider(provider:ProviderName,system:string,prompt:string,attachments:Attachment[]=[]):Promise<ProviderReply> {

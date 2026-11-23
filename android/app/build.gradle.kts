@@ -4,17 +4,22 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
-    namespace = "com.nexora.app"
+    namespace = "com.apex.app"
     compileSdk = 35
     defaultConfig {
+        // Kept from the NEXORA era on purpose: changing it would make installed
+        // apps unable to update in place (Android treats it as a different app).
         applicationId = "com.nexora.mobile"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 100
-        versionName = "0.1.1"
-        buildConfigField("String", "API_BASE_URL", "\"${project.findProperty("NEXORA_API_BASE_URL") ?: "https://apex-oknl.onrender.com/"}\"")
+        versionName = "0.2.0"
+        buildConfigField("String", "API_BASE_URL", "\"${(project.findProperty("APEX_API_BASE_URL") ?: project.findProperty("NEXORA_API_BASE_URL")) ?: "https://apex-oknl.onrender.com/"}\"")
     }
     signingConfigs {
+        // Legacy debug keystore reused so existing installs keep updating. Its
+        // password is not a secret worth protecting; move to a real release key
+        // stored in GitHub Secrets before any public store release.
         create("stableDebug") {
             storeFile = file("nexora-debug.keystore")
             enableV1Signing = true

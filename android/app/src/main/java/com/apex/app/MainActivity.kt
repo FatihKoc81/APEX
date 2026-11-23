@@ -1,64 +1,53 @@
-package com.nexora.app
+package com.apex.app
 
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.RecognitionListener
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.*
-import androidx.compose.runtime.DisposableEffect
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle: String) {
     Thread {
@@ -147,16 +136,66 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
     }.start()
 }
 
-private val Night = Color(0xFF080B14)
-private val Panel = Color(0xFF141A29)
 private val Cyan = Color(0xFF65E5FF)
 private val Violet = Color(0xFF9A7BFF)
+private val Night = Color(0xFF080B14)
+private val Panel = Color(0xFF141A29)
+private val ErrorRed = Color(0xFFFF8A80)
+
+// Render's free tier can take ~50 s to wake up, and a fallback chain can take
+// longer than one provider, so the read timeout is generous.
 private val http = OkHttpClient.Builder()
     .connectTimeout(60, TimeUnit.SECONDS)
-    .readTimeout(120, TimeUnit.SECONDS)
+    .readTimeout(150, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
-    .callTimeout(150, TimeUnit.SECONDS)
+    .callTimeout(180, TimeUnit.SECONDS)
     .build()
+
+private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+private fun apiUrl(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+
+data class ChatMsg(
+    val role: String,                // "user" | "assistant"
+    val text: String,
+    val provider: String = "",
+    val attachment: String = "",
+    val error: Boolean = false,
+)
+
+data class ProviderInfo(val id: String, val label: String, val configured: Boolean, val model: String, val healthy: Boolean, val lastError: String)
+
+/** HTTP error carrying the server's JSON `code`, so the UI can react (e.g. re-enroll on 401). */
+class ApiException(val status: Int, val code: String, message: String) : Exception(message)
+
+private fun loadHistory(prefs: android.content.SharedPreferences): List<ChatMsg> = try {
+    val arr = JSONArray(prefs.getString("chat_history", "[]") ?: "[]")
+    (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        ChatMsg(o.optString("role"), o.optString("text"), o.optString("provider"), o.optString("attachment"), o.optBoolean("error"))
+    }.filter { it.role == "user" || it.role == "assistant" }
+} catch (_: Exception) { emptyList() }
+
+private fun saveHistory(prefs: android.content.SharedPreferences, messages: List<ChatMsg>) {
+    val arr = JSONArray()
+    messages.takeLast(200).forEach { m ->
+        arr.put(JSONObject().put("role", m.role).put("text", m.text).put("provider", m.provider).put("attachment", m.attachment).put("error", m.error))
+    }
+    prefs.edit().putString("chat_history", arr.toString()).apply()
+}
+
+private fun readError(code: Int, raw: String): ApiException {
+    val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    val message = json.optString("error").ifBlank {
+        when (code) {
+            401 -> "Cihaz yetkisi geçersiz. Cihazı yeniden yetkilendirin."
+            404 -> "Sunucu bu özelliği tanımıyor (HTTP 404). Sunucu güncel olmayabilir."
+            429 -> "Çok fazla istek. Biraz bekleyip tekrar deneyin."
+            in 500..599 -> "Sunucu hatası (HTTP $code)."
+            else -> "HTTP $code"
+        }
+    }
+    return ApiException(code, json.optString("code"), message)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -169,30 +208,44 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ApexHome() {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
+    val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var command by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("SUNUCU BAĞLANTISI DENETLENİYOR") }
     var menuExpanded by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
-    var webSearchEnabled by remember { mutableStateOf(true) }
+    var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var speechPreview by remember { mutableStateOf("") }
     var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
-    val chatMessages = remember { mutableStateListOf<Pair<String, String>>() }
+    val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
+    var sending by remember { mutableStateOf(false) }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     val tts = remember { TextToSpeech(activity, null) }
-    var providers by remember { mutableStateOf(mapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false, "omniroute" to false)) }
-    var taskId by remember { mutableStateOf("") }
+    var providers by remember { mutableStateOf(listOf<ProviderInfo>()) }
+    var selectedProvider by remember { mutableStateOf(prefs.getString("selected_provider", "auto") ?: "auto") }
+    var providerTestResult by remember { mutableStateOf("") }
+    var providerTestBusy by remember { mutableStateOf(false) }
     var taskEvents by remember { mutableStateOf(listOf<String>()) }
-    val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var deviceToken by remember { mutableStateOf(prefs.getString("device_token", "") ?: "") }
     var inviteCode by remember { mutableStateOf("") }
     var enrollmentOpen by remember { mutableStateOf(false) }
     var enrollmentBusy by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    fun persist() = saveHistory(prefs, chatMessages.toList())
+
+    fun handleAuthLoss() {
+        prefs.edit().remove("device_token").apply()
+        deviceToken = ""
+        enrollmentOpen = true
+        status = "CİHAZ YETKİSİ GEÇERSİZ • YENİDEN YETKİLENDİRİN"
+    }
 
     fun enrollThisDevice() {
         if (inviteCode.isBlank()) { status = "DAVET KODU GEREKLİ"; return }
@@ -200,11 +253,10 @@ fun ApexHome() {
         Thread {
             try {
                 val payload = JSONObject().put("inviteCode", inviteCode.trim()).put("deviceName", android.os.Build.MODEL ?: "Android cihaz").toString()
-                val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val req = Request.Builder().url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/enroll").post(body).build()
+                val req = Request.Builder().url(apiUrl("/auth/enroll")).post(payload.toRequestBody(JSON_TYPE)).build()
                 val result = http.newCall(req).execute().use { response ->
                     val raw = response.body?.string() ?: "{}"
-                    if (!response.isSuccessful) throw Exception(JSONObject(raw).optString("error", "HTTP ${response.code}"))
+                    if (!response.isSuccessful) throw readError(response.code, raw)
                     JSONObject(raw)
                 }
                 val token = result.getString("token")
@@ -220,143 +272,241 @@ fun ApexHome() {
     }
 
     fun refreshProviders() {
+        val token = deviceToken
         Thread {
             try {
-                val req = Request.Builder()
-                    .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/providers")
-                    .header("Authorization", "Bearer " + deviceToken).get().build()
+                val req = Request.Builder().url(apiUrl("/providers")).header("Authorization", "Bearer $token").get().build()
                 val result = http.newCall(req).execute().use { response ->
-                    if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
-                    JSONArray(response.body?.string() ?: "[]")
+                    val raw = response.body?.string() ?: "[]"
+                    if (!response.isSuccessful) throw readError(response.code, raw)
+                    JSONArray(raw)
                 }
-                val state = mutableMapOf("openai" to false, "openrouter" to false, "gemini" to false, "kimi" to false, "deepseek" to false, "omniroute" to false)
-                for (i in 0 until result.length()) {
-                    val item = result.getJSONObject(i)
-                    val provider = item.optString("provider")
-                    val configured = item.optBoolean("configured")
-                    if (provider in state.keys) state[provider] = configured
+                val list = (0 until result.length()).map { i ->
+                    val o = result.getJSONObject(i)
+                    ProviderInfo(
+                        id = o.optString("provider"),
+                        label = o.optString("label").ifBlank { o.optString("provider") },
+                        configured = o.optBoolean("configured"),
+                        model = o.optString("model"),
+                        healthy = o.optBoolean("healthy", true),
+                        lastError = if (o.isNull("lastError")) "" else o.optString("lastError"),
+                    )
                 }
                 activity.runOnUiThread {
-                    providers = state
-                    val readyCount = state.values.count { it }
-                    status = if (readyCount > 0)
-                        "SUNUCU BAĞLI • $readyCount AI SAĞLAYICISI HAZIR"
-                    else "SUNUCU BAĞLI • AI API ANAHTARI GEREKLİ"
+                    providers = list
+                    val ready = list.count { it.configured }
+                    if (selectedProvider != "auto" && list.none { it.id == selectedProvider && it.configured }) {
+                        selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply()
+                    }
+                    status = if (ready > 0) "SUNUCU BAĞLI • $ready AI SAĞLAYICISI HAZIR" else "SUNUCU BAĞLI • SUNUCUDA AI API ANAHTARI YOK"
                 }
+            } catch (e: ApiException) {
+                activity.runOnUiThread { if (e.status == 401) handleAuthLoss() else status = "SUNUCU HATASI • ${e.message}" }
             } catch (e: Exception) {
-                activity.runOnUiThread {
-                    status = "SUNUCU BAĞLANTISI HATASI • ${e.message ?: "Bağlantıyı kontrol edin"}"
-                }
+                activity.runOnUiThread { status = "SUNUCUYA ULAŞILAMIYOR • ${e.message ?: "Bağlantıyı kontrol edin"}" }
             }
         }.start()
     }
 
-    fun startTask(voiceInstruction: String? = null) {
-        val instruction = (voiceInstruction ?: command).trim()
-        val fileToSend = attachmentUri
-        if (instruction.isBlank() && fileToSend == null) { status = "ÖNCE BİR TALİMAT YAZIN"; return }
-        if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
-        taskEvents = listOf("Emir alındı • sunucuya gönderiliyor")
-        status = "EMİR SUNUCUYA GÖNDERİLİYOR..."
+    fun testProviders() {
+        providerTestBusy = true; providerTestResult = "Her sağlayıcıya kısa bir test mesajı gönderiliyor…"
+        val token = deviceToken
         Thread {
-            try {
-                val attachments = JSONArray()
-                if (fileToSend != null) {
-                    val mimeType = activity.contentResolver.getType(fileToSend) ?: "application/octet-stream"
-                    val fileName = fileToSend.lastPathSegment?.substringAfterLast('/')?.take(120) ?: "ek-dosya"
-                    if (mimeType.startsWith("image/")) {
-                        val bytes = activity.contentResolver.openInputStream(fileToSend)?.use { it.readBytes() }
-                            ?: throw Exception("Eklenen görsel okunamadı")
-                        if (bytes.size > 8 * 1024 * 1024) throw Exception("Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin.")
-                        val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", encoded))
-                    } else {
-                        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", ""))
+            val text = try {
+                val req = Request.Builder().url(apiUrl("/providers/test")).header("Authorization", "Bearer $token")
+                    .post("{}".toRequestBody(JSON_TYPE)).build()
+                val body = http.newCall(req).execute().use { r ->
+                    val raw = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) throw readError(r.code, raw)
+                    JSONObject(raw)
+                }
+                val results = body.optJSONArray("results") ?: JSONArray()
+                (0 until results.length()).joinToString("\n") { i ->
+                    val o = results.getJSONObject(i)
+                    val label = o.optString("label")
+                    when {
+                        !o.optBoolean("configured") -> "○ $label: anahtar yok"
+                        o.optBoolean("ok") -> "✓ $label: ${o.optLong("latencyMs")} ms (${o.optString("model")})"
+                        else -> "✗ $label: ${o.optString("error")}"
                     }
                 }
-                val json = JSONObject().put("instruction", instruction).put("attachments", attachments).toString()
-                val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val req = Request.Builder()
-                    .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks")
-                    .header("Authorization", "Bearer " + deviceToken).post(body).build()
-                val id = http.newCall(req).execute().use { response ->
-                    val result = JSONObject(response.body?.string() ?: "{}")
-                    if (!response.isSuccessful) throw Exception(result.optString("error", "HTTP ${response.code}"))
-                    result.getString("id")
-                }
-                activity.runOnUiThread {
-                    taskId = id
-                    status = "EMİR GPT'YE İLETİLDİ • OTOMATİK DEVAM BAŞLADI"
+            } catch (e: Exception) { "Test başarısız: ${e.message}" }
+            activity.runOnUiThread { providerTestResult = text; providerTestBusy = false; refreshProviders() }
+        }.start()
+    }
+
+    fun encodeAttachment(uri: Uri?): JSONArray {
+        val attachments = JSONArray()
+        if (uri == null) return attachments
+        val mimeType = activity.contentResolver.getType(uri) ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
+        val fileName = uri.lastPathSegment?.substringAfterLast('/')?.take(120) ?: "ek-dosya"
+        if (mimeType.startsWith("image/")) {
+            val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen görsel okunamadı")
+            if (bytes.size > 8 * 1024 * 1024) throw Exception("Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin.")
+            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
+        } else {
+            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", ""))
+        }
+        return attachments
+    }
+
+    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
+    fun startTask(instruction: String) {
+        val token = deviceToken
+        sending = true
+        taskEvents = listOf("Görev sunucuya gönderiliyor")
+        Thread {
+            try {
+                val json = JSONObject().put("instruction", instruction).put("attachments", JSONArray()).toString()
+                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
+                val id = http.newCall(req).execute().use { r ->
+                    val raw = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) throw readError(r.code, raw)
+                    JSONObject(raw).getString("id")
                 }
                 while (true) {
                     Thread.sleep(2500)
-                    val poll = Request.Builder()
-                        .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks/" + id)
-                        .header("Authorization", "Bearer " + deviceToken).get().build()
-                    val task = http.newCall(poll).execute().use { response ->
-                        if (!response.isSuccessful) throw Exception("Görev durumu alınamadı: HTTP ${response.code}")
-                        JSONObject(response.body?.string() ?: "{}")
+                    val poll = Request.Builder().url(apiUrl("/tasks/$id")).header("Authorization", "Bearer $token").get().build()
+                    val task = http.newCall(poll).execute().use { r ->
+                        val raw = r.body?.string() ?: "{}"
+                        if (!r.isSuccessful) throw readError(r.code, raw)
+                        JSONObject(raw)
                     }
                     val taskStatus = task.optString("status", "running")
-                    val step = task.optInt("step", 0)
                     val eventsJson = task.optJSONArray("events") ?: JSONArray()
-                    val visibleEvents = mutableListOf<String>()
-                    for (eventIndex in 0 until eventsJson.length()) {
-                        val ev = eventsJson.optJSONObject(eventIndex) ?: continue
-                        val stage = ev.optString("stage", "agent").uppercase()
-                        val provider = ev.optString("provider", "")
-                        val detail = ev.optString("detail", "")
-                        visibleEvents.add(listOf(stage, provider, detail).filter { it.isNotBlank() }.joinToString(" • "))
+                    val visible = (0 until eventsJson.length()).mapNotNull { idx ->
+                        val ev = eventsJson.optJSONObject(idx) ?: return@mapNotNull null
+                        listOf(ev.optString("stage").uppercase(), if (ev.isNull("provider")) "" else ev.optString("provider"), ev.optString("detail"))
+                            .filter { it.isNotBlank() }.joinToString(" • ")
                     }
-                    if (taskStatus == "completed") {
-                        val answerText = task.optString("result", "").trim()
-                        if (answerText.isNotBlank()) {
-                            visibleEvents.add(answerText.takeLast(5000))
-                            activity.runOnUiThread {
-                                chatMessages.add("assistant" to answerText)
-                                if (liveVoice) tts.speak(answerText, TextToSpeech.QUEUE_FLUSH, null, "apex-live-reply")
-                            }
+                    activity.runOnUiThread { taskEvents = visible.takeLast(10) }
+                    if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) {
+                        val result = task.optString("result").trim()
+                        activity.runOnUiThread {
+                            if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
+                            else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
+                            taskEvents = emptyList(); persist()
                         }
+                        break
                     }
-                    val message = when (taskStatus) {
-                        "completed" -> "GÖREV TAMAMLANDI • ${step} TUR"
-                        "blocked" -> "GÖREV ENGELDE • ${task.optString("error")}"
-                        "failed" -> "GÖREV HATASI • ${task.optString("error")}"
-                        "paused" -> "GÜVENLİ DURAKLATMA • ${step} TUR KAYDEDİLDİ"
-                        "queued" -> "GPT OTOMATİK DEVAM İÇİN SIRADA • ${step} TUR"
-                        "cancelled" -> "GÖREV İPTAL EDİLDİ"
-                        else -> "GPT DEVAM EDİYOR • ${step}. TUR • GEMINI DENETLİYOR"
-                    }
-                    activity.runOnUiThread {
-                        status = message
-                        taskEvents = visibleEvents.takeLast(12).ifEmpty { listOf("Görev sırada • ilk ajan yanıtı bekleniyor") }
-                    }
-                    if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) break
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    status = "GÖREV GÖNDERİLEMEDİ • ${e.message ?: "Bağlantı hatası"}"
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                 }
+            } finally {
+                activity.runOnUiThread { sending = false }
             }
         }.start()
+    }
+
+    /**
+     * Send a chat message. Guarded by [sending] so a double tap cannot create a
+     * duplicate request. On retry the user bubble already exists and is reused.
+     */
+    fun sendChat(rawText: String, isRetry: Boolean = false) {
+        if (sending) return
+        val text = rawText.trim()
+        val fileToSend = if (isRetry) null else attachmentUri
+        if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
+        if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
+        val message = text.ifBlank { "Eklediğim dosyayı incele." }
+        if (!isRetry) {
+            chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
+            command = ""; attachmentUri = null; attachmentLabel = ""
+        }
+        persist()
+        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim()); return }
+
+        // Conversation context: successful turns only, most recent last.
+        val history = chatMessages.filter { !it.error }.takeLast(30)
+        val token = deviceToken
+        val provider = selectedProvider
+        sending = true
+        Thread {
+            try {
+                val messages = JSONArray()
+                history.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.text)) }
+                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", encodeAttachment(fileToSend)).toString()
+                var lastError: Exception? = null
+                var reply: JSONObject? = null
+                // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
+                for (attempt in 0..1) {
+                    try {
+                        val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
+                        reply = http.newCall(req).execute().use { r ->
+                            val raw = r.body?.string() ?: "{}"
+                            if (!r.isSuccessful) throw readError(r.code, raw)
+                            JSONObject(raw)
+                        }
+                        break
+                    } catch (e: SocketTimeoutException) { lastError = e; break }
+                    catch (e: IOException) { lastError = e; if (attempt == 0) Thread.sleep(3000) }
+                }
+                val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
+                val answer = result.optString("reply").trim()
+                val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
+                activity.runOnUiThread {
+                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label))
+                    status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
+                    persist()
+                    if (liveVoice && answer.isNotBlank()) tts.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "apex-live-reply")
+                }
+            } catch (e: Exception) {
+                val friendly = when (e) {
+                    is ApiException -> e.message ?: "Sunucu hatası"
+                    is SocketTimeoutException -> "Sunucu zamanında yanıt vermedi. Sunucu uyku modundan uyanıyor olabilir; tekrar deneyin."
+                    is IOException -> "Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin."
+                    else -> e.message ?: "Beklenmeyen hata"
+                }
+                activity.runOnUiThread {
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    chatMessages.add(ChatMsg("assistant", friendly, error = true))
+                    status = "YANIT ALINAMADI"
+                    persist()
+                }
+            } finally {
+                activity.runOnUiThread { sending = false }
+            }
+        }.start()
+    }
+
+    fun retryLast() {
+        if (sending) return
+        while (chatMessages.isNotEmpty() && chatMessages.last().error) chatMessages.removeAt(chatMessages.lastIndex)
+        val lastUser = chatMessages.lastOrNull { it.role == "user" } ?: return
+        if (chatMessages.last().role != "user") return
+        sendChat(lastUser.text, isRetry = true)
+    }
+
+    fun newChat() {
+        if (sending) return
+        command = ""; chatMessages.clear(); taskEvents = emptyList()
+        attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET"; persist()
+    }
+
+    LaunchedEffect(chatMessages.size, sending) {
+        val count = chatMessages.size + (if (sending) 1 else 0)
+        if (count > 0) listState.animateScrollToItem(count - 1)
     }
 
     LaunchedEffect(deviceToken) {
         if (deviceToken.isNotBlank()) refreshProviders()
         else Thread {
             try {
-                val req = Request.Builder().url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/status").get().build()
+                val req = Request.Builder().url(apiUrl("/auth/status")).get().build()
                 val result = http.newCall(req).execute().use { response ->
-                    if (!response.isSuccessful) throw Exception("HTTP ${response.code}")
-                    JSONObject(response.body?.string() ?: "{}")
+                    val raw = response.body?.string() ?: "{}"
+                    if (!response.isSuccessful) throw readError(response.code, raw)
+                    JSONObject(raw)
                 }
                 activity.runOnUiThread {
                     status = if (result.optBoolean("enrollmentConfigured")) "BU CİHAZ HENÜZ YETKİLENDİRİLMEDİ • DAVET KODU GEREKLİ"
                     else "SUNUCUDA DAVET KODU TANIMLI DEĞİL • YÖNETİCİ AYARI GEREKLİ"
-                    if (!result.optBoolean("enrollmentConfigured")) enrollmentOpen = false
                 }
-            } catch (_: Exception) {
-                activity.runOnUiThread { status = "YETKİ SUNUCUSUNA ULAŞILAMIYOR" }
+            } catch (e: Exception) {
+                activity.runOnUiThread { status = "YETKİ SUNUCUSUNA ULAŞILAMIYOR • ${e.message}" }
             }
         }.start()
     }
@@ -364,20 +514,18 @@ fun ApexHome() {
         tts.language = Locale("tr", "TR")
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) {
-                activity.runOnUiThread { if (liveVoice) startVoiceCapture?.invoke() }
-            }
-            override fun onError(utteranceId: String?) {
-                activity.runOnUiThread { status = "SESLİ YANIT OKUNAMADI" }
-            }
+            override fun onDone(utteranceId: String?) { activity.runOnUiThread { if (liveVoice) startVoiceCapture?.invoke() } }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { activity.runOnUiThread { status = "SESLİ YANIT OKUNAMADI" } }
         })
     }
+    DisposableEffect(tts) { onDispose { tts.stop(); tts.shutdown() } }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi • gönderilmeye hazır" }
+        if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi" }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi • gönderilmeye hazır" }
+        if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi" }
     }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap != null) {
@@ -386,8 +534,8 @@ fun ApexHome() {
             val saved = java.io.File(activity.cacheDir, "apex-camera-${System.currentTimeMillis()}.jpg")
             saved.writeBytes(output.toByteArray())
             attachmentUri = Uri.fromFile(saved)
-            attachmentLabel = "Kamera görüntüsü eklendi • gönderilmeye hazır"
-        } else attachmentLabel = "Kamera işlemi iptal edildi"
+            attachmentLabel = "Kamera görüntüsü eklendi"
+        } else attachmentLabel = ""
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startVoiceCapture?.invoke() else { status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false }
@@ -398,9 +546,9 @@ fun ApexHome() {
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { listening = true; speechPreview = "Seni dinliyorum…" }
             override fun onBeginningOfSpeech() { listening = true }
-            override fun onRmsChanged(rmsdB: Float) { }
-            override fun onBufferReceived(buffer: ByteArray?) { }
-            override fun onEndOfSpeech() { }
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 listening = false
                 if (liveVoice && error != SpeechRecognizer.ERROR_CLIENT) status = "TEKRAR DİNLEMEYE HAZIR"
@@ -410,16 +558,13 @@ fun ApexHome() {
                 listening = false
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 speechPreview = ""
-                if (spoken.isNotBlank()) {
-                    chatMessages.add("user" to spoken)
-                    status = if (liveVoice) "CANLI SOHBET • YANIT HAZIRLANIYOR" else "SESLİ MESAJ GÖNDERİLİYOR"
-                    startTask(spoken)
-                } else if (liveVoice) startVoiceCapture?.invoke()
+                if (spoken.isNotBlank()) sendChat(spoken)
+                else if (liveVoice) startVoiceCapture?.invoke()
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 speechPreview = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             }
-            override fun onEvent(eventType: Int, params: Bundle?) { }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose { recognizer?.destroy(); speechRecognizer = null }
     }
@@ -429,8 +574,7 @@ fun ApexHome() {
         } else {
             val recognizer = speechRecognizer
             if (recognizer == null) {
-                status = "BU CİHAZDA SES TANIMA HİZMETİ BULUNAMADI"
-                liveVoice = false
+                status = "BU CİHAZDA SES TANIMA HİZMETİ BULUNAMADI"; liveVoice = false
             } else {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -443,6 +587,8 @@ fun ApexHome() {
             }
         }
     }
+
+    val selectedLabel = if (selectedProvider == "auto") "Otomatik" else providers.firstOrNull { it.id == selectedProvider }?.label ?: selectedProvider
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Cyan, secondary = Violet)) {
         if (enrollmentOpen) {
@@ -458,16 +604,20 @@ fun ApexHome() {
             )
         }
         if (connectorsOpen) {
-            AlertDialog(onDismissRequest = { connectorsOpen = false }, title = { Text("Bağdaştırıcılar") },
-                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bağlı sağlayıcılar", color = Color.White)
-                    Text("OpenAI / GPT: ${if (providers["openai"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
-                    Text("OpenRouter: ${if (providers["openrouter"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
-                    Text("Gemini: ${if (providers["gemini"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
-                    Text("Kimi: ${if (providers["kimi"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
-                    Text("DeepSeek: ${if (providers["deepseek"] == true) "Bağlı" else "Kontrol gerekli"}", color = Color.LightGray)
-                    Text("Diğer servisler sunucu tarafında yapılandırılır.", color = Color.Gray, fontSize = 12.sp)
-                } }, confirmButton = { TextButton(onClick = { connectorsOpen = false }) { Text("Kapat") } })
+            AlertDialog(onDismissRequest = { connectorsOpen = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+                text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (providers.isEmpty()) Text("Sağlayıcı listesi henüz alınmadı. Cihazı yetkilendirip bağlantıları yenileyin.", color = Color.LightGray)
+                    providers.forEach { p ->
+                        val state = when { !p.configured -> "Anahtar yok"; !p.healthy -> "Geçici olarak devre dışı"; else -> "Hazır" }
+                        val color = when { !p.configured -> Color.Gray; !p.healthy -> ErrorRed; else -> Color(0xFF48D597) }
+                        Text("${p.label}: $state", color = color, fontSize = 14.sp)
+                        if (p.configured) Text("Model: ${p.model}", color = Color.Gray, fontSize = 11.sp)
+                    }
+                    if (providerTestResult.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(providerTestResult, color = Color.White, fontSize = 12.sp) }
+                    Text("API anahtarları yalnızca sunucuda tutulur.", color = Color.Gray, fontSize = 11.sp)
+                } },
+                confirmButton = { TextButton(onClick = { connectorsOpen = false }) { Text("Kapat") } },
+                dismissButton = { TextButton(onClick = { if (deviceToken.isBlank()) enrollmentOpen = true else testProviders() }, enabled = !providerTestBusy) { Text(if (providerTestBusy) "TEST EDİLİYOR…" else "BAĞLANTIYI TEST ET") } })
         }
         if (projectInfoOpen) {
             AlertDialog(onDismissRequest = { projectInfoOpen = false }, title = { Text("Projeye ekle") },
@@ -477,29 +627,37 @@ fun ApexHome() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp).height(54.dp),
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp).height(54.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        onClick = { menuExpanded = true },
-                        color = Color(0xFF20232B),
-                        shape = RoundedCornerShape(18.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343741))
-                    ) {
-                        Box(Modifier.size(width = 54.dp, height = 50.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menü", tint = Color(0xFFF2F3F5), modifier = Modifier.size(29.dp))
+                    Box {
+                        Surface(
+                            onClick = { modelMenuExpanded = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() },
+                            color = Color(0xFF20232B), shape = RoundedCornerShape(18.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF343741))
+                        ) {
+                            Row(Modifier.height(50.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("APEX", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(selectedLabel, color = Color(0xFFBFC0C5), fontSize = 13.sp, maxLines = 1)
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Model seç", tint = Color.White)
+                            }
+                        }
+                        DropdownMenu(expanded = modelMenuExpanded, onDismissRequest = { modelMenuExpanded = false }) {
+                            DropdownMenuItem(text = { Text("Otomatik (en hızlı çalışan)") }, onClick = {
+                                selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenuExpanded = false
+                            })
+                            providers.filter { it.configured }.forEach { p ->
+                                DropdownMenuItem(text = { Text("${p.label} • ${p.model}" + if (!p.healthy) " (sorunlu)" else "") }, onClick = {
+                                    selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenuExpanded = false
+                                })
+                            }
+                            if (providers.none { it.configured }) DropdownMenuItem(text = { Text("Hazır sağlayıcı yok") }, onClick = { modelMenuExpanded = false }, enabled = false)
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.background(Color(0xFF20232B), RoundedCornerShape(18.dp))
-                            .then(Modifier)
-                    ) {
-                        IconButton(onClick = {
-                            command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""
-                            attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET"
-                        }, modifier = Modifier.size(width = 52.dp, height = 50.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.background(Color(0xFF20232B), RoundedCornerShape(18.dp))) {
+                        IconButton(onClick = { newChat() }, modifier = Modifier.size(width = 52.dp, height = 50.dp)) {
                             Icon(Icons.Default.Edit, contentDescription = "Yeni sohbet", tint = Color.White, modifier = Modifier.size(25.dp))
                         }
                         Box(Modifier.width(1.dp).height(28.dp).background(Color(0xFF41434B)))
@@ -508,72 +666,42 @@ fun ApexHome() {
                                 Icon(Icons.Default.MoreVert, contentDescription = "Diğer seçenekler", tint = Color.White, modifier = Modifier.size(25.dp))
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Yeni sohbet") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = {
-                                    menuExpanded = false; command = ""; chatMessages.clear(); taskEvents = emptyList(); taskId = ""; attachmentUri = null; attachmentLabel = ""; status = "YENİ SOHBET"
-                                })
+                                DropdownMenuItem(text = { Text("Yeni sohbet") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menuExpanded = false; newChat() })
                                 DropdownMenuItem(text = { Text("Güncellemeleri denetle") }, leadingIcon = { Icon(Icons.Default.SystemUpdate, null) }, onClick = {
                                     menuExpanded = false; checkApkUpdate(activity, "apex-", "APEX")
                                 })
                                 DropdownMenuItem(text = { Text("Bu cihazı yetkilendir") }, onClick = { menuExpanded = false; enrollmentOpen = true })
                                 DropdownMenuItem(text = { Text("Bağlantıları yenile") }, onClick = { menuExpanded = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() })
-                                DropdownMenuItem(text = { Text("Bağdaştırıcılar") }, onClick = { menuExpanded = false; connectorsOpen = true })
+                                DropdownMenuItem(text = { Text("Yapay zekâ sağlayıcıları") }, onClick = { menuExpanded = false; connectorsOpen = true })
                             }
                         }
                     }
                 }
+                Text(status, color = if (status.contains("HATA") || status.contains("ALINAMADI") || status.contains("GEÇERSİZ") || status.contains("ULAŞILAMIYOR")) ErrorRed else Color(0xFF6E7380),
+                    fontSize = 10.sp, letterSpacing = 0.6.sp, maxLines = 1, modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 4.dp))
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (chatMessages.isEmpty() && taskEvents.isEmpty()) {
+                    if (chatMessages.isEmpty() && !sending && taskEvents.isEmpty()) {
                         Column(
                             modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            Image(
-                                painter = painterResource(R.drawable.apex_logo),
-                                contentDescription = "APEX Yapay Zeka Üssü",
-                                modifier = Modifier.size(124.dp)
-                            )
-                            Text(
-                                "Aklında ne var?",
-                                color = Color(0xFFF4F4F5),
-                                fontSize = 25.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = (-0.35).sp
-                            )
-                            Text(
-                                "Fikrini yaz. Birlikte gerçeğe dönüştürelim.",
-                                color = Color(0xFF85858D),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Image(painter = painterResource(R.drawable.apex_logo), contentDescription = "APEX Yapay Zeka Üssü", modifier = Modifier.size(124.dp))
+                            Text("Aklında ne var?", color = Color(0xFFF4F4F5), fontSize = 25.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.35).sp)
+                            Text("Fikrini yaz. Birlikte gerçeğe dönüştürelim.", color = Color(0xFF85858D), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                     } else {
-                        Column(
-                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(13.dp)
                         ) {
-                            chatMessages.forEach { (role, message) ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (role == "user") Arrangement.End else Arrangement.Start) {
-                                    Surface(
-                                        modifier = Modifier.widthIn(max = 320.dp),
-                                        color = if (role == "user") Color(0xFF25272B) else Color.Transparent,
-                                        shape = RoundedCornerShape(20.dp)
-                                    ) {
-                                        Text(message, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp,
-                                            modifier = Modifier.padding(horizontal = if (role == "user") 15.dp else 2.dp, vertical = 10.dp))
-                                    }
-                                }
+                            itemsIndexed(chatMessages) { index, msg ->
+                                MessageBubble(msg, showRetry = msg.error && index == chatMessages.lastIndex && !sending, onRetry = { retryLast() })
                             }
-                            if (taskEvents.isNotEmpty()) {
-                                Text("CANLI AJAN AKIŞI", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                taskEvents.takeLast(10).forEachIndexed { index, line ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                        Box(Modifier.padding(top = 4.dp).size(7.dp).background(if (index == taskEvents.lastIndex) Cyan else Color(0xFF536078), RoundedCornerShape(50)))
-                                        Text(line, color = if (index == taskEvents.lastIndex) Color.White else Color(0xFF9EA9BC), fontSize = 11.sp, lineHeight = 16.sp)
-                                    }
-                                }
-                            }
+                            if (sending) item { TypingIndicator(taskEvents) }
                         }
                     }
                 }
@@ -595,6 +723,13 @@ fun ApexHome() {
                     }
                 }
 
+                if (attachmentLabel.isNotBlank()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("📎 $attachmentLabel", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { attachmentUri = null; attachmentLabel = "" }) { Text("Kaldır") }
+                    }
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
                     color = Color(0xFF25262B),
@@ -606,23 +741,25 @@ fun ApexHome() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        IconButton(
-                            onClick = { addExpanded = true },
-                            modifier = Modifier.size(46.dp).background(Color(0xFF3B3D43), RoundedCornerShape(50))
-                        ) {
+                        IconButton(onClick = { addExpanded = true }, modifier = Modifier.size(46.dp).background(Color(0xFF3B3D43), RoundedCornerShape(50))) {
                             Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White, modifier = Modifier.size(29.dp))
                         }
                         Box(Modifier.weight(1f).heightIn(min = 42.dp, max = 118.dp).padding(horizontal = 5.dp, vertical = 7.dp), contentAlignment = Alignment.CenterStart) {
-                            if (command.isEmpty()) Text("APEX'e mesaj yaz", color = Color(0xFFBFC0C5), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "APEX'e mesaj yaz", color = Color(0xFFBFC0C5), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             BasicTextField(
                                 value = command,
                                 onValueChange = { command = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 22.sp),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
                                 maxLines = 5
                             )
                         }
-                        if (command.isBlank() && attachmentUri == null) {
+                        if (sending) {
+                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp, color = Color.White)
+                            }
+                        } else if (command.isBlank() && attachmentUri == null) {
                             IconButton(onClick = { liveVoice = false; startVoiceCapture?.invoke() }, modifier = Modifier.size(42.dp)) {
                                 Icon(Icons.Default.Mic, "Sesli mesaj", tint = Color.White, modifier = Modifier.size(25.dp))
                             }
@@ -640,12 +777,7 @@ fun ApexHome() {
                             }
                         } else {
                             FilledIconButton(
-                                onClick = {
-                                    val message = command.ifBlank { "Eklediğim dosyayı incele." }
-                                    chatMessages.add("user" to (message + if (attachmentLabel.isNotBlank()) "\n📎 " + attachmentLabel else ""))
-                                    startTask(message)
-                                    command = ""; attachmentUri = null; attachmentLabel = ""
-                                },
+                                onClick = { sendChat(command) },
                                 modifier = Modifier.size(44.dp),
                                 shape = RoundedCornerShape(50),
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black)
@@ -660,7 +792,7 @@ fun ApexHome() {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.width(36.dp))
-                        Text("Sohbete ekle", modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Sohbete ekle", modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                         IconButton(onClick = { addExpanded = false }) { Text("×", fontSize = 26.sp, color = Color.White) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -689,36 +821,58 @@ fun ApexHome() {
                     Surface(Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 4.dp)) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Public, null, tint = Color.White, modifier = Modifier.size(27.dp)); Spacer(Modifier.width(14.dp))
-                            Text("Web araması", modifier = Modifier.weight(1f), fontSize = 17.sp)
-                            Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it })
+                            Column(Modifier.weight(1f)) { Text("Web araması", fontSize = 17.sp); Text("Yakında • henüz sunucuda etkin değil", color = Color.Gray, fontSize = 12.sp) }
+                            Switch(checked = webSearchEnabled, onCheckedChange = { webSearchEnabled = it }, enabled = false)
                         }
                     }
                     Surface(onClick = { addExpanded = false; connectorsOpen = true }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF252527), shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp, topStart = 4.dp, topEnd = 4.dp)) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(27.dp)); Spacer(Modifier.width(14.dp))
-                            Text("Bağdaştırıcılar", modifier = Modifier.weight(1f), fontSize = 17.sp); Text("›", color = Color.Gray, fontSize = 26.sp)
+                            Text("Yapay zekâ sağlayıcıları", modifier = Modifier.weight(1f), fontSize = 17.sp); Text("›", color = Color.Gray, fontSize = 26.sp)
                         }
                     }
                 }
             }
         }
-}
-
+    }
 }
 
 @Composable
-private fun ProviderTile(name: String, role: String, configured: Boolean, accent: Color, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier.fillMaxHeight(), color = Panel, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(if (configured) Color(0xFF48D597) else accent, RoundedCornerShape(50)))
-                Spacer(Modifier.width(7.dp))
-                Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit) {
+    val isUser = msg.role == "user"
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+        Surface(
+            modifier = Modifier.widthIn(max = if (isUser) 320.dp else 640.dp),
+            color = when { isUser -> Color(0xFF25272B); msg.error -> Color(0xFF2A1A1A); else -> Color.Transparent },
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.padding(horizontal = if (isUser || msg.error) 15.dp else 2.dp, vertical = 10.dp)) {
+                SelectionContainer {
+                    Text(if (msg.error) "⚠ ${msg.text}" else msg.text, color = if (msg.error) ErrorRed else Color.White, fontSize = 15.sp, lineHeight = 22.sp)
+                }
+                if (msg.attachment.isNotBlank()) Text("📎 ${msg.attachment}", color = Color.Gray, fontSize = 12.sp)
             }
-            Spacer(Modifier.height(5.dp))
-            Text(role, color = Color.LightGray, fontSize = 9.sp, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            Text(if (configured) "API HAZIR" else "API ANAHTARI EKSİK", color = if (configured) Color(0xFF48D597) else Color.Gray, fontSize = 8.sp, maxLines = 1)
         }
+        if (!isUser && !msg.error && msg.provider.isNotBlank()) Text(msg.provider, color = Color(0xFF5C6270), fontSize = 10.sp, modifier = Modifier.padding(start = 2.dp))
+        if (showRetry) TextButton(onClick = onRetry) { Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Tekrar dene") }
+    }
+}
+
+@Composable
+private fun TypingIndicator(taskEvents: List<String>) {
+    val transition = rememberInfiniteTransition(label = "typing")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+            repeat(3) { i ->
+                val alpha by transition.animateFloat(
+                    initialValue = 0.25f, targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(600, delayMillis = i * 180), RepeatMode.Reverse), label = "dot$i"
+                )
+                Box(Modifier.size(8.dp).background(Cyan.copy(alpha = alpha), RoundedCornerShape(50)))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text("APEX yanıt hazırlıyor…", color = Color(0xFF9EA9BC), fontSize = 12.sp)
+        }
+        taskEvents.takeLast(6).forEach { line -> Text("• $line", color = Color(0xFF7E8798), fontSize = 11.sp, lineHeight = 15.sp) }
     }
 }

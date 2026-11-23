@@ -831,8 +831,7 @@ fun ApexHome() {
                             Spacer(Modifier.width(10.dp))
                             Text("APEX", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        DrawerRow(Icons.Outlined.Edit, "Yeni sohbet", enabled = !sending) { newChat(); closeDrawer() }
-                        Text("Sohbet geçmişi", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp))
+                        Text("Sohbet geçmişi", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 6.dp))
                         val fmt = remember { java.text.SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             if (chatMessages.isNotEmpty()) item(key = "current") {
@@ -867,6 +866,19 @@ fun ApexHome() {
                         DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() }
                         DrawerRow(Icons.Default.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true }
                         DrawerRow(Icons.Default.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") }
+                        // "Yeni sohbet" at the bottom as a prominent rounded button.
+                        Surface(
+                            color = CardColor, shape = RoundedCornerShape(50), enabled = !sending,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                            onClick = { newChat(); closeDrawer() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Edit, contentDescription = null, tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Yeni sohbet", color = if (sending) TextMuted else TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
                         Text(status, fontSize = 11.sp, color = if (isErrorStatus(status)) ErrorRed else TextMuted, maxLines = 2, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
                     }
                 }

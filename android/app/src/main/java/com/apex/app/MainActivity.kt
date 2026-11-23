@@ -240,6 +240,8 @@ fun ApexHome() {
     var voiceCaption by remember { mutableStateOf("") }
     // Recent microphone levels for the dictation waveform inside the composer.
     val dictationLevels = remember { mutableStateListOf<Float>() }
+    // Set when the user taps ✓ during dictation: the recognised text is sent right away.
+    var sendAfterDictation by remember { mutableStateOf(false) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
@@ -595,6 +597,7 @@ fun ApexHome() {
             override fun onError(error: Int) {
                 listening = false; voiceRms = 0f
                 if (!liveVoice) {
+                    sendAfterDictation = false
                     if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_CLIENT)
                         status = "SESLİ GİRİŞ TAMAMLANAMADI ($error)"
                     return
@@ -628,9 +631,17 @@ fun ApexHome() {
                     }
                     voiceState = "thinking"; voiceCaption = spoken
                     sendChat(spoken)
-                } else if (spoken.isNotBlank()) {
-                    // Dictation: put the words into the composer, the user decides when to send.
-                    command = listOf(command.trim(), spoken).filter { it.isNotBlank() }.joinToString(" ")
+                } else {
+                    val text = listOf(command.trim(), spoken).filter { it.isNotBlank() }.joinToString(" ")
+                    if (sendAfterDictation && text.isNotBlank()) {
+                        // ✓ was tapped: send immediately instead of waiting in the composer.
+                        sendAfterDictation = false
+                        sendChat(text)
+                    } else {
+                        // Dictation ended on its own: put the words into the composer.
+                        sendAfterDictation = false
+                        command = text
+                    }
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
@@ -878,14 +889,14 @@ fun ApexHome() {
                                 // ChatGPT-style dictation: live waveform in place of the text field,
                                 // cancel (✕) and finish (✓) on the right; the composer does not move.
                                 DictationWaveform(dictationLevels, Modifier.weight(1f).height(36.dp))
-                                IconButton(onClick = { speechRecognizer?.cancel(); listening = false; dictationLevels.clear() }, modifier = Modifier.size(40.dp)) {
+                                IconButton(onClick = { sendAfterDictation = false; speechRecognizer?.cancel(); listening = false; dictationLevels.clear() }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "Dikteyi iptal et", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
                                 Spacer(Modifier.width(4.dp))
                                 Box(
-                                    Modifier.size(38.dp).clip(CircleShape).background(Color.White).clickable { speechRecognizer?.stopListening() },
+                                    Modifier.size(38.dp).clip(CircleShape).background(Color.White).clickable { sendAfterDictation = true; speechRecognizer?.stopListening() },
                                     contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir", tint = Color.Black, modifier = Modifier.size(21.dp)) }
+                                ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir ve gönder", tint = Color.Black, modifier = Modifier.size(21.dp)) }
                             } else {
                             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                 if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)

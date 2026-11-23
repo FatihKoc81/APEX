@@ -5,6 +5,10 @@ on:
     paths:
       - 'server/**'
       - '.github/workflows/server-build.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-build.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +22,10 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         working-directory: server
-        run: npm install
+        run: npm ci
       - name: TypeScript build
         working-directory: server
         run: npm run build
+      - name: Tests
+        working-directory: server
+        run: npm test

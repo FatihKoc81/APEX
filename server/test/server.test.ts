@@ -1,0 +1,267 @@
+// Run with: npm test  (sets NODE_ENV=test and an in-memory SQLite database)
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+
+process.env.DATABASE_PATH = ":memory:";
+process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
+process.env.APEX_ADMIN_TOKEN = "test-admin";
+process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
+const PROVIDER_ENV = ["OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER"];
+for (const k of PROVIDER_ENV) delete process.env[k];
+
+const llm = await import("../src/llm.js");
+const { createApp } = await import("../src/app.js");
+const auth = await import("../src/auth.js");
+
+const realCall = llm.transport.call;
+let server: Server;
+let base = "";
+
+before(async () => {
+  server = createApp().listen(0);
+  await new Promise(r => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => { server.close(); });
+beforeEach(() => {
+  for (const k of PROVIDER_ENV) delete process.env[k];
+  llm.resetProviderHealth();
+  llm.transport.call = realCall;
+});
+
+async function enroll(): Promise<string> {
+  const r = await fetch(`${base}/auth/enroll`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ inviteCode: "test-invite-code", deviceName: "test" }) });
+  assert.equal(r.status, 201);
+  return (await r.json()).token;
+}
+const post = (path: string, token: string, body: unknown) =>
+  fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+
+// ---- router ----------------------------------------------------------------
+
+test("provider config never reports configured without a key", () => {
+  process.env.FREELLMAPI_API_KEY = "x"; // base URL missing
+  const free = llm.providerConfigs().find(c => c.id === "freellmapi")!;
+  assert.equal(free.configured, false);
+  assert.deepEqual(free.missing, ["FREELLMAPI_BASE_URL"]);
+  assert.equal(llm.providerConfigs().find(c => c.id === "openai")!.configured, false);
+});
+
+test("chat falls back to the next provider when the first fails", async () => {
+  process.env.OPENAI_API_KEY = "k1"; process.env.GEMINI_API_KEY = "k2";
+  const calls: string[] = [];
+  llm.transport.call = async (cfg) => {
+    calls.push(cfg.id);
+    if (cfg.id === "openai") throw new llm.ProviderError("openai", "rate_limit", "quota", 429);
+    return { text: "merhaba", model: cfg.model };
+  };
+  const r = await llm.chat({ messages: [{ role: "user", content: "selam" }] });
+  assert.equal(r.reply, "merhaba");
+  assert.equal(r.provider, "gemini");
+  assert.equal(r.fallbackUsed, true);
+  assert.deepEqual(calls, ["openai", "gemini"]);
+  assert.equal(r.attempts[0].errorKind, "rate_limit");
+  // openai is now cooling down, so the next auto request starts with gemini.
+  calls.length = 0;
+  await llm.chat({ messages: [{ role: "user", content: "tekrar" }] });
+  assert.deepEqual(calls, ["gemini"]);
+});
+
+test("a hanging provider is aborted by the per-attempt timeout", async () => {
+  process.env.OPENAI_API_KEY = "k1"; process.env.GROQ_API_KEY = "k3";
+  llm.transport.call = (cfg, input) => cfg.id === "openai"
+    ? new Promise((_res, rej) => input.signal.addEventListener("abort", () => rej(new Error("aborted"))))
+    : Promise.resolve({ text: "hızlı yanıt", model: "m" });
+  const t0 = Date.now();
+  const r = await llm.chat({ messages: [{ role: "user", content: "x" }], timeoutMs: 150, budgetMs: 10_000 });
+  assert.ok(Date.now() - t0 < 2_000);
+  assert.equal(r.provider, "groq");
+  assert.equal(r.attempts[0].errorKind, "timeout");
+});
+
+test("all providers failing raises AllProvidersFailedError with attempts", async () => {
+  process.env.OPENAI_API_KEY = "k1"; process.env.ANTHROPIC_API_KEY = "k2";
+  llm.transport.call = async (cfg) => { throw new llm.ProviderError(cfg.id, "auth", "Incorrect API key sk-abcdefghijklmnopqrstuvwxyz", 401); };
+  await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => {
+    assert.ok(e instanceof llm.AllProvidersFailedError);
+    assert.equal(e.attempts.length, 2);
+    assert.ok(!JSON.stringify(e.attempts).includes("sk-abcdefghijklmnop"), "keys must be redacted");
+    return true;
+  });
+});
+
+test("strict provider selection does not fall back", async () => {
+  process.env.OPENAI_API_KEY = "k1"; process.env.GEMINI_API_KEY = "k2";
+  llm.transport.call = async (cfg) => { if (cfg.id === "gemini") throw new llm.ProviderError("gemini", "upstream", "down", 503); return { text: "ok", model: "m" }; };
+  await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }], provider: "gemini", strict: true }));
+  const r = await llm.chat({ messages: [{ role: "user", content: "x" }], provider: "gemini" });
+  assert.equal(r.provider, "openai");
+});
+
+test("requested provider is tried first", async () => {
+  process.env.OPENAI_API_KEY = "k1"; process.env.DEEPSEEK_API_KEY = "k2";
+  llm.transport.call = async (cfg) => ({ text: cfg.id, model: "m" });
+  const r = await llm.chat({ messages: [{ role: "user", content: "x" }], provider: "deepseek" });
+  assert.equal(r.provider, "deepseek");
+});
+
+test("OpenAI-compatible adapter parses replies and maps HTTP errors", async () => {
+  process.env.OPENROUTER_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  let sentBody: any;
+  try {
+    globalThis.fetch = (async (_url: any, init: any) => {
+      sentBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ model: "x/y", choices: [{ message: { content: "  cevap  " } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "assistant", content: "önce" }, { role: "user", content: "soru" }], attachments: [{ name: "a.png", mimeType: "image/png", data: "AAAA" }] });
+    assert.equal(r.reply, "cevap");
+    assert.equal(sentBody.messages[0].role, "system");
+    assert.equal(sentBody.messages.length, 3);
+    assert.equal(sentBody.messages[2].content[1].type, "image_url");
+
+    llm.resetProviderHealth();
+    globalThis.fetch = (async () => new Response("<html>bad gateway</html>", { status: 502 })) as any;
+    await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => e.attempts[0].errorKind === "upstream");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+// ---- auth ------------------------------------------------------------------
+
+test("signed device tokens survive a lost devices table", async () => {
+  const token = await enroll();
+  assert.ok(token.startsWith("apx1."));
+  const { db } = await import("../src/db.js");
+  db.prepare("DELETE FROM devices").run(); // simulate Render wiping the disk
+  assert.ok(auth.verifyDeviceToken(token));
+  const tampered = token.slice(0, -2) + (token.endsWith("A") ? "BB" : "AA");
+  assert.equal(auth.verifyDeviceToken(tampered), null);
+});
+
+test("revoked device is rejected", async () => {
+  const token = await enroll();
+  const id = auth.verifyDeviceToken(token)!.id;
+  assert.ok(auth.revokeDevice(id));
+  const r = await fetch(`${base}/providers`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 401);
+});
+
+test("wrong invite code is refused", async () => {
+  const r = await fetch(`${base}/auth/enroll`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ inviteCode: "nope" }) });
+  assert.equal(r.status, 403);
+});
+
+// ---- HTTP ------------------------------------------------------------------
+
+test("GET /health and /auth/status respond", async () => {
+  const h = await (await fetch(`${base}/health`)).json();
+  assert.equal(h.ok, true);
+  assert.equal(h.service, "APEX");
+  const s = await (await fetch(`${base}/auth/status`)).json();
+  assert.equal(s.enrollmentConfigured, true);
+});
+
+test("unknown routes return JSON 404", async () => {
+  const r = await fetch(`${base}/nope`);
+  assert.equal(r.status, 404);
+  assert.equal((await r.json()).code, "not_found");
+});
+
+test("POST /chat requires a device token", async () => {
+  const r = await fetch(`${base}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(r.status, 401);
+});
+
+test("POST /chat returns a reply with provider metadata", async () => {
+  process.env.GEMINI_API_KEY = "k";
+  let seen: any;
+  llm.transport.call = async (cfg, input) => { seen = input; return { text: "Merhaba, ben APEX.", model: cfg.model }; };
+  const token = await enroll();
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Selam" }, { role: "assistant", content: "Merhaba" }, { role: "user", content: "Nasılsın?" }] });
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.reply, "Merhaba, ben APEX.");
+  assert.equal(body.provider, "gemini");
+  assert.equal(seen.messages.length, 3, "conversation history is forwarded");
+});
+
+test("POST /chat validates input", async () => {
+  process.env.GEMINI_API_KEY = "k";
+  const token = await enroll();
+  assert.equal((await post("/chat", token, { messages: [] })).status, 400);
+  assert.equal((await post("/chat", token, { messages: [{ role: "assistant", content: "x" }] })).status, 400);
+  assert.equal((await post("/chat", token, { messages: [{ role: "user", content: "x" }], provider: "bogus" })).status, 400);
+  const bad = await fetch(`${base}/chat`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: "{not json" });
+  assert.equal(bad.status, 400);
+});
+
+test("POST /chat reports clearly when no provider is configured", async () => {
+  const token = await enroll();
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "x" }] });
+  assert.equal(r.status, 503);
+  assert.equal((await r.json()).code, "no_provider");
+});
+
+test("POST /chat returns 502 with attempts when every provider fails", async () => {
+  process.env.OPENAI_API_KEY = "k";
+  llm.transport.call = async (cfg) => { throw new llm.ProviderError(cfg.id, "upstream", "boom", 500); };
+  const token = await enroll();
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "x" }] });
+  assert.equal(r.status, 502);
+  const body = await r.json();
+  assert.equal(body.code, "all_providers_failed");
+  assert.equal(body.attempts[0].provider, "openai");
+});
+
+test("GET /providers lists every provider without leaking keys", async () => {
+  process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value-123";
+  const token = await enroll();
+  const r = await fetch(`${base}/providers`, { headers: { authorization: `Bearer ${token}` } });
+  const text = await r.text();
+  assert.ok(!text.includes("sk-ant-secret-value-123"));
+  const list = JSON.parse(text);
+  assert.equal(list.find((p: any) => p.provider === "anthropic").configured, true);
+  assert.equal(list.length, llm.PROVIDER_IDS.length);
+});
+
+test("POST /chat is rate limited per device", async () => {
+  process.env.GEMINI_API_KEY = "k";
+  llm.transport.call = async () => ({ text: "ok", model: "m" });
+  const token = await enroll();
+  let limited = 0;
+  for (let i = 0; i < 32; i++) if ((await post("/chat", token, { messages: [{ role: "user", content: "x" }] })).status === 429) limited++;
+  assert.ok(limited >= 2);
+});
+
+test("Anthropic adapter sends a valid Messages request and handles refusal", async () => {
+  process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+  const realFetch = globalThis.fetch;
+  let url = "", sent: any, headers: any;
+  const reply = (stop: string, text: string) => new Response(JSON.stringify({
+    id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: stop, stop_sequence: null,
+    content: text ? [{ type: "text", text }] : [], usage: { input_tokens: 1, output_tokens: 1 },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    globalThis.fetch = (async (u: any, init: any) => { url = String(u); sent = JSON.parse(init.body); headers = new Headers(init.headers); return reply("end_turn", "Claude yanıtı"); }) as any;
+    const r = await llm.chat({ messages: [{ role: "assistant", content: "giriş" }, { role: "user", content: "a" }, { role: "user", content: "b" }] });
+    assert.equal(r.reply, "Claude yanıtı");
+    assert.ok(url.includes("/v1/messages"));
+    assert.equal(sent.model, "claude-opus-5-5");
+    assert.equal(typeof sent.system, "string");
+    assert.equal(sent.messages.length, 1, "leading assistant dropped, consecutive user turns merged");
+    assert.equal(sent.messages[0].content, "a\n\nb");
+    assert.equal(sent.fallbacks, "default");
+    assert.ok(String(headers.get("anthropic-beta")).includes("server-side-fallback-2026-07-01"));
+
+    // The SDK client captures fetch at construction, so use a fresh key (fresh client) per scenario.
+    llm.resetProviderHealth(); process.env.ANTHROPIC_API_KEY = "sk-ant-test-2";
+    globalThis.fetch = (async () => reply("refusal", "")) as any;
+    await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => e.attempts[0].errorKind === "refusal");
+
+    llm.resetProviderHealth(); process.env.ANTHROPIC_API_KEY = "sk-ant-test-3";
+    globalThis.fetch = (async () => new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }), { status: 401, headers: { "content-type": "application/json" } })) as any;
+    await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => e.attempts[0].errorKind === "auth");
+  } finally { globalThis.fetch = realFetch; }
+});

@@ -1,0 +1,326 @@
+// APEX multi-provider chat router.
+//
+// Every provider is called server-side only. A chat request walks an ordered
+// provider list; each attempt has its own timeout and the whole request has a
+// total time budget. A failing provider is put on a short cooldown so the next
+// request does not wait on it again.
+import Anthropic from "@anthropic-ai/sdk";
+import { log, sanitizeError } from "./logger.js";
+
+export type ProviderId =
+  | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
+  | "freellmapi" | "omniroute" | "9router";
+
+export type ChatRole = "user" | "assistant";
+export type ChatMessage = { role: ChatRole; content: string };
+export type Attachment = { name: string; mimeType: string; data: string };
+
+export type ProviderConfig = {
+  id: ProviderId;
+  label: string;
+  kind: "openai" | "anthropic";
+  baseUrl?: string;
+  key?: string;
+  keyEnv: string | null;
+  model: string;
+  configured: boolean;
+  missing: string[];
+};
+
+type Def = {
+  id: ProviderId; label: string; kind: "openai" | "anthropic";
+  keyEnvs: string[]; baseUrl?: string; baseUrlEnv?: string;
+  modelEnv: string; defaultModel: string;
+};
+
+const DEFS: Def[] = [
+  { id: "openai", label: "OpenAI / ChatGPT", kind: "openai", keyEnvs: ["OPENAI_API_KEY", "OPENAI_KEY"], baseUrl: "https://api.openai.com/v1", modelEnv: "OPENAI_MODEL", defaultModel: "gpt-4.1-mini" },
+  { id: "anthropic", label: "Anthropic Claude", kind: "anthropic", keyEnvs: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"], modelEnv: "ANTHROPIC_MODEL", defaultModel: "claude-opus-5-5" },
+  { id: "gemini", label: "Google Gemini", kind: "openai", keyEnvs: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"], baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", modelEnv: "GEMINI_MODEL", defaultModel: "gemini-2.5-flash" },
+  { id: "openrouter", label: "OpenRouter", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "OPENROUTER_MODEL", defaultModel: "openrouter/free" },
+  { id: "groq", label: "Groq", kind: "openai", keyEnvs: ["GROQ_API_KEY"], baseUrl: "https://api.groq.com/openai/v1", modelEnv: "GROQ_MODEL", defaultModel: "llama-3.3-70b-versatile" },
+  { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
+  { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
+  { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
+  { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
+];
+
+export const PROVIDER_IDS = DEFS.map(d => d.id);
+
+function env(name: string): string | undefined {
+  const v = process.env[name]?.trim();
+  return v ? v : undefined;
+}
+
+/** Read provider configuration from the environment (at call time, so tests and restarts see changes). */
+export function providerConfigs(): ProviderConfig[] {
+  return DEFS.map(def => {
+    const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
+    const baseUrl = def.baseUrl ?? (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined);
+    const missing: string[] = [];
+    if (!keyEnv) missing.push(def.keyEnvs[0]);
+    if (def.kind === "openai" && !baseUrl && def.baseUrlEnv) missing.push(def.baseUrlEnv);
+    return {
+      id: def.id, label: def.label, kind: def.kind,
+      baseUrl: baseUrl?.replace(/\/+$/, ""),
+      key: keyEnv ? env(keyEnv) : undefined,
+      keyEnv, model: env(def.modelEnv) ?? def.defaultModel,
+      configured: missing.length === 0, missing,
+    };
+  });
+}
+
+/** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
+export function providerOrder(): ProviderId[] {
+  const raw = env("APEX_PROVIDER_ORDER");
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...PROVIDER_IDS])];
+}
+
+// ---- health / cooldown -----------------------------------------------------
+
+type Health = { failures: number; cooldownUntil: number; lastError?: string; lastErrorAt?: string; lastOkAt?: string; lastLatencyMs?: number };
+const health = new Map<ProviderId, Health>();
+
+function h(id: ProviderId): Health {
+  let x = health.get(id);
+  if (!x) { x = { failures: 0, cooldownUntil: 0 }; health.set(id, x); }
+  return x;
+}
+function markOk(id: ProviderId, ms: number) {
+  const x = h(id); x.failures = 0; x.cooldownUntil = 0; x.lastOkAt = new Date().toISOString(); x.lastLatencyMs = ms;
+}
+function markFail(id: ProviderId, err: ProviderError) {
+  const x = h(id);
+  x.failures++;
+  x.lastError = err.message; x.lastErrorAt = new Date().toISOString();
+  // Bad keys will not fix themselves; transient errors back off exponentially.
+  const base = err.kind === "auth" ? 10 * 60_000 : 15_000;
+  x.cooldownUntil = Date.now() + Math.min(base * 2 ** Math.min(x.failures - 1, 4), 15 * 60_000);
+}
+export function providerHealth(id: ProviderId) {
+  const x = h(id);
+  return {
+    healthy: x.cooldownUntil <= Date.now(),
+    cooldownUntil: x.cooldownUntil > Date.now() ? new Date(x.cooldownUntil).toISOString() : null,
+    lastError: x.lastError ?? null, lastErrorAt: x.lastErrorAt ?? null,
+    lastOkAt: x.lastOkAt ?? null, lastLatencyMs: x.lastLatencyMs ?? null,
+  };
+}
+export function resetProviderHealth() { health.clear(); }
+
+// ---- errors ----------------------------------------------------------------
+
+export type ErrorKind = "timeout" | "auth" | "rate_limit" | "upstream" | "bad_request" | "empty" | "network" | "refusal" | "config";
+export class ProviderError extends Error {
+  constructor(public provider: ProviderId, public kind: ErrorKind, message: string, public status?: number) {
+    super(sanitizeError(message));
+  }
+}
+function kindFromStatus(status: number): ErrorKind {
+  if (status === 401 || status === 403) return "auth";
+  if (status === 408) return "timeout";
+  if (status === 429) return "rate_limit";
+  if (status >= 500) return "upstream";
+  return "bad_request";
+}
+
+// ---- provider calls --------------------------------------------------------
+
+export const SYSTEM_PROMPT =
+  "Sen APEX'sin: çoklu yapay zekâ destekli bir komuta merkezi asistanı. Kullanıcıya varsayılan olarak Türkçe, " +
+  "açık, doğrudan ve doğru yanıt ver. Basit sorulara kısa cevap ver; gerektiğinde madde ve kod blokları kullan. " +
+  "Bilmediğin bir şeyi uydurma, emin değilsen söyle. Yapmadığın bir dış işlemi yapılmış gibi anlatma.";
+
+type CallInput = { system: string; messages: ChatMessage[]; attachments: Attachment[]; maxTokens: number; signal: AbortSignal };
+
+async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
+  const msgs: any[] = [{ role: "system", content: input.system }];
+  input.messages.forEach((m, i) => {
+    const isLast = i === input.messages.length - 1;
+    if (isLast && m.role === "user" && input.attachments.length) {
+      const parts: any[] = [{ type: "text", text: m.content }];
+      for (const a of input.attachments) {
+        if (a.mimeType.startsWith("image/") && a.data) parts.push({ type: "image_url", image_url: { url: `data:${a.mimeType};base64,${a.data}` } });
+        else parts.push({ type: "text", text: `Ek dosya: ${a.name} (${a.mimeType}); bu dosya türünün içeriği henüz okunamıyor.` });
+      }
+      msgs.push({ role: "user", content: parts });
+    } else msgs.push({ role: m.role, content: m.content });
+  });
+  const headers: Record<string, string> = { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" };
+  if (cfg.id === "openrouter") { headers["HTTP-Referer"] = "https://apexai.com.tr"; headers["X-Title"] = "APEX"; }
+  let response: Response;
+  try {
+    response = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST", headers, signal: input.signal,
+      body: JSON.stringify({ model: cfg.model, messages: msgs, temperature: 0.3, max_tokens: input.maxTokens, stream: false }),
+    });
+  } catch (e: any) {
+    if (input.signal.aborted) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");
+    throw new ProviderError(cfg.id, "network", e?.cause?.code || e?.message || "Ağ hatası");
+  }
+  const raw = await response.text();
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { /* non-JSON error page */ }
+  if (!response.ok) {
+    const msg = data?.error?.message || data?.message || `HTTP ${response.status}`;
+    throw new ProviderError(cfg.id, kindFromStatus(response.status), msg, response.status);
+  }
+  const content = data?.choices?.[0]?.message?.content;
+  const text = Array.isArray(content) ? content.map((p: any) => p?.text ?? "").join("") : content;
+  if (typeof text !== "string" || !text.trim()) throw new ProviderError(cfg.id, "empty", "Sağlayıcı boş yanıt döndürdü");
+  return { text: text.trim(), model: data.model || cfg.model };
+}
+
+const anthropicClients = new Map<string, Anthropic>();
+function anthropicClient(key: string): Anthropic {
+  let c = anthropicClients.get(key);
+  // Retries are handled by APEX's cross-provider fallback, so the SDK does not retry on its own.
+  if (!c) { c = new Anthropic({ apiKey: key, maxRetries: 0 }); anthropicClients.set(key, c); }
+  return c;
+}
+
+const ANTHROPIC_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+function toAnthropicMessages(input: CallInput): Anthropic.Beta.Messages.BetaMessageParam[] {
+  const out: Anthropic.Beta.Messages.BetaMessageParam[] = [];
+  input.messages.forEach((m, i) => {
+    const isLast = i === input.messages.length - 1;
+    let content: Anthropic.Beta.Messages.BetaMessageParam["content"] = m.content;
+    if (isLast && m.role === "user" && input.attachments.length) {
+      const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = [];
+      for (const a of input.attachments) {
+        if (ANTHROPIC_IMAGE_TYPES.has(a.mimeType) && a.data)
+          blocks.push({ type: "image", source: { type: "base64", media_type: a.mimeType as "image/png", data: a.data } });
+        else blocks.push({ type: "text", text: `Ek dosya: ${a.name} (${a.mimeType}); bu dosya türünün içeriği henüz okunamıyor.` });
+      }
+      blocks.push({ type: "text", text: m.content });
+      content = blocks;
+    }
+    const prev = out[out.length - 1];
+    // The Messages API expects alternating roles; merge consecutive same-role turns.
+    if (prev && prev.role === m.role && typeof prev.content === "string" && typeof content === "string") prev.content += "\n\n" + content;
+    else out.push({ role: m.role, content });
+  });
+  while (out.length && out[0].role !== "user") out.shift();
+  return out;
+}
+
+async function callAnthropic(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
+  const effort = (env("ANTHROPIC_EFFORT") ?? "low") as "low" | "medium" | "high" | "xhigh" | "max";
+  try {
+    const response = await anthropicClient(cfg.key!).beta.messages.create({
+      model: cfg.model,
+      max_tokens: Math.max(input.maxTokens, 1024),
+      system: input.system,
+      messages: toAnthropicMessages(input),
+      output_config: { effort },
+      // If Claude declines on safety grounds, the API retries on a fallback Claude model within the same call.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+    }, { signal: input.signal });
+    if (response.stop_reason === "refusal") throw new ProviderError(cfg.id, "refusal", "Claude bu isteği yanıtlamayı reddetti");
+    const text = response.content.map(b => (b.type === "text" ? b.text : "")).join("").trim();
+    if (!text) throw new ProviderError(cfg.id, "empty", "Claude boş yanıt döndürdü");
+    return { text, model: response.model };
+  } catch (e: any) {
+    if (e instanceof ProviderError) throw e;
+    if (input.signal.aborted || e instanceof Anthropic.APIUserAbortError) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");
+    if (e instanceof Anthropic.APIConnectionError) throw new ProviderError(cfg.id, "network", e.message);
+    if (e instanceof Anthropic.APIError && typeof e.status === "number") throw new ProviderError(cfg.id, kindFromStatus(e.status), e.message, e.status);
+    throw new ProviderError(cfg.id, "upstream", e?.message || String(e));
+  }
+}
+
+/** Override point for tests. */
+export const transport = {
+  call: (cfg: ProviderConfig, input: CallInput) => (cfg.kind === "anthropic" ? callAnthropic(cfg, input) : callOpenAICompatible(cfg, input)),
+};
+
+// ---- router ----------------------------------------------------------------
+
+export type Attempt = { provider: ProviderId; ok: boolean; latencyMs: number; error?: string; errorKind?: ErrorKind; skipped?: boolean };
+export type ChatResult = { reply: string; provider: ProviderId; providerLabel: string; model: string; latencyMs: number; fallbackUsed: boolean; attempts: Attempt[] };
+
+export class AllProvidersFailedError extends Error {
+  constructor(public attempts: Attempt[], message: string) { super(message); }
+}
+
+export type ChatOptions = {
+  messages: ChatMessage[];
+  attachments?: Attachment[];
+  provider?: ProviderId | "auto";
+  strict?: boolean;          // only use the requested provider
+  system?: string;
+  maxTokens?: number;
+  timeoutMs?: number;        // per attempt
+  budgetMs?: number;         // whole request
+  requestId?: string;
+};
+
+export async function chat(opts: ChatOptions): Promise<ChatResult> {
+  const started = Date.now();
+  const perAttempt = opts.timeoutMs ?? Number(env("APEX_PROVIDER_TIMEOUT_MS") ?? 45_000);
+  const budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
+  const configs = new Map(providerConfigs().map(c => [c.id, c]));
+  const order = providerOrder().filter(id => configs.get(id)!.configured);
+  if (!order.length) throw new AllProvidersFailedError([], "Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok. Render ortamına en az bir API anahtarı ekleyin.");
+
+  let queue: ProviderId[];
+  const requested = opts.provider && opts.provider !== "auto" ? opts.provider : undefined;
+  if (requested) {
+    if (!configs.get(requested)?.configured) {
+      if (opts.strict) throw new AllProvidersFailedError([], `${requested} sağlayıcısı sunucuda yapılandırılmamış.`);
+      queue = order;
+    } else queue = opts.strict ? [requested] : [requested, ...order.filter(p => p !== requested)];
+  } else {
+    // Healthy providers first; providers in cooldown stay at the end as a last resort.
+    queue = [...order.filter(p => providerHealth(p).healthy), ...order.filter(p => !providerHealth(p).healthy)];
+  }
+
+  const attempts: Attempt[] = [];
+  for (const id of queue) {
+    const remaining = budget - (Date.now() - started);
+    if (remaining < 2_000) { attempts.push({ provider: id, ok: false, latencyMs: 0, skipped: true, error: "Toplam süre bütçesi doldu", errorKind: "timeout" }); break; }
+    const cfg = configs.get(id)!;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(perAttempt, remaining));
+    const t0 = Date.now();
+    try {
+      const out = await transport.call(cfg, {
+        system: opts.system ?? SYSTEM_PROMPT, messages: opts.messages, attachments: opts.attachments ?? [],
+        maxTokens: opts.maxTokens ?? 4096, signal: controller.signal,
+      });
+      const ms = Date.now() - t0;
+      markOk(id, ms);
+      attempts.push({ provider: id, ok: true, latencyMs: ms });
+      log.info("chat.provider_ok", { requestId: opts.requestId, provider: id, model: out.model, latencyMs: ms });
+      return { reply: out.text, provider: id, providerLabel: cfg.label, model: out.model, latencyMs: Date.now() - started, fallbackUsed: attempts.length > 1, attempts };
+    } catch (e: any) {
+      const err = e instanceof ProviderError ? e : new ProviderError(id, controller.signal.aborted ? "timeout" : "upstream", e?.message || String(e));
+      if (controller.signal.aborted && err.kind !== "timeout") err.kind = "timeout";
+      markFail(id, err);
+      const ms = Date.now() - t0;
+      attempts.push({ provider: id, ok: false, latencyMs: ms, error: err.message, errorKind: err.kind });
+      log.warn("chat.provider_failed", { requestId: opts.requestId, provider: id, kind: err.kind, status: err.status, latencyMs: ms, error: err.message });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new AllProvidersFailedError(attempts, "Yapay zekâ sağlayıcılarının hiçbiri yanıt veremedi. Lütfen biraz sonra tekrar deneyin.");
+}
+
+/** Send a tiny real prompt to each configured provider and report the outcome. */
+export async function testProviders(timeoutMs = 20_000) {
+  const configs = providerConfigs();
+  return Promise.all(configs.map(async cfg => {
+    if (!cfg.configured) return { provider: cfg.id, label: cfg.label, configured: false, ok: false, missing: cfg.missing };
+    try {
+      const r = await chat({ messages: [{ role: "user", content: "Sadece 'tamam' yaz." }], provider: cfg.id, strict: true, maxTokens: 16, timeoutMs, budgetMs: timeoutMs + 1000 });
+      return { provider: cfg.id, label: cfg.label, configured: true, ok: true, model: r.model, latencyMs: r.latencyMs, sample: r.reply.slice(0, 40) };
+    } catch (e: any) {
+      const a: Attempt | undefined = e?.attempts?.[0];
+      return { provider: cfg.id, label: cfg.label, configured: true, ok: false, error: a?.error ?? sanitizeError(e?.message), errorKind: a?.errorKind ?? null };
+    }
+  }));
+}

@@ -1,0 +1,110 @@
+# APEX — Development Guide for AI Assistants
+
+Read this file at the start of every session and keep it current: update the task lists when
+work is completed. APEX is a Turkish-first, mobile-first, multi-provider AI command center.
+
+## Production endpoints (do not break)
+- API (Render): `https://apex-oknl.onrender.com` — service `apex-api`, defined in `render.yaml`.
+- Domain: `apexai.com.tr` — keep it. As of 2026-11-23 it did not serve the API (see open tasks).
+- Android default base URL: `BuildConfig.API_BASE_URL` → the Render URL above.
+
+## Architecture
+```
+Android (Compose) ──HTTPS + device token──▶ Express API on Render ──▶ AI providers
+                                            ├─ POST /chat   (sync, stateless, fallback router)
+                                            └─ POST /tasks  (agent worker, SQLite, GitHub tools)
+```
+- `server/src/llm.ts` — provider registry, per-attempt timeout, total budget, cooldown/health,
+  fallback order (`APEX_PROVIDER_ORDER`). Anthropic uses the official `@anthropic-ai/sdk`;
+  others use the OpenAI-compatible Chat Completions shape.
+- `server/src/app.ts` — routes, validation (zod), rate limits, JSON errors. `index.ts` only starts
+  the server and worker (so tests can import `createApp()`).
+- `server/src/auth.ts` — enrollment with `APEX_ENROLLMENT_CODE`, HMAC-signed device tokens
+  (`apx1.<payload>.<sig>`, secret `APEX_TOKEN_SECRET` or derived from the enrollment code).
+  Signed tokens survive restarts; Render's free-tier disk is ephemeral, so never rely on SQLite
+  for anything that must persist.
+- `server/src/worker.ts` — long-running multi-agent tasks (`/görev ...` in the app). Requires
+  `OPENAI_API_KEY` for the GitHub tool loop; bounded by steps, minutes and `MAX_TASK_ATTEMPTS`.
+- `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
+  Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
+- `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
+
+## API
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| GET | `/health` | – | `{ok, version, commit, providersConfigured, enrollmentConfigured}` |
+| GET | `/auth/status` | – | `{enrollmentConfigured}` |
+| POST | `/auth/enroll` | invite code | `{inviteCode, deviceName}` → `{id, token}`; 10 / 15 min / IP |
+| GET | `/auth/me` | device | token check |
+| GET | `/providers` | device | config + health per provider, never key values |
+| POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
+| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
+| GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
+
+## Commands
+```bash
+cd server && npm ci && npm run build && npm test     # TypeScript build + node:test suite
+cd server && npm run dev                              # local server (needs .env)
+cd android && gradle assembleDebug                    # needs Android SDK (CI has it)
+```
+CI: `.github/workflows/server-build.yml` (build + tests) and `android-build.yml` (APK). Both run on
+pull requests; the APK release `apex-v<run>` is published only from `main`.
+
+## Coding standards
+- TypeScript strict mode, ES modules, `.js` suffix in relative imports.
+- Validate request bodies with zod; return JSON errors with a Turkish `error` and a stable `code`.
+- Log with `log.*` from `logger.ts` (JSON lines). Never log keys, tokens or message content;
+  pass upstream error text through `sanitizeError`.
+- Every server change gets a test in `server/test/`. Mock providers through `llm.transport.call`
+  or `globalThis.fetch`; never call real providers in tests.
+- User-facing strings are Turkish. Keep the approved black welcome screen and APEX branding.
+
+## Security rules
+- Provider API keys exist only in the Render environment. Never in the app, repo or logs.
+- Never commit `.env`, keystores, tokens or real invite codes.
+- `applicationId` stays `com.nexora.mobile` and the legacy debug keystore is reused so installed
+  apps can update; both are deliberate. Introduce a real release key via GitHub Secrets before a
+  public store release.
+- Do not report a feature as working unless it was tested. Distinguish: unit tests, local server
+  smoke test, CI APK build, installation on a device, real-device use.
+
+## Workflow
+- Work on a feature branch and open a pull request into `main`; merging to `main` triggers the
+  Render auto-deploy (if enabled in the Render dashboard) and the APK release.
+- Commit each coherent, tested step separately.
+
+## Completed (2026-11-23)
+- Diagnosed unanswered chat messages (see PR): production lacked `/auth/enroll`, device tokens
+  were lost on every Render restart, the app hid errors in a status string that was never
+  rendered, the worker retried forever when OpenAI or Gemini was missing, and it sent raw JSON
+  (including base64 images) to the models.
+- New `/chat` endpoint with fallback across 9 providers, timeouts, cooldowns, rate limiting,
+  structured logs, `/providers/test`; signed device tokens; bounded worker retries.
+- Android: chat via `/chat`, typing indicator, double-send guard, error bubble with retry,
+  persistent history, model picker, provider test dialog, 401 → re-enroll.
+- Renamed NEXORA leftovers (source package, project name, docs); removed the dead import workflow.
+
+## Open tasks
+0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
+   Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with
+   invite-gated `/auth/enroll`. Still to do: revoke unknown devices via `/admin/devices`
+   (at least one "APEX kişisel telefon" row was created by the verification request). The APK
+   built from that branch has no invite-code screen, so after a Render disk reset it cannot get
+   a new token; install the APK from `main` (invite-code screen) once this work is merged.
+1. Decide the canonical branch. Render deploys `apex/free-multi-provider` (its `github.ts`
+   defaults `GITHUB_BRANCH` to it), not `main`; that branch has Android UI work (composer and
+   attachment sheet) that `main` lacks. Merge or port it into `main`, then point Render at `main`.
+2. In Render set `APEX_ENROLLMENT_CODE`, `APEX_TOKEN_SECRET`, `APEX_ADMIN_TOKEN` and the provider
+   keys; then `POST /admin/providers/test` to verify each provider with a real reply.
+3. `apexai.com.tr` returned 502 from this environment; point DNS / Cloudflare at the Render
+   service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
+4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
+5. Web search toggle is disabled in the app until a server-side search provider exists.
+6. Non-image attachments are sent by name only; add PDF/text extraction.
+
+## Next goals
+- Streaming replies (SSE) for faster perceived response.
+- Server-side conversation storage on a persistent database (Render Postgres) for multi-device sync.
+- Release signing key in GitHub Secrets; Play Store-ready build.
+- Cost/latency dashboard from the structured logs.

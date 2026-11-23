@@ -1,4 +1,23 @@
-# NEXORA architecture
+# APEX architecture
+
+## Chat (default path)
+
+1. Android sends `POST /chat` with the recent conversation (`messages`), an optional
+   `provider` (`auto` or a provider id) and optional image attachments.
+2. `server/src/llm.ts` walks the provider order (requested provider first, then healthy
+   providers, then providers in cooldown). Each attempt has its own timeout
+   (`APEX_PROVIDER_TIMEOUT_MS`); the request has a total budget (`APEX_CHAT_BUDGET_MS`).
+3. The first successful reply is returned with `provider`, `model`, `latencyMs`,
+   `fallbackUsed` and the list of `attempts`. If all fail, HTTP 502 with the attempts;
+   if none is configured, HTTP 503 `no_provider`.
+4. Failing providers enter an exponential cooldown (10 min base for auth errors).
+   `GET /providers` exposes configuration and health; `POST /providers/test` sends a real
+   tiny prompt to each configured provider.
+
+The chat path keeps no server-side state, so Render restarts never lose a reply. History
+is stored on the device.
+
+## Agent tasks (`/görev ...` in the app)
 
 1. Android sends a user instruction to `POST /tasks`.
 2. Server stores task + status before returning the task ID.

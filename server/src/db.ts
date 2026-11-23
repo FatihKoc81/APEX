@@ -1,8 +1,15 @@
 import Database from "better-sqlite3";
+import { existsSync } from "node:fs";
 import dotenv from "dotenv";
 dotenv.config();
 
-export const db = new Database(process.env.DATABASE_PATH || "./nexora.sqlite");
+// Default file was nexora.sqlite before the APEX rename; keep using it if it exists.
+function databasePath() {
+  if (process.env.DATABASE_PATH?.trim()) return process.env.DATABASE_PATH.trim();
+  return existsSync("./nexora.sqlite") ? "./nexora.sqlite" : "./apex.sqlite";
+}
+
+export const db = new Database(databasePath());
 db.pragma("journal_mode = WAL");
 db.exec(`
 CREATE TABLE IF NOT EXISTS tasks (
@@ -19,6 +26,10 @@ CREATE TABLE IF NOT EXISTS events (
  stage TEXT NOT NULL, provider TEXT, status TEXT NOT NULL, detail TEXT
 );
 `);
+// Idempotent migration: bounded retry counter for the task worker.
+const taskColumns = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+if (!taskColumns.some(c => c.name === "attempts")) db.exec("ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+
 export function event(taskId:string, stage:string, status:string, detail:string, provider?:string) {
  db.prepare("INSERT INTO events(task_id,at,stage,provider,status,detail) VALUES(?,?,?,?,?,?)")
    .run(taskId,new Date().toISOString(),stage,provider||null,status,detail);

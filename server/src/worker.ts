@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
-import { askProvider, askOpenAIWithTools, providerStatus, type ProviderName } from "./providers.js";
+import { askAny, askProvider, askOpenAIWithTools, providerStatus, type ProviderName } from "./providers.js";
+
+const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
 const MAX_STEPS = Number(process.env.MAX_STEPS_PER_TASK || 300);
 const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
@@ -64,24 +66,23 @@ export async function workerLoop() {
       event(task.id,"orchestrator","running","GPT otomatik devam döngüsünü devraldı; Gemini denetçi olarak eşlik ediyor");
       try {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
-        const missing=(["openai","gemini"] as ProviderName[]).filter(p=>!configured.includes(p));
-        if(missing.length) throw new Error(`Eksik API anahtarı: ${missing.join(", ")}`);
+        if(!configured.length) throw new Error("Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok");
         // Fast path: ordinary questions bypass the multi-agent execution loop.
         const executionIntent = /\b(yap|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir)\b/i.test(taskInput.instruction);
         if (!executionIntent) {
           step = 1;
-          event(task.id,"fast_chat","running","Hızlı yanıt için GPT bağlantısı kuruluyor","openai");
-          let answer:string;
-          try {
-            answer=(await askProvider("openai","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",taskInput.instruction,taskInput.attachments)).text;
-          } catch (openAiError:any) {
-            event(task.id,"fast_chat","warning","GPT erişilemedi; Gemini'ye geçiliyor: "+(openAiError.message||openAiError),"openai");
-            answer=(await askProvider("gemini","Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Bilmediğin şeyi uydurma.",task.instruction)).text;
-          }
+          event(task.id,"fast_chat","running","Hızlı yanıt için yapay zekâ bağlantısı kuruluyor");
+          const fast=await askAny("Sen APEX'sin. Kullanıcıya Türkçe, açık, doğrudan ve hızlı yanıt ver. Basit sorularda gereksiz ajan planlaması yapma. Bilmediğin şeyi uydurma.",taskInput.instruction,taskInput.attachments);
+          const answer=fast.text;
           cp.transcript.push("APEX YANITI: "+answer);
           saveCheckpoint(task.id,step,cp);
           db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
           event(task.id,"fast_chat","ok","Yanıt hazır; çoklu ajan döngüsü atlandı");
+          continue;
+        }
+        if(!configured.includes("openai")) {
+          db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run("Çok adımlı görev yürütücüsü için OPENAI_API_KEY gerekli (GitHub araçları OpenAI ile çalışıyor).",new Date().toISOString(),task.id);
+          event(task.id,"blocked","warning","OPENAI_API_KEY olmadan çok adımlı görev yürütülemiyor");
           continue;
         }
         let terminal=false;
@@ -96,7 +97,7 @@ export async function workerLoop() {
           // Planner decomposes the immutable user request before execution.
           const planner=await askProvider("openai",
             "Sen APEX baş planlama ajanısın. Kullanıcı emrini küçük, bağımlılıkları belli iş paketlerine ayır. Her paket için amaç, gereken uzmanlık, kabul ölçütü ve risk yaz. Gereksiz iş üretme; en fazla 8 paket. Sadece plan döndür.",
-            `ANA EMİR:\n${task.instruction}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nSON TUR KAYITLARI:\n${cp.transcript.slice(-4).join("\\n\\n").slice(-10000)}`);
+            `ANA EMİR:\n${taskInput.instruction}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nSON TUR KAYITLARI:\n${cp.transcript.slice(-4).join("\n\n").slice(-10000)}`);
           cp.transcript.push(`TUR ${step} • PLANLAMA AJANI\n${planner.text}`);
           event(task.id,"planning","ok","Baş planlama ajanı işi alt görevlere böldü","openai");
           // Specialist agents receive the plan concurrently. Their role is advisory;
@@ -112,7 +113,7 @@ export async function workerLoop() {
           ];
           const specialistResults=await Promise.allSettled(specialistPool.map((provider,index)=>
             askProvider(provider,`Sen APEX uzman ajanısın. Rolün: ${specialistRoles[index % specialistRoles.length]} Ana emrin dışına çıkma; varsayımları belirt; somut öneriler üret.`,
-              `KULLANICI EMRİ:\n${task.instruction}\n\nBAŞ PLAN:\n${planner.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKendi uzmanlık rolün açısından görev paketlerini incele ve uygulanabilir çıktı ver.`)
+              `KULLANICI EMRİ:\n${taskInput.instruction}\n\nBAŞ PLAN:\n${planner.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKendi uzmanlık rolün açısından görev paketlerini incele ve uygulanabilir çıktı ver.`)
           ));
           const specialistBriefs:string[]=[];
           specialistResults.forEach((result,index)=>{
@@ -127,12 +128,12 @@ export async function workerLoop() {
               event(task.id,"specialist","warning",`${provider} uzman ajanı bu tur çalışamadı: ${reason}`,provider);
             }
           });
-          const executionPrompt=`${prompt}\n\nBAŞ PLANLAMA AJANI:\n${planner.text}\n\nUZMAN AJANLARIN İŞ BÖLÜMÜ VE BULGULARI:\n${specialistBriefs.join("\\n\\n")}\n\nPlanı ve uzman bulgularını kullanarak gerçek uygulamayı yap. Sadece rapor yazıp bırakma.`;
+          const executionPrompt=`${prompt}\n\nBAŞ PLANLAMA AJANI:\n${planner.text}\n\nUZMAN AJANLARIN İŞ BÖLÜMÜ VE BULGULARI:\n${specialistBriefs.join("\n\n")}\n\nPlanı ve uzman bulgularını kullanarak gerçek uygulamayı yap. Sadece rapor yazıp bırakma.`;
           const gptText=await askOpenAIWithTools("Sen APEX ana yürütücüsüsün. Baş planlama ve uzman ajanların bulgularını koordine et. Kullanıcı emrini gerçekten yerine getir. GitHub deposunda dosya okuma/yazma ve Actions iş akışı başlatma araçların var. Gerekiyorsa bu araçları çağır; yalnızca plan yazıp durma. Sadece yapılandırılmış APEX deposunda ve izin verilen proje dosyalarında işlem yap. Her değişiklikten sonra sonucu kontrol et. Yapmadığın işlemi yapılmış gibi söyleme.",executionPrompt);
           const gpt={provider:"openai" as const,text:gptText};
           cp.transcript.push(`TUR ${step} • GPT\n${gpt.text}`);
           event(task.id,"gpt","ok",`GPT tur ${step} yanıtını verdi`,"openai");
-          const gem=await askProvider("gemini","Sen bağımsız kalite denetçisisin. GPT'nin yaptığı işi denetle; eksiklerini ve doğrulama gereksinimlerini belirt. Kullanıcı emrinin tamamlanıp tamamlanmadığını değerlendir.",`ANA EMİR:\n${task.instruction}\n\nGPT TUR ${step} ÇIKTISI:\n${gpt.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKısa denetim yaz: somut eksikler, doğrulama ve devam için sonraki adım. Gerçekten bitmediyse tamamlandı deme.`);
+          const gem=await (configured.includes("gemini")?(sys:string,p:string)=>askProvider("gemini",sys,p):askAny)("Sen bağımsız kalite denetçisisin. GPT'nin yaptığı işi denetle; eksiklerini ve doğrulama gereksinimlerini belirt. Kullanıcı emrinin tamamlanıp tamamlanmadığını değerlendir.",`ANA EMİR:\n${taskInput.instruction}\n\nGPT TUR ${step} ÇIKTISI:\n${gpt.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nKısa denetim yaz: somut eksikler, doğrulama ve devam için sonraki adım. Gerçekten bitmediyse tamamlandı deme.`);
           cp.transcript.push(`TUR ${step} • GEMINI DENETİMİ\n${gem.text}`);
           event(task.id,"gemini","ok",`Gemini tur ${step} denetimini tamamladı`,"gemini");
           // Optional gateways are independent reviewer lanes. They run concurrently and
@@ -140,7 +141,7 @@ export async function workerLoop() {
           const gatewayProviders=configured.filter(p=>p==="omniroute" || p==="freellmapi" || p==="9router");
           const gatewaySettled=await Promise.allSettled(gatewayProviders.map(provider =>
             askProvider(provider,"Sen bağımsız uzman denetçi ajanısın. Ana emri ve mevcut çıktıyı incele; hataları, eksikleri ve doğrulanabilir sonraki adımları bildir. Emin olmadığın şeyi gerçekmiş gibi sunma.",
-              `ANA EMİR:\n${task.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nBu tur için bağımsız teknik/stratejik denetim yap.`)
+              `ANA EMİR:\n${taskInput.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nÖNCEKİ NOTLAR:\n${cp.notes}\n\nBu tur için bağımsız teknik/stratejik denetim yap.`)
           ));
           const gatewayAudits:string[]=[];
           gatewaySettled.forEach((result,index)=>{
@@ -156,7 +157,7 @@ export async function workerLoop() {
             }
           });
           const gatewayAuditText=gatewayAudits.join("\n\n") || "(Ek ağ geçidi yapılandırılmadı)";
-          const review=await askProvider("openai","Sen son karar veren görev yöneticisisin. Gemini denetimini dikkate al. Erken tamamlandı deme. Görev tamamlanmadıysa CONTINUE seç.",`KULLANICI EMRİ:\n${task.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nEK BAĞIMSIZ AJAN DENETİMLERİ:\n${gatewayAuditText}\n\nÖnceki çalışma notları:\n${cp.notes}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim/izin olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`);
+          const review=await askProvider("openai","Sen son karar veren görev yöneticisisin. Gemini denetimini dikkate al. Erken tamamlandı deme. Görev tamamlanmadıysa CONTINUE seç.",`KULLANICI EMRİ:\n${taskInput.instruction}\n\nGPT ÇIKTISI:\n${gpt.text}\n\nGEMINI DENETİMİ:\n${gem.text}\n\nEK BAĞIMSIZ AJAN DENETİMLERİ:\n${gatewayAuditText}\n\nÖnceki çalışma notları:\n${cp.notes}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim/izin olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`);
           cp.notes=review.text;
           cp.transcript.push(`TUR ${step} • GPT DEVAM KARARI\n${review.text}`);
           saveCheckpoint(task.id,step,cp);
@@ -176,9 +177,16 @@ export async function workerLoop() {
           event(task.id,"checkpoint_limit","warning","Tur sınırında güvenli duraklatma; çalışma notları saklandı");
         }
       } catch(e:any) {
-        db.prepare("UPDATE tasks SET status='queued',error=?,updated_at=? WHERE id=?").run(e.message||String(e),new Date().toISOString(),task.id);
-        event(task.id,"retry","warning",`Geçici hata; görev kaldığı yerden yeniden denenecek: ${e.message||String(e)}`);
-        await sleep(5000);
+        const message=e.message||String(e);
+        const attempts=Number(task.attempts||0)+1;
+        if(attempts>=MAX_TASK_ATTEMPTS) {
+          db.prepare("UPDATE tasks SET status='failed',attempts=?,error=?,updated_at=? WHERE id=?").run(attempts,message,new Date().toISOString(),task.id);
+          event(task.id,"failed","error",`Görev ${attempts} denemeden sonra durduruldu: ${message}`);
+        } else {
+          db.prepare("UPDATE tasks SET status='queued',attempts=?,error=?,updated_at=? WHERE id=?").run(attempts,message,new Date().toISOString(),task.id);
+          event(task.id,"retry","warning",`Geçici hata (${attempts}/${MAX_TASK_ATTEMPTS}); görev yeniden denenecek: ${message}`);
+          await sleep(5000);
+        }
       }
     }
   } finally { busy=false; }

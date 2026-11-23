@@ -86,8 +86,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Renamed NEXORA leftovers (source package, project name, docs); removed the dead import workflow.
 
 ## Open tasks
-1. Confirm Render deploys from `FatihKoc81/APEX` `main` with auto-deploy on. Production served a
-   build without `/auth/enroll` on 2026-11-23, so deploys were not reaching it.
+0. **Security (urgent):** production (2026-11-23) runs branch `apex/free-multi-provider`, which
+   exposes an unauthenticated `POST /auth/claim` that hands any caller a device token (so anyone
+   can use the provider keys and the GitHub-writing task worker). Switch Render to `main` after
+   this PR, or remove `/auth/claim` there, then revoke unknown devices via `/admin/devices`.
+1. Decide the canonical branch. Render deploys `apex/free-multi-provider` (its `github.ts`
+   defaults `GITHUB_BRANCH` to it), not `main`; that branch has Android UI work (composer and
+   attachment sheet) that `main` lacks. Merge or port it into `main`, then point Render at `main`.
 2. In Render set `APEX_ENROLLMENT_CODE`, `APEX_TOKEN_SECRET`, `APEX_ADMIN_TOKEN` and the provider
    keys; then `POST /admin/providers/test` to verify each provider with a real reply.
 3. `apexai.com.tr` returned 502 from this environment; point DNS / Cloudflare at the Render

@@ -609,6 +609,15 @@ fun ApexHome() {
                 speechPreview = ""
                 if (liveVoice) {
                     if (spoken.isBlank()) { startVoiceCapture?.invoke(); return }
+                    if (isVoiceStopCommand(spoken)) {
+                        // "Konuşmayı kapat" etc.: end voice mode without sending it to the AI.
+                        liveVoice = false; voiceState = "idle"; voiceRms = 0f
+                        mainHandler.removeCallbacksAndMessages(null)
+                        speechRecognizer?.cancel()
+                        tts.speak("Tamam, görüşmek üzere.", TextToSpeech.QUEUE_FLUSH, null, "apex-voice-bye")
+                        status = "SESLİ SOHBET KAPATILDI"
+                        return
+                    }
                     voiceState = "thinking"; voiceCaption = spoken
                     sendChat(spoken)
                 } else if (spoken.isNotBlank()) {
@@ -906,6 +915,21 @@ private val CardBorder = Color(0xFF424242)
 private val TextMain = Color(0xFFECECEC)
 private val TextMuted = Color(0xFFB4B4B4)
 private val Accent = Color(0xFF6B7CFF)
+
+/**
+ * True when a short utterance asks to end voice mode ("konuşmayı kapat", "sohbeti bitir",
+ * "görüşürüz"...). Long sentences are never treated as a stop command, so a question that
+ * merely contains "kapat" ("ışığı nasıl kapatırım?") still goes to the AI.
+ */
+internal fun isVoiceStopCommand(spoken: String): Boolean {
+    val text = spoken.lowercase(Locale("tr", "TR")).replace(Regex("[^\\p{L}\\s]"), " ").trim().replace(Regex("\\s+"), " ")
+    if (text.isBlank() || text.split(" ").size > 5) return false
+    val exact = setOf("kapat", "kapa", "bitir", "dur", "çık", "yeter", "görüşürüz", "hoşça kal", "hoşçakal", "bay bay", "güle güle", "tamam kapat", "tamam bitir")
+    if (text in exact) return true
+    val subjects = listOf("konuşma", "sohbet", "sesli", "görüşme", "mikrofon", "dinleme")
+    val verbs = listOf("kapat", "kapa", "bitir", "sonlandır", "durdur", "çık")
+    return subjects.any { text.contains(it) } && verbs.any { text.contains(it) }
+}
 
 private fun isErrorStatus(s: String) =
     listOf("HATA", "ALINAMADI", "GEÇERSİZ", "ULAŞILAMIYOR", "BAŞARISIZ", "TANIMLI DEĞİL", "GEREKLİ").any { s.contains(it) }

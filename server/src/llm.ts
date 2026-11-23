@@ -37,7 +37,7 @@ const DEFS: Def[] = [
   { id: "openai", label: "OpenAI / ChatGPT", kind: "openai", keyEnvs: ["OPENAI_API_KEY", "OPENAI_KEY"], baseUrl: "https://api.openai.com/v1", modelEnv: "OPENAI_MODEL", defaultModel: "gpt-4.1-mini" },
   { id: "anthropic", label: "Anthropic Claude", kind: "anthropic", keyEnvs: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"], modelEnv: "ANTHROPIC_MODEL", defaultModel: "claude-opus-5-5" },
   { id: "gemini", label: "Google Gemini", kind: "openai", keyEnvs: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"], baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", modelEnv: "GEMINI_MODEL", defaultModel: "gemini-2.5-flash" },
-  { id: "openrouter", label: "OpenRouter", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "OPENROUTER_MODEL", defaultModel: "openrouter/auto" },
+  { id: "openrouter", label: "OpenRouter", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "OPENROUTER_MODEL", defaultModel: "openrouter/free" },
   { id: "groq", label: "Groq", kind: "openai", keyEnvs: ["GROQ_API_KEY"], baseUrl: "https://api.groq.com/openai/v1", modelEnv: "GROQ_MODEL", defaultModel: "llama-3.3-70b-versatile" },
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },

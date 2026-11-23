@@ -624,8 +624,13 @@ fun ApexHome() {
     }
     DisposableEffect(tts) { onDispose { tts.stop(); tts.shutdown() } }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi" }
+    // System photo picker showing both photos and videos.
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            attachmentUri = uri
+            val isVideo = activity.contentResolver.getType(uri)?.startsWith("video/") == true
+            attachmentLabel = if (isVideo) "Video eklendi" else "Fotoğraf eklendi"
+        }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi" }
@@ -1077,7 +1082,7 @@ fun ApexHome() {
                                 val icon = when (index) { 0 -> Icons.Outlined.CameraAlt; 1 -> Icons.Outlined.Image; else -> Icons.Outlined.InsertDriveFile }
                                 Surface(
                                     modifier = Modifier.weight(1f).height(100.dp), color = ApexCanvas, shape = RoundedCornerShape(20.dp),
-                                    onClick = { addExpanded = false; when (index) { 0 -> cameraCapture.launch(null); 1 -> photoPicker.launch("image/*"); else -> filePicker.launch(arrayOf("*/*")) } }
+                                    onClick = { addExpanded = false; when (index) { 0 -> cameraCapture.launch(null); 1 -> photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)); else -> filePicker.launch(arrayOf("*/*")) } }
                                 ) {
                                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                         Icon(icon, contentDescription = null, tint = TextMain, modifier = Modifier.size(26.dp))

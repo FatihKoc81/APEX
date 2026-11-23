@@ -1123,10 +1123,12 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
             }
             Spacer(Modifier.height(28.dp))
             Text(hint, color = Color(0xFFE8EAED), fontSize = 20.sp, lineHeight = 27.sp, textAlign = TextAlign.Center, maxLines = 4,
+                style = androidx.compose.ui.text.TextStyle(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp))
             Spacer(Modifier.weight(1f))
-            Text("APEX yapay zekâ olduğundan hata yapabilir. Bu nedenle yanıtları doğrulayın.",
-                color = Color(0xFF9AA0A6), fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+            // Fixed break so the two lines are balanced (top line not longer than the bottom one).
+            Text("APEX yapay zekâ olduğundan hata\nyapabilir; yanıtları doğrulayın.",
+                color = Color(0xFF9AA0A6), fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, maxLines = 2)
             Spacer(Modifier.height(24.dp))
             Box(Modifier.fillMaxWidth().height(64.dp)) {
                 Box(

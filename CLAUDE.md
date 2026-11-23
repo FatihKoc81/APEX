@@ -86,10 +86,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Renamed NEXORA leftovers (source package, project name, docs); removed the dead import workflow.
 
 ## Open tasks
-0. **Security (urgent):** production (2026-11-23) runs branch `apex/free-multi-provider`, which
-   exposes an unauthenticated `POST /auth/claim` that hands any caller a device token (so anyone
-   can use the provider keys and the GitHub-writing task worker). Switch Render to `main` after
-   this PR, or remove `/auth/claim` there, then revoke unknown devices via `/admin/devices`.
+0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
+   Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with
+   invite-gated `/auth/enroll`. Still to do: revoke unknown devices via `/admin/devices`
+   (at least one "APEX kişisel telefon" row was created by the verification request). The APK
+   built from that branch has no invite-code screen, so after a Render disk reset it cannot get
+   a new token; install the APK from `main` (invite-code screen) once this work is merged.
 1. Decide the canonical branch. Render deploys `apex/free-multi-provider` (its `github.ts`
    defaults `GITHUB_BRANCH` to it), not `main`; that branch has Android UI work (composer and
    attachment sheet) that `main` lacks. Merge or port it into `main`, then point Render at `main`.

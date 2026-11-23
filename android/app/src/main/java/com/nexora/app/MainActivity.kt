@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import okhttp3.MediaType.Companion.toMediaType
@@ -63,6 +64,11 @@ private val http = OkHttpClient.Builder()
     .writeTimeout(60, TimeUnit.SECONDS)
     .callTimeout(150, TimeUnit.SECONDS)
     .build()
+
+/** The device needs (a new) invite code before it can talk to the server. */
+class InviteRequired(message: String) : Exception(message)
+/** The server rejected the device token (e.g. its device list was reset). */
+class TokenRejected : Exception("Cihaz yetkisi geçersiz")
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
@@ -104,22 +110,51 @@ fun ApexHome() {
     var updateDownloadUrl by remember { mutableStateOf("") }
     var updateMessage by remember { mutableStateOf("") }
 
+    var inviteDialog by remember { mutableStateOf(false) }
+    var inviteInput by remember { mutableStateOf("") }
+    var inviteError by remember { mutableStateOf("") }
+    val authPrefs = remember { activity.getSharedPreferences("apex_private", Context.MODE_PRIVATE) }
+
+    /**
+     * Returns the saved device token, or enrolls with the saved invite code.
+     * The invite code is kept on the device so the app can silently re-enroll
+     * when the server's device list is reset (Render restarts wipe its disk).
+     */
     fun ensureDeviceToken(): String {
-        val prefs = activity.getSharedPreferences("apex_private", Context.MODE_PRIVATE)
-        val saved = prefs.getString("device_token", null)
+        val saved = authPrefs.getString("device_token", null)
         if (!saved.isNullOrBlank()) return saved
-        val payload = JSONObject().put("deviceName", android.os.Build.MODEL).toString()
+        val invite = authPrefs.getString("invite_code", null)
+        if (invite.isNullOrBlank()) throw InviteRequired("Davet kodu gerekli")
+        val payload = JSONObject().put("inviteCode", invite).put("deviceName", android.os.Build.MODEL).toString()
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
-            .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/claim")
+            .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/auth/enroll")
             .post(payload).build()
         return http.newCall(request).execute().use { response ->
-            val data = JSONObject(response.body?.string() ?: "{}")
-            if (!response.isSuccessful) throw Exception(data.optString("error", "Cihaz kaydı yapılamadı"))
+            val data = try { JSONObject(response.body?.string() ?: "{}") } catch (_: Exception) { JSONObject() }
+            if (response.code == 403 || response.code == 400) {
+                authPrefs.edit().remove("invite_code").apply()
+                throw InviteRequired(data.optString("error", "Davet kodu geçersiz"))
+            }
+            if (!response.isSuccessful) throw Exception(data.optString("error", "Cihaz kaydı yapılamadı (HTTP ${response.code})"))
             val token = data.getString("token")
-            prefs.edit().putString("device_token", token).apply()
+            authPrefs.edit().putString("device_token", token).apply()
             token
         }
+    }
+
+    /** Runs [block] with a token; on 401 drops the token, re-enrolls once and retries. */
+    fun <T> withDeviceToken(block: (String) -> T): T = try {
+        block(ensureDeviceToken())
+    } catch (e: TokenRejected) {
+        authPrefs.edit().remove("device_token").apply()
+        block(ensureDeviceToken())
+    }
+
+    fun showInviteDialog(message: String) {
+        inviteError = if (message == "Davet kodu gerekli") "" else message
+        inviteDialog = true
+        status = "DAVET KODU GEREKLİ"
     }
 
     fun checkForUpdates() {
@@ -168,14 +203,16 @@ fun ApexHome() {
     fun refreshProviders() {
         Thread {
             try {
-                val deviceToken = ensureDeviceToken()
-                val req = Request.Builder()
-                    .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/providers")
-                    .header("Authorization", "Bearer " + deviceToken)
-                    .get().build()
-                val result = http.newCall(req).execute().use { response ->
-                    if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
-                    JSONArray(response.body?.string() ?: "[]")
+                val result = withDeviceToken { deviceToken ->
+                    val req = Request.Builder()
+                        .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/providers")
+                        .header("Authorization", "Bearer " + deviceToken)
+                        .get().build()
+                    http.newCall(req).execute().use { response ->
+                        if (response.code == 401) throw TokenRejected()
+                        if (!response.isSuccessful) throw Exception("Sağlayıcı durumu alınamadı: HTTP ${response.code}")
+                        JSONArray(response.body?.string() ?: "[]")
+                    }
                 }
                 val state = mutableMapOf("freellmapi" to false, "openrouter" to false)
                 val missing = mutableListOf<String>()
@@ -195,6 +232,8 @@ fun ApexHome() {
                         "SUNUCU BAĞLI • ÜCRETSİZ: " + state.filterValues { it }.keys.joinToString(", ").uppercase()
                     else "SUNUCU BAĞLI • ÜCRETSİZ SAĞLAYICI EKSİK: " + missing.joinToString(", ")
                 }
+            } catch (e: InviteRequired) {
+                activity.runOnUiThread { showInviteDialog(e.message ?: "") }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     status = "SUNUCU BAĞLANTISI HATASI • ${e.message ?: "Bağlantıyı kontrol edin"}"
@@ -213,17 +252,18 @@ fun ApexHome() {
         status = "APEX ekibi çalışıyor..."
         Thread {
             try {
-                val deviceToken = ensureDeviceToken()
                 val json = JSONObject().put("instruction", instruction).toString()
-                val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val req = Request.Builder()
-                    .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks")
-                    .header("Authorization", "Bearer " + deviceToken)
-                    .post(body).build()
-                val id = http.newCall(req).execute().use { response ->
-                    val result = JSONObject(response.body?.string() ?: "{}")
-                    if (!response.isSuccessful) throw Exception(result.optString("error", "HTTP ${response.code}"))
-                    result.getString("id")
+                val (deviceToken, id) = withDeviceToken { token ->
+                    val req = Request.Builder()
+                        .url(BuildConfig.API_BASE_URL.trimEnd('/') + "/tasks")
+                        .header("Authorization", "Bearer " + token)
+                        .post(json.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                    http.newCall(req).execute().use { response ->
+                        if (response.code == 401) throw TokenRejected()
+                        val result = try { JSONObject(response.body?.string() ?: "{}") } catch (_: Exception) { JSONObject() }
+                        if (!response.isSuccessful) throw Exception(result.optString("error", "HTTP ${response.code}"))
+                        token to result.getString("id")
+                    }
                 }
                 activity.runOnUiThread {
                     taskId = id
@@ -264,10 +304,18 @@ fun ApexHome() {
                         break
                     }
                 }
+            } catch (e: InviteRequired) {
+                activity.runOnUiThread {
+                    isSending = false
+                    chatMessages = chatMessages + ("assistant" to "Mesaj gönderilemedi: önce davet kodunu girin, sonra tekrar gönderin.")
+                    showInviteDialog(e.message ?: "")
+                }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     isSending = false
-                    status = "GÖREV GÖNDERİLEMEDİ • ${e.message ?: "Bağlantı hatası"}"
+                    val reason = if (e is TokenRejected) "Cihaz yetkisi geçersiz" else (e.message ?: "Bağlantı hatası")
+                    chatMessages = chatMessages + ("assistant" to "Mesaj gönderilemedi: $reason. Tekrar deneyin.")
+                    status = "GÖREV GÖNDERİLEMEDİ • $reason"
                 }
             }
         }.start()
@@ -290,6 +338,33 @@ fun ApexHome() {
             command = listOf(command, spoken).filter { it.isNotBlank() }.joinToString(" ")
             status = "SESLİ TALİMAT METNE DÖNÜŞTÜRÜLDÜ"
         }
+    }
+
+    if (inviteDialog) {
+        AlertDialog(
+            onDismissRequest = { inviteDialog = false },
+            title = { Text("APEX davet kodu") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bu cihazı APEX sunucusuna bağlamak için yöneticinin verdiği davet kodunu girin. Kod bu telefonda saklanır; sunucu sıfırlansa bile yeniden sormaz.")
+                    if (inviteError.isNotBlank()) Text(inviteError, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    OutlinedTextField(
+                        value = inviteInput, onValueChange = { inviteInput = it },
+                        label = { Text("Davet kodu") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = inviteInput.isNotBlank(), onClick = {
+                    authPrefs.edit().putString("invite_code", inviteInput.trim()).remove("device_token").apply()
+                    inviteInput = ""; inviteError = ""; inviteDialog = false
+                    status = "CİHAZ YETKİLENDİRİLİYOR..."
+                    refreshProviders()
+                }) { Text("BAĞLAN") }
+            },
+            dismissButton = { TextButton(onClick = { inviteDialog = false }) { Text("İPTAL") } }
+        )
     }
 
     if (updateDialog) {
@@ -367,6 +442,10 @@ fun ApexHome() {
                         DropdownMenuItem(
                             text = { Text("Bağlantıları yenile") },
                             onClick = { menuExpanded = false; refreshProviders() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Davet kodunu değiştir") },
+                            onClick = { menuExpanded = false; inviteError = ""; inviteDialog = true }
                         )
                         DropdownMenuItem(
                             text = { Text("Güncellemeleri denetle") },

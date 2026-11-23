@@ -19,7 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +35,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Inventory2
@@ -738,9 +738,10 @@ fun ApexHome() {
 
         Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 10.dp)) {
-                // Top bar: plain icons, like the reference.
-                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box {
+                // Top bar: menu left, model title centred, action pill right.
+                // Left and right slots share one width so the title stays centred.
+                Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(TopSlotWidth)) {
                         IconButton(onClick = { menuExpanded = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }) {
                             Icon(Icons.Default.Menu, contentDescription = "Menü", tint = TextMain, modifier = Modifier.size(26.dp))
                         }
@@ -785,8 +786,37 @@ fun ApexHome() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { newChat() }, enabled = !sending) {
-                        Icon(Icons.Outlined.EditNote, contentDescription = "Yeni sohbet", tint = TextMain, modifier = Modifier.size(27.dp))
+                    Box(Modifier.width(TopSlotWidth), contentAlignment = Alignment.CenterEnd) {
+                        // Rounded pill with two separate actions: new chat (pen) and share chat (notes).
+                        Surface(
+                            color = CardColor, shape = RoundedCornerShape(20.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        ) {
+                            Row(Modifier.height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { newChat() }, enabled = !sending, modifier = Modifier.size(width = 46.dp, height = 44.dp)) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(21.dp))
+                                }
+                                Box(Modifier.width(1.dp).height(22.dp).background(CardBorder))
+                                IconButton(
+                                    onClick = {
+                                        val transcript = chatMessages.filter { !it.error }.joinToString("\n\n") { m ->
+                                            (if (m.role == "user") "Sen: " else "APEX: ") + m.text
+                                        }
+                                        if (transcript.isBlank()) status = "PAYLAŞILACAK SOHBET YOK"
+                                        else activity.startActivity(Intent.createChooser(
+                                            Intent(Intent.ACTION_SEND).setType("text/plain")
+                                                .putExtra(Intent.EXTRA_SUBJECT, "APEX sohbeti")
+                                                .putExtra(Intent.EXTRA_TEXT, transcript),
+                                            "Sohbeti paylaş"))
+                                    },
+                                    enabled = chatMessages.isNotEmpty(),
+                                    modifier = Modifier.size(width = 46.dp, height = 44.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = "Sohbeti paylaş / kaydet",
+                                        tint = if (chatMessages.isNotEmpty()) TextMain else TextMuted, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -921,7 +951,6 @@ fun ApexHome() {
                         }
                         SheetRow(Icons.Outlined.Inventory2, "Projeye ekle", "Henüz bağlı proje yok") { addExpanded = false; projectInfoOpen = true }
                         SheetRow(Icons.Outlined.Language, "Web araması", "Yakında • sunucu tarafı arama henüz yok", enabled = false) {}
-                        SheetRow(Icons.Outlined.Extension, "Bağdaştırıcılar", "Yapay zekâ sağlayıcıları ve bağlantı testi") { addExpanded = false; connectorsOpen = true }
                     }
                 }
             }
@@ -929,6 +958,7 @@ fun ApexHome() {
     }
 }
 
+private val TopSlotWidth = 104.dp
 private val ApexCanvas = Color(0xFF212121)
 private val CardColor = Color(0xFF303030)
 private val CardBorder = Color(0xFF424242)

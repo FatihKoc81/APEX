@@ -3,13 +3,24 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createTask,getTask,setTaskControl,workerLoop } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { enrollDeviceWithoutInvite,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
+import { enrollDevice,listDevices,requireAdmin,requireDevice,revokeDevice } from "./auth.js";
 dotenv.config();
-const app=express(); app.use(cors()); app.use(express.json({limit:"12mb"}));
+const app=express(); app.set("trust proxy",1); app.use(cors()); app.use(express.json({limit:"12mb"}));
 app.get("/health",(_req,res)=>res.json({ok:true,service:"APEX"}));
-app.post("/auth/claim",(req,res)=>{
- const claimed=enrollDeviceWithoutInvite(String(req.body?.deviceName||"APEX kişisel telefon"));
- return res.status(201).json(claimed);
+// Device enrollment requires the server-side invite code (APEX_ENROLLMENT_CODE).
+// The former unauthenticated /auth/claim handed a token to any caller and was removed.
+const enrollAttempts=new Map<string,{count:number;resetAt:number}>();
+app.get("/auth/status",(_req,res)=>res.json({enrollmentConfigured:Boolean(process.env.APEX_ENROLLMENT_CODE?.trim())}));
+app.post("/auth/enroll",(req,res)=>{
+ const key=String(req.ip||"unknown"),now=Date.now();
+ const bucket=enrollAttempts.get(key);
+ if(!bucket||bucket.resetAt<=now) enrollAttempts.set(key,{count:1,resetAt:now+15*60_000});
+ else if(++bucket.count>10) return res.status(429).json({error:"Çok fazla deneme. Daha sonra tekrar deneyin."});
+ const invite=String(req.body?.inviteCode||"");
+ if(!invite) return res.status(400).json({error:"Davet kodu gerekli"});
+ const enrolled=enrollDevice(invite,String(req.body?.deviceName||"Android cihaz"));
+ if(!enrolled) return res.status(403).json({error:"Davet kodu geçersiz veya sunucuda tanımlı değil"});
+ return res.status(201).json(enrolled);
 });
 app.get("/providers",requireDevice,(_req,res)=>res.json(providerStatus()));
 app.post("/tasks",requireDevice,(req,res)=>{

@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -667,7 +666,7 @@ fun ApexHome() {
 
     val selectedLabel = if (selectedProvider == "auto") "Otomatik" else providers.firstOrNull { it.id == selectedProvider }?.label ?: selectedProvider
 
-    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF262624), surface = Color(0xFF30302E), primary = Color(0xFF6B7CFF), secondary = Violet)) {
+    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF212121), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
         if (enrollmentOpen) {
             AlertDialog(
                 onDismissRequest = { if (!enrollmentBusy) enrollmentOpen = false },
@@ -701,9 +700,9 @@ fun ApexHome() {
                 text = { Text("Henüz bu sohbete bağlı bir proje yok. Proje alanı hazır olduğunda buradan seçilebilecek.") },
                 confirmButton = { TextButton(onClick = { projectInfoOpen = false }) { Text("Tamam") } })
         }
-        // Home and chat layout modelled on the Claude mobile app (warm dark
-        // canvas, serif greeting, two-row composer with tools/model/mic/voice),
-        // with APEX's own mark, name and blue-violet accent.
+        // Home and chat layout modelled on the ChatGPT mobile app (dark canvas,
+        // model title in the top bar, single pill composer with white action
+        // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
         var nameInput by remember { mutableStateOf("") }
@@ -743,7 +742,31 @@ fun ApexHome() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    if (chatMessages.isNotEmpty()) Text("APEX", color = TextMuted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Box {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(12.dp)).clickable { modelMenu = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("APEX", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            if (selectedProvider != "auto") Text(" $selectedLabel", color = TextMuted, fontSize = 15.sp, maxLines = 1)
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Model seç", tint = TextMuted, modifier = Modifier.size(20.dp))
+                        }
+                        DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }, containerColor = CardColor) {
+                            DropdownMenuItem(
+                                text = { Column { Text("Otomatik"); Text("En hızlı çalışan sağlayıcı, sorun olursa yedeğe geçer", fontSize = 11.sp, color = TextMuted) } },
+                                trailingIcon = { if (selectedProvider == "auto") Icon(Icons.Default.Check, null, tint = TextMain) },
+                                onClick = { selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenu = false }
+                            )
+                            providers.filter { it.configured }.forEach { p ->
+                                DropdownMenuItem(
+                                    text = { Column { Text(p.label); Text(p.model + if (!p.healthy) " • sorunlu" else "", fontSize = 11.sp, color = if (p.healthy) TextMuted else ErrorRed) } },
+                                    trailingIcon = { if (selectedProvider == p.id) Icon(Icons.Default.Check, null, tint = TextMain) },
+                                    onClick = { selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenu = false }
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { newChat() }, enabled = !sending) {
                         Icon(Icons.Outlined.EditNote, contentDescription = "Yeni sohbet", tint = TextMain, modifier = Modifier.size(27.dp))
@@ -753,9 +776,10 @@ fun ApexHome() {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (chatMessages.isEmpty() && !sending && taskEvents.isEmpty()) {
                         Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(132.dp).clip(RoundedCornerShape(26.dp)))
-                            Spacer(Modifier.height(18.dp))
-                            Text(greeting, color = TextMain, fontSize = 31.sp, lineHeight = 38.sp, fontFamily = FontFamily.Serif, textAlign = TextAlign.Center)
+                            Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+                            Spacer(Modifier.height(22.dp))
+                            Text(if (userName.isNotBlank()) "$greeting. Nasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
+                                color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             if (isErrorStatus(status)) {
                                 Spacer(Modifier.height(16.dp))
                                 Text(status, color = ErrorRed, fontSize = 12.sp, textAlign = TextAlign.Center)
@@ -782,79 +806,52 @@ fun ApexHome() {
                     }
                 }
 
-                // Two-row composer: text on top, tools / model / mic / voice below.
+                if (attachmentLabel.isNotBlank()) {
+                    Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
+                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
+                            IconButton(onClick = { attachmentUri = null; attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Eki kaldır", tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+                // Single pill composer: +, text, mic, and a white action button
+                // (voice mode when empty, send when there is text, spinner while waiting).
                 val canSend = command.isNotBlank() || attachmentUri != null
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = CardColor,
-                    shape = RoundedCornerShape(26.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
-                        if (attachmentLabel.isNotBlank()) {
-                            Surface(color = ApexCanvas, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                                Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
-                                    IconButton(onClick = { attachmentUri = null; attachmentLabel = "" }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Default.Close, contentDescription = "Eki kaldır", tint = TextMuted, modifier = Modifier.size(16.dp))
-                                    }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier.padding(bottom = 4.dp).size(44.dp).clip(CircleShape).background(CardColor).clickable { addExpanded = true },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Default.Add, contentDescription = "Ekle", tint = TextMain, modifier = Modifier.size(24.dp)) }
+                    Surface(modifier = Modifier.weight(1f), color = CardColor, shape = RoundedCornerShape(26.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)
+                                BasicTextField(
+                                    value = command,
+                                    onValueChange = { command = it },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp),
+                                    textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(TextMain),
+                                    maxLines = 6
+                                )
+                            }
+                            if (!canSend && !sending) {
+                                IconButton(onClick = { liveVoice = false; startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Default.Mic, contentDescription = "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
                             }
-                        }
-                        Box(Modifier.fillMaxWidth().padding(end = 6.dp)) {
-                            if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "APEX'e yaz", color = TextMuted, fontSize = 16.sp)
-                            BasicTextField(
-                                value = command,
-                                onValueChange = { command = it },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-                                textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp),
-                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent),
-                                maxLines = 6
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ComposerIcon(Icons.Default.Add, "Ekle") { addExpanded = true }
-                            ComposerIcon(Icons.Default.Tune, "Araçlar ve sağlayıcılar") { connectorsOpen = true }
-                            Spacer(Modifier.weight(1f))
-                            Box {
-                                Row(
-                                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { modelMenu = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(selectedLabel, color = TextMuted, fontSize = 13.sp, maxLines = 1)
-                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
-                                }
-                                DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }, containerColor = CardColor) {
-                                    DropdownMenuItem(
-                                        text = { Column { Text("Otomatik"); Text("En hızlı çalışan sağlayıcı, sorun olursa yedeğe geçer", fontSize = 11.sp, color = TextMuted) } },
-                                        trailingIcon = { if (selectedProvider == "auto") Icon(Icons.Default.Check, null, tint = Accent) },
-                                        onClick = { selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenu = false }
-                                    )
-                                    providers.filter { it.configured }.forEach { p ->
-                                        DropdownMenuItem(
-                                            text = { Column { Text(p.label); Text(p.model + if (!p.healthy) " • sorunlu" else "", fontSize = 11.sp, color = if (p.healthy) TextMuted else ErrorRed) } },
-                                            trailingIcon = { if (selectedProvider == p.id) Icon(Icons.Default.Check, null, tint = Accent) },
-                                            onClick = { selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenu = false }
-                                        )
-                                    }
-                                }
-                            }
-                            when {
-                                sending -> Box(Modifier.size(38.dp).background(CardBorder, CircleShape), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TextMain)
-                                }
-                                canSend -> Box(
-                                    Modifier.size(38.dp).clip(CircleShape).background(AccentBrush).clickable { sendChat(command) },
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.ArrowUpward, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(20.dp)) }
-                                else -> {
-                                    ComposerIcon(Icons.Default.Mic, "Dikte et") { liveVoice = false; startVoiceCapture?.invoke() }
-                                    Box(
-                                        Modifier.size(38.dp).clip(CircleShape).background(AccentBrush).clickable { startVoiceMode() },
-                                        contentAlignment = Alignment.Center
-                                    ) { Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                Modifier.size(38.dp).clip(CircleShape).background(if (sending) CardBorder else Color.White)
+                                    .clickable(enabled = !sending) { if (canSend) sendChat(command) else startVoiceMode() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    sending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TextMain)
+                                    canSend -> Icon(Icons.Default.ArrowUpward, contentDescription = "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
+                                    else -> Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 }
                             }
                         }
@@ -903,26 +900,15 @@ fun ApexHome() {
     }
 }
 
-private val ApexCanvas = Color(0xFF262624)
-private val CardColor = Color(0xFF30302E)
-private val CardBorder = Color(0xFF45443F)
-private val TextMain = Color(0xFFF5F4EE)
-private val TextMuted = Color(0xFFA6A39A)
+private val ApexCanvas = Color(0xFF212121)
+private val CardColor = Color(0xFF303030)
+private val CardBorder = Color(0xFF424242)
+private val TextMain = Color(0xFFECECEC)
+private val TextMuted = Color(0xFFB4B4B4)
 private val Accent = Color(0xFF6B7CFF)
-private val AccentBrush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF4FD8FF), Color(0xFF5B6CFF), Color(0xFF9B6BFF)))
 
 private fun isErrorStatus(s: String) =
     listOf("HATA", "ALINAMADI", "GEÇERSİZ", "ULAŞILAMIYOR", "BAŞARISIZ", "TANIMLI DEĞİL", "GEREKLİ").any { s.contains(it) }
-
-@Composable
-private fun ComposerIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(38.dp).clip(CircleShape)
-            .border(1.dp, CardBorder, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Icon(icon, contentDescription = description, tint = TextMain, modifier = Modifier.size(20.dp)) }
-}
 
 @Composable
 private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, enabled: Boolean = true, onClick: () -> Unit) {
@@ -1021,7 +1007,7 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
                 }
             }
             Spacer(Modifier.height(28.dp))
-            Text(label, color = if (state == "error") ErrorRed else TextMain, fontSize = 18.sp, fontFamily = FontFamily.Serif)
+            Text(label, color = if (state == "error") ErrorRed else TextMain, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             Text(caption, color = TextMuted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, maxLines = 5,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp))

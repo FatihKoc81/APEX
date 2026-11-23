@@ -331,7 +331,7 @@ test("a hierarchy turn runs CEO → managers → executor → audit → CEO deci
     toolProvider = String(url);
     const sent = JSON.parse(init.body);
     assert.ok(sent.tools, "executor sends GitHub tools");
-    assert.match(sent.messages[0].content, /opencode\.yml/, "executor knows it can hand work to OpenCode");
+    assert.match(sent.messages[0].content, /opencode-task\.yml/, "executor knows it can hand work to OpenCode");
     return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Uygulandı." } }] }), { status: 200 });
   }) as typeof fetch;
   try {

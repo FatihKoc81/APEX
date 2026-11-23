@@ -39,12 +39,14 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
-- `.github/workflows/opencode.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
+- `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `groq/llama-3.3-70b-versatile`, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
   owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
   The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.
   PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
+- `.github/workflows/opencode.yml` — owner-added official OpenCode action (`anomalyco/opencode/github`),
+  triggered by `/oc` or `/opencode` in an issue/PR comment, model `openrouter/openrouter/free`.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.

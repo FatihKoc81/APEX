@@ -72,7 +72,7 @@ export const SPECIALISTS: Agent[] = [
 
 export const WORKERS: Agent[] = [
   { id: "kod-yazma", tier: 3, parent: "yazilim", title: "Kod Yazma", duty: "Planı koda döker.", providers: [] },
-  { id: "opencode", tier: 3, parent: "yazilim", title: "OpenCode Kodlama Ajanı", duty: "GitHub Actions'ta gerçek depoda kod yazar, testleri çalıştırır ve PR açar (opencode.yml).", providers: ["groq", "openrouter", "gemini"] },
+  { id: "opencode", tier: 3, parent: "yazilim", title: "OpenCode Kodlama Ajanı", duty: "GitHub Actions'ta gerçek depoda kod yazar, testleri çalıştırır ve PR açar (opencode-task.yml).", providers: ["groq", "openrouter", "gemini"] },
   { id: "kod-inceleme", tier: 3, parent: "kalite", title: "Kod İnceleme", duty: "Değişiklikleri satır satır inceler.", providers: [] },
   { id: "hata-bulma", tier: 3, parent: "kalite", title: "Hata Bulma", duty: "Hataları ve uç durumları bulur.", providers: [] },
   { id: "hata-duzeltme", tier: 3, parent: "yazilim", title: "Hata Düzeltme", duty: "Bulunan hataları düzeltir.", providers: [] },

@@ -169,6 +169,26 @@ test("unknown routes return JSON 404", async () => {
   assert.equal((await r.json()).code, "not_found");
 });
 
+test("Trader config is authenticated and explicitly paper-only", async () => {
+  const token = await enroll();
+  const denied = await fetch(`${base}/trader/config`);
+  assert.equal(denied.status, 401);
+  const r = await fetch(`${base}/trader/config`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.mode, "paper");
+  assert.equal(body.liveTradingEnabled, false);
+  assert.equal(body.automaticOrdersEnabled, false);
+  assert.equal(body.virtualStartingBalance, 10_000);
+});
+
+test("Trader analysis rejects unsupported symbols before network access", async () => {
+  const token = await enroll();
+  const r = await post("/trader/analyze", token, { symbol: "UNKNOWNUSDT" });
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).code, "invalid_symbol");
+});
+
 test("POST /chat requires a device token", async () => {
   const r = await fetch(`${base}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(r.status, 401);

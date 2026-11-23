@@ -265,3 +265,84 @@ test("Anthropic adapter sends a valid Messages request and handles refusal", asy
     await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => e.attempts[0].errorKind === "auth");
   } finally { globalThis.fetch = realFetch; }
 });
+
+// ---- agent hierarchy ----------------------------------------------------------
+
+const hierarchy = await import("../src/hierarchy.js");
+const worker = await import("../src/worker.js");
+
+test("only the CEO may use the paid provider; others fall back to free providers", () => {
+  const configured = ["anthropic", "groq", "gemini"] as const;
+  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 1), ["anthropic"]);
+  for (const a of [...hierarchy.MANAGERS, ...hierarchy.SPECIALISTS, ...hierarchy.WORKERS])
+    assert.ok(!hierarchy.candidatesFor(a, [...configured]).includes("anthropic"), `${a.id} must not use anthropic`);
+  // Software manager prefers Groq/DeepSeek, GPT manager prefers OpenAI but falls back when it is missing.
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "yazilim")!, [...configured])[0], "groq");
+  assert.ok(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "gpt")!, [...configured]).length > 0);
+  // Without Anthropic the CEO is still served by a free model.
+  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, ["gemini"])[0], "gemini");
+});
+
+test("specialists come from the CEO's EKİP line, else from keywords", () => {
+  assert.deepEqual(hierarchy.selectSpecialists("x", "Plan...\nEKİP: android, uiux").map(a => a.id), ["android", "uiux"]);
+  assert.deepEqual(hierarchy.selectSpecialists("APK için Android ekranı", "plan").map(a => a.id).sort(), ["android", "uiux"].sort());
+  assert.deepEqual(hierarchy.selectSpecialists("merhaba", "plan").map(a => a.id), ["backend"]);
+  assert.equal(hierarchy.selectSpecialists("x", "EKİP: android, web, backend, api, uiux").length, 3);
+});
+
+test("runAgent moves to the next model when the quota runs out", async () => {
+  process.env.OPENAI_API_KEY = "k"; process.env.GEMINI_API_KEY = "k";
+  llm.transport.call = async (cfg) => {
+    if (cfg.id === "openai") throw new llm.ProviderError("openai", "rate_limit", "quota exceeded", 429);
+    return { text: `ok from ${cfg.id}`, model: cfg.model };
+  };
+  const gpt = hierarchy.MANAGERS.find(m => m.id === "gpt")!;
+  const r = await hierarchy.runAgent(gpt, "sys", "prompt");
+  assert.equal(r.provider, "gemini");
+  assert.equal(r.fallbackUsed, true);
+});
+
+test("a hierarchy turn runs CEO → managers → executor → audit → CEO decision", async () => {
+  process.env.ANTHROPIC_API_KEY = "a"; process.env.GROQ_API_KEY = "g"; process.env.GEMINI_API_KEY = "m";
+  const lanes: { provider: string; system: string }[] = [];
+  llm.transport.call = async (cfg, input) => {
+    lanes.push({ provider: cfg.id, system: input.system });
+    if (cfg.id === "anthropic" && /nihai karar/.test(input.system)) return { text: "Notlar.\nTASK_STATUS: COMPLETE", model: cfg.model };
+    if (cfg.id === "anthropic") return { text: "1. Paket...\nEKİP: backend", model: cfg.model };
+    return { text: `rapor ${cfg.id}`, model: cfg.model };
+  };
+  const realFetch = globalThis.fetch;
+  let toolProvider = "";
+  globalThis.fetch = (async (url: any, init: any) => {
+    toolProvider = String(url);
+    assert.ok(JSON.parse(init.body).tools, "executor sends GitHub tools");
+    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Uygulandı." } }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const cp = { notes: "", transcript: [] as string[] };
+    const r = await worker.runHierarchyTurn("t-1", "Sunucuya endpoint ekle", cp, 1, ["anthropic", "groq", "gemini"]);
+    assert.equal(r.status, "COMPLETE");
+    assert.match(toolProvider, /api\.groq\.com/, "Software manager executes on Groq");
+    const anthropicCalls = lanes.filter(l => l.provider === "anthropic");
+    assert.equal(anthropicCalls.length, 2, "Claude is used only for the CEO plan and decision");
+    assert.ok(lanes.some(l => /Gemini Yöneticisi/.test(l.system) && l.provider === "gemini"));
+    assert.ok(lanes.some(l => /Backend Geliştirme/.test(l.system)));
+    assert.ok(cp.transcript.some(t => t.includes("CEO PLANI")) && cp.transcript.some(t => t.includes("CEO KARARI")));
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("GET /agents returns the org chart without keys", async () => {
+  process.env.ANTHROPIC_API_KEY = "secret-a"; process.env.GROQ_API_KEY = "secret-g";
+  const token = await enroll();
+  const r = await fetch(`${base}/agents`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  assert.ok(!text.includes("secret-"));
+  const body = JSON.parse(text);
+  assert.equal(body.ceo.activeProvider, "anthropic");
+  assert.equal(body.managers.length, 6);
+  assert.equal(body.specialists.length, 8);
+  assert.equal(body.workers.length, 8);
+  assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "groq");
+  assert.ok(body.specialists.every((s: any) => s.activeProvider !== "anthropic"));
+});

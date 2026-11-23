@@ -23,8 +23,20 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   (`apx1.<payload>.<sig>`, secret `APEX_TOKEN_SECRET` or derived from the enrollment code).
   Signed tokens survive restarts; Render's free-tier disk is ephemeral, so never rely on SQLite
   for anything that must persist.
-- `server/src/worker.ts` — long-running multi-agent tasks (`/görev ...` in the app). Requires
-  `OPENAI_API_KEY` for the GitHub tool loop; bounded by steps, minutes and `MAX_TASK_ATTEMPTS`.
+- `server/src/worker.ts` — long-running multi-agent tasks (`/görev ...` in the app). Each turn
+  (`runHierarchyTurn`): CEO plan → tier 1/2 briefs in parallel → Yazılım executor with GitHub tools
+  → Gemini/Kalite/Güvenlik audit → CEO decision (`TASK_STATUS`). Needs one tool-capable provider;
+  bounded by steps, minutes and `MAX_TASK_ATTEMPTS`.
+- `server/src/hierarchy.ts` — APEX command structure (approved diagram, 2026-11-23). Claude Code is
+  CEO (plan, assignment, final decision; the only paid lane, `anthropic`). Tier 1 managers: GPT
+  (openai), Gemini (gemini), Yazılım (groq/deepseek — executes GitHub tools), Sistem (openrouter),
+  Kalite and Güvenlik (free gateways). Tier 2: 8 domain specialists picked from the CEO's
+  `EKİP:` line or by keywords (`APEX_MAX_SPECIALISTS`, default 3). Tier 3: 8 worker roles carried
+  inside the manager prompts. Rules: non-CEO lanes never use `anthropic`; on quota/error an agent
+  moves to the next free provider; paid steps make the CEO return `BLOCKED` for owner approval.
+  Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
+  `APEX_EXECUTOR_ORDER` (default groq, deepseek, openai, openrouter, gemini); it never falls back
+  after a tool call already ran, so writes are not replayed.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -39,6 +51,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 8 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
@@ -85,6 +98,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   persistent history, model picker, provider test dialog, 401 → re-enroll.
 - Renamed NEXORA leftovers (source package, project name, docs); removed the dead import workflow.
 
+- APEX command structure (Claude CEO → managers → specialists → workers) in the task worker,
+  `GET /agents`, tool loop on any OpenAI-compatible provider (unit tests only; not yet run against
+  real providers in production).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with
@@ -101,6 +118,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
 5. Web search toggle is disabled in the app until a server-side search provider exists.
+7. Show the `/agents` org chart and per-tier task events in the Android app.
 6. Non-image attachments are sent by name only; add PDF/text extraction.
 
 ## Next goals

@@ -1,0 +1,147 @@
+// APEX multi-agent command structure.
+//
+//   Claude Code (CEO, the only paid model)
+//     └─ Tier 1: general managers (GPT, Gemini, Software, System, Quality, Security)
+//          └─ Tier 2: domain specialists (Android, Web, Backend, ...)
+//               └─ Tier 3: workers (code, review, bug finding, fixing, tests, ...)
+//
+// Rules (from the approved APEX diagram):
+// - Claude is always the highest authority: it plans, assigns and takes the final decision.
+// - Every agent except the CEO runs on free / free-quota providers. Anthropic is never used
+//   for a non-CEO lane, so no paid call happens without the owner's approval (setting
+//   ANTHROPIC_API_KEY in Render is that approval).
+// - When a provider's quota runs out or it fails, the agent moves on to the next candidate.
+import { providerConfigs, providerHealth, type ProviderId } from "./llm.js";
+import { askProvider } from "./providers.js";
+
+export const PAID_PROVIDERS: ProviderId[] = ["anthropic"];
+/** Free / free-quota providers in the default preference order. */
+export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "deepseek", "openrouter", "freellmapi", "omniroute", "9router"];
+/** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
+export const TOOL_PROVIDERS: ProviderId[] = ["groq", "deepseek", "openai", "openrouter", "gemini"];
+
+export type Agent = {
+  id: string;
+  tier: 0 | 1 | 2 | 3;
+  title: string;
+  duty: string;
+  providers: ProviderId[]; // preferred providers, best first
+  parent?: string;
+  paid?: boolean;
+  keywords?: RegExp;       // tier 2: when the CEO plan does not name a team
+};
+
+export const CEO: Agent = {
+  id: "ceo", tier: 0, title: "Claude Code — Baş Yönetici / CEO",
+  duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
+  providers: ["anthropic"], paid: true,
+};
+
+export const MANAGERS: Agent[] = [
+  { id: "gpt", tier: 1, parent: "ceo", title: "GPT Yöneticisi", duty: "Analiz, planlama, mantık ve çözüm.", providers: ["openai"] },
+  { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
+  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq", "deepseek"] },
+  { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
+  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["freellmapi", "omniroute", "9router", "openrouter", "groq"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["omniroute", "9router", "freellmapi", "deepseek", "openrouter"] },
+];
+
+export const SPECIALISTS: Agent[] = [
+  { id: "android", tier: 2, parent: "yazilim", title: "Android Geliştirme", duty: "Kotlin/Compose uygulama, Gradle ve APK.", providers: [], keywords: /android|apk|kotlin|compose|gradle|mobil|telefon/i },
+  { id: "web", tier: 2, parent: "yazilim", title: "Web Geliştirme", duty: "Web arayüzü, HTML/CSS/JS.", providers: [], keywords: /\bweb\b|site|html|css|react|frontend|tarayıcı/i },
+  { id: "backend", tier: 2, parent: "sistem", title: "Backend Geliştirme", duty: "Sunucu mantığı, Express, Node.js.", providers: [], keywords: /backend|sunucu|server|express|node|render|endpoint/i },
+  { id: "veritabani", tier: 2, parent: "sistem", title: "Veritabanı Uzmanı", duty: "Şema, sorgu, migrasyon ve kalıcılık.", providers: [], keywords: /veritaban|database|sqlite|postgres|sql|tablo|migrasyon/i },
+  { id: "api", tier: 2, parent: "sistem", title: "API Entegrasyon", duty: "Dış API'ler, sağlayıcılar ve webhooklar.", providers: [], keywords: /\bapi\b|entegr|webhook|sağlayıcı|provider|github/i },
+  { id: "uiux", tier: 2, parent: "yazilim", title: "UI/UX Tasarım", duty: "Ekran akışı, erişilebilirlik ve görsel tasarım.", providers: [], keywords: /arayüz|tasarım|ekran|ui\b|ux\b|buton|düğme|tema|renk/i },
+  { id: "performans", tier: 2, parent: "kalite", title: "Performans Optimizasyon", duty: "Hız, maliyet ve kaynak kullanımı.", providers: [], keywords: /performans|hız|yavaş|optimiz|gecikme|bellek|maliyet/i },
+  { id: "otomasyon", tier: 2, parent: "sistem", title: "Otomasyon Uzmanı", duty: "CI/CD, GitHub Actions ve zamanlanmış işler.", providers: [], keywords: /otomasyon|otomatik|ci\b|cd\b|workflow|actions|deploy|yayınla/i },
+];
+
+export const WORKERS: Agent[] = [
+  { id: "kod-yazma", tier: 3, parent: "yazilim", title: "Kod Yazma", duty: "Planı koda döker.", providers: [] },
+  { id: "kod-inceleme", tier: 3, parent: "kalite", title: "Kod İnceleme", duty: "Değişiklikleri satır satır inceler.", providers: [] },
+  { id: "hata-bulma", tier: 3, parent: "kalite", title: "Hata Bulma", duty: "Hataları ve uç durumları bulur.", providers: [] },
+  { id: "hata-duzeltme", tier: 3, parent: "yazilim", title: "Hata Düzeltme", duty: "Bulunan hataları düzeltir.", providers: [] },
+  { id: "test", tier: 3, parent: "kalite", title: "Test Çalıştırma", duty: "Test senaryolarını yazar ve sonuçları raporlar.", providers: [] },
+  { id: "dokumantasyon", tier: 3, parent: "gemini", title: "Dokümantasyon", duty: "Yapılanı belgeler.", providers: [] },
+  { id: "arastirma", tier: 3, parent: "gemini", title: "Araştırma", duty: "Gerekli teknik bilgiyi toplar.", providers: [] },
+  { id: "sonuc-dogrulama", tier: 3, parent: "gemini", title: "Sonuç Doğrulama", duty: "Sonucun kabul ölçütlerini karşıladığını doğrular.", providers: [] },
+];
+
+export const ALL_AGENTS: Agent[] = [CEO, ...MANAGERS, ...SPECIALISTS, ...WORKERS];
+export const agentById = (id: string) => ALL_AGENTS.find(a => a.id === id);
+
+function configuredIds(): ProviderId[] {
+  return providerConfigs().filter(c => c.configured).map(c => c.id);
+}
+
+/**
+ * Ordered providers an agent may use: its preferred providers first, then every other
+ * configured free provider (rotated by `offset` so parallel agents spread the load).
+ * Healthy providers come before providers in cooldown. Only the CEO may use a paid provider.
+ */
+export function candidatesFor(agent: Agent, configured: ProviderId[] = configuredIds(), offset = 0): ProviderId[] {
+  const allowed = (p: ProviderId) => configured.includes(p) && (agent.paid || !PAID_PROVIDERS.includes(p));
+  const rotated = FREE_PROVIDERS.map((_, i) => FREE_PROVIDERS[(i + offset) % FREE_PROVIDERS.length]);
+  const list = [...new Set([...agent.providers, ...rotated])].filter(allowed);
+  return [...list.filter(p => providerHealth(p).healthy), ...list.filter(p => !providerHealth(p).healthy)];
+}
+
+/** Executor candidates: the Software manager's tool-capable providers. Override with APEX_EXECUTOR_ORDER. */
+export function executorCandidates(configured: ProviderId[] = configuredIds()): ProviderId[] {
+  const raw = process.env.APEX_EXECUTOR_ORDER?.trim();
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => TOOL_PROVIDERS.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...TOOL_PROVIDERS])].filter(p => configured.includes(p));
+}
+
+export type AgentReply = { agent: Agent; provider: ProviderId; text: string; fallbackUsed: boolean };
+
+/** Run one agent, falling back to its next candidate provider on failure (quota, timeout, ...). */
+export async function runAgent(agent: Agent, system: string, prompt: string, opts: { configured?: ProviderId[]; offset?: number; maxAttempts?: number } = {}): Promise<AgentReply> {
+  const candidates = candidatesFor(agent, opts.configured, opts.offset).slice(0, opts.maxAttempts ?? 3);
+  if (!candidates.length) throw new Error(`${agent.title} için yapılandırılmış ücretsiz sağlayıcı yok`);
+  const errors: string[] = [];
+  for (const provider of candidates) {
+    try {
+      const r = await askProvider(provider, system, prompt);
+      return { agent, provider, text: r.text, fallbackUsed: provider !== candidates[0] };
+    } catch (e: any) {
+      errors.push(`${provider}: ${e?.attempts?.[0]?.error ?? e?.message ?? String(e)}`);
+    }
+  }
+  throw new Error(`${agent.title} yanıt alamadı (${errors.join("; ")})`);
+}
+
+/** Pick tier-2 specialists: the CEO's `EKİP:` line first, otherwise keyword matching. */
+export function selectSpecialists(instruction: string, ceoPlan: string, max = Number(process.env.APEX_MAX_SPECIALISTS || 3)): Agent[] {
+  const line = ceoPlan.match(/^\s*\**\s*EK[İI]P\s*\**\s*:\s*(.+)$/im)?.[1] ?? "";
+  const named = line.toLowerCase().split(/[,;\s]+/).map(s => s.replace(/[^a-z0-9ıüşöçğ/-]/g, ""))
+    .map(s => SPECIALISTS.find(a => a.id === s || a.id === s.replace("/", "")))
+    .filter((a): a is Agent => !!a);
+  const chosen = named.length ? named : SPECIALISTS.filter(a => a.keywords?.test(instruction));
+  const list = [...new Set(chosen)];
+  return (list.length ? list : [SPECIALISTS.find(a => a.id === "backend")!]).slice(0, Math.max(1, max));
+}
+
+/** Org chart with the provider each agent would use right now (never key values). */
+export function orgChart() {
+  const configured = configuredIds();
+  const describe = (a: Agent, i = 0) => {
+    const candidates = a.tier >= 2 ? candidatesFor({ ...a, providers: [] }, configured, i) : candidatesFor(a, configured);
+    const exec = a.id === "yazilim" ? executorCandidates(configured) : candidates;
+    return { id: a.id, tier: a.tier, parent: a.parent ?? null, title: a.title, duty: a.duty, paid: !!a.paid,
+      preferred: a.providers, activeProvider: exec[0] ?? null, fallbacks: exec.slice(1), ready: exec.length > 0 };
+  };
+  return {
+    rules: [
+      "Claude Code her zaman en üst otoritedir.",
+      "Claude Code hariç tüm servisler ücretsizdir.",
+      "Kotalar dolarsa otomatik alternatif modele geçilir.",
+      "Ücretli işleme, sahibin onayı olmadan geçilmez.",
+    ],
+    ceo: describe(CEO),
+    managers: MANAGERS.map(a => describe(a)),
+    specialists: SPECIALISTS.map((a, i) => describe(a, i)),
+    workers: WORKERS.map((a, i) => describe(a, i)),
+  };
+}

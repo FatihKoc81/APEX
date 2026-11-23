@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createTask, getTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
+import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
@@ -109,6 +110,9 @@ export function createApp() {
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
     }
   });
+
+  // APEX command structure (CEO → managers → specialists → workers) with live provider assignment.
+  app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));
 
   // Long-running agent tasks (GitHub tools, multi-agent review).
   app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), (req, res) => {

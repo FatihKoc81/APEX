@@ -238,6 +238,8 @@ fun ApexHome() {
     var voiceState by remember { mutableStateOf("idle") }
     var voiceRms by remember { mutableFloatStateOf(0f) }
     var voiceCaption by remember { mutableStateOf("") }
+    // Recent microphone levels for the dictation waveform inside the composer.
+    val dictationLevels = remember { mutableStateListOf<Float>() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
@@ -581,7 +583,13 @@ fun ApexHome() {
                 if (liveVoice) { voiceState = "listening"; voiceCaption = "" }
             }
             override fun onBeginningOfSpeech() { listening = true }
-            override fun onRmsChanged(rmsdB: Float) { voiceRms = rmsdB }
+            override fun onRmsChanged(rmsdB: Float) {
+                voiceRms = rmsdB
+                if (!liveVoice) {
+                    dictationLevels.add(((rmsdB + 2f) / 12f).coerceIn(0.08f, 1f))
+                    if (dictationLevels.size > 32) dictationLevels.removeAt(0)
+                }
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { voiceRms = 0f }
             override fun onError(error: Int) {
@@ -835,6 +843,20 @@ fun ApexHome() {
                     ) { Icon(Icons.Default.Add, contentDescription = "Ekle", tint = TextMain, modifier = Modifier.size(24.dp)) }
                     Surface(modifier = Modifier.weight(1f), color = CardColor, shape = RoundedCornerShape(26.dp)) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val dictating = listening && !liveVoice
+                            if (dictating) {
+                                // ChatGPT-style dictation: live waveform in place of the text field,
+                                // cancel (✕) and finish (✓) on the right; the composer does not move.
+                                DictationWaveform(dictationLevels, Modifier.weight(1f).height(36.dp))
+                                IconButton(onClick = { speechRecognizer?.cancel(); listening = false; dictationLevels.clear() }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dikteyi iptal et", tint = TextMain, modifier = Modifier.size(22.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    Modifier.size(38.dp).clip(CircleShape).background(Color.White).clickable { speechRecognizer?.stopListening() },
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir", tint = Color.Black, modifier = Modifier.size(21.dp)) }
+                            } else {
                             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                 if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)
                                 BasicTextField(
@@ -847,7 +869,7 @@ fun ApexHome() {
                                 )
                             }
                             if (!canSend && !sending) {
-                                IconButton(onClick = { liveVoice = false; startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
+                                IconButton(onClick = { liveVoice = false; dictationLevels.clear(); startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Mic, contentDescription = "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
                             }
@@ -863,11 +885,9 @@ fun ApexHome() {
                                     else -> Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 }
                             }
+                            }
                         }
                     }
-                }
-                if (listening && !liveVoice) {
-                    Text("Dinliyorum… ${speechPreview}", color = TextMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
                 }
             }
 
@@ -929,6 +949,20 @@ internal fun isVoiceStopCommand(spoken: String): Boolean {
     val subjects = listOf("konuşma", "sohbet", "sesli", "görüşme", "mikrofon", "dinleme")
     val verbs = listOf("kapat", "kapa", "bitir", "sonlandır", "durdur", "çık")
     return subjects.any { text.contains(it) } && verbs.any { text.contains(it) }
+}
+
+/** Scrolling level bars, newest on the right, like the ChatGPT dictation view. */
+@Composable
+private fun DictationWaveform(levels: List<Float>, modifier: Modifier = Modifier) {
+    val bars = 32
+    Row(modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        val pad = (bars - levels.size).coerceAtLeast(0)
+        repeat(bars) { i ->
+            val level = if (i < pad) 0.08f else levels[i - pad]
+            val h by animateFloatAsState(level, tween(90), label = "bar$i")
+            Box(Modifier.width(3.dp).fillMaxHeight(h).clip(RoundedCornerShape(2.dp)).background(if (i < pad) TextMuted.copy(alpha = 0.35f) else TextMain))
+        }
+    }
 }
 
 private fun isErrorStatus(s: String) =

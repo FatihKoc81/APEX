@@ -121,6 +121,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   on 2026-11-24) is error kind `quota` with a 30-minute cooldown. OpenRouter's free router gets one more
   roll after an empty answer. Voice picks the first healthy lane in `APEX_VOICE_PROVIDER_ORDER`.
 - Android: floating header — messages scroll behind the status bar and the top pills with a fade.
+- Voice speed measured 2026-11-24 in production: 5 voice turns, all Groq `gpt-oss-120b`, server time
+  0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
+  when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being
+  spoken (filters APEX's own echo). Not yet tested on a device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

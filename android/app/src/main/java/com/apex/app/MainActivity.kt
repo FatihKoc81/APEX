@@ -301,6 +301,9 @@ fun ApexHome() {
     var voiceState by remember { mutableStateOf("idle") }
     var voiceRms by remember { mutableFloatStateOf(0f) }
     var voiceCaption by remember { mutableStateOf("") }
+    // Barge-in: while APEX speaks the microphone stays open; real user speech stops the voice.
+    var bargeIn by remember { mutableStateOf(false) }
+    var speakingText by remember { mutableStateOf("") }
     // Recent microphone levels for the dictation waveform inside the composer.
     val dictationLevels = remember { mutableStateListOf<Float>() }
     // Set when the user taps ✓ during dictation: the recognised text is sent right away.
@@ -568,8 +571,10 @@ fun ApexHome() {
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
-                        voiceState = "speaking"; voiceCaption = answer
+                        voiceState = "speaking"; voiceCaption = answer; speakingText = speakableText(answer)
                         speakLive(tts, answer)
+                        // Listen while speaking so the user can interrupt (after the first words started).
+                        mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 400)
                     }
                 }
             } catch (e: Exception) {
@@ -643,7 +648,14 @@ fun ApexHome() {
             }
             override fun onDone(utteranceId: String?) {
                 // In voice mode, listen again as soon as APEX finishes speaking.
-                activity.runOnUiThread { if (liveVoice && utteranceId == "apex-live-reply") { voiceState = "listening"; startVoiceCapture?.invoke() } }
+                activity.runOnUiThread {
+                    if (liveVoice && utteranceId == "apex-live-reply" && voiceState == "speaking") {
+                        // Drop the barge-in session (it may hold APEX's own echo) and listen afresh.
+                        if (bargeIn) { bargeIn = false; speechRecognizer?.cancel() }
+                        voiceState = "listening"
+                        mainHandler.postDelayed({ if (liveVoice && voiceState == "listening") startVoiceCapture?.invoke() }, 150)
+                    }
+                }
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
@@ -681,7 +693,7 @@ fun ApexHome() {
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 listening = true; speechPreview = ""
-                if (liveVoice) { voiceState = "listening"; voiceCaption = "" }
+                if (liveVoice && !bargeIn) { voiceState = "listening"; voiceCaption = "" }
             }
             override fun onBeginningOfSpeech() { listening = true }
             override fun onRmsChanged(rmsdB: Float) {
@@ -701,6 +713,12 @@ fun ApexHome() {
                         status = "SESLİ GİRİŞ TAMAMLANAMADI ($error)"
                     return
                 }
+                if (bargeIn) {
+                    // The barge-in session ended without the user speaking: reopen it while APEX still talks.
+                    bargeIn = false
+                    if (voiceState == "speaking") mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 300)
+                    return
+                }
                 when (error) {
                     // Silence or nothing understood: keep the conversation open and listen again.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
@@ -717,6 +735,17 @@ fun ApexHome() {
                 listening = false; voiceRms = 0f
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
                 speechPreview = ""
+                if (liveVoice && bargeIn) {
+                    bargeIn = false
+                    if (voiceState == "speaking") {
+                        if (!isBargeIn(spoken, speakingText)) {
+                            // Only APEX's own voice was heard: keep speaking and keep listening.
+                            mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200)
+                            return
+                        }
+                        tts.stop()
+                    }
+                }
                 if (liveVoice) {
                     if (spoken.isBlank()) { startVoiceCapture?.invoke(); return }
                     if (isVoiceStopCommand(spoken)) {
@@ -746,6 +775,11 @@ fun ApexHome() {
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 speechPreview = partial
+                if (liveVoice && bargeIn && voiceState == "speaking") {
+                    // The user started talking over APEX: stop speaking at once and keep capturing.
+                    if (isBargeIn(partial, speakingText)) { tts.stop(); bargeIn = false; voiceState = "listening"; voiceCaption = partial }
+                    return
+                }
                 if (liveVoice && partial.isNotBlank()) voiceCaption = partial
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -783,14 +817,14 @@ fun ApexHome() {
         startVoiceCapture?.invoke()
     }
     fun stopVoiceMode() {
-        liveVoice = false; voiceState = "idle"; voiceRms = 0f
+        liveVoice = false; voiceState = "idle"; voiceRms = 0f; bargeIn = false
         mainHandler.removeCallbacksAndMessages(null)
         tts.stop(); speechRecognizer?.cancel(); listening = false
     }
     /** Tap on the orb: interrupt APEX while it speaks, or retry after an error. */
     fun voiceTap() {
         when (voiceState) {
-            "speaking", "error" -> { tts.stop(); voiceState = "listening"; startVoiceCapture?.invoke() }
+            "speaking", "error" -> { tts.stop(); if (bargeIn) { bargeIn = false; speechRecognizer?.cancel() }; voiceState = "listening"; startVoiceCapture?.invoke() }
             "listening" -> { speechRecognizer?.stopListening() }
             else -> {}
         }
@@ -1139,6 +1173,23 @@ private val CardBorder = Color(0xFF424242)
 private val TextMain = Color(0xFFECECEC)
 private val TextMuted = Color(0xFFB4B4B4)
 private val Accent = Color(0xFF6B7CFF)
+
+/**
+ * True when speech heard while APEX talks is the user, not APEX's own voice picked up by the
+ * microphone: a short command ("dur", "sus", "bekle", "tamam") or words that are mostly not in
+ * the sentence being spoken.
+ */
+internal fun isBargeIn(heard: String, speaking: String): Boolean {
+    val tr = Locale("tr", "TR")
+    fun words(x: String) = x.lowercase(tr).replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").split(Regex("\\s+")).filter { it.isNotBlank() }
+    val heardWords = words(heard)
+    if (heardWords.isEmpty()) return false
+    if (heardWords.size <= 2 && heardWords.any { it in setOf("dur", "sus", "bekle", "tamam", "yeter", "kes", "apex", "hey", "dinle") }) return true
+    if (heardWords.size < 2) return false
+    val spoken = words(speaking).toSet()
+    val foreign = heardWords.count { it !in spoken }
+    return foreign * 2 > heardWords.size
+}
 
 /**
  * True when a short utterance asks to end voice mode ("konuşmayı kapat", "sohbeti bitir",

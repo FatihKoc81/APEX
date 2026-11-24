@@ -241,6 +241,24 @@ test("an overloaded Gemini model (503) is swapped for another one", async () => 
   } finally { globalThis.fetch = realFetch; }
 });
 
+test("Gemini keeps swapping when the replacement model is overloaded too", async () => {
+  process.env.GEMINI_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  const used: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash" }, { id: "models/gemini-3.5-flash-lite" }] }), { status: 200 });
+      const model = JSON.parse(init.body).model; used.push(model);
+      if (model === "gemini-2.5-flash") return new Response("", { status: 404 });
+      if (model === "gemini-3.8-flash") return new Response("", { status: 503 });
+      return new Response(JSON.stringify({ model, choices: [{ message: { content: "tamam" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "x" }], provider: "gemini", strict: true });
+    assert.equal(r.reply, "tamam");
+    assert.deepEqual(used, ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash"]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

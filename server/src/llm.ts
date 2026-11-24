@@ -174,14 +174,15 @@ export function pickModel(provider: ProviderId, ids: string[]): string | undefin
   return clean[0];
 }
 
-export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, failed: string): Promise<string | undefined> {
+export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, failed: string | string[]): Promise<string | undefined> {
+  const exclude = new Set(Array.isArray(failed) ? failed : [failed]);
   try {
     const r = await fetch(`${cfg.baseUrl}/models`, { headers: { authorization: `Bearer ${cfg.key}` }, signal });
     if (!r.ok) return undefined;
     const data: any = await r.json();
     const ids: string[] = (data?.data ?? data?.models ?? []).map((m: any) => String(m?.id ?? m?.name ?? "")).filter(Boolean);
-    const pick = pickModel(cfg.id, ids.filter(i => i.replace(/^models\//, "") !== failed));
-    if (pick) { resolvedModels.set(cfg.id, pick); log.warn("llm.model_replaced", { provider: cfg.id, from: failed, to: pick }); }
+    const pick = pickModel(cfg.id, ids.filter(i => !exclude.has(i.replace(/^models\//, ""))));
+    if (pick) { resolvedModels.set(cfg.id, pick); log.warn("llm.model_replaced", { provider: cfg.id, from: [...exclude].join(","), to: pick }); }
     return pick;
   } catch { return undefined; }
 }
@@ -189,24 +190,27 @@ export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, fa
 export const MODEL_GONE_RE = /model|not found|does not exist|decommissioned|deprecated|no longer/i;
 
 async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
-  const model = cfg.model;
-  try {
-    return await callOpenAIOnce(cfg, model, input);
-  } catch (e) {
-    if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
-    // The configured model was retired: switch to an available one and retry once.
-    if (e.status === 404 && (MODEL_GONE_RE.test(e.message) || e.message === "HTTP 404") && cfg.id !== "openrouter") {
-      const next = await discoverModel(cfg, input.signal, model);
-      if (next && next !== model) return callOpenAIOnce(cfg, next, input);
+  const tried: string[] = [];
+  let model = cfg.model;
+  let rerolled = false;
+  // Up to three models per attempt: a retired (404) or overloaded Gemini (503) model is swapped
+  // for another available one, also when the replacement fails the same way.
+  for (;;) {
+    tried.push(model);
+    try {
+      return await callOpenAIOnce(cfg, model, input);
+    } catch (e) {
+      if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
+      const gone = e.status === 404 && (MODEL_GONE_RE.test(e.message) || e.message.startsWith("HTTP 404")) && cfg.id !== "openrouter";
+      const overloaded = e.status === 503 && cfg.id === "gemini";
+      if ((gone || overloaded) && tried.length < 3) {
+        const next = await discoverModel(cfg, input.signal, tried);
+        if (next && !tried.includes(next)) { model = next; continue; }
+      }
+      // openrouter/free routes each call to a random free model; some answer empty, so roll once more.
+      if (e.kind === "empty" && cfg.id === "openrouter" && !rerolled) { rerolled = true; tried.pop(); continue; }
+      throw e;
     }
-    // Gemini answers 503 when one model is overloaded: move to another available model once.
-    if (e.status === 503 && cfg.id === "gemini") {
-      const next = await discoverModel(cfg, input.signal, model);
-      if (next && next !== model) return callOpenAIOnce(cfg, next, input);
-    }
-    // openrouter/free routes each call to a random free model; some answer empty, so roll once more.
-    if (e.kind === "empty" && cfg.id === "openrouter") return callOpenAIOnce(cfg, model, input);
-    throw e;
   }
 }
 
@@ -250,7 +254,7 @@ async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInp
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* non-JSON error page */ }
   if (!response.ok) {
-    const msg = data?.error?.message || data?.message || `HTTP ${response.status}`;
+    const msg = data?.error?.message || data?.message || `HTTP ${response.status}${raw.trim() ? ": " + raw.trim().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 160) : ""}`;
     throw new ProviderError(cfg.id, kindFromStatus(response.status, msg), msg, response.status);
   }
   const content = data?.choices?.[0]?.message?.content;

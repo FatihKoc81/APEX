@@ -301,6 +301,11 @@ test("ZIP, PDF and text attachments are read; secrets and binaries are not", asy
   assert.match(r.text, /alışveriş listesi/);
   assert.equal(r.attachments.length, 1); // the image stays an image
   assert.ok(r.files.some(f => f.path === "app/src/Main.kt"));
+  const { safePath } = await import("../src/files.js");
+  assert.equal(safePath("../../etc/passwd"), null);
+  assert.equal(safePath("/abs/x.txt"), null);
+  assert.equal(safePath("C:\\win\\x.txt"), null);
+  assert.equal(safePath("./app\\src//Main.kt"), "app/src/Main.kt");
 });
 
 test("POST /chat puts the ZIP contents into the user's message", async () => {

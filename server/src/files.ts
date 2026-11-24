@@ -24,6 +24,12 @@ function looksBinary(bytes: Uint8Array) {
   for (let i = 0; i < n; i++) { const b = bytes[i]; if (b === 0) return true; if (b < 9 || (b > 13 && b < 32)) bad++; }
   return bad > n * 0.1;
 }
+/** Archive paths are untrusted: drop absolute paths and "..", normalise separators. */
+export function safePath(p: string): string | null {
+  const parts = p.replace(/\\/g, "/").split("/").filter(x => x && x !== ".");
+  if (!parts.length || parts.includes("..") || /^[a-z]:$/i.test(parts[0]) || p.startsWith("/")) return null;
+  return parts.join("/");
+}
 const fence = (path: string, body: string) => `\n--- ${path} ---\n${body}\n`;
 
 async function pdfText(bytes: Uint8Array): Promise<string> {
@@ -64,8 +70,9 @@ export async function expandAttachments(input: Attachment[] = []): Promise<Expan
           },
         });
         const body: string[] = [];
-        for (const [path, data] of Object.entries(entries)) {
-          if (looksBinary(data)) continue;
+        for (const [rawPath, data] of Object.entries(entries)) {
+          const path = safePath(rawPath);
+          if (!path || looksBinary(data)) continue;
           const content = Buffer.from(data).toString("utf8");
           files.push({ path, content });
           if (budget > 0) body.push(fence(path, take(content)));

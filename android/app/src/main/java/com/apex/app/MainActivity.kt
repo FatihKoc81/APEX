@@ -164,19 +164,19 @@ private val Cyan = Color(0xFF65E5FF)
 private val Violet = Color(0xFF9A7BFF)
 private val Night = Color(0xFF080B14)
 private val Panel = Color(0xFF141A29)
-private val ErrorRed = Color(0xFFFF8A80)
+internal val ErrorRed = Color(0xFFFF8A80)
 
 // Render's free tier can take ~50 s to wake up, and a fallback chain can take
 // longer than one provider, so the read timeout is generous.
-private val http = OkHttpClient.Builder()
+internal val http = OkHttpClient.Builder()
     .connectTimeout(60, TimeUnit.SECONDS)
     .readTimeout(150, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
     .callTimeout(180, TimeUnit.SECONDS)
     .build()
 
-private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
-private fun apiUrl(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+internal fun apiUrl(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
 
 data class ChatMsg(
     val role: String,                // "user" | "assistant"
@@ -237,7 +237,7 @@ private fun saveArchive(prefs: android.content.SharedPreferences, chats: List<Sa
     prefs.edit().putString("chat_archive", arr.toString()).apply()
 }
 
-private fun readError(code: Int, raw: String): ApiException {
+internal fun readError(code: Int, raw: String): ApiException {
     val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
     val message = json.optString("error").ifBlank {
         when (code) {
@@ -301,6 +301,7 @@ fun ApexHome() {
     var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
+    var dubOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -1036,6 +1037,7 @@ fun ApexHome() {
                         val shown = archive.filter { query.isEmpty() || it.title.lowercase(Locale("tr", "TR")).contains(query) }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                             if (query.isEmpty()) {
+                                item(key = "m0") { DrawerRow(Icons.Default.RecordVoiceOver, "Dublaj") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else dubOpen = true } }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
                                 item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
@@ -1251,6 +1253,11 @@ fun ApexHome() {
                 onTap = { voiceTap() }, onEnd = { stopVoiceMode() }, onToggleScreen = { toggleScreenShare() }
             )
 
+            if (dubOpen && deviceToken.isNotBlank()) DubScreen(
+                token = deviceToken, prefs = prefs,
+                onClose = { dubOpen = false }, onAuthLoss = { handleAuthLoss() }
+            )
+
             if (historyOpen) {
                 ModalBottomSheet(
                     onDismissRequest = { historyOpen = false },
@@ -1313,15 +1320,15 @@ private fun TwoLineMenuIcon(color: Color) {
         drawLine(color, androidx.compose.ui.geometry.Offset(size.width * 0.12f, y2), androidx.compose.ui.geometry.Offset(size.width * 0.66f, y2), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
-private val ApexCanvas = Color(0xFF000000)          // ChatGPT dark: pure black canvas
+internal val ApexCanvas = Color(0xFF000000)          // ChatGPT dark: pure black canvas
 private val DrawerColor = Color(0xFF212121)
 private val DrawerSelected = Color(0xFF424242)
-private val AccentBlue = Color(0xFF2F6BF2)
+internal val AccentBlue = Color(0xFF2F6BF2)
 private val AvatarGreen = Color(0xFF1FA463)
-private val CardColor = Color(0xFF303030)
-private val CardBorder = Color(0xFF424242)
-private val TextMain = Color(0xFFECECEC)
-private val TextMuted = Color(0xFFB4B4B4)
+internal val CardColor = Color(0xFF303030)
+internal val CardBorder = Color(0xFF424242)
+internal val TextMain = Color(0xFFECECEC)
+internal val TextMuted = Color(0xFFB4B4B4)
 private val Accent = Color(0xFF6B7CFF)
 
 /**

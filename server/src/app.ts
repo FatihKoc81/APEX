@@ -11,6 +11,7 @@ import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
+import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
 
 export const VERSION = "0.2.0";
 const startedAt = Date.now();
@@ -32,6 +33,14 @@ const chatSchema = z.object({
   voice: z.boolean().optional(),
   // Live screen sharing: the attachment is the current screen frame of a voice turn.
   screen: z.boolean().optional(),
+});
+
+const dubSchema = z.object({
+  sourceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli"),
+  sourceLang: z.string().regex(/^([a-z]{2,3})?$/).optional(),
+  lipsync: z.boolean().default(true),
+  // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
+  consent: z.literal(true),
 });
 
 // Live voice mode: short spoken answers from a fast provider.
@@ -201,6 +210,45 @@ export function createApp() {
     const action = String(req.params.action);
     if (!["pause", "resume", "cancel"].includes(action)) return res.status(400).json({ error: "invalid action" });
     return setTaskControl(String(req.params.id), action as any) ? res.json({ ok: true }) : res.status(404).json({ error: "not found" });
+  });
+
+  // Dubbing (VIDEO-OTOMASYON workflow on the owner's free Kaggle GPU). Stateless: GitHub holds the job.
+  const dubFail = (res: Response, e: any, requestId: string) => {
+    if (e instanceof DubError) return res.status(e.status).json({ error: e.message, code: e.code });
+    log.error("dub.unexpected", { requestId, error: sanitizeError(e?.message) });
+    return res.status(502).json({ error: "Dublaj servisine ulaşılamadı", code: "dub_unavailable" });
+  };
+  app.get("/dub/status", requireDevice, (_req, res) => res.json({ configured: dubConfigured() }));
+  app.post("/dub", requireDevice, rateLimit({ name: "dub", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_RATE_PER_HOUR || 6), key: deviceKey }), async (req, res) => {
+    const parsed = dubSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const consent = parsed.error.issues.some(i => i.path[0] === "consent");
+      return res.status(400).json({
+        error: consent ? "Hak/izin ve lisans onayı gerekli" : "Geçersiz dublaj isteği: https:// ile başlayan bir video bağlantısı gerekli",
+        code: consent ? "consent_required" : "invalid_request",
+      });
+    }
+    try {
+      const { id } = await startDub(parsed.data);
+      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync });
+      return res.status(202).json({ id, status: "pending" });
+    } catch (e) { return dubFail(res, e, (req as any).requestId); }
+  });
+  app.get("/dub/:id", requireDevice, rateLimit({ name: "dub-status", windowMs: 60_000, max: 60, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try { return res.json(await dubStatus(id)); } catch (e) { return dubFail(res, e, (req as any).requestId); }
+  });
+  app.get("/dub/:id/video", requireDevice, rateLimit({ name: "dub-video", windowMs: 10 * 60_000, max: 10, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try {
+      const video = await dubVideo(id);
+      res.setHeader("content-type", "video/mp4");
+      res.setHeader("content-disposition", `attachment; filename="dublaj-${id}.mp4"`);
+      res.setHeader("content-length", String(video.length));
+      return res.end(video);
+    } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });
 
   app.get("/admin/devices", requireAdmin, (_req, res) => res.json(listDevices()));

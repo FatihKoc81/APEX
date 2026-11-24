@@ -1,0 +1,128 @@
+// Dubbing jobs: the app asks for a dub, the server dispatches the VIDEO-OTOMASYON workflow
+// `dub-kaggle.yml` (which runs on the owner's free Kaggle GPU) and later reads its state back
+// from GitHub. Nothing is stored here: Render's disk is ephemeral, so the job id is carried in
+// the workflow run name ("Dublaj <id>") and every lookup asks GitHub.
+import { randomBytes } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
+
+export const DUB_ID_RE = /^[a-f0-9]{12}$/;
+const repo = () => (process.env.DUB_GITHUB_REPOSITORY || "FatihKoc81/VIDEO-OTOMASYON").trim();
+const workflow = () => process.env.DUB_WORKFLOW || "dub-kaggle.yml";
+const ref = () => process.env.DUB_GITHUB_REF || "main";
+const token = () => (process.env.DUB_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
+const maxVideoBytes = () => Number(process.env.DUB_MAX_VIDEO_MB || 150) * 1024 * 1024;
+
+export class DubError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+export const dubConfigured = () => Boolean(token());
+
+async function gh(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!token()) throw new DubError(503, "dub_not_configured", "Dublaj için sunucuda DUB_GITHUB_TOKEN (veya GITHUB_TOKEN) tanımlı değil.");
+  const url = path.startsWith("https://") ? path : `https://api.github.com/repos/${repo()}/${path}`;
+  const res = await fetch(url, {
+    ...init,
+    headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "apex-server", ...(init.headers || {}) },
+  });
+  if (res.status === 401 || res.status === 403) throw new DubError(502, "dub_github_denied", "GitHub erişimi reddedildi: token'ın VIDEO-OTOMASYON deposunda Actions izni olmalı.");
+  if (res.status === 404 && init.method === "POST") throw new DubError(502, "dub_workflow_missing", "Dublaj iş akışı bulunamadı (dub-kaggle.yml main dalında olmalı).");
+  return res;
+}
+async function ghJson(path: string): Promise<any> {
+  const res = await gh(path);
+  if (!res.ok) throw new DubError(502, "dub_github_error", `GitHub API HTTP ${res.status}`);
+  return res.json();
+}
+
+export interface DubRequest { sourceUrl: string; sourceLang?: string; lipsync: boolean }
+
+export async function startDub(req: DubRequest): Promise<{ id: string }> {
+  const id = randomBytes(6).toString("hex");
+  const res = await gh(`actions/workflows/${encodeURIComponent(workflow())}/dispatches`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ref: ref(),
+      inputs: { job_id: id, source_url: req.sourceUrl, source_lang: req.sourceLang || "", lipsync: String(req.lipsync), consent: "true" },
+    }),
+  });
+  if (!res.ok) throw new DubError(502, "dub_dispatch_failed", `Dublaj başlatılamadı (GitHub HTTP ${res.status}).`);
+  return { id };
+}
+
+export type DubState = "pending" | "queued" | "running" | "done" | "failed";
+export interface DubStatus { id: string; status: DubState; step?: string; conclusion?: string; runUrl?: string; videoReady?: boolean; startedAt?: string }
+
+async function findRun(id: string): Promise<any | undefined> {
+  const data = await ghJson(`actions/workflows/${encodeURIComponent(workflow())}/runs?event=workflow_dispatch&per_page=50`);
+  return (data.workflow_runs || []).find((r: any) => r.display_title === `Dublaj ${id}`);
+}
+
+async function findArtifact(runId: number, id: string): Promise<any | undefined> {
+  const data = await ghJson(`actions/runs/${runId}/artifacts?per_page=20`);
+  return (data.artifacts || []).find((a: any) => a.name === `dublaj-${id}` && !a.expired);
+}
+
+export async function dubStatus(id: string): Promise<DubStatus> {
+  const run = await findRun(id);
+  if (!run) return { id, status: "pending" };
+  const base = { id, runUrl: run.html_url, startedAt: run.run_started_at || run.created_at };
+  if (run.status !== "completed") {
+    if (run.status !== "in_progress") return { ...base, status: "queued" };
+    let step: string | undefined;
+    try {
+      const jobs = await ghJson(`actions/runs/${run.id}/jobs`);
+      step = jobs.jobs?.[0]?.steps?.find((s: any) => s.status === "in_progress")?.name;
+    } catch { /* step is a nicety */ }
+    return { ...base, status: "running", step };
+  }
+  if (run.conclusion !== "success") return { ...base, status: "failed", conclusion: run.conclusion };
+  const artifact = await findArtifact(run.id, id);
+  return { ...base, status: "done", videoReady: Boolean(artifact) };
+}
+
+/** Reads one file out of a ZIP (stored or deflated entries; GitHub artifacts are ZIPs). */
+export function extractFromZip(zip: Buffer, name: string): Buffer | undefined {
+  let eocd = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65_557); i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("Geçersiz ZIP");
+  const count = zip.readUInt16LE(eocd + 10);
+  let p = zip.readUInt32LE(eocd + 16);
+  for (let n = 0; n < count; n++) {
+    if (zip.readUInt32LE(p) !== 0x02014b50) throw new Error("Geçersiz ZIP dizini");
+    const method = zip.readUInt16LE(p + 10);
+    const compSize = zip.readUInt32LE(p + 20);
+    const nameLen = zip.readUInt16LE(p + 28), extraLen = zip.readUInt16LE(p + 30), commentLen = zip.readUInt16LE(p + 32);
+    const local = zip.readUInt32LE(p + 42);
+    const entryName = zip.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    if (entryName === name || entryName.endsWith("/" + name)) {
+      if (zip.readUInt32LE(local) !== 0x04034b50) throw new Error("Geçersiz ZIP kaydı");
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const data = zip.subarray(start, start + compSize);
+      if (method === 0) return Buffer.from(data);
+      if (method === 8) return inflateRawSync(data);
+      throw new Error("Desteklenmeyen ZIP sıkıştırması");
+    }
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return undefined;
+}
+
+export async function dubVideo(id: string): Promise<Buffer> {
+  const run = await findRun(id);
+  if (!run || run.status !== "completed" || run.conclusion !== "success") throw new DubError(409, "dub_not_ready", "Dublaj henüz hazır değil.");
+  const artifact = await findArtifact(run.id, id);
+  if (!artifact) throw new DubError(410, "dub_expired", "Video bulunamadı veya süresi doldu (7 gün saklanır).");
+  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "dub_too_large", "Video uygulamaya indirilemeyecek kadar büyük; GitHub Actions sayfasından indir.");
+  // GitHub answers with a redirect to blob storage; fetch drops the Authorization header on the
+  // cross-origin hop, so the token never leaves api.github.com.
+  const res = await gh(`actions/artifacts/${artifact.id}/zip`);
+  if (!res.ok) throw new DubError(502, "dub_download_failed", `Video indirilemedi (HTTP ${res.status}).`);
+  const zip = Buffer.from(await res.arrayBuffer());
+  const video = extractFromZip(zip, "video_dublaj.mp4");
+  if (!video) throw new DubError(502, "dub_video_missing", "Artifact içinde video yok.");
+  return video;
+}

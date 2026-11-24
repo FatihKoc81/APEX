@@ -1,0 +1,142 @@
+// Dubbing routes. GitHub is mocked through globalThis.fetch; nothing leaves the machine.
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { crc32, deflateRawSync } from "node:zlib";
+
+process.env.DATABASE_PATH = ":memory:";
+process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
+process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
+process.env.APEX_DUB_RATE_PER_HOUR = "1000";
+delete process.env.GITHUB_TOKEN;
+delete process.env.DUB_GITHUB_TOKEN;
+
+const { createApp } = await import("../src/app.js");
+const { extractFromZip } = await import("../src/dubbing.js");
+
+const realFetch = globalThis.fetch;
+let server: Server, base = "", token = "";
+type Call = { url: string; method: string; auth: string | null; body: any };
+let calls: Call[] = [];
+let github: (c: Call) => Response;
+
+before(async () => {
+  server = createApp().listen(0);
+  await new Promise(r => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://api.github.com/")) return realFetch(input, init);
+    const c = { url, method: init.method || "GET", auth: new Headers(init.headers).get("authorization"), body: init.body ? JSON.parse(init.body) : undefined };
+    calls.push(c);
+    return github(c);
+  }) as typeof fetch;
+  const r = await realFetch(`${base}/auth/enroll`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ inviteCode: "test-invite-code", deviceName: "t" }) });
+  token = (await r.json()).token;
+});
+after(() => { globalThis.fetch = realFetch; server.close(); });
+beforeEach(() => { calls = []; process.env.DUB_GITHUB_TOKEN = "ghp_test"; github = () => new Response("{}", { status: 404 }); });
+
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+const api = (path: string, init: RequestInit = {}) => realFetch(`${base}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(init.headers || {}) } });
+const good = { sourceUrl: "https://example.com/v.mp4", sourceLang: "en", lipsync: true, consent: true };
+
+function zipOf(name: string, data: Buffer, deflate: boolean): Buffer {
+  const comp = deflate ? deflateRawSync(data) : data, n = Buffer.from(name), crc = crc32(data);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(deflate ? 8 : 0, 8);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26);
+  const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(deflate ? 8 : 0, 10);
+  cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(n.length, 28); cen.writeUInt32LE(0, 42);
+  const cdStart = 30 + n.length + comp.length, cdLen = 46 + n.length;
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(cdLen, 12); end.writeUInt32LE(cdStart, 16);
+  return Buffer.concat([local, n, comp, cen, n, end]);
+}
+
+test("extractFromZip reads stored and deflated entries", () => {
+  const data = Buffer.from("sahte mp4 içeriği ".repeat(50));
+  assert.deepEqual(extractFromZip(zipOf("video_dublaj.mp4", data, false), "video_dublaj.mp4"), data);
+  assert.deepEqual(extractFromZip(zipOf("output/video_dublaj.mp4", data, true), "video_dublaj.mp4"), data);
+  assert.equal(extractFromZip(zipOf("x.txt", data, false), "video_dublaj.mp4"), undefined);
+  assert.throws(() => extractFromZip(Buffer.alloc(40), "a"));
+});
+
+test("POST /dub requires a device, consent and an https URL", async () => {
+  assert.equal((await realFetch(`${base}/dub`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(good) })).status, 401);
+  let r = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, consent: false }) });
+  assert.equal(r.status, 400); assert.equal((await r.json()).code, "consent_required");
+  for (const sourceUrl of ["http://example.com/v.mp4", "file:///etc/passwd", "kedi"]) {
+    r = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, sourceUrl }) });
+    assert.equal(r.status, 400); assert.equal((await r.json()).code, "invalid_request");
+  }
+  r = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, sourceLang: "en;rm" }) });
+  assert.equal(r.status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test("POST /dub dispatches the workflow with a job id", async () => {
+  github = () => new Response(null, { status: 204 });
+  const r = await api("/dub", { method: "POST", body: JSON.stringify(good) });
+  assert.equal(r.status, 202);
+  const { id } = await r.json();
+  assert.match(id, /^[a-f0-9]{12}$/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/VIDEO-OTOMASYON/actions/workflows/dub-kaggle.yml/dispatches");
+  assert.equal(calls[0].auth, "Bearer ghp_test");
+  assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, source_url: good.sourceUrl, source_lang: "en", lipsync: "true", consent: "true" } });
+});
+
+test("POST /dub explains missing configuration and denied tokens", async () => {
+  delete process.env.DUB_GITHUB_TOKEN;
+  let r = await api("/dub", { method: "POST", body: JSON.stringify(good) });
+  assert.equal(r.status, 503); assert.equal((await r.json()).code, "dub_not_configured");
+  process.env.DUB_GITHUB_TOKEN = "ghp_test";
+  github = () => json({ message: "Resource not accessible" }, 403);
+  r = await api("/dub", { method: "POST", body: JSON.stringify(good) });
+  assert.equal(r.status, 502);
+  const body = await r.json();
+  assert.equal(body.code, "dub_github_denied");
+  assert.ok(!JSON.stringify(body).includes("ghp_test"));
+});
+
+const ID = "0123456789ab";
+function runs(run: any) {
+  return (c: Call) => {
+    if (c.url.includes("/actions/workflows/dub-kaggle.yml/runs")) return json({ workflow_runs: [{ id: 1, display_title: "Dublaj ffffffffffff", status: "completed", conclusion: "success" }, ...(run ? [{ id: 7, display_title: `Dublaj ${ID}`, html_url: "https://github.com/run/7", ...run }] : [])] });
+    if (c.url.endsWith("/actions/runs/7/jobs")) return json({ jobs: [{ steps: [{ name: "Kaggle aracını kur", status: "completed" }, { name: "Kaggle GPU'da dublaj (uzun sürer)", status: "in_progress" }] }] });
+    if (c.url.includes("/actions/runs/7/artifacts")) return json({ artifacts: [{ id: 99, name: `dublaj-${ID}`, expired: false, size_in_bytes: 500 }] });
+    if (c.url.endsWith("/actions/artifacts/99/zip")) return new Response(zipOf("video_dublaj.mp4", Buffer.from("MP4DATA"), true));
+    return json({}, 404);
+  };
+}
+
+test("GET /dub/:id maps workflow runs to job states", async () => {
+  const cases: [any, string][] = [
+    [null, "pending"], [{ status: "queued" }, "queued"], [{ status: "in_progress" }, "running"],
+    [{ status: "completed", conclusion: "failure" }, "failed"], [{ status: "completed", conclusion: "success" }, "done"],
+  ];
+  for (const [run, expected] of cases) {
+    github = runs(run);
+    const r = await api(`/dub/${ID}`);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.status, expected, JSON.stringify(run));
+    if (expected === "running") assert.equal(body.step, "Kaggle GPU'da dublaj (uzun sürer)");
+    if (expected === "done") assert.equal(body.videoReady, true);
+    if (expected === "failed") assert.equal(body.conclusion, "failure");
+  }
+  assert.equal((await api("/dub/../../etc")).status, 404);
+  assert.equal((await api("/dub/NOTANID")).status, 400);
+});
+
+test("GET /dub/:id/video streams the mp4 out of the artifact", async () => {
+  github = runs({ status: "completed", conclusion: "success" });
+  const r = await api(`/dub/${ID}/video`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-type"), "video/mp4");
+  assert.equal(Buffer.from(await r.arrayBuffer()).toString(), "MP4DATA");
+  github = runs({ status: "in_progress" });
+  const busy = await api(`/dub/${ID}/video`);
+  assert.equal(busy.status, 409);
+  assert.equal((await busy.json()).code, "dub_not_ready");
+});

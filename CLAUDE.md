@@ -141,9 +141,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 5. Web search toggle is disabled in the app until a server-side search provider exists.
 6. Non-image attachments are sent by name only; add PDF/text extraction.
 7. Show the `/agents` org chart and per-tier task events in the Android app.
-8. Top up OpenAI, Anthropic and DeepSeek credits (all returned "no credits / insufficient balance" on
-   2026-11-24); until then only free lanes (OpenRouter free, Groq, Gemini) answer. FreeLLMAPI returned
-   HTTP 530 (its origin/tunnel is down).
+8. Verified 2026-11-24 after PR #22 (`/admin/providers/test`): openai, anthropic, groq
+   (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)
+   returned HTTP 503 twice; recheck, pin `GEMINI_MODEL` if it persists. DeepSeek has no balance
+   (unused by design); FreeLLMAPI returns HTTP 530 (its origin is down).
 9. Kimi (`KIMI_API_KEY`) and Evren (`FK_EVREN_API_KEY`) keys are in Render but not wired as
    providers yet; Evren's base URL and pricing are unknown.
 

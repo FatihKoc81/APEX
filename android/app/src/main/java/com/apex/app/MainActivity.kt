@@ -308,6 +308,23 @@ fun ApexHome() {
     // Barge-in: while APEX speaks the microphone stays open; real user speech stops the voice.
     var bargeIn by remember { mutableStateOf(false) }
     var speakingText by remember { mutableStateOf("") }
+    // Barge-in sessions restarted during the current reply (each restart can beep; capped).
+    var bargeRestarts by remember { mutableIntStateOf(0) }
+    // The recognizer beeps on every start/stop. While APEX only listens, those streams are muted.
+    val beepsMuted = remember { booleanArrayOf(false) }
+    val audioManager = remember { activity.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+    fun muteBeeps(mute: Boolean) {
+        if (beepsMuted[0] == mute) return
+        for (stream in intArrayOf(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.STREAM_SYSTEM)) {
+            try { audioManager.adjustStreamVolume(stream, if (mute) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        }
+        beepsMuted[0] = mute
+        // Remembered so a crash or kill while muted is undone on the next start.
+        prefs.edit().putBoolean("beeps_muted", mute).apply()
+    }
+    LaunchedEffect(Unit) {
+        if (prefs.getBoolean("beeps_muted", false)) { beepsMuted[0] = true; muteBeeps(false) }
+    }
     // Recent microphone levels for the dictation waveform inside the composer.
     val dictationLevels = remember { mutableStateListOf<Float>() }
     // Set when the user taps ✓ during dictation: the recognised text is sent right away.
@@ -581,6 +598,7 @@ fun ApexHome() {
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
                         voiceState = "speaking"; voiceCaption = answer; speakingText = speakableText(answer)
+                        muteBeeps(false); bargeRestarts = 0
                         speakLive(tts, answer)
                         // Listen while speaking so the user can interrupt (after the first words started).
                         mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 400)
@@ -743,7 +761,7 @@ fun ApexHome() {
                 if (bargeIn) {
                     // The barge-in session ended without the user speaking: reopen it while APEX still talks.
                     bargeIn = false
-                    if (voiceState == "speaking") mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 300)
+                    if (voiceState == "speaking" && bargeRestarts < 2) { bargeRestarts++; mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 300) }
                     return
                 }
                 when (error) {
@@ -754,8 +772,8 @@ fun ApexHome() {
                         speechRecognizer?.cancel()
                         mainHandler.postDelayed({ if (liveVoice && voiceState == "listening") startVoiceCapture?.invoke() }, 600)
                     }
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { liveVoice = false; voiceState = "idle"; status = "MİKROFON İZNİ GEREKLİ" }
-                    else -> { voiceState = "error"; voiceCaption = "Ses tanınamadı (kod $error). Tekrar denemek için küreye dokun." }
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { liveVoice = false; voiceState = "idle"; muteBeeps(false); status = "MİKROFON İZNİ GEREKLİ" }
+                    else -> { voiceState = "error"; muteBeeps(false); voiceCaption = "Ses tanınamadı (kod $error). Tekrar denemek için küreye dokun." }
                 }
             }
             override fun onResults(results: Bundle?) {
@@ -767,7 +785,7 @@ fun ApexHome() {
                     if (voiceState == "speaking") {
                         if (!isBargeIn(spoken, speakingText)) {
                             // Only APEX's own voice was heard: keep speaking and keep listening.
-                            mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200)
+                            if (bargeRestarts < 2) { bargeRestarts++; mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200) }
                             return
                         }
                         tts.stop()
@@ -780,6 +798,7 @@ fun ApexHome() {
                         liveVoice = false; voiceState = "idle"; voiceRms = 0f
                         mainHandler.removeCallbacksAndMessages(null)
                         speechRecognizer?.cancel()
+                        muteBeeps(false)
                         tts.speak("Tamam, görüşmek üzere.", TextToSpeech.QUEUE_FLUSH, null, "apex-voice-bye")
                         status = "SESLİ SOHBET KAPATILDI"
                         return
@@ -811,7 +830,7 @@ fun ApexHome() {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        onDispose { recognizer?.destroy(); speechRecognizer = null }
+        onDispose { recognizer?.destroy(); speechRecognizer = null; muteBeeps(false) }
     }
     startVoiceCapture = {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -832,8 +851,10 @@ fun ApexHome() {
                         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                     }
                 }
+                // Only APEX listening (not speaking): mute the start/stop beeps of the recognizer.
+                if (liveVoice && !bargeIn) muteBeeps(true)
                 try { speechPreview = ""; recognizer.startListening(intent) }
-                catch (_: Exception) { listening = false; liveVoice = false; voiceState = "idle"; status = "MİKROFON BAŞLATILAMADI" }
+                catch (_: Exception) { listening = false; liveVoice = false; voiceState = "idle"; muteBeeps(false); status = "MİKROFON BAŞLATILAMADI" }
             }
         }
     }
@@ -845,6 +866,7 @@ fun ApexHome() {
     }
     fun stopVoiceMode() {
         liveVoice = false; voiceState = "idle"; voiceRms = 0f; bargeIn = false
+        muteBeeps(false)
         if (ScreenShare.active.value) ScreenShare.stop(activity)
         mainHandler.removeCallbacksAndMessages(null)
         tts.stop(); speechRecognizer?.cancel(); listening = false

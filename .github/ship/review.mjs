@@ -57,20 +57,46 @@ async function candidatesFor(lane) {
   } catch { return lane.name.startsWith("Gemini") ? ["gemini-flash-latest"] : ["openrouter/free"]; }
 }
 
-/** Split a unified diff into pieces of at most `max` characters, on hunk boundaries when possible. */
+/**
+ * Split a unified diff into pieces of about `max` characters: small files are packed together,
+ * big files are cut at hunk boundaries (a single huge hunk at line boundaries), and every
+ * continuation piece starts with its file header so the model knows which file it reads.
+ * (Ship's own review of PR #29 found the first version cut lines and hunks in half.)
+ */
 export function splitDiff(diff, max) {
   const files = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  const chunks = [];
-  for (let f of files) {
-    const parts = f.split(/\n(?=@@ -)/);
-    let cur = parts[0] || "";
-    for (let i = 1; i < parts.length; i++) {
-      const p = "\n" + parts[i];
-      if (cur.length > 0 && cur.length + p.length > max) { chunks.push(cur); cur = p; }
-      else cur += p;
+  const pieces = [];
+  for (const f of files) {
+    if (f.length <= max) { pieces.push(f); continue; }
+    const at = f.search(/^@@ /m);
+    const header = at > 0 ? f.slice(0, at) : "";
+    const body = at > 0 ? f.slice(at) : f;
+    const room = Math.max(max - header.length, 1000);
+    // Units: whole hunks, or lines of a hunk that alone is too big.
+    const units = [];
+    for (const hunk of body.split(/(?=^@@ )/m)) {
+      if (hunk.length <= room) { units.push(hunk); continue; }
+      let cur = "";
+      for (const line of hunk.split(/(?<=\n)/)) {
+        if (cur && cur.length + line.length > room) { units.push(cur); cur = ""; }
+        cur += line.length > room ? line.slice(0, room) : line;
+      }
+      if (cur) units.push(cur);
     }
-    if (cur) chunks.push(cur);
+    let cur = "";
+    for (const u of units) {
+      if (cur && cur.length + u.length > room) { pieces.push(header + cur); cur = ""; }
+      cur += u;
+    }
+    if (cur) pieces.push(header + cur);
   }
+  // Pack small pieces together up to `max`.
+  const chunks = []; let cur = "";
+  for (const p of pieces) {
+    if (cur && cur.length + p.length > max) { chunks.push(cur); cur = ""; }
+    cur += p;
+  }
+  if (cur) chunks.push(cur);
   return chunks;
 }
 

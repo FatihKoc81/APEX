@@ -56,14 +56,18 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with
   `GITHUB_TOKEN`, so they do not re-trigger CI; pull the branch before pushing to a PR Ship has fixed.
 - `server/src/github.ts` — executor GitHub tools (owner decision 2026-11-24): every ordered app gets its
-  OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main);
+  OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main —
+  only for repos created in that task, `ctx.createdRepos`; every EXISTING project such as VIDEO-OTOMASYON
+  gets branch `apex/<task>` + `open_pull_request`, owner decision 2026-11-24);
   "kendini güncelle" targets APEX itself, but only on branch `apex/<task>` + `open_pull_request` (never
   main; Ship reviews, the owner merges). Multi-file commits via the Git data API; `.env`/keys never
   written; APEX paths limited to `SELF_ROOTS`. `upload_files` commits the ZIP/files attached to the order
   (stored as task `uploads`). `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write
-  (not verified from here: the session proxy hides the token's scope).
+  (not verified from here: the session proxy hides the token's scope). Dubbing is separate: `dubbing.ts`
+  uses `DUB_GITHUB_TOKEN` (Actions on VIDEO-OTOMASYON only) to dispatch `dub-kaggle.yml`; the Kaggle
+  keys live in VIDEO-OTOMASYON's Actions secrets.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.

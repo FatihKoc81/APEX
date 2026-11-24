@@ -18,7 +18,8 @@ const SECRET_FILE = /(^|\/)(\.env(\.[^/]*)?|[^/]*\.(keystore|jks|pem|key|p12)|id
 const LIMITS = { fileBytes: 900_000, commitFiles: 300, commitBytes: 40_000_000 };
 
 export type Upload = { name: string; mimeType: string; data: string };
-export type ToolContext = { taskId?: string; uploads?: Upload[] };
+// createdRepos: repositories create_repo made in THIS task; only those take direct writes to main.
+export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string> };
 
 function token() {
   const t = process.env.GITHUB_TOKEN;
@@ -56,9 +57,13 @@ export function checkPath(path: string, self: boolean): string {
   if (self && !SELF_ROOTS.some(r => p.startsWith(r))) throw new Error(`APEX deposunda bu yol izin listesinde değil: ${p}`);
   return p;
 }
-/** The branch writes go to: a task branch for APEX itself, main for app repositories. */
-export function targetBranch(self: boolean, ctx: ToolContext) {
-  return self ? `apex/${(ctx.taskId || "gorev").slice(0, 8)}` : BASE;
+/**
+ * Where writes go (owner decision 2026-11-24): main only for a repository APEX created in this
+ * task; APEX itself and every existing project (e.g. VIDEO-OTOMASYON) get a task branch + PR.
+ */
+export function targetBranch(self: boolean, ctx: ToolContext, full?: string) {
+  const fresh = !self && !!full && !!ctx.createdRepos?.has(full.toLowerCase());
+  return fresh ? BASE : `apex/${(ctx.taskId || "gorev").slice(0, 8)}`;
 }
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
@@ -96,12 +101,14 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
     if (self) throw new Error("APEX deposu zaten var; yeni uygulama için başka bir ad seçin.");
     try {
       const existing = await gh(`repos/${full}`);
-      return JSON.stringify({ success: true, repo: full, url: existing.html_url, existed: true });
+      // Existing project: not "fresh", so later writes go to a branch + PR.
+      return JSON.stringify({ success: true, repo: full, url: existing.html_url, existed: true, note: "Depo zaten vardı; değişiklikler görev dalına gider, open_pull_request ile PR aç." });
     } catch (e: any) { if (!/Not Found/i.test(e.message)) throw e; }
     const repo = await gh("user/repos", { method: "POST", body: JSON.stringify({
       name: full.split("/")[1], description: String(args.description || "APEX tarafından oluşturuldu").slice(0, 300),
       private: args.private !== false, auto_init: true,
     }) });
+    (ctx.createdRepos ??= new Set()).add(String(repo.full_name).toLowerCase());
     return JSON.stringify({ success: true, repo: repo.full_name, url: repo.html_url, branch: repo.default_branch });
   }
 
@@ -117,10 +124,10 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
   if (name === "read_file") {
     const { full, self } = resolveRepo(args.repo);
     const path = checkPath(args.path, self);
-    const ref = self ? targetBranch(true, ctx) : BASE;
+    const ref = targetBranch(self, ctx, full);
     let data: any;
     try { data = await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(ref)}`); }
-    catch (e: any) { if (self && /Not Found/i.test(e.message)) data = await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(BASE)}`); else throw e; }
+    catch (e: any) { if (ref !== BASE && /Not Found/i.test(e.message)) data = await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(BASE)}`); else throw e; }
     if (data.type !== "file") throw new Error("İstenen yol bir dosya değil.");
     return JSON.stringify({ repo: full, path, content: Buffer.from(data.content || "", "base64").toString("utf8").slice(0, 50_000) });
   }
@@ -133,10 +140,10 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
       if (content.length > LIMITS.fileBytes) throw new Error(`Dosya 900 KB sınırını aşıyor: ${f?.path}`);
       return { path: checkPath(f?.path, self), content };
     });
-    const branch = targetBranch(self, ctx);
+    const branch = targetBranch(self, ctx, full);
     const commit = await commitFiles(full, branch, files, String(args.message || "APEX: güncelleme"));
     return JSON.stringify({ success: true, repo: full, branch, files: files.length, commit: commit.html_url,
-      note: self ? "APEX'in kendi deposu: değişiklik görev dalında. open_pull_request ile PR aç; birleştirmeyi sahip yapar." : undefined });
+      note: branch !== BASE ? "Mevcut depo: değişiklik görev dalında. Bitince open_pull_request ile PR aç; birleştirmeyi sahip yapar." : undefined });
   }
 
   if (name === "upload_files") {
@@ -168,15 +175,15 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
       }
     }
     if (!files.length) throw new Error(ctx.uploads?.length ? `Yüklenecek uygun dosya yok. ${skipped.slice(0, 5).join("; ")}` : "Bu göreve dosya eklenmemiş.");
-    const branch = targetBranch(self, ctx);
+    const branch = targetBranch(self, ctx, full);
     const commit = await commitFiles(full, branch, files, String(args.message || "APEX: yüklenen dosyalar"));
     return JSON.stringify({ success: true, repo: full, branch, files: files.length, skipped: skipped.slice(0, 20), commit: commit.html_url });
   }
 
   if (name === "open_pull_request") {
     const { full, self } = resolveRepo(args.repo ?? "APEX");
-    const head = targetBranch(self, ctx);
-    if (!self) throw new Error("Uygulama depolarında doğrudan main'e yazılıyor; PR yalnızca APEX'in kendi güncellemesi için.");
+    const head = targetBranch(self, ctx, full);
+    if (head === BASE) throw new Error("Bu depoyu bu görevde APEX oluşturdu; değişiklikler doğrudan main'de, PR gerekmez.");
     const open = await gh(`repos/${full}/pulls?head=${encodeURIComponent(`${OWNER}:${head}`)}&state=open`);
     if (Array.isArray(open) && open.length) return JSON.stringify({ success: true, url: open[0].html_url, existed: true });
     const pr = await gh(`repos/${full}/pulls`, { method: "POST", body: JSON.stringify({
@@ -199,8 +206,8 @@ export const githubToolDefs = [
   { type: "function", function: { name: "create_repo", description: "Create a NEW private GitHub repository for an app the user ordered (each app gets its own repo). Returns its name and URL; does nothing if it already exists.", parameters: { type: "object", properties: { name: { type: "string", description: "repo name, e.g. hava-durumu-app" }, description: { type: "string" }, private: { type: "boolean" } }, required: ["name"], additionalProperties: false } } },
   { type: "function", function: { name: "list_files", description: "List file paths in a repository (repo: app repo name, or 'APEX' for APEX itself).", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
   { type: "function", function: { name: "read_file", description: "Read a text file from a repository.", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" } }, required: ["repo", "path"], additionalProperties: false } } },
-  { type: "function", function: { name: "write_files", description: "Create or update several files in ONE commit. App repos: written to main. APEX itself: written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
+  { type: "function", function: { name: "write_files", description: "Create or update several files in ONE commit. A repo you created with create_repo in this task: written to main. APEX itself and any EXISTING repo (e.g. VIDEO-OTOMASYON): written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
   { type: "function", function: { name: "upload_files", description: "Commit the files the user attached to this order (a ZIP is unpacked, its single top folder removed) into a repository, optionally under a folder prefix.", parameters: { type: "object", properties: { repo: { type: "string" }, prefix: { type: "string" }, message: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
-  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for changes APEX made to ITS OWN repository (self-update). The owner reviews and merges.", parameters: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
+  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. The owner reviews and merges.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
   { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow of the APEX repository, e.g. opencode-task.yml with inputs {prompt, task_id} for multi-file work on APEX itself.", parameters: { type: "object", properties: { workflow: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
 ] as const;

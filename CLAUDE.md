@@ -173,6 +173,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 6. Done 2026-11-24: `server/src/files.ts` (`expandAttachments`) reads ZIP (fflate; skips `.env`, keys,
    binaries, entries > 2 MB, max 400 entries / 25 MB), PDF (unpdf) and text/code files into the last user
    message (120k chars total) for `/chat` and `/tasks`; images stay image attachments.
+6b. Done 2026-11-24 (owner request): APEX hands out files. `FILE_PROMPT` tells the model to write
+   ```dosya:<name> blocks; `server/src/outputs.ts` (`extractFiles`) cuts them out, packs
+   `x.zip/<path>` entries into one ZIP (fflate) and returns `files` from `/chat` (PDFs as text). The app
+   (`OutputFiles.kt`) renders PDFs with `PdfDocument`, shows file cards with "İndir" (MediaStore →
+   Downloads/APEX, then opens the file) and code blocks with a "Kopyala" button (`splitSegments`).
 7. Show the `/agents` org chart and per-tier task events in the Android app.
 8. Verified 2026-11-24 after PR #22 (`/admin/providers/test`): openai, anthropic, groq
    (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)

@@ -341,6 +341,45 @@ function minimalPdf(text: string): Uint8Array {
   return new TextEncoder().encode(out);
 }
 
+test("dosya blocks become downloadable files; ZIP entries are packed", async () => {
+  const { extractFiles, cleanName } = await import("../src/outputs.js");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const reply = [
+    "İşte dosyaların:",
+    "```dosya:rapor.pdf", "Başlık\nŞirket raporu ğüşıöç", "```",
+    "```dosya:liste.csv", "ad,yaş\nAli,30", "```",
+    "```dosya:site.zip/index.html", "<h1>Selam</h1>", "```",
+    "```dosya:site.zip/css/app.css", "h1{color:red}", "```",
+    "```dosya:../../etc/passwd", "x", "```",
+    "```kotlin", "fun main() {}", "```",
+  ].join("\n");
+  const r = extractFiles(reply);
+  assert.deepEqual(r.files.map(f => f.name), ["rapor.pdf", "liste.csv", "site.zip"]);
+  assert.equal(r.files[0].text, "Başlık\nŞirket raporu ğüşıöç\n");
+  assert.equal(Buffer.from(r.files[1].data!, "base64").toString(), "ad,yaş\nAli,30\n");
+  const zip = unzipSync(new Uint8Array(Buffer.from(r.files[2].data!, "base64")));
+  assert.equal(strFromU8(zip["css/app.css"]), "h1{color:red}\n");
+  assert.match(r.text, /📎 rapor\.pdf/);
+  assert.equal((r.text.match(/📎 site\.zip/g) || []).length, 1);
+  assert.match(r.text, /```kotlin/); // ordinary code blocks stay in the text
+  assert.match(r.text, /etc\/passwd/); // unsafe name is left as plain text, never a file
+  assert.equal(cleanName("a/../b"), null);
+});
+
+test("POST /chat returns files and tells the model how to write them", async () => {
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  let seen: any;
+  llm.transport.call = async (cfg, input) => { seen = input; return { text: "Hazır.\n```dosya:not.txt\nmerhaba\n```", model: "m" }; };
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bana not.txt ver" }] });
+  const body = await r.json();
+  assert.equal(r.status, 200);
+  assert.match(seen.system, /```dosya:ad\.uzantı/);
+  assert.equal(body.files.length, 1);
+  assert.equal(body.files[0].name, "not.txt");
+  assert.match(body.reply, /📎 not\.txt/);
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

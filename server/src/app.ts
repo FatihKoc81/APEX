@@ -7,7 +7,8 @@ import { providerStatus } from "./providers.js";
 import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { expandAttachments } from "./files.js";
-import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
+import { extractFiles, FILE_PROMPT } from "./outputs.js";
+import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 
@@ -141,10 +142,14 @@ export function createApp() {
       const provider = voice && auto ? voiceProvider() : screen && auto ? visionProvider() : body.provider;
       const result = await chat({
         messages, attachments: images, provider, strict: body.strict, requestId: (req as any).requestId,
-        ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 } : {}),
-        ...(screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 } : {}),
+        ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 }
+          : screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 }
+          : { system: SYSTEM_PROMPT + FILE_PROMPT }),
       });
-      return res.json(result);
+      if (voice || screen) return res.json({ ...result, files: [] });
+      // Files the model wrote as ```dosya:name blocks become downloadable files.
+      const out = extractFiles(result.reply);
+      return res.json({ ...result, reply: out.text || "Dosya hazır.", files: out.files });
     } catch (e: any) {
       if (e instanceof AllProvidersFailedError) {
         const noProvider = e.attempts.length === 0;

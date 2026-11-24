@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -183,6 +184,7 @@ data class ChatMsg(
     val provider: String = "",
     val attachment: String = "",
     val error: Boolean = false,
+    val files: List<OutFile> = emptyList(),
 )
 
 data class ProviderInfo(val id: String, val label: String, val configured: Boolean, val model: String, val healthy: Boolean, val lastError: String)
@@ -194,14 +196,14 @@ private fun loadHistory(prefs: android.content.SharedPreferences): List<ChatMsg>
     val arr = JSONArray(prefs.getString("chat_history", "[]") ?: "[]")
     (0 until arr.length()).map { i ->
         val o = arr.getJSONObject(i)
-        ChatMsg(o.optString("role"), o.optString("text"), o.optString("provider"), o.optString("attachment"), o.optBoolean("error"))
+        ChatMsg(o.optString("role"), o.optString("text"), o.optString("provider"), o.optString("attachment"), o.optBoolean("error"), jsonToOutFiles(o.optJSONArray("files")))
     }.filter { it.role == "user" || it.role == "assistant" }
 } catch (_: Exception) { emptyList() }
 
 private fun saveHistory(prefs: android.content.SharedPreferences, messages: List<ChatMsg>) {
     val arr = JSONArray()
     messages.takeLast(200).forEach { m ->
-        arr.put(JSONObject().put("role", m.role).put("text", m.text).put("provider", m.provider).put("attachment", m.attachment).put("error", m.error))
+        arr.put(JSONObject().put("role", m.role).put("text", m.text).put("provider", m.provider).put("attachment", m.attachment).put("error", m.error).put("files", outFilesToJson(m.files)))
     }
     prefs.edit().putString("chat_history", arr.toString()).apply()
 }
@@ -592,8 +594,10 @@ fun ApexHome() {
                 val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
                 val answer = result.optString("reply").trim()
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
+                // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
+                val outFiles = materializeFiles(activity, result.optJSONArray("files"))
                 activity.runOnUiThread {
-                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label))
+                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
@@ -1060,7 +1064,16 @@ fun ApexHome() {
                                     showRetry = msg.error && index == chatMessages.lastIndex && !sending,
                                     onRetry = { retryLast() },
                                     onSpeak = { tts.speak(msg.text.take(3900), TextToSpeech.QUEUE_FLUSH, null, "apex-read-$index") },
-                                    onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg.text)); status = "KOPYALANDI" }
+                                    onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg.text)); toast(activity, "Kopyalandı") },
+                                    onCopyText = { t -> clipboard.setText(androidx.compose.ui.text.AnnotatedString(t)); toast(activity, "Kopyalandı") },
+                                    onDownload = { f ->
+                                        val uri = try { saveToDownloads(activity, f) } catch (_: Exception) { null }
+                                        if (uri == null) toast(activity, "Dosya kaydedilemedi")
+                                        else {
+                                            toast(activity, "İndirilenler/APEX klasörüne kaydedildi: ${f.name}")
+                                            openDownloaded(activity, uri, f.mimeType)
+                                        }
+                                    }
                                 )
                             }
                             if (sending) item { TypingIndicator(taskEvents) }
@@ -1353,7 +1366,8 @@ private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit, onSpeak: () -> Unit, onCopy: () -> Unit) {
+private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit, onSpeak: () -> Unit, onCopy: () -> Unit,
+                          onCopyText: (String) -> Unit = {}, onDownload: (OutFile) -> Unit = {}) {
     if (msg.role == "user") {
         Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
             Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) {
@@ -1376,7 +1390,14 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
                 Icon(Icons.Default.Refresh, null, tint = TextMain, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Tekrar dene", color = TextMain)
             }
         } else {
-            SelectionContainer { Text(msg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+            // Prose as text, code blocks in their own box with a copy button.
+            splitSegments(msg.text).forEach { seg ->
+                when (seg) {
+                    is Segment.Prose -> SelectionContainer { Text(seg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+                    is Segment.Code -> CodeBlock(seg.lang, seg.code) { onCopyText(seg.code) }
+                }
+            }
+            msg.files.forEach { f -> FileCard(f) { onDownload(f) } }
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = TextMuted, modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.GraphicEq, contentDescription = "Sesli oku", tint = TextMuted, modifier = Modifier.size(18.dp)) }
@@ -1385,6 +1406,60 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
         }
     }
 }
+
+/** Code block with its language and a copy button (ChatGPT style). */
+@Composable
+private fun CodeBlock(lang: String, code: String, onCopy: () -> Unit) {
+    Surface(color = Color(0xFF171717), shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF262626)).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(lang.ifBlank { "metin" }, color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TextMuted, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kopyala", color = TextMuted, fontSize = 12.sp)
+                }
+            }
+            SelectionContainer {
+                Text(code, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(14.dp))
+            }
+        }
+    }
+}
+
+/** A file APEX produced: icon, name, size and a download button. */
+@Composable
+private fun FileCard(file: OutFile, onDownload: () -> Unit) {
+    val icon = when {
+        file.mimeType == "application/pdf" -> Icons.Default.PictureAsPdf
+        file.mimeType == "application/zip" -> Icons.Default.FolderZip
+        else -> Icons.Default.Description
+    }
+    Surface(color = CardColor, shape = RoundedCornerShape(16.dp), onClick = onDownload, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(AccentBlue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(file.name, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(humanSize(file.size), color = TextMuted, fontSize = 12.sp)
+            }
+            Surface(color = AccentBlue, shape = RoundedCornerShape(50), onClick = onDownload) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("İndir", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+private fun toast(context: android.content.Context, text: String) =
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
 
 private val ThinkingOrange = Color(0xFFD97757)
 private val ThinkingWords = listOf("Düşünüyor", "Tartıyor", "Araştırıyor", "Bağlantı kuruyor", "Yanıtı hazırlıyor", "Gözden geçiriyor")

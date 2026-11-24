@@ -58,7 +58,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/auth/me` | device | token check |
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
-| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?, screen?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
@@ -131,6 +131,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
   when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being
   spoken (filters APEX's own echo). Not yet tested on a device.
+- Live screen sharing in voice mode (like Gemini Live), 2026-11-24: `ScreenShareService` (foreground
+  service, types mediaProjection|microphone) keeps the latest frame in an ImageReader (~720 px wide);
+  each voice turn attaches it as `ekran.jpg` with `screen: true`. Server: `SCREEN_VOICE_PROMPT`, first
+  healthy provider in `APEX_VISION_PROVIDER_ORDER` (default openai,gemini,anthropic), 400 tokens.
+  One frame per spoken turn, not a video stream. Unit test only; not yet tested on a device
+  (background speech recognition while another app is open may be refused by some recognizers).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

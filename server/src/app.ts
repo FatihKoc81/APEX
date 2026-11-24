@@ -28,6 +28,8 @@ const chatSchema = z.object({
   attachments: z.array(attachmentSchema).max(4).optional(),
   conversationId: z.string().max(100).optional(),
   voice: z.boolean().optional(),
+  // Live screen sharing: the attachment is the current screen frame of a voice turn.
+  screen: z.boolean().optional(),
 });
 
 // Live voice mode: short spoken answers from a fast provider.
@@ -36,6 +38,17 @@ export const VOICE_SYSTEM_PROMPT =
   "doğal, samimi, konuşma dilinde Türkçe yaz; çoğu zaman bir-üç kısa cümle yeterli. Madde işareti, başlık, " +
   "tablo, kod bloğu, emoji, yıldız veya diğer biçimlendirme kullanma; sayıları ve kısaltmaları okunacak gibi yaz. " +
   "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma.";
+export const SCREEN_VOICE_PROMPT = VOICE_SYSTEM_PROMPT +
+  " Kullanıcı ekranını seninle canlı paylaşıyor; ekteki görüntü şu anki ekranı. Ekranda gördüklerine dayanarak " +
+  "yanıt ver, gerekirse neye dokunacağını veya nereye bakacağını söyle. Ekranda görmediğin bir şeyi görmüş gibi anlatma; " +
+  "görüntü okunmuyorsa bunu söyle. Şifre, kart numarası gibi hassas bilgileri yüksek sesle okuma.";
+/** First healthy provider that can see images, for screen-sharing voice turns. */
+function visionProvider(): ProviderId | undefined {
+  const order = (process.env.APEX_VISION_PROVIDER_ORDER || "openai,gemini,anthropic").split(",").map(s => s.trim().toLowerCase());
+  const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
+  const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
+  return usable.find(p => providerHealth(p).healthy) ?? usable[0];
+}
 function voiceProvider(): ProviderId | undefined {
   const order = (process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openai,openrouter").split(",").map(s => s.trim().toLowerCase());
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
@@ -115,10 +128,13 @@ export function createApp() {
     messages = kept;
     try {
       const voice = body.voice && !body.attachments?.length;
-      const provider = voice && (!body.provider || body.provider === "auto") ? voiceProvider() : body.provider;
+      const screen = Boolean(body.voice && body.screen && body.attachments?.length);
+      const auto = !body.provider || body.provider === "auto";
+      const provider = voice && auto ? voiceProvider() : screen && auto ? visionProvider() : body.provider;
       const result = await chat({
         messages, attachments: body.attachments, provider, strict: body.strict, requestId: (req as any).requestId,
         ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 } : {}),
+        ...(screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 } : {}),
       });
       return res.json(result);
     } catch (e: any) {

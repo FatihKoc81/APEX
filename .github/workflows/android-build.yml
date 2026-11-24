@@ -42,8 +42,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish APEX update release
-        # Pull requests only verify the build; releases are published from main.
-        if: github.event_name != 'pull_request'
+        # Pull requests and manual runs on other branches only verify the build;
+        # releases are published from main (installed apps update from them).
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apex-v${{ github.run_number }}

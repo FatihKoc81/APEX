@@ -108,6 +108,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - APEX command structure (Claude CEO → managers → specialists → workers) in the task worker,
   `GET /agents`, tool loop on any OpenAI-compatible provider (unit tests only; not yet run against
   real providers in production).
+- Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,
+  light icons); composer is one pill with `+` inside on the left.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

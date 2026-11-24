@@ -433,7 +433,7 @@ test("GitHub tools: app repos are separate, APEX itself only changes on a task b
   assert.throws(() => gh.resolveRepo("baska/repo"));
   assert.throws(() => gh.checkPath("server/.env", false));
   assert.throws(() => gh.checkPath("../x", false));
-  assert.throws(() => gh.checkPath("render.yaml", true)); // not on APEX's allow list
+  assert.equal(gh.checkPath("render.yaml", true), "render.yaml"); // owner decision: every APEX path is allowed
   assert.equal(gh.checkPath("app/src/Main.kt", false), "app/src/Main.kt");
   assert.equal(gh.targetBranch(true, { taskId: "abcdef123456" }), "apex/abcdef12");
   // Existing projects (VIDEO-OTOMASYON) get a branch + PR; only a repo created in this task gets main.
@@ -501,6 +501,9 @@ test("APEX merges its own PRs only when checks are green, and only on the owner'
     assert.match(r[2].reason!, /görevin dalı değil/);
     assert.match(r[3].reason!, /hâlâ çalışıyor/);
     assert.deepEqual(merges, ["1"]);
+    // The owner's "yap" forces the merge despite red or running checks; a wrong branch still never merges.
+    const forced = await gh.mergeTaskPullRequests("abcdef123456", list, true);
+    assert.deepEqual(forced.map(x => x.merged), [true, true, false, true]);
   } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
 
   // The endpoint needs an explicit confirmation and a task with PRs.

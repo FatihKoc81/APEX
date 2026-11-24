@@ -64,11 +64,15 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   gets branch `apex/<task>` + `open_pull_request`, owner decision 2026-11-24);
   "kendini güncelle" targets APEX itself, but only on branch `apex/<task>` + `open_pull_request` (never
   main; Ship reviews, the owner merges). Multi-file commits via the Git data API; `.env`/keys never
-  written; APEX paths limited to `SELF_ROOTS`. `upload_files` commits the ZIP/files attached to the order
+  written. `upload_files` commits the ZIP/files attached to the order
   (stored as task `uploads`). PRs a task opens are stored with it (`cp.prs`, `pullRequests` in
   `GET /tasks/:id`); when the task ends the app asks "Birleştireyim mi?" and only the owner's reply
   "birleştir" (`isMergeCommand`) calls `POST /tasks/:id/merge {confirm:true}` → `mergeTaskPullRequests`
   (open PR on this task's branch, no conflicts, all checks green; never an executor tool, never automatic).
+  Owner decision (2026-11-24, "güvenlik falan boş ver"): APEX may change ANY path of any of the owner's
+  repos (no `SELF_ROOTS` list; secret files are still never written) and dispatch workflows in any of them;
+  after red/running checks the owner's "yap"/"yine de birleştir" (`isForceMergeCommand`) sends `force:true`.
+  The owner's final word stays the only gate: nothing merges without it.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write

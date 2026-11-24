@@ -209,7 +209,7 @@ export function createApp() {
   // The owner's explicit "birleştir" in the app: merge the PRs this task opened (green checks only).
   app.post("/tasks/:id/merge", requireDevice, rateLimit({ name: "merge", windowMs: 60_000, max: 6, key: deviceKey }), async (req, res) => {
     if (req.body?.confirm !== true) return res.status(400).json({ error: "Birleştirme için açık onay gerekli", code: "confirm_required" });
-    const results = await mergeTask(String(req.params.id));
+    const results = await mergeTask(String(req.params.id), req.body?.force === true);
     if (!results) return res.status(404).json({ error: "Görev bulunamadı", code: "not_found" });
     if (!results.length) return res.status(409).json({ error: "Bu görevin açtığı bir PR yok", code: "no_pull_requests" });
     return res.json({ results });

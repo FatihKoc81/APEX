@@ -12,8 +12,9 @@ const SELF = (process.env.GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
 const OWNER = SELF.split("/")[0];
 const SELF_NAME = SELF.split("/")[1];
 const BASE = process.env.GITHUB_BRANCH || "main";
-// Paths of APEX itself the agent may change (secrets, keystores and other repos' code stay out).
-const SELF_ROOTS = ["android/", "server/src/", "server/test/", "server/package.json", "server/tsconfig.json", ".github/workflows/", ".github/ship/", "README.md", "docs/", "CLAUDE.md"];
+// Owner decision (2026-11-24): APEX may change any path of any of the owner's repositories, APEX
+// included; the owner's final "birleştir"/"yap" is the only gate. Secret files are still never written
+// so keys cannot leak into a repository.
 const SECRET_FILE = /(^|\/)(\.env(\.[^/]*)?|[^/]*\.(keystore|jks|pem|key|p12)|id_rsa[^/]*|credentials[^/]*\.json|local\.properties)$/i;
 const LIMITS = { fileBytes: 900_000, commitFiles: 300, commitBytes: 40_000_000 };
 
@@ -55,7 +56,6 @@ export function checkPath(path: string, self: boolean): string {
   const p = String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
   if (!p || p.startsWith("/") || p.split("/").includes("..")) throw new Error(`Geçersiz dosya yolu: ${path}`);
   if (SECRET_FILE.test(p)) throw new Error(`Gizli bilgi içerebilecek dosya yazılamaz: ${p}`);
-  if (self && !SELF_ROOTS.some(r => p.startsWith(r))) throw new Error(`APEX deposunda bu yol izin listesinde değil: ${p}`);
   return p;
 }
 /**
@@ -200,9 +200,10 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
 
   if (name === "dispatch_workflow") {
     const workflow = String(args.workflow || "");
-    if (!/^[a-zA-Z0-9._-]+\.yml$/.test(workflow)) throw new Error("Workflow adı .yml dosyası olmalı.");
-    await gh(`repos/${SELF}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, { method: "POST", body: JSON.stringify({ ref: BASE, inputs: args.inputs || {} }) });
-    return JSON.stringify({ success: true, message: "Workflow dispatch isteği gönderildi (APEX deposu)." });
+    if (!/^[a-zA-Z0-9._-]+\.ya?ml$/.test(workflow)) throw new Error("Workflow adı .yml dosyası olmalı.");
+    const { full } = resolveRepo(args.repo ?? "APEX");
+    await gh(`repos/${full}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, { method: "POST", body: JSON.stringify({ ref: String(args.ref || BASE), inputs: args.inputs || {} }) });
+    return JSON.stringify({ success: true, repo: full, message: "Workflow dispatch isteği gönderildi." });
   }
   throw new Error("Desteklenmeyen GitHub aracı.");
 }
@@ -211,10 +212,10 @@ export type MergeResult = { repo: string; number: number; url: string; merged: b
 
 /**
  * Merge the PRs a task opened — only after the owner said "birleştir" in the app.
- * Refuses a PR that is not open, not on this task's branch, has failing or still-running checks,
- * or has conflicts. APEX never calls this on its own; it is not one of the executor's tools.
+ * Refuses a PR that is not open, not on this task's branch or has conflicts; failing or still-running
+ * checks block it unless the owner forces the merge. APEX never calls this on its own; it is not one of the executor's tools.
  */
-export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[]): Promise<MergeResult[]> {
+export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false): Promise<MergeResult[]> {
   const out: MergeResult[] = [];
   const branch = `apex/${taskId.slice(0, 8)}`;
   for (const p of prs) {
@@ -229,8 +230,9 @@ export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest
       const runs = (await gh(`repos/${p.repo}/commits/${pr.head.sha}/check-runs?per_page=100`)).check_runs ?? [];
       const running = runs.filter((r: any) => r.status !== "completed").map((r: any) => r.name);
       const failed = runs.filter((r: any) => r.status === "completed" && !["success", "skipped", "neutral"].includes(r.conclusion)).map((r: any) => r.name);
-      if (failed.length) { out.push({ ...base, merged: false, reason: `kontroller başarısız: ${[...new Set(failed)].join(", ")}` }); continue; }
-      if (running.length) { out.push({ ...base, merged: false, reason: `kontroller hâlâ çalışıyor: ${[...new Set(running)].join(", ")}; biraz sonra tekrar "birleştir" yaz` }); continue; }
+      // force: the owner said "yap"/"yine de birleştir" after seeing the failing or running checks.
+      if (!force && failed.length) { out.push({ ...base, merged: false, reason: `kontroller başarısız: ${[...new Set(failed)].join(", ")}` }); continue; }
+      if (!force && running.length) { out.push({ ...base, merged: false, reason: `kontroller hâlâ çalışıyor: ${[...new Set(running)].join(", ")}` }); continue; }
       await gh(`repos/${p.repo}/pulls/${p.number}/merge`, { method: "PUT", body: JSON.stringify({
         merge_method: "merge", sha: pr.head.sha, commit_title: `Merge PR #${p.number}: ${String(pr.title || "").slice(0, 120)}`,
       }) });
@@ -249,5 +251,5 @@ export const githubToolDefs = [
   { type: "function", function: { name: "write_files", description: "Create or update several files in ONE commit. A repo you created with create_repo in this task: written to main. APEX itself and any EXISTING repo (e.g. VIDEO-OTOMASYON): written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
   { type: "function", function: { name: "upload_files", description: "Commit the files the user attached to this order (a ZIP is unpacked, its single top folder removed) into a repository, optionally under a folder prefix.", parameters: { type: "object", properties: { repo: { type: "string" }, prefix: { type: "string" }, message: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
   { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. The owner reviews and merges.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
-  { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow of the APEX repository, e.g. opencode-task.yml with inputs {prompt, task_id} for multi-file work on APEX itself.", parameters: { type: "object", properties: { workflow: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
+  { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow in any of the owner's repositories (default APEX), e.g. opencode-task.yml with inputs {prompt, task_id} on APEX, or a workflow of VIDEO-OTOMASYON.", parameters: { type: "object", properties: { repo: { type: "string" }, workflow: { type: "string" }, ref: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
 ] as const;

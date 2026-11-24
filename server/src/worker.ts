@@ -45,12 +45,12 @@ export function getTask(id:string) {
     events:db.prepare("SELECT * FROM events WHERE task_id=? ORDER BY id").all(id)};
 }
 /** Owner said "birleştir": merge the PRs this task opened (checks must be green). */
-export async function mergeTask(id:string):Promise<MergeResult[]|null> {
+export async function mergeTask(id:string,force=false):Promise<MergeResult[]|null> {
   const task=db.prepare("SELECT result FROM tasks WHERE id=?").get(id) as any;
   if(!task) return null;
   const prs=readCheckpoint(task.result).prs??[];
-  const results=await mergeTaskPullRequests(id,prs);
-  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR birleştirildi (sahip onayı): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
+  const results=await mergeTaskPullRequests(id,prs,force);
+  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR birleştirildi (sahip onayı${force?", kontrollere rağmen":""}): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
   return results;
 }
 export function setTaskControl(id:string, action:"pause"|"resume"|"cancel") {

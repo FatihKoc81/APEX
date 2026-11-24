@@ -565,27 +565,28 @@ fun ApexHome() {
     }
 
     /** The owner said "birleştir": merge the task's PRs on the server (green checks only). */
-    fun mergeTask(id: String) {
+    fun mergeTask(id: String, force: Boolean = false) {
         val token = deviceToken
         sending = true
         taskEvents = listOf("PR'lar birleştiriliyor")
         Thread {
             try {
                 val req = Request.Builder().url(apiUrl("/tasks/$id/merge")).header("Authorization", "Bearer $token")
-                    .post(JSONObject().put("confirm", true).toString().toRequestBody(JSON_TYPE)).build()
+                    .post(JSONObject().put("confirm", true).put("force", force).toString().toRequestBody(JSON_TYPE)).build()
                 val results = http.newCall(req).execute().use { r ->
                     val raw = r.body?.string() ?: "{}"
                     if (!r.isSuccessful) throw readError(r.code, raw)
                     JSONObject(raw).optJSONArray("results") ?: JSONArray()
                 }
                 val lines = (0 until results.length()).map { i -> results.getJSONObject(i) }
-                val waiting = lines.any { !it.optBoolean("merged") && it.optString("reason").contains("hâlâ çalışıyor") }
+                // Red or still-running checks: the owner can force it with "yap".
+                val waiting = lines.any { !it.optBoolean("merged") && Regex("başarısız|çalışıyor").containsMatchIn(it.optString("reason")) }
                 val text = lines.joinToString("\n") { r ->
                     val head = "${r.optString("repo")} #${r.optInt("number")}"
                     if (r.optBoolean("merged")) "✅ $head birleştirildi." else "⚠️ $head birleştirilmedi: ${r.optString("reason")}"
                 }
                 activity.runOnUiThread {
-                    chatMessages.add(ChatMsg("assistant", text + if (waiting) "\n\nKontroller bitince tekrar “birleştir” yaz." else "", "görev"))
+                    chatMessages.add(ChatMsg("assistant", text + if (waiting) "\n\nKontroller bitince tekrar “birleştir” yaz; beklemeden yine de birleştirmemi istersen “yap” yaz." else "", "görev"))
                     if (!waiting) { pendingMergeTask = null; prefs.edit().remove("pending_merge_task").apply() }
                     taskEvents = emptyList(); persist()
                 }
@@ -644,6 +645,7 @@ fun ApexHome() {
         }
         persist()
         val mergeFor = pendingMergeTask
+        if (mergeFor != null && fileToSend == null && isForceMergeCommand(message)) { mergeTask(mergeFor, force = true); return }
         if (mergeFor != null && fileToSend == null && isMergeCommand(message)) { mergeTask(mergeFor); return }
         if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
 
@@ -1393,6 +1395,13 @@ internal fun isBargeIn(heard: String, speaking: String): Boolean {
     val spoken = words(speaking).toSet()
     val foreign = heardWords.count { it !in spoken }
     return foreign * 2 > heardWords.size
+}
+
+/** "yap", "yine de birleştir", "zorla birleştir": merge even with red or running checks. */
+internal fun isForceMergeCommand(text: String): Boolean {
+    val t = text.lowercase(Locale("tr", "TR")).replace(Regex("[^\\p{L}\\s]"), " ").trim().replace(Regex("\\s+"), " ")
+    if (t.isBlank() || t.split(" ").size > 5 || Regex("\\b(hayır|yapma|etme|dur)\\b").containsMatchIn(t)) return false
+    return t == "yap" || t == "evet yap" || t == "tamam yap" || Regex("\\b(yine de|zorla)\\b").containsMatchIn(t)
 }
 
 /** "birleştir", "evet birleştir", "tamam, merge et"… — only short confirmations count. */

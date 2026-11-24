@@ -147,6 +147,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   healthy provider in `APEX_VISION_PROVIDER_ORDER` (default openai,gemini,anthropic), 400 tokens.
   One frame per spoken turn, not a video stream. Unit test only; not yet tested on a device
   (background speech recognition while another app is open may be refused by some recognizers).
+  Owner test on a Galaxy A52s (2026-11-24): screen sharing worked (Facebook screen described
+  correctly), but the recognizer beeped every few seconds while silent (it times out and restarts).
+  Fix: `muteBeeps` mutes STREAM_MUSIC/NOTIFICATION/SYSTEM while APEX only listens and unmutes before
+  it speaks or when voice mode ends (pref `beeps_muted` undoes it after a crash); barge-in sessions
+  restart at most twice per reply. Side effect: other apps' sound is muted while APEX is listening.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

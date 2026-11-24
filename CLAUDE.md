@@ -145,8 +145,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)
    returned HTTP 503 twice; recheck, pin `GEMINI_MODEL` if it persists. DeepSeek has no balance
    (unused by design); FreeLLMAPI returns HTTP 530 (its origin is down).
-9. Kimi (`KIMI_API_KEY`) and Evren (`FK_EVREN_API_KEY`) keys are in Render but not wired as
-   providers yet; Evren's base URL and pricing are unknown.
+9. Kimi (`KIMI_API_KEY`, `sk-` key) is in Render but not wired as a provider yet.
+10. EVREN (SSB) wired 2026-11-24 as provider `evren`: key `FK_EVREN_API_KEY`/`EVREN_API_KEY`
+   (`evren_llm_…`), base URL `https://evren-llmapi.ssyz.org.tr/v1` (from the site's CSP and docs;
+   override `EVREN_BASE_URL`), default model `deepseek-v4.1-flash`, `/models` discovery. Free quota
+   (15M tokens/day) until 2026-12-01 00:00 TRT; after that it switches itself off unless
+   `APEX_APPROVED_PAID_PROVIDERS` contains `evren` (`EVREN_FREE_UNTIL` overrides the date).
+   First lane of Kalite and Güvenlik. Verify with `/admin/providers/test` after deploy.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

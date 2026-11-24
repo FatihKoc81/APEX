@@ -18,7 +18,7 @@ import { askProvider } from "./providers.js";
 /** Pay-per-token providers. DeepSeek bills every call from a prepaid balance. */
 export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek"];
 /** Free / free-quota providers in the default preference order. */
-export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "freellmapi", "omniroute", "9router"];
+export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "evren", "freellmapi", "omniroute", "9router"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
 export const TOOL_PROVIDERS: ProviderId[] = ["groq", "openai", "openrouter", "gemini", "deepseek"];
 
@@ -55,8 +55,8 @@ export const MANAGERS: Agent[] = [
   { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
   { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq"] },
   { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
-  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["freellmapi", "omniroute", "9router", "openrouter", "groq"] },
-  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["omniroute", "9router", "freellmapi", "openrouter", "groq"] },
+  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
 ];
 
 export const SPECIALISTS: Agent[] = [

@@ -159,8 +159,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    FreeLLMAPI runs on the owner's phone (Galaxy A52s, Termux): `tashfeenahmed/freellmapi` in
    `~/freellmapi/server` on port 3001 (`~/.termux/boot/start-freellmapi.sh`), exposed through Cloudflare
    Tunnel `APEX-A52S` → `ai.apexai.com.tr`. The tunnel was down (HTTP 530); restarted 2026-11-24 and
-   added to Termux:Boot (`~/.termux/boot/20-apex-tunnel.sh`, token in `~/.cf-tunnel-token`, mode 600).
-   Verified via `/admin/providers/test` (2.2 s). Available only while the phone is on and online.
+   added to Termux:Boot (`~/.termux/boot/20-apex-tunnel.sh`, token in `~/.cf-tunnel-token`, mode 600,
+   passed as `TUNNEL_TOKEN` env so it never shows in `ps`/`pgrep`; token rotated 2026-11-24 after it
+   appeared in a screenshot). FreeLLMAPI's own boot script waits 20 s before starting. Verified via
+   `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
+   Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

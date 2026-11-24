@@ -158,7 +158,8 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
-  gemini: [/^gemini-flash-latest$/, /^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
+  // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
+  gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
 };
 const NON_CHAT_RE = /whisper|tts|embed|guard|image|vision-only|audio|transcribe|moderation|aqa|imagen|veo|live|native-audio/i;
 
@@ -195,6 +196,11 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
     if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
     // The configured model was retired: switch to an available one and retry once.
     if (e.status === 404 && (MODEL_GONE_RE.test(e.message) || e.message === "HTTP 404") && cfg.id !== "openrouter") {
+      const next = await discoverModel(cfg, input.signal, model);
+      if (next && next !== model) return callOpenAIOnce(cfg, next, input);
+    }
+    // Gemini answers 503 when one model is overloaded: move to another available model once.
+    if (e.status === 503 && cfg.id === "gemini") {
       const next = await discoverModel(cfg, input.signal, model);
       if (next && next !== model) return callOpenAIOnce(cfg, next, input);
     }

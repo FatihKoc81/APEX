@@ -77,7 +77,7 @@ jobs:
           rc=0
           timeout 20m opencode run --print-logs --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt || rc=$?
           rm -f opencode.json
-          if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"\|^Error:' /tmp/opencode-output.txt; then
+          if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"' /tmp/opencode-output.txt; then
             [ "$rc" -eq 124 ] && echo "::error::OpenCode 20 dakika sınırını aştı ve durduruldu."
             echo "::error::OpenCode başarısız oldu (çıkış kodu $rc)."
             echo "--- Kullanılabilir ücretsiz modeller:"

@@ -478,11 +478,6 @@ fun ApexHome() {
         }.start()
     }
 
-    fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
-        val all = JSONArray()
-        for (u in listOfNotNull(uri) + extras) { val one = encodeOne(u); for (i in 0 until one.length()) all.put(one.get(i)) }
-        return all
-    }
     fun encodeOne(uri: Uri): JSONArray {
         val attachments = JSONArray()
         val resolver = activity.contentResolver
@@ -503,6 +498,11 @@ fun ApexHome() {
         if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
         attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
+    }
+    fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
+        val all = JSONArray()
+        for (u in listOfNotNull(uri) + extras) { val one = encodeOne(u); for (i in 0 until one.length()) all.put(one.get(i)) }
+        return all
     }
 
     /** Follow an agent task until it ends; progress shows in the typing indicator. */

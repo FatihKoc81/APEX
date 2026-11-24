@@ -299,6 +299,8 @@ fun ApexHome() {
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
     // More parts sent with the same message (a big project as several ZIPs of up to 5 MB each).
     var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // Task whose PRs wait for the owner's "birleştir" (APEX never merges on its own).
+    var pendingMergeTask by remember { mutableStateOf(prefs.getString("pending_merge_task", null)) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var dubOpen by remember { mutableStateOf(false) }
@@ -539,6 +541,13 @@ fun ApexHome() {
                         activity.runOnUiThread {
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
+                            // PRs this task opened: ask the owner, like Claude Code does.
+                            val prs = task.optJSONArray("pullRequests")
+                            if (prs != null && prs.length() > 0) {
+                                val links = (0 until prs.length()).joinToString("\n") { i -> prs.getJSONObject(i).let { p -> "• ${p.optString("repo")} #${p.optInt("number")}: ${p.optString("url")}" } }
+                                chatMessages.add(ChatMsg("assistant", "Açtığım PR'lar:\n$links\n\nAPEX Ship incelemesi ve testler PR sayfasında. Birleştireyim mi? Onaylıyorsan “birleştir” yaz.", "görev"))
+                                pendingMergeTask = id; prefs.edit().putString("pending_merge_task", id).apply()
+                            }
                             taskEvents = emptyList(); persist()
                         }
                         break
@@ -548,6 +557,43 @@ fun ApexHome() {
                 activity.runOnUiThread {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                }
+            } finally {
+                activity.runOnUiThread { sending = false }
+            }
+        }.start()
+    }
+
+    /** The owner said "birleştir": merge the task's PRs on the server (green checks only). */
+    fun mergeTask(id: String, force: Boolean = false) {
+        val token = deviceToken
+        sending = true
+        taskEvents = listOf("PR'lar birleştiriliyor")
+        Thread {
+            try {
+                val req = Request.Builder().url(apiUrl("/tasks/$id/merge")).header("Authorization", "Bearer $token")
+                    .post(JSONObject().put("confirm", true).put("force", force).toString().toRequestBody(JSON_TYPE)).build()
+                val results = http.newCall(req).execute().use { r ->
+                    val raw = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) throw readError(r.code, raw)
+                    JSONObject(raw).optJSONArray("results") ?: JSONArray()
+                }
+                val lines = (0 until results.length()).map { i -> results.getJSONObject(i) }
+                // Red or still-running checks: the owner can force it with "yap".
+                val waiting = lines.any { !it.optBoolean("merged") && Regex("başarısız|çalışıyor").containsMatchIn(it.optString("reason")) }
+                val text = lines.joinToString("\n") { r ->
+                    val head = "${r.optString("repo")} #${r.optInt("number")}"
+                    if (r.optBoolean("merged")) "✅ $head birleştirildi." else "⚠️ $head birleştirilmedi: ${r.optString("reason")}"
+                }
+                activity.runOnUiThread {
+                    chatMessages.add(ChatMsg("assistant", text + if (waiting) "\n\nKontroller bitince tekrar “birleştir” yaz; beklemeden yine de birleştirmemi istersen “yap” yaz." else "", "görev"))
+                    if (!waiting) { pendingMergeTask = null; prefs.edit().remove("pending_merge_task").apply() }
+                    taskEvents = emptyList(); persist()
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    chatMessages.add(ChatMsg("assistant", "Birleştirme yapılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
                 activity.runOnUiThread { sending = false }
@@ -598,6 +644,9 @@ fun ApexHome() {
             command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
         }
         persist()
+        val mergeFor = pendingMergeTask
+        if (mergeFor != null && fileToSend == null && isForceMergeCommand(message)) { mergeTask(mergeFor, force = true); return }
+        if (mergeFor != null && fileToSend == null && isMergeCommand(message)) { mergeTask(mergeFor); return }
         if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
 
         // Conversation context: successful turns only, most recent last.
@@ -1346,6 +1395,20 @@ internal fun isBargeIn(heard: String, speaking: String): Boolean {
     val spoken = words(speaking).toSet()
     val foreign = heardWords.count { it !in spoken }
     return foreign * 2 > heardWords.size
+}
+
+/** "yap", "yine de birleştir", "zorla birleştir": merge even with red or running checks. */
+internal fun isForceMergeCommand(text: String): Boolean {
+    val t = text.lowercase(Locale("tr", "TR")).replace(Regex("[^\\p{L}\\s]"), " ").trim().replace(Regex("\\s+"), " ")
+    if (t.isBlank() || t.split(" ").size > 5 || Regex("\\b(hayır|yapma|etme|dur)\\b").containsMatchIn(t)) return false
+    return t == "yap" || t == "evet yap" || t == "tamam yap" || Regex("\\b(yine de|zorla)\\b").containsMatchIn(t)
+}
+
+/** "birleştir", "evet birleştir", "tamam, merge et"… — only short confirmations count. */
+internal fun isMergeCommand(text: String): Boolean {
+    val t = text.lowercase(Locale("tr", "TR")).replace(Regex("[^\\p{L}\\s]"), " ").trim().replace(Regex("\\s+"), " ")
+    if (t.isBlank() || t.split(" ").size > 5) return false
+    return Regex("\\b(birleştir|birlestir|merge)").containsMatchIn(t) && !Regex("\\b(birleştirme|etme|yapma|hayır|dur)\\b").containsMatchIn(t)
 }
 
 /**

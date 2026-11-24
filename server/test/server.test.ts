@@ -433,7 +433,7 @@ test("GitHub tools: app repos are separate, APEX itself only changes on a task b
   assert.throws(() => gh.resolveRepo("baska/repo"));
   assert.throws(() => gh.checkPath("server/.env", false));
   assert.throws(() => gh.checkPath("../x", false));
-  assert.throws(() => gh.checkPath("render.yaml", true)); // not on APEX's allow list
+  assert.equal(gh.checkPath("render.yaml", true), "render.yaml"); // owner decision: every APEX path is allowed
   assert.equal(gh.checkPath("app/src/Main.kt", false), "app/src/Main.kt");
   assert.equal(gh.targetBranch(true, { taskId: "abcdef123456" }), "apex/abcdef12");
   // Existing projects (VIDEO-OTOMASYON) get a branch + PR; only a repo created in this task gets main.
@@ -468,6 +468,51 @@ test("GitHub tools: app repos are separate, APEX itself only changes on a task b
     assert.deepEqual(tree, ["README.md", "app/Main.kt"]);
     assert.ok(calls.every(c => c.url.includes("FatihKoc81/demo-app")));
   } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+});
+
+test("APEX merges its own PRs only when checks are green, and only on the owner's word", async () => {
+  const gh = await import("../src/github.js");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const merges: string[] = [];
+  const prs: Record<number, any> = {
+    1: { state: "open", merged: false, mergeable: true, head: { ref: "apex/abcdef12", sha: "s1" }, title: "ok" },
+    2: { state: "open", merged: false, mergeable: true, head: { ref: "apex/abcdef12", sha: "s2" }, title: "red" },
+    3: { state: "open", merged: false, mergeable: true, head: { ref: "feature/x", sha: "s3" }, title: "other" },
+    4: { state: "open", merged: false, mergeable: true, head: { ref: "apex/abcdef12", sha: "s4" }, title: "running" },
+  };
+  const runs: Record<string, any[]> = {
+    s1: [{ name: "build", status: "completed", conclusion: "success" }, { name: "ship", status: "completed", conclusion: "success" }],
+    s2: [{ name: "build", status: "completed", conclusion: "failure" }],
+    s4: [{ name: "build", status: "in_progress", conclusion: null }],
+  };
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      let m = u.match(/pulls\/(\d+)\/merge$/); if (m && init.method === "PUT") { merges.push(m[1]); return ok({ merged: true }); }
+      m = u.match(/pulls\/(\d+)$/); if (m) return ok(prs[Number(m[1])]);
+      m = u.match(/commits\/(\w+)\/check-runs/); if (m) return ok({ check_runs: runs[m[1]] ?? [] });
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const list = [1, 2, 3, 4].map(n => ({ repo: "FatihKoc81/VIDEO-OTOMASYON", number: n, url: `u${n}`, branch: "apex/abcdef12" }));
+    const r = await gh.mergeTaskPullRequests("abcdef123456", list);
+    assert.deepEqual(r.map(x => x.merged), [true, false, false, false]);
+    assert.match(r[1].reason!, /başarısız/);
+    assert.match(r[2].reason!, /görevin dalı değil/);
+    assert.match(r[3].reason!, /hâlâ çalışıyor/);
+    assert.deepEqual(merges, ["1"]);
+    // The owner's "yap" forces the merge despite red or running checks; a wrong branch still never merges.
+    const forced = await gh.mergeTaskPullRequests("abcdef123456", list, true);
+    assert.deepEqual(forced.map(x => x.merged), [true, true, false, true]);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+
+  // The endpoint needs an explicit confirmation and a task with PRs.
+  const token = await enroll();
+  const worker = await import("../src/worker.js");
+  const id = worker.createTask("deneme");
+  worker.setTaskControl(id, "cancel");
+  assert.equal((await post(`/tasks/${id}/merge`, token, {})).status, 400);
+  assert.equal((await post(`/tasks/${id}/merge`, token, { confirm: true })).status, 409);
 });
 
 // ---- auth ------------------------------------------------------------------

@@ -12,6 +12,8 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
@@ -245,6 +247,12 @@ private fun readError(code: Int, raw: String): ApiException {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Draw behind the status and navigation bars (ChatGPT-style full-screen canvas);
+        // dark style keeps the system bar icons light on the dark background.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent { ApexHome() }
     }
@@ -971,16 +979,16 @@ fun ApexHome() {
                         }
                     }
                 }
-                // Single pill composer: +, text, mic, and a white action button
-                // (voice mode when empty, send when there is text, spinner while waiting).
+                // Single pill composer: + inside on the left, text, mic, and a white action
+                // button (voice mode when empty, send when there is text, spinner while waiting).
                 val canSend = command.isNotBlank() || attachmentUri != null
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier.padding(bottom = 4.dp).size(44.dp).clip(CircleShape).background(CardColor).clickable { addExpanded = true },
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Default.Add, contentDescription = "Ekle", tint = TextMain, modifier = Modifier.size(24.dp)) }
-                    Surface(modifier = Modifier.weight(1f), color = CardColor, shape = RoundedCornerShape(26.dp)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Surface(modifier = Modifier.weight(1f), color = CardColor, shape = RoundedCornerShape(28.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { addExpanded = true }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Default.Add, contentDescription = "Ekle", tint = TextMain, modifier = Modifier.size(24.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
                             val dictating = listening && !liveVoice
                             if (dictating) {
                                 // ChatGPT-style dictation: live waveform in place of the text field,

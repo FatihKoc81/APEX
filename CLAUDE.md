@@ -156,7 +156,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    until accepted again). Gemini (new key 2026-11-24, `/models` works): PRs #25/#26 swap up to three
    models per attempt and send `reasoning_effort: low` to Gemini 3; Google still answers 503 "This model
    is currently experiencing high demand" (gemini-3.8-flash, 3.7-flash) — upstream capacity, not the key.
-   FreeLLMAPI's 530 is a Cloudflare Tunnel error at `ai.apexai.com.tr` (owner's tunnel is down).
+   FreeLLMAPI runs on the owner's phone (Galaxy A52s, Termux): `tashfeenahmed/freellmapi` in
+   `~/freellmapi/server` on port 3001 (`~/.termux/boot/start-freellmapi.sh`), exposed through Cloudflare
+   Tunnel `APEX-A52S` → `ai.apexai.com.tr`. The tunnel was down (HTTP 530); restarted 2026-11-24 and
+   added to Termux:Boot (`~/.termux/boot/20-apex-tunnel.sh`, token in `~/.cf-tunnel-token`, mode 600).
+   Verified via `/admin/providers/test` (2.2 s). Available only while the phone is on and online.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

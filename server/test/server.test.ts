@@ -153,7 +153,8 @@ test("a retired model is replaced from the provider's /models list", async () =>
 
 test("pickModel prefers the newest stable Gemini flash model", () => {
   assert.equal(llm.pickModel("gemini", ["models/gemini-2.5-flash", "models/gemini-3.0-flash", "models/gemini-3.5-flash-preview", "models/text-embedding-004"]), "gemini-3.0-flash");
-  assert.equal(llm.pickModel("gemini", ["models/gemini-flash-latest", "models/gemini-3.0-flash"]), "gemini-flash-latest");
+  assert.equal(llm.pickModel("gemini", ["models/gemini-flash-latest", "models/gemini-3.0-flash"]), "gemini-3.0-flash");
+  assert.equal(llm.pickModel("gemini", ["models/gemini-flash-latest", "models/gemini-2.0-pro"]), "gemini-flash-latest");
 });
 
 test("an empty balance is classed as quota and skipped for a long time", async () => {
@@ -221,6 +222,23 @@ test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free perio
   delete process.env.APEX_APPROVED_PAID_PROVIDERS; delete process.env.EVREN_FREE_UNTIL;
   assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T20:00:00Z")), true);
   assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T21:00:00Z")), false); // 1 Dec 00:00 Türkiye
+});
+
+test("an overloaded Gemini model (503) is swapped for another one", async () => {
+  process.env.GEMINI_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  const used: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "models/gemini-2.5-flash" }, { id: "models/gemini-3.0-flash" }] }), { status: 200 });
+      const model = JSON.parse(init.body).model; used.push(model);
+      if (model === "gemini-2.5-flash") return new Response(JSON.stringify({ error: { message: "The model is overloaded." } }), { status: 503 });
+      return new Response(JSON.stringify({ model, choices: [{ message: { content: "merhaba" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "x" }], provider: "gemini", strict: true });
+    assert.equal(r.reply, "merhaba");
+    assert.deepEqual(used, ["gemini-2.5-flash", "gemini-3.0-flash"]);
+  } finally { globalThis.fetch = realFetch; }
 });
 
 // ---- auth ------------------------------------------------------------------

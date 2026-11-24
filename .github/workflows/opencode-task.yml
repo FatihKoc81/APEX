@@ -59,6 +59,7 @@ jobs:
           cat > opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
+            "small_model": "openrouter/openrouter/free",
             "permission": { "edit": "allow", "bash": "allow", "webfetch": "allow" }
           }
           JSON

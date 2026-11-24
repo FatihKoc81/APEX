@@ -276,6 +276,198 @@ test("a screen-sharing voice turn goes to a vision provider with the screen prom
   assert.equal(used, "groq");
 });
 
+test("ZIP, PDF and text attachments are read; secrets and binaries are not", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const { expandAttachments } = await import("../src/files.js");
+  const zip = zipSync({
+    "app/src/Main.kt": strToU8("fun main() { println(\"Merhaba APEX\") }"),
+    "README.md": strToU8("# Demo uygulama"),
+    ".env": strToU8("OPENAI_API_KEY=sk-gizli"),
+    "logo.png": new Uint8Array([137, 80, 78, 71, 0, 0, 0]),
+  });
+  const pdf = minimalPdf("Fatura toplam 42 TL");
+  const r = await expandAttachments([
+    { name: "proje.zip", mimeType: "application/zip", data: Buffer.from(zip).toString("base64") },
+    { name: "fatura.pdf", mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") },
+    { name: "not.txt", mimeType: "text/plain", data: Buffer.from("alışveriş listesi").toString("base64") },
+    { name: "foto.jpg", mimeType: "image/jpeg", data: "AAAA" },
+  ]);
+  assert.match(r.text, /Merhaba APEX/);
+  assert.match(r.text, /# Demo uygulama/);
+  assert.match(r.text, /\.env \(gizli bilgi olabilir, okunmadı\)/);
+  assert.doesNotMatch(r.text, /sk-gizli/);
+  assert.match(r.text, /logo\.png/); // listed, not dumped
+  assert.match(r.text, /Fatura toplam 42 TL/);
+  assert.match(r.text, /alışveriş listesi/);
+  assert.equal(r.attachments.length, 1); // the image stays an image
+  assert.ok(r.files.some(f => f.path === "app/src/Main.kt"));
+  const { safePath } = await import("../src/files.js");
+  assert.equal(safePath("../../etc/passwd"), null);
+  assert.equal(safePath("/abs/x.txt"), null);
+  assert.equal(safePath("C:\\win\\x.txt"), null);
+  assert.equal(safePath("./app\\src//Main.kt"), "app/src/Main.kt");
+});
+
+test("files are limited to 5 MB each and a project can come as several ZIP parts", async () => {
+  const { LIMITS, expandAttachments } = await import("../src/files.js");
+  const { zipSync, strToU8 } = await import("fflate");
+  assert.ok(LIMITS.zipBytes <= 5_300_000);
+  const part = (n: number, files: Record<string, string>) => ({ name: `proje.part${n}.zip`, mimeType: "application/zip",
+    data: Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))).toString("base64") });
+  const r = await expandAttachments([part(1, { "src/A.kt": "class A" }), part(2, { "src/B.kt": "class B" })]);
+  assert.match(r.text, /class A/);
+  assert.match(r.text, /class B/);
+  const big = await expandAttachments([{ name: "dev.zip", mimeType: "application/zip", data: Buffer.alloc(6_000_000).toString("base64") }]);
+  assert.match(big.text, /en fazla 5 MB/);
+  // Four 5 MB files as base64 fit in one request.
+  const token = await enroll();
+  process.env.OPENAI_API_KEY = "k";
+  llm.transport.call = async () => ({ text: "ok", model: "m" });
+  const five = "A".repeat(Math.ceil(5_000_000 / 3) * 4);
+  const att = [1, 2, 3, 4].map(i => ({ name: `p${i}.bin`, mimeType: "application/octet-stream", data: five }));
+  const ok = await post("/chat", token, { messages: [{ role: "user", content: "parçalar" }], attachments: att });
+  assert.equal(ok.status, 200);
+});
+
+test("POST /chat puts the ZIP contents into the user's message", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  let seen: any;
+  llm.transport.call = async (cfg, input) => { seen = input; return { text: "İnceledim.", model: "m" }; };
+  const zip = Buffer.from(zipSync({ "index.html": strToU8("<h1>Selam</h1>") })).toString("base64");
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bu projeyi incele" }], attachments: [{ name: "site.zip", mimeType: "application/zip", data: zip }] });
+  assert.equal(r.status, 200);
+  const last = seen.messages[seen.messages.length - 1].content;
+  assert.match(last, /Bu projeyi incele/);
+  assert.match(last, /<h1>Selam<\/h1>/);
+  assert.equal(seen.attachments.length, 0);
+});
+
+/** A one-page PDF with a single line of text (enough for text extraction tests). */
+function minimalPdf(text: string): Uint8Array {
+  const stream = `BT /F1 12 Tf 20 100 Td (${text}) Tj ET`;
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n"; const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new TextEncoder().encode(out);
+}
+
+test("dosya blocks become downloadable files; ZIP entries are packed", async () => {
+  const { extractFiles, cleanName } = await import("../src/outputs.js");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const reply = [
+    "İşte dosyaların:",
+    "```dosya:rapor.pdf", "Başlık\nŞirket raporu ğüşıöç", "```",
+    "```dosya:liste.csv", "ad,yaş\nAli,30", "```",
+    "```dosya:site.zip/index.html", "<h1>Selam</h1>", "```",
+    "```dosya:site.zip/css/app.css", "h1{color:red}", "```",
+    "```dosya:../../etc/passwd", "x", "```",
+    "```kotlin", "fun main() {}", "```",
+  ].join("\n");
+  const r = extractFiles(reply);
+  assert.deepEqual(r.files.map(f => f.name), ["rapor.pdf", "liste.csv", "site.zip"]);
+  assert.equal(r.files[0].text, "Başlık\nŞirket raporu ğüşıöç\n");
+  assert.equal(Buffer.from(r.files[1].data!, "base64").toString(), "ad,yaş\nAli,30\n");
+  const zip = unzipSync(new Uint8Array(Buffer.from(r.files[2].data!, "base64")));
+  assert.equal(strFromU8(zip["css/app.css"]), "h1{color:red}\n");
+  assert.match(r.text, /📎 rapor\.pdf/);
+  assert.equal((r.text.match(/📎 site\.zip/g) || []).length, 1);
+  assert.match(r.text, /```kotlin/); // ordinary code blocks stay in the text
+  assert.match(r.text, /etc\/passwd/); // unsafe name is left as plain text, never a file
+  assert.equal(cleanName("a/../b"), null);
+});
+
+test("POST /chat returns files and tells the model how to write them", async () => {
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  let seen: any;
+  llm.transport.call = async (cfg, input) => { seen = input; return { text: "Hazır.\n```dosya:not.txt\nmerhaba\n```", model: "m" }; };
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bana not.txt ver" }] });
+  const body = await r.json();
+  assert.equal(r.status, 200);
+  assert.match(seen.system, /```dosya:ad\.uzantı/);
+  assert.equal(body.files.length, 1);
+  assert.equal(body.files[0].name, "not.txt");
+  assert.match(body.reply, /📎 not\.txt/);
+});
+
+test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
+  const { isTaskOrder } = await import("../src/app.js");
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur"])
+    assert.equal(isTaskOrder(t), true, t);
+  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey"])
+    assert.equal(isTaskOrder(t), false, t);
+});
+
+test("POST /chat starts a task for an app order and keeps the uploaded ZIP", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const worker = await import("../src/worker.js");
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  const zip = Buffer.from(zipSync({ "proje/index.html": strToU8("<h1>x</h1>") })).toString("base64");
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bu projeyi GitHub'a yükle ve uygulama yap" }], attachments: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] });
+  const body = await r.json();
+  assert.equal(r.status, 200);
+  assert.ok(body.taskId);
+  const task: any = worker.getTask(body.taskId);
+  const stored = JSON.parse(task.instruction);
+  assert.equal(stored.uploads.length, 1);
+  assert.match(stored.instruction, /<h1>x<\/h1>/);
+  worker.setTaskControl(body.taskId, "cancel");
+});
+
+test("GitHub tools: app repos are separate, APEX itself only changes on a task branch", async () => {
+  const gh = await import("../src/github.js");
+  assert.deepEqual(gh.resolveRepo("APEX"), { full: "FatihKoc81/APEX", self: true });
+  assert.deepEqual(gh.resolveRepo("hava-app"), { full: "FatihKoc81/hava-app", self: false });
+  assert.throws(() => gh.resolveRepo("baska/repo"));
+  assert.throws(() => gh.checkPath("server/.env", false));
+  assert.throws(() => gh.checkPath("../x", false));
+  assert.throws(() => gh.checkPath("render.yaml", true)); // not on APEX's allow list
+  assert.equal(gh.checkPath("app/src/Main.kt", false), "app/src/Main.kt");
+  assert.equal(gh.targetBranch(true, { taskId: "abcdef123456" }), "apex/abcdef12");
+  assert.equal(gh.targetBranch(false, {}), "main");
+
+  // upload_files unpacks the ZIP (dropping its top folder) and commits to the app repo's main.
+  const { zipSync, strToU8 } = await import("fflate");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const calls: { method: string; url: string; body: any }[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ method: init.method || "GET", url: String(url), body });
+      const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      if (/git\/ref\/heads\/main$/.test(url)) return ok({ object: { sha: "c0" } });
+      if (/git\/commits\/c0$/.test(url)) return ok({ tree: { sha: "t0" } });
+      if (/git\/blobs$/.test(url)) return ok({ sha: "b" + calls.length });
+      if (/git\/trees$/.test(url)) return ok({ sha: "t1" });
+      if (/git\/commits$/.test(url)) return ok({ sha: "c1", html_url: "https://github.com/x/commit/c1" });
+      if (/git\/refs\/heads\/main$/.test(url)) return ok({});
+      return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    }) as any;
+    const zip = Buffer.from(zipSync({ "proje/README.md": strToU8("# Demo"), "proje/app/Main.kt": strToU8("fun main(){}"), "proje/.env": strToU8("KEY=x") })).toString("base64");
+    const out = JSON.parse(await gh.executeGithubTool("upload_files", { repo: "demo-app" }, { taskId: "t1", uploads: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] }));
+    assert.equal(out.success, true);
+    assert.equal(out.branch, "main");
+    assert.equal(out.files, 2);
+    assert.ok(out.skipped.some((s: string) => s.startsWith(".env")));
+    const tree = calls.find(c => /git\/trees$/.test(c.url))!.body.tree.map((t: any) => t.path).sort();
+    assert.deepEqual(tree, ["README.md", "app/Main.kt"]);
+    assert.ok(calls.every(c => c.url.includes("FatihKoc81/demo-app")));
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

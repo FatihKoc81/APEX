@@ -6,7 +6,9 @@ import { createTask, getTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
 import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
-import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
+import { expandAttachments } from "./files.js";
+import { extractFiles, FILE_PROMPT } from "./outputs.js";
+import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 
@@ -16,7 +18,7 @@ const startedAt = Date.now();
 const attachmentSchema = z.object({
   name: z.string().max(200).default("ek-dosya"),
   mimeType: z.string().max(120).default("application/octet-stream"),
-  data: z.string().max(11_500_000).default(""),
+  data: z.string().max(11_500_000).default(""), // base64 of up to 5 MB files / 8 MB images
 });
 const chatSchema = z.object({
   messages: z.array(z.object({
@@ -38,6 +40,19 @@ export const VOICE_SYSTEM_PROMPT =
   "doğal, samimi, konuşma dilinde Türkçe yaz; çoğu zaman bir-üç kısa cümle yeterli. Madde işareti, başlık, " +
   "tablo, kod bloğu, emoji, yıldız veya diğer biçimlendirme kullanma; sayıları ve kısaltmaları okunacak gibi yaz. " +
   "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma.";
+/**
+ * True for orders that need the agent and GitHub: build an app/site/repo, push to GitHub,
+ * or "kendini güncelle" (update APEX itself). Questions ("GitHub nedir?") stay chat.
+ */
+export function isTaskOrder(text: string): boolean {
+  const t = text.toLocaleLowerCase("tr").trim();
+  if (!t || /\?\s*$/.test(t) || /^(\/görev)/.test(t)) return false;
+  if (/\bkendi(ni|n)?\s+(güncelle|geliştir|düzelt|iyileştir)|\bapex'?[iı]?\s+(güncelle|geliştir|düzelt)/.test(t)) return true;
+  const verb = /(yap|oluştur|geliştir|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla)/;
+  const target = /(github|\bdepo(su|ya|da|yu)?\b|\brepo|uygulama|\bapp\b|\bapk\b|web ?site)/;
+  return target.test(t) && verb.test(t);
+}
+
 export const SCREEN_VOICE_PROMPT = VOICE_SYSTEM_PROMPT +
   " Kullanıcı ekranını seninle canlı paylaşıyor; ekteki görüntü şu anki ekranı. Ekranda gördüklerine dayanarak " +
   "yanıt ver, gerekirse neye dokunacağını veya nereye bakacağını söyle. Ekranda görmediğin bir şeyi görmüş gibi anlatma; " +
@@ -76,7 +91,7 @@ export function createApp() {
     });
     next();
   });
-  app.use(express.json({ limit: "12mb" }));
+  app.use(express.json({ limit: "36mb" })); // 4 attachments: 5 MB files, 8 MB images, as base64
 
   app.get("/health", (_req, res) => {
     const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
@@ -127,16 +142,36 @@ export function createApp() {
     }
     messages = kept;
     try {
-      const voice = body.voice && !body.attachments?.length;
-      const screen = Boolean(body.voice && body.screen && body.attachments?.length);
+      // ZIP / PDF / text files become text in the last user message; images stay attachments.
+      const expanded = await expandAttachments(body.attachments ?? []);
+      if (expanded.text) {
+        const last = messages[messages.length - 1];
+        messages = [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${expanded.text}`.trim() }];
+      }
+      const images = expanded.attachments;
+      const voice = body.voice && !images.length;
+      const screen = Boolean(body.voice && body.screen && images.length);
+      // An order to build an app or to update APEX itself becomes an agent task ("emir vermek yeterli").
+      const order = body.messages[body.messages.length - 1].content;
+      if (!body.voice && isTaskOrder(order)) {
+        const uploads = (body.attachments ?? []).filter(a => !a.mimeType.startsWith("image/") && a.data);
+        const id = createTask(messages[messages.length - 1].content, images, uploads);
+        log.info("chat.task_started", { requestId: (req as any).requestId, taskId: id, uploads: uploads.length });
+        return res.json({ reply: "Emrini aldım, görev olarak başlattım. İlerlemeyi burada göreceksin; bitince sonucu ve bağlantıları yazacağım.",
+          provider: "apex", providerLabel: "APEX Görev", model: "", latencyMs: 0, fallbackUsed: false, attempts: [], files: [], taskId: id });
+      }
       const auto = !body.provider || body.provider === "auto";
       const provider = voice && auto ? voiceProvider() : screen && auto ? visionProvider() : body.provider;
       const result = await chat({
-        messages, attachments: body.attachments, provider, strict: body.strict, requestId: (req as any).requestId,
-        ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 } : {}),
-        ...(screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 } : {}),
+        messages, attachments: images, provider, strict: body.strict, requestId: (req as any).requestId,
+        ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 }
+          : screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 }
+          : { system: SYSTEM_PROMPT + FILE_PROMPT }),
       });
-      return res.json(result);
+      if (voice || screen) return res.json({ ...result, files: [] });
+      // Files the model wrote as ```dosya:name blocks become downloadable files.
+      const out = extractFiles(result.reply);
+      return res.json({ ...result, reply: out.text || "Dosya hazır.", files: out.files });
     } catch (e: any) {
       if (e instanceof AllProvidersFailedError) {
         const noProvider = e.attempts.length === 0;
@@ -151,11 +186,14 @@ export function createApp() {
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));
 
   // Long-running agent tasks (GitHub tools, multi-agent review).
-  app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), (req, res) => {
+  app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), async (req, res) => {
     const instruction = String(req.body?.instruction || "").trim();
     if (!instruction) return res.status(400).json({ error: "instruction zorunlu" });
-    const attachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
-    const id = createTask(instruction, attachments);
+    const parsed = z.array(attachmentSchema).max(4).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz ek dosya", code: "invalid_request" });
+    const expanded = await expandAttachments(parsed.data);
+    const uploads = parsed.data.filter(a => !a.mimeType.startsWith("image/") && a.data);
+    const id = createTask(expanded.text ? `${instruction}\n\n${expanded.text}` : instruction, expanded.attachments, uploads);
     return res.status(202).json({ id, status: "queued" });
   });
   app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "not found" }); });
@@ -171,7 +209,7 @@ export function createApp() {
 
   app.use((_req, res) => res.status(404).json({ error: "Bulunamadı", code: "not_found" }));
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (en fazla 12 MB)", code: "too_large" });
+    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (dosya başına en fazla 5 MB; büyük projeyi parça ZIP'lere bölün)", code: "too_large" });
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Geçersiz JSON", code: "invalid_json" });
     log.error("http.unhandled", { requestId: (req as any).requestId, error: sanitizeError(err?.message) });
     res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });

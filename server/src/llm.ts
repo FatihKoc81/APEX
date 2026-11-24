@@ -221,7 +221,8 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
  */
 export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number) {
   const body: Record<string, unknown> = { model, messages, temperature: 0.3, max_tokens: Math.max(maxTokens, 1024), stream: false };
-  if (/gpt-oss/i.test(model) && provider !== "openrouter") body.reasoning_effort = "low";
+  // gpt-oss and Gemini 3 flash think at length by default (gemini-3.7-flash took >19 s for "tamam").
+  if ((/gpt-oss/i.test(model) && provider !== "openrouter") || (provider === "gemini" && /gemini-3/i.test(model))) body.reasoning_effort = "low";
   return body;
 }
 

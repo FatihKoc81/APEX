@@ -120,7 +120,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`pickModel`, also in the executor tool loop). Empty balance / no credits (OpenAI, Anthropic, DeepSeek
   on 2026-11-24) is error kind `quota` with a 30-minute cooldown. OpenRouter's free router gets one more
   roll after an empty answer. Voice picks the first healthy lane in `APEX_VOICE_PROVIDER_ORDER`.
-- Android: floating header — messages scroll behind the status bar and the top pills with a fade.
+- Android: Gemini-style header (owner's screen recording, 2026-11-24): no pills or bar, two-line menu
+  glyph, "APEX Otomatik ⌄" left-aligned next to it, pen and ⋯ on the right, 52 dp row; the
+  conversation scrolls behind the status bar and the header under a dark fade.
+- Android colours/drawer like ChatGPT dark (owner's screenshot, 2026-11-24): pure black canvas,
+  drawer #212121 full height with "APEX" title + search, menu rows, flat history (open chat #424242,
+  long press to delete, "Tümünü gör…" after 8), blue "Sohbet" pill (#2F6BF2) and green initials avatar;
+  the voice button is blue.
+- Voice speed measured 2026-11-24 in production: 5 voice turns, all Groq `gpt-oss-120b`, server time
+  0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
+  when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being
+  spoken (filters APEX's own echo). Not yet tested on a device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
@@ -153,8 +163,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `APEX_APPROVED_PAID_PROVIDERS` contains `evren` (`EVREN_FREE_UNTIL` overrides the date).
    First lane of Kalite and Güvenlik. Verified 2026-11-24 (`deepseek-v4.1-flash`, ~7 s) after the
    owner accepted EVREN's terms v1 (`POST /v1/terms/accept`; a new material version blocks the key
-   until accepted again). Gemini still HTTP 503 on every model (gemini-flash-latest, gemini-3.8-flash)
-   after PR #24 — likely the key/project; owner to check in AI Studio.
+   until accepted again). Gemini (new key 2026-11-24, `/models` works): PRs #25/#26 swap up to three
+   models per attempt and send `reasoning_effort: low` to Gemini 3; Google still answers 503 "This model
+   is currently experiencing high demand" (gemini-3.8-flash, 3.7-flash) — upstream capacity, not the key.
+   FreeLLMAPI runs on the owner's phone (Galaxy A52s, Termux): `tashfeenahmed/freellmapi` in
+   `~/freellmapi/server` on port 3001 (`~/.termux/boot/start-freellmapi.sh`), exposed through Cloudflare
+   Tunnel `APEX-A52S` → `ai.apexai.com.tr`. The tunnel was down (HTTP 530); restarted 2026-11-24 and
+   added to Termux:Boot (`~/.termux/boot/20-apex-tunnel.sh`, token in `~/.cf-tunnel-token`, mode 600,
+   passed as `TUNNEL_TOKEN` env so it never shows in `ps`/`pgrep`; token rotated 2026-11-24 after it
+   appeared in a screenshot). FreeLLMAPI's own boot script waits 20 s before starting. Verified via
+   `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
+   Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

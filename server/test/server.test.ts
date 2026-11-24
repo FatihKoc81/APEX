@@ -436,7 +436,9 @@ test("GitHub tools: app repos are separate, APEX itself only changes on a task b
   assert.throws(() => gh.checkPath("render.yaml", true)); // not on APEX's allow list
   assert.equal(gh.checkPath("app/src/Main.kt", false), "app/src/Main.kt");
   assert.equal(gh.targetBranch(true, { taskId: "abcdef123456" }), "apex/abcdef12");
-  assert.equal(gh.targetBranch(false, {}), "main");
+  // Existing projects (VIDEO-OTOMASYON) get a branch + PR; only a repo created in this task gets main.
+  assert.equal(gh.targetBranch(false, { taskId: "abcdef123456" }, "FatihKoc81/VIDEO-OTOMASYON"), "apex/abcdef12");
+  assert.equal(gh.targetBranch(false, { createdRepos: new Set(["fatihkoc81/demo-app"]) }, "FatihKoc81/demo-app"), "main");
 
   // upload_files unpacks the ZIP (dropping its top folder) and commits to the app repo's main.
   const { zipSync, strToU8 } = await import("fflate");
@@ -457,7 +459,7 @@ test("GitHub tools: app repos are separate, APEX itself only changes on a task b
       return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     }) as any;
     const zip = Buffer.from(zipSync({ "proje/README.md": strToU8("# Demo"), "proje/app/Main.kt": strToU8("fun main(){}"), "proje/.env": strToU8("KEY=x") })).toString("base64");
-    const out = JSON.parse(await gh.executeGithubTool("upload_files", { repo: "demo-app" }, { taskId: "t1", uploads: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] }));
+    const out = JSON.parse(await gh.executeGithubTool("upload_files", { repo: "demo-app" }, { taskId: "t1", createdRepos: new Set(["fatihkoc81/demo-app"]), uploads: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] }));
     assert.equal(out.success, true);
     assert.equal(out.branch, "main");
     assert.equal(out.files, 2);

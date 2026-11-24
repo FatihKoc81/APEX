@@ -76,6 +76,9 @@ async function runParallel(taskId:string,step:number,cp:Checkpoint,stage:string,
   return briefs;
 }
 
+// Repos created per task (kept in memory across turns; a restart only makes later writes safer: PR instead of main).
+const createdRepos=new Map<string,Set<string>>();
+
 export type TurnResult = { decision:string; status:"CONTINUE"|"COMPLETE"|"BLOCKED" };
 
 /**
@@ -111,11 +114,14 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 3. Execution with GitHub tools (Software manager, tier 3 workers)
   const execPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÖNETİCİ VE UZMAN RAPORLARI:\n${briefs.join("\n\n")}\n\nPlanı ve raporları kullanarak gerçek uygulamayı yap; sadece rapor yazıp bırakma. Görev bitmediyse sonraki tur için açık not bırak. Harici erişim veya ücretli işlem gerekiyorsa yapma, açıkça belirt.`;
   const uploadNote=uploads.length?` Kullanıcı bu emre dosya ekledi (${uploads.map(u=>u.name).join(", ")}); depoya koymak için upload_files aracını kullan.`:"";
-  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur: değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request ile PR aç, PR'ı sahibi birleştirir. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
+  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç, PR'ı sahibi birleştirir. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
+  // Remembered across executor providers in this turn, so a repo created here keeps direct writes.
+  const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>()};
+  createdRepos.set(taskId,toolCtx.createdRepos);
   let execution="", execProvider:ProviderName|undefined;
   const execErrors:string[]=[];
   for(const provider of executorCandidates(configured)) {
-    try { execution=await askWithTools(execSystem,execPrompt,provider,{taskId,uploads}); execProvider=provider; break; }
+    try { execution=await askWithTools(execSystem,execPrompt,provider,toolCtx); execProvider=provider; break; }
     catch(e) {
       execErrors.push(`${provider}: ${errText(e)}`);
       event(taskId,"execution","warning",`Yazılım Müdürü ${provider} ile çalışamadı: ${errText(e)}`,provider);

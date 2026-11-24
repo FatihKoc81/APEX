@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import cors from "cors";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { createTask, getTask, setTaskControl } from "./worker.js";
+import { createTask, getTask, mergeTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
 import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
@@ -206,6 +206,14 @@ export function createApp() {
     return res.status(202).json({ id, status: "queued" });
   });
   app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "not found" }); });
+  // The owner's explicit "birleştir" in the app: merge the PRs this task opened (green checks only).
+  app.post("/tasks/:id/merge", requireDevice, rateLimit({ name: "merge", windowMs: 60_000, max: 6, key: deviceKey }), async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: "Birleştirme için açık onay gerekli", code: "confirm_required" });
+    const results = await mergeTask(String(req.params.id));
+    if (!results) return res.status(404).json({ error: "Görev bulunamadı", code: "not_found" });
+    if (!results.length) return res.status(409).json({ error: "Bu görevin açtığı bir PR yok", code: "no_pull_requests" });
+    return res.json({ results });
+  });
   app.post("/tasks/:id/:action", requireDevice, (req, res) => {
     const action = String(req.params.action);
     if (!["pause", "resume", "cancel"].includes(action)) return res.status(400).json({ error: "invalid action" });

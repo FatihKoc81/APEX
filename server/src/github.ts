@@ -19,7 +19,8 @@ const LIMITS = { fileBytes: 900_000, commitFiles: 300, commitBytes: 40_000_000 }
 
 export type Upload = { name: string; mimeType: string; data: string };
 // createdRepos: repositories create_repo made in THIS task; only those take direct writes to main.
-export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string> };
+export type TaskPullRequest = { repo: string; number: number; url: string; branch: string };
+export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string>; onPullRequest?: (pr: TaskPullRequest) => void };
 
 function token() {
   const t = process.env.GITHUB_TOKEN;
@@ -185,11 +186,15 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
     const head = targetBranch(self, ctx, full);
     if (head === BASE) throw new Error("Bu depoyu bu görevde APEX oluşturdu; değişiklikler doğrudan main'de, PR gerekmez.");
     const open = await gh(`repos/${full}/pulls?head=${encodeURIComponent(`${OWNER}:${head}`)}&state=open`);
-    if (Array.isArray(open) && open.length) return JSON.stringify({ success: true, url: open[0].html_url, existed: true });
+    if (Array.isArray(open) && open.length) {
+      ctx.onPullRequest?.({ repo: full, number: open[0].number, url: open[0].html_url, branch: head });
+      return JSON.stringify({ success: true, url: open[0].html_url, existed: true });
+    }
     const pr = await gh(`repos/${full}/pulls`, { method: "POST", body: JSON.stringify({
       title: String(args.title || "APEX: kendini güncelleme").slice(0, 200), head, base: BASE,
       body: `${String(args.body || "").slice(0, 6000)}\n\n---\nAPEX görevi \`${ctx.taskId || "-"}\` tarafından açıldı. Birleştirme kararı sahibindir.`,
     }) });
+    ctx.onPullRequest?.({ repo: full, number: pr.number, url: pr.html_url, branch: head });
     return JSON.stringify({ success: true, url: pr.html_url, number: pr.number });
   }
 
@@ -200,6 +205,41 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
     return JSON.stringify({ success: true, message: "Workflow dispatch isteği gönderildi (APEX deposu)." });
   }
   throw new Error("Desteklenmeyen GitHub aracı.");
+}
+
+export type MergeResult = { repo: string; number: number; url: string; merged: boolean; reason?: string };
+
+/**
+ * Merge the PRs a task opened — only after the owner said "birleştir" in the app.
+ * Refuses a PR that is not open, not on this task's branch, has failing or still-running checks,
+ * or has conflicts. APEX never calls this on its own; it is not one of the executor's tools.
+ */
+export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[]): Promise<MergeResult[]> {
+  const out: MergeResult[] = [];
+  const branch = `apex/${taskId.slice(0, 8)}`;
+  for (const p of prs) {
+    const base = { repo: p.repo, number: p.number, url: p.url };
+    try {
+      resolveRepo(p.repo); // still only the owner's repositories
+      const pr = await gh(`repos/${p.repo}/pulls/${p.number}`);
+      if (pr.merged) { out.push({ ...base, merged: true, reason: "zaten birleştirilmiş" }); continue; }
+      if (pr.state !== "open") { out.push({ ...base, merged: false, reason: "PR kapalı" }); continue; }
+      if (pr.head?.ref !== branch) { out.push({ ...base, merged: false, reason: "bu görevin dalı değil" }); continue; }
+      if (pr.mergeable === false) { out.push({ ...base, merged: false, reason: "çakışma var; elle çözülmeli" }); continue; }
+      const runs = (await gh(`repos/${p.repo}/commits/${pr.head.sha}/check-runs?per_page=100`)).check_runs ?? [];
+      const running = runs.filter((r: any) => r.status !== "completed").map((r: any) => r.name);
+      const failed = runs.filter((r: any) => r.status === "completed" && !["success", "skipped", "neutral"].includes(r.conclusion)).map((r: any) => r.name);
+      if (failed.length) { out.push({ ...base, merged: false, reason: `kontroller başarısız: ${[...new Set(failed)].join(", ")}` }); continue; }
+      if (running.length) { out.push({ ...base, merged: false, reason: `kontroller hâlâ çalışıyor: ${[...new Set(running)].join(", ")}; biraz sonra tekrar "birleştir" yaz` }); continue; }
+      await gh(`repos/${p.repo}/pulls/${p.number}/merge`, { method: "PUT", body: JSON.stringify({
+        merge_method: "merge", sha: pr.head.sha, commit_title: `Merge PR #${p.number}: ${String(pr.title || "").slice(0, 120)}`,
+      }) });
+      out.push({ ...base, merged: true });
+    } catch (e: any) {
+      out.push({ ...base, merged: false, reason: String(e?.message || e).slice(0, 200) });
+    }
+  }
+  return out;
 }
 
 export const githubToolDefs = [

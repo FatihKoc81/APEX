@@ -62,7 +62,11 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   "kendini güncelle" targets APEX itself, but only on branch `apex/<task>` + `open_pull_request` (never
   main; Ship reviews, the owner merges). Multi-file commits via the Git data API; `.env`/keys never
   written; APEX paths limited to `SELF_ROOTS`. `upload_files` commits the ZIP/files attached to the order
-  (stored as task `uploads`). `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
+  (stored as task `uploads`). PRs a task opens are stored with it (`cp.prs`, `pullRequests` in
+  `GET /tasks/:id`); when the task ends the app asks "Birleştireyim mi?" and only the owner's reply
+  "birleştir" (`isMergeCommand`) calls `POST /tasks/:id/merge {confirm:true}` → `mergeTaskPullRequests`
+  (open PR on this task's branch, no conflicts, all checks green; never an executor tool, never automatic).
+  `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write
   (not verified from here: the session proxy hides the token's scope). Dubbing is separate: `dubbing.ts`
@@ -84,6 +88,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?, screen?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
+| POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |

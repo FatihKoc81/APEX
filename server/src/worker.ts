@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
+import { mergeTaskPullRequests, type MergeResult, type TaskPullRequest } from "./github.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 
@@ -9,7 +10,7 @@ const MAX_STEPS = Number(process.env.MAX_STEPS_PER_TASK || 300);
 const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
-type Checkpoint = { notes: string; transcript: string[] };
+type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[] };
 type TaskAttachment = { name:string; mimeType:string; data:string };
 // attachments: images the models see; uploads: raw files (ZIPs…) the executor can commit with upload_files.
 function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[];uploads:TaskAttachment[]} {
@@ -22,7 +23,7 @@ function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttac
 }
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
-  try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[]}; }
+  try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[],prs:Array.isArray(x.prs)?x.prs:[]}; }
   catch { return {notes:raw,transcript:[]}; }
 }
 function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
@@ -40,8 +41,17 @@ export function getTask(id:string) {
   const task=db.prepare("SELECT * FROM tasks WHERE id=?").get(id) as any;
   if(!task) return null;
   const cp=readCheckpoint(task.result);
-  return {...task,result:cp.transcript.join("\n\n"),workingNotes:cp.notes,
+  return {...task,result:cp.transcript.join("\n\n"),workingNotes:cp.notes,pullRequests:cp.prs??[],
     events:db.prepare("SELECT * FROM events WHERE task_id=? ORDER BY id").all(id)};
+}
+/** Owner said "birleştir": merge the PRs this task opened (checks must be green). */
+export async function mergeTask(id:string):Promise<MergeResult[]|null> {
+  const task=db.prepare("SELECT result FROM tasks WHERE id=?").get(id) as any;
+  if(!task) return null;
+  const prs=readCheckpoint(task.result).prs??[];
+  const results=await mergeTaskPullRequests(id,prs);
+  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR birleştirildi (sahip onayı): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
+  return results;
 }
 export function setTaskControl(id:string, action:"pause"|"resume"|"cancel") {
   const row=db.prepare("SELECT id,status FROM tasks WHERE id=?").get(id) as any;
@@ -116,7 +126,9 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   const uploadNote=uploads.length?` Kullanıcı bu emre dosya ekledi (${uploads.map(u=>u.name).join(", ")}); depoya koymak için upload_files aracını kullan.`:"";
   const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç, PR'ı sahibi birleştirir. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
   // Remembered across executor providers in this turn, so a repo created here keeps direct writes.
-  const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>()};
+  const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>(),
+    // PRs the task opens are kept with the task so the owner can say "birleştir" in the app.
+    onPullRequest:(pr:TaskPullRequest)=>{ cp.prs??=[]; if(!cp.prs.some(x=>x.repo===pr.repo&&x.number===pr.number)) cp.prs.push(pr); }};
   createdRepos.set(taskId,toolCtx.createdRepos);
   let execution="", execProvider:ProviderName|undefined;
   const execErrors:string[]=[];

@@ -45,8 +45,6 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
   The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.
   PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
-- `.github/workflows/opencode.yml` — owner-added official OpenCode action (`anomalyco/opencode/github`),
-  triggered by `/oc` or `/opencode` in an issue/PR comment, model `openrouter/openrouter/free`.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.

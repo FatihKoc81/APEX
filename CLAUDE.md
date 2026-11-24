@@ -61,6 +61,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
+| POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
+| GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
 ## Commands
@@ -132,6 +134,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being
   spoken (filters APEX's own echo). Not yet tested on a device.
 
+- Dubbing (2026-11-24): drawer → **Dublaj** (`DubScreen.kt`). `server/src/dubbing.ts` dispatches
+  `FatihKoc81/VIDEO-OTOMASYON` `.github/workflows/dub-kaggle.yml` (token `DUB_GITHUB_TOKEN` or `GITHUB_TOKEN`,
+  needs Actions write on that repo; `DUB_GITHUB_REF` default `main`), which runs `dub_clone.py` in a private Kaggle
+  GPU kernel (Demucs, Whisper, NLLB, XTTS-v2 voice clone — non-commercial licence, LatentSync lip sync). Stateless:
+  the job id lives in the run name `Dublaj <id>`; jobs are listed per device in SharedPreferences `dub_jobs`; the
+  video is saved to Movies/APEX (Android 10+). Unit tests only; the Kaggle/GPU path has not run for real yet.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with
@@ -174,6 +183,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    appeared in a screenshot). FreeLLMAPI's own boot script waits 20 s before starting. Verified via
    `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
    Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
+
+11. Dubbing go-live: merge VIDEO-OTOMASYON branch to `main`, add its secrets `KAGGLE_USERNAME`/`KAGGLE_KEY`,
+   give Render `DUB_GITHUB_TOKEN` (fine-grained, VIDEO-OTOMASYON, Actions read/write), run one real job.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

@@ -55,6 +55,9 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
   comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with
   `GITHUB_TOKEN`, so they do not re-trigger CI; pull the branch before pushing to a PR Ship has fixed.
+  Daily free quotas run out (2026-11-24 23:41: OpenRouter `free-models-per-day` 429 on every free model,
+  Gemini 429, Groq answer cut off mid-JSON); `parseFindings` now salvages the complete findings of a
+  truncated reply. OpenRouter's limit rises to 1000 free requests/day after a one-time 10-credit top-up.
 - `server/src/github.ts` — executor GitHub tools (owner decision 2026-11-24): every ordered app gets its
   OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main —
   only for repos created in that task, `ctx.createdRepos`; every EXISTING project such as VIDEO-OTOMASYON

@@ -100,11 +100,26 @@ export function splitDiff(diff, max) {
   return chunks;
 }
 
+/** Parse the model's JSON; a reply cut off mid-list keeps the findings that were complete. */
+function parseLenient(text) {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  const body = text.slice(start);
+  const m = body.match(/\{[\s\S]*\}/);
+  if (m) { try { return JSON.parse(m[0]); } catch { /* try salvage */ } }
+  // Salvage: close the findings array after the last complete object.
+  for (let end = body.lastIndexOf("}"); end > 0; end = body.lastIndexOf("}", end - 1)) {
+    try { const j = JSON.parse(body.slice(0, end + 1) + "]}"); if (Array.isArray(j.findings)) return j; } catch { /* keep looking */ }
+  }
+  return null;
+}
+
 export function parseFindings(text) {
-  const m = String(text || "").match(/\{[\s\S]*\}/);
-  if (!m) return null;
+  const raw = String(text || "");
+  if (!raw.includes("{")) return null;
   try {
-    const j = JSON.parse(m[0]);
+    const j = parseLenient(raw);
+    if (!j) return null;
     if (!Array.isArray(j.findings)) return null;
     return j.findings
       .filter(f => f && typeof f.title === "string")

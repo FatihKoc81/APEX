@@ -308,17 +308,25 @@ test("ZIP, PDF and text attachments are read; secrets and binaries are not", asy
   assert.equal(safePath("./app\\src//Main.kt"), "app/src/Main.kt");
 });
 
-test("uploads up to 50 MB are accepted and archive inflation is capped", async () => {
-  const { LIMITS } = await import("../src/files.js");
-  assert.equal(LIMITS.zipBytes, 50_000_000);
-  assert.ok(LIMITS.inflatedBytes <= 60_000_000);
-  // The JSON body limit must fit a 50 MB file as base64 (~67 MB).
+test("files are limited to 5 MB each and a project can come as several ZIP parts", async () => {
+  const { LIMITS, expandAttachments } = await import("../src/files.js");
+  const { zipSync, strToU8 } = await import("fflate");
+  assert.ok(LIMITS.zipBytes <= 5_300_000);
+  const part = (n: number, files: Record<string, string>) => ({ name: `proje.part${n}.zip`, mimeType: "application/zip",
+    data: Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))).toString("base64") });
+  const r = await expandAttachments([part(1, { "src/A.kt": "class A" }), part(2, { "src/B.kt": "class B" })]);
+  assert.match(r.text, /class A/);
+  assert.match(r.text, /class B/);
+  const big = await expandAttachments([{ name: "dev.zip", mimeType: "application/zip", data: Buffer.alloc(6_000_000).toString("base64") }]);
+  assert.match(big.text, /en fazla 5 MB/);
+  // Four 5 MB files as base64 fit in one request.
   const token = await enroll();
-  const big = "A".repeat(Math.ceil(50_000_000 / 3) * 4);
   process.env.OPENAI_API_KEY = "k";
   llm.transport.call = async () => ({ text: "ok", model: "m" });
-  const r = await post("/chat", token, { messages: [{ role: "user", content: "dosya" }], attachments: [{ name: "b.bin", mimeType: "application/octet-stream", data: big }] });
-  assert.equal(r.status, 200);
+  const five = "A".repeat(Math.ceil(5_000_000 / 3) * 4);
+  const att = [1, 2, 3, 4].map(i => ({ name: `p${i}.bin`, mimeType: "application/octet-stream", data: five }));
+  const ok = await post("/chat", token, { messages: [{ role: "user", content: "parçalar" }], attachments: att });
+  assert.equal(ok.status, 200);
 });
 
 test("POST /chat puts the ZIP contents into the user's message", async () => {

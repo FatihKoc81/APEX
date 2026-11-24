@@ -18,7 +18,7 @@ const startedAt = Date.now();
 const attachmentSchema = z.object({
   name: z.string().max(200).default("ek-dosya"),
   mimeType: z.string().max(120).default("application/octet-stream"),
-  data: z.string().max(70_000_000).default(""), // base64 of up to 50 MB
+  data: z.string().max(11_500_000).default(""), // base64 of up to 5 MB files / 8 MB images
 });
 const chatSchema = z.object({
   messages: z.array(z.object({
@@ -91,7 +91,7 @@ export function createApp() {
     });
     next();
   });
-  app.use(express.json({ limit: "70mb" })); // a 50 MB ZIP is ~67 MB as base64
+  app.use(express.json({ limit: "36mb" })); // 4 attachments: 5 MB files, 8 MB images, as base64
 
   app.get("/health", (_req, res) => {
     const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
@@ -209,7 +209,7 @@ export function createApp() {
 
   app.use((_req, res) => res.status(404).json({ error: "Bulunamadı", code: "not_found" }));
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (dosya en fazla 50 MB olabilir)", code: "too_large" });
+    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (dosya başına en fazla 5 MB; büyük projeyi parça ZIP'lere bölün)", code: "too_large" });
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Geçersiz JSON", code: "invalid_json" });
     log.error("http.unhandled", { requestId: (req as any).requestId, error: sanitizeError(err?.message) });
     res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });

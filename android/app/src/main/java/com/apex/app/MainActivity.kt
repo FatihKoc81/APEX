@@ -297,6 +297,8 @@ fun ApexHome() {
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
+    // More parts sent with the same message (a big project as several ZIPs of up to 5 MB each).
+    var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
@@ -476,9 +478,13 @@ fun ApexHome() {
         }.start()
     }
 
-    fun encodeAttachment(uri: Uri?): JSONArray {
+    fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
+        val all = JSONArray()
+        for (u in listOfNotNull(uri) + extras) { val one = encodeOne(u); for (i in 0 until one.length()) all.put(one.get(i)) }
+        return all
+    }
+    fun encodeOne(uri: Uri): JSONArray {
         val attachments = JSONArray()
-        if (uri == null) return attachments
         val resolver = activity.contentResolver
         // Real file name (content:// Uris have ids like "msf:123" as their last segment).
         val displayName = try {
@@ -488,12 +494,13 @@ fun ApexHome() {
         val mimeType = resolver.getType(uri)?.takeIf { it != "application/octet-stream" }
             ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
             ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
-        val limit = if (mimeType.startsWith("image/")) 8L * 1024 * 1024 else 50L * 1024 * 1024
+        // Owner decision (2026-11-24): files up to 5 MB each; bigger projects go as several ZIP parts.
+        val limit = if (mimeType.startsWith("image/")) 8L * 1024 * 1024 else 5L * 1024 * 1024
         val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
-        if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "Dosya 50 MB sınırını aşıyor.")
+        if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
         // Before this, non-image files were sent with empty data, so ZIPs never reached the server.
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen dosya okunamadı")
-        if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "Dosya 50 MB sınırını aşıyor.")
+        if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
         attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
     }
@@ -543,13 +550,13 @@ fun ApexHome() {
     }
 
     /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
-    fun startTask(instruction: String, file: Uri? = null) {
+    fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList()) {
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev sunucuya gönderiliyor")
         Thread {
             try {
-                val json = JSONObject().put("instruction", instruction).put("attachments", encodeAttachment(file)).toString()
+                val json = JSONObject().put("instruction", instruction).put("attachments", encodeAttachment(file, extras)).toString()
                 val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
                 val client = if (json.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
                 val id = client.newCall(req).execute().use { r ->
@@ -576,15 +583,16 @@ fun ApexHome() {
         if (sending) return
         val text = rawText.trim()
         val fileToSend = if (isRetry) null else attachmentUri
+        val extrasToSend = if (isRetry) emptyList() else extraUris
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
         if (!isRetry) {
             chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
-            command = ""; attachmentUri = null; attachmentLabel = ""
+            command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
         }
         persist()
-        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend); return }
+        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
 
         // Conversation context: successful turns only, most recent last.
         val history = chatMessages.filter { !it.error }.takeLast(30)
@@ -599,7 +607,7 @@ fun ApexHome() {
                 // Screen sharing: a voice turn carries the current screen frame.
                 val frame = if (voiceTurn && ScreenShare.active.value) ScreenShare.captureJpegBase64() else null
                 val attachments = if (frame != null) JSONArray().put(JSONObject().put("name", "ekran.jpg").put("mimeType", "image/jpeg").put("data", frame))
-                    else encodeAttachment(fileToSend)
+                    else encodeAttachment(fileToSend, extrasToSend)
                 val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", attachments)
                     .apply { if (voiceTurn) put("voice", true); if (frame != null) put("screen", true) }.toString()
                 var lastError: Exception? = null
@@ -673,7 +681,7 @@ fun ApexHome() {
         val hadMessages = chatMessages.isNotEmpty()
         archiveCurrent()
         command = ""; chatMessages.clear(); taskEvents = emptyList()
-        attachmentUri = null; attachmentLabel = ""; persist()
+        attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""; persist()
         status = if (hadMessages) "YENİ SOHBET • ÖNCEKİ SOHBET GEÇMİŞE KAYDEDİLDİ" else "YENİ SOHBET"
     }
 
@@ -733,8 +741,12 @@ fun ApexHome() {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi" }
     }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi" }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            val picked = uris.take(4)
+            attachmentUri = picked.first(); extraUris = picked.drop(1)
+            attachmentLabel = if (picked.size == 1) "Dosya eklendi" else "${picked.size} dosya eklendi" + if (uris.size > 4) " (en fazla 4)" else ""
+        }
     }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap != null) {
@@ -1116,7 +1128,7 @@ fun ApexHome() {
                     Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
                         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
-                            IconButton(onClick = { attachmentUri = null; attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
+                            IconButton(onClick = { attachmentUri = null; extraUris = emptyList(); attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Eki kaldır", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }

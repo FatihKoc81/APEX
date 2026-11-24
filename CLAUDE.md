@@ -151,7 +151,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    override `EVREN_BASE_URL`), default model `deepseek-v4.1-flash`, `/models` discovery. Free quota
    (15M tokens/day) until 2026-12-01 00:00 TRT; after that it switches itself off unless
    `APEX_APPROVED_PAID_PROVIDERS` contains `evren` (`EVREN_FREE_UNTIL` overrides the date).
-   First lane of Kalite and Güvenlik. Verify with `/admin/providers/test` after deploy.
+   First lane of Kalite and Güvenlik. Verified 2026-11-24 (`deepseek-v4.1-flash`, ~7 s) after the
+   owner accepted EVREN's terms v1 (`POST /v1/terms/accept`; a new material version blocks the key
+   until accepted again). Gemini still HTTP 503 on every model (gemini-flash-latest, gemini-3.8-flash)
+   after PR #24 — likely the key/project; owner to check in AI Studio.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

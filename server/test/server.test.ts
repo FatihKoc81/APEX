@@ -276,6 +276,66 @@ test("a screen-sharing voice turn goes to a vision provider with the screen prom
   assert.equal(used, "groq");
 });
 
+test("ZIP, PDF and text attachments are read; secrets and binaries are not", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const { expandAttachments } = await import("../src/files.js");
+  const zip = zipSync({
+    "app/src/Main.kt": strToU8("fun main() { println(\"Merhaba APEX\") }"),
+    "README.md": strToU8("# Demo uygulama"),
+    ".env": strToU8("OPENAI_API_KEY=sk-gizli"),
+    "logo.png": new Uint8Array([137, 80, 78, 71, 0, 0, 0]),
+  });
+  const pdf = minimalPdf("Fatura toplam 42 TL");
+  const r = await expandAttachments([
+    { name: "proje.zip", mimeType: "application/zip", data: Buffer.from(zip).toString("base64") },
+    { name: "fatura.pdf", mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") },
+    { name: "not.txt", mimeType: "text/plain", data: Buffer.from("alışveriş listesi").toString("base64") },
+    { name: "foto.jpg", mimeType: "image/jpeg", data: "AAAA" },
+  ]);
+  assert.match(r.text, /Merhaba APEX/);
+  assert.match(r.text, /# Demo uygulama/);
+  assert.match(r.text, /\.env \(gizli bilgi olabilir, okunmadı\)/);
+  assert.doesNotMatch(r.text, /sk-gizli/);
+  assert.match(r.text, /logo\.png/); // listed, not dumped
+  assert.match(r.text, /Fatura toplam 42 TL/);
+  assert.match(r.text, /alışveriş listesi/);
+  assert.equal(r.attachments.length, 1); // the image stays an image
+  assert.ok(r.files.some(f => f.path === "app/src/Main.kt"));
+});
+
+test("POST /chat puts the ZIP contents into the user's message", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  let seen: any;
+  llm.transport.call = async (cfg, input) => { seen = input; return { text: "İnceledim.", model: "m" }; };
+  const zip = Buffer.from(zipSync({ "index.html": strToU8("<h1>Selam</h1>") })).toString("base64");
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bu projeyi incele" }], attachments: [{ name: "site.zip", mimeType: "application/zip", data: zip }] });
+  assert.equal(r.status, 200);
+  const last = seen.messages[seen.messages.length - 1].content;
+  assert.match(last, /Bu projeyi incele/);
+  assert.match(last, /<h1>Selam<\/h1>/);
+  assert.equal(seen.attachments.length, 0);
+});
+
+/** A one-page PDF with a single line of text (enough for text extraction tests). */
+function minimalPdf(text: string): Uint8Array {
+  const stream = `BT /F1 12 Tf 20 100 Td (${text}) Tj ET`;
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n"; const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new TextEncoder().encode(out);
+}
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

@@ -170,7 +170,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
 5. Web search toggle is disabled in the app until a server-side search provider exists.
-6. Non-image attachments are sent by name only; add PDF/text extraction.
+6. Done 2026-11-24: `server/src/files.ts` (`expandAttachments`) reads ZIP (fflate; skips `.env`, keys,
+   binaries, entries > 2 MB, max 400 entries / 25 MB), PDF (unpdf) and text/code files into the last user
+   message (120k chars total) for `/chat` and `/tasks`; images stay image attachments.
 7. Show the `/agents` org chart and per-tier task events in the Android app.
 8. Verified 2026-11-24 after PR #22 (`/admin/providers/test`): openai, anthropic, groq
    (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)

@@ -6,6 +6,7 @@ import { createTask, getTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
 import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
+import { expandAttachments } from "./files.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -127,12 +128,19 @@ export function createApp() {
     }
     messages = kept;
     try {
-      const voice = body.voice && !body.attachments?.length;
-      const screen = Boolean(body.voice && body.screen && body.attachments?.length);
+      // ZIP / PDF / text files become text in the last user message; images stay attachments.
+      const expanded = await expandAttachments(body.attachments ?? []);
+      if (expanded.text) {
+        const last = messages[messages.length - 1];
+        messages = [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${expanded.text}`.trim() }];
+      }
+      const images = expanded.attachments;
+      const voice = body.voice && !images.length;
+      const screen = Boolean(body.voice && body.screen && images.length);
       const auto = !body.provider || body.provider === "auto";
       const provider = voice && auto ? voiceProvider() : screen && auto ? visionProvider() : body.provider;
       const result = await chat({
-        messages, attachments: body.attachments, provider, strict: body.strict, requestId: (req as any).requestId,
+        messages, attachments: images, provider, strict: body.strict, requestId: (req as any).requestId,
         ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 } : {}),
         ...(screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 } : {}),
       });
@@ -151,11 +159,13 @@ export function createApp() {
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));
 
   // Long-running agent tasks (GitHub tools, multi-agent review).
-  app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), (req, res) => {
+  app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), async (req, res) => {
     const instruction = String(req.body?.instruction || "").trim();
     if (!instruction) return res.status(400).json({ error: "instruction zorunlu" });
-    const attachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
-    const id = createTask(instruction, attachments);
+    const parsed = z.array(attachmentSchema).max(4).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz ek dosya", code: "invalid_request" });
+    const expanded = await expandAttachments(parsed.data);
+    const id = createTask(expanded.text ? `${instruction}\n\n${expanded.text}` : instruction, expanded.attachments);
     return res.status(202).json({ id, status: "queued" });
   });
   app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "not found" }); });

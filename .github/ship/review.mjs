@@ -23,7 +23,7 @@ const LANES = [
   { name: "OpenRouter (ücretsiz)", key: process.env.OPENROUTER_API_KEY, url: "https://openrouter.ai/api/v1/chat/completions",
     model: process.env.SHIP_OPENROUTER_MODEL || "", modelsUrl: "https://openrouter.ai/api/v1/models", chunk: 24_000 },
   { name: "Gemini", key: process.env.GEMINI_API_KEY, url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    model: process.env.SHIP_GEMINI_MODEL || "gemini-2.5-flash", chunk: 30_000 },
+    model: process.env.SHIP_GEMINI_MODEL || "", modelsUrl: "https://generativelanguage.googleapis.com/v1beta/openai/models", chunk: 30_000 },
   // Groq's free tier allows ~8K tokens a minute: small chunks with a pause between them.
   { name: "Groq", key: process.env.GROQ_API_KEY, url: "https://api.groq.com/openai/v1/chat/completions",
     model: process.env.SHIP_GROQ_MODEL || "openai/gpt-oss-120b", chunk: 9_000, pauseMs: 45_000 },
@@ -31,9 +31,30 @@ const LANES = [
 
 /** Free OpenRouter models that review code well, best first; the random free router is last. */
 const OPENROUTER_PREFS = [/qwen.*coder.*:free$/i, /deepseek.*(v3|v4|r1|chat).*:free$/i, /gpt-oss-120b:free$/i, /kimi.*:free$/i, /glm.*:free$/i, /llama-4.*:free$/i, /:free$/i];
-export function pickFreeModel(ids) {
-  for (const re of OPENROUTER_PREFS) { const hit = ids.find(i => re.test(i)); if (hit) return hit; }
-  return "openrouter/free";
+export function pickFreeModel(ids) { return freeModelCandidates(ids)[0]; }
+/** Up to `n` OpenRouter candidates in preference order, then the free router (busy models answer 429). */
+export function freeModelCandidates(ids, n = 4) {
+  const picked = [];
+  for (const re of OPENROUTER_PREFS) for (const id of ids) if (re.test(id) && !picked.includes(id) && picked.length < n) picked.push(id);
+  return [...picked, "openrouter/free"];
+}
+/** Gemini chat models newest first: stable versioned flash, the moving alias, then lite/pro (no previews). */
+export function geminiCandidates(ids) {
+  const clean = ids.map(i => i.replace(/^models\//, "")).filter(i => /^gemini-/.test(i) && !/preview|exp|image|tts|audio|live|embed|thinking/i.test(i));
+  const byVersion = [...clean].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  const order = [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/];
+  const out = [];
+  for (const re of order) for (const id of byVersion) if (re.test(id) && !out.includes(id) && out.length < 4) out.push(id);
+  return out.length ? out : ["gemini-flash-latest"];
+}
+
+async function candidatesFor(lane) {
+  if (lane.model) return [lane.model];
+  try {
+    const r = await fetch(lane.modelsUrl, { headers: { authorization: `Bearer ${lane.key}` }, signal: AbortSignal.timeout(20_000) });
+    const ids = ((await r.json())?.data ?? []).map(m => String(m.id));
+    return lane.name.startsWith("Gemini") ? geminiCandidates(ids) : freeModelCandidates(ids);
+  } catch { return lane.name.startsWith("Gemini") ? ["gemini-flash-latest"] : ["openrouter/free"]; }
 }
 
 /** Split a unified diff into pieces of at most `max` characters, on file boundaries when possible. */
@@ -71,7 +92,7 @@ async function ask(lane, system, user) {
   const r = await fetch(lane.url, {
     method: "POST",
     headers: { authorization: `Bearer ${lane.key}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: lane.model, temperature: 0.1, max_tokens: 4000, ...(/gpt-oss/.test(lane.model) ? { reasoning_effort: "low" } : {}), messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+    body: JSON.stringify({ model: lane.model, temperature: 0.1, max_tokens: 4000, ...(/gpt-oss|gemini-3/.test(lane.model) ? { reasoning_effort: "low" } : {}), messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
     signal: AbortSignal.timeout(150_000),
   });
   const data = await r.json().catch(() => ({}));
@@ -107,27 +128,27 @@ async function main() {
 
   let findings = null, usedLane = "", usedModel = "";
   for (const lane of LANES) {
-    if (lane.modelsUrl && !lane.model) {
-      try {
-        const r = await fetch(lane.modelsUrl, { signal: AbortSignal.timeout(20_000) });
-        const ids = ((await r.json())?.data ?? []).map(m => String(m.id));
-        lane.model = pickFreeModel(ids);
-      } catch { lane.model = "openrouter/free"; }
-    }
+    // Candidate models for this lane; a busy (429), retired (404) or failing model is skipped for the next.
+    const models = await candidatesFor(lane);
     const chunks = splitDiff(diff, lane.chunk);
-    console.log(`${lane.name} (${lane.model}): ${chunks.length} parça`);
-    const all = []; let ok = true;
+    console.log(`${lane.name}: ${chunks.length} parça, modeller: ${models.join(", ")}`);
+    const all = []; let ok = true; let m = 0;
     for (let i = 0; i < chunks.length && ok; i++) {
       if (i && lane.pauseMs) await new Promise(r => setTimeout(r, lane.pauseMs));
       const user = `PROJECT RULES (CLAUDE.md, excerpt):\n${rules}\n\nDIFF part ${i + 1}/${chunks.length}${truncated ? " (whole diff truncated)" : ""}:\n${chunks[i]}`;
-      let part = null;
-      for (let attempt = 0; attempt < 2 && !part; attempt++) {
+      let part = null, tries = 0;
+      while (!part && m < models.length && tries < models.length + 1) {
+        tries++;
         try {
-          const r = await ask(lane, system, user);
+          const r = await ask({ ...lane, model: models[m] }, system, user);
           part = parseFindings(r.text);
           usedModel = r.model;
-          if (!part) console.log(`::warning::${lane.name} parça ${i + 1}: JSON değil: ${String(r.text).slice(0, 160).replace(/\s+/g, " ")}`);
-        } catch (e) { console.log(`::warning::${e.message}`); if (/HTTP 4\d\d/.test(e.message)) break; }
+          if (!part) { console.log(`::warning::${lane.name} ${models[m]} parça ${i + 1}: JSON değil: ${String(r.text).slice(0, 160).replace(/\s+/g, " ")}`); m++; }
+        } catch (e) {
+          console.log(`::warning::${models[m]}: ${e.message}`);
+          if (/HTTP 40[13]/.test(e.message)) { m = models.length; break; } // bad key: the lane is unusable
+          m++; // busy, retired, timed out or broken: next candidate model
+        }
       }
       if (part) all.push(...part); else ok = false;
     }

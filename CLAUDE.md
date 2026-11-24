@@ -49,7 +49,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   2026-11-24: free models only, runs on every same-repo PR from OWNER/MEMBER/COLLABORATOR.
   `review.mjs` asks OpenRouter (best free code model from `/models`, e.g. qwen coder) → Gemini → Groq
   for JSON findings, splitting big diffs by file into chunks (first run on PR #28 timed out on one
-  72k-character request), and comments on the PR;
+  72k-character request), and comments on the PR. Each lane tries up to four candidate models
+  (OpenRouter free list, Gemini newest stable flash from `/models`) and skips busy/retired ones;
   high/medium findings go to OpenCode (`openrouter/openrouter/free`), which pushes a fix commit to the
   PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
   comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with

@@ -45,6 +45,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
   The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.
   PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
+- `.github/workflows/apex-ship.yml` + `.github/ship/` — APEX Ship (like Claude Ship), owner decision
+  2026-11-24: free models only, runs on every same-repo PR from OWNER/MEMBER/COLLABORATOR.
+  `review.mjs` asks OpenRouter free → Groq → Gemini for JSON findings and comments on the PR;
+  high/medium findings go to OpenCode (`openrouter/openrouter/free`), which pushes a fix commit to the
+  PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
+  comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with
+  `GITHUB_TOKEN`, so they do not re-trigger CI; pull the branch before pushing to a PR Ship has fixed.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.

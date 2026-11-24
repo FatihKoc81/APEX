@@ -171,8 +171,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
 5. Web search toggle is disabled in the app until a server-side search provider exists.
 6. Done 2026-11-24: `server/src/files.ts` (`expandAttachments`) reads ZIP (fflate; skips `.env`, keys,
-   binaries, entries > 2 MB, max 400 entries / 25 MB), PDF (unpdf) and text/code files into the last user
+   binaries, entries > 2 MB, max 1000 entries / 50 MB ZIP / 60 MB inflated, owner decision 2026-11-24), PDF
+   (unpdf) and text/code files into the last user
    message (120k chars total) for `/chat` and `/tasks`; images stay image attachments.
+   The app used to send non-image files with empty `data` (the real cause of "ZIP açılamıyor"); it now
+   sends the bytes (50 MB, images 8 MB), the real display name, and uses a 10-minute call timeout for
+   big uploads. Body limit 70 MB (base64).
 6b. Done 2026-11-24 (owner request): APEX hands out files. `FILE_PROMPT` tells the model to write
    ```dosya:<name> blocks; `server/src/outputs.ts` (`extractFiles`) cuts them out, packs
    `x.zip/<path>` entries into one ZIP (fflate) and returns `files` from `/chat` (PDFs as text). The app

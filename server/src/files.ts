@@ -9,7 +9,7 @@ const BINARY_EXT = /\.(png|jpe?g|gif|webp|bmp|ico|svgz|mp3|wav|ogg|mp4|mov|avi|m
 // Never show secrets that may sit inside an uploaded project.
 const SECRET_NAME = /(^|\/)(\.env(\.[^/]*)?|[^/]*\.(keystore|jks|pem|key|p12)|id_rsa[^/]*|credentials[^/]*\.json|google-services\.json|local\.properties)$/i;
 
-const LIMITS = { perFile: 20_000, total: 120_000, entryBytes: 2_000_000, zipBytes: 25_000_000, entries: 400 };
+export const LIMITS = { perFile: 20_000, total: 120_000, entryBytes: 2_000_000, zipBytes: 50_000_000, inflatedBytes: 60_000_000, entries: 1000 };
 
 export type ExpandedFiles = { attachments: Attachment[]; text: string; files: { path: string; content: string }[] };
 
@@ -56,9 +56,9 @@ export async function expandAttachments(input: Attachment[] = []): Promise<Expan
     const bytes = a.data ? Buffer.from(a.data, "base64") : Buffer.alloc(0);
     try {
       if (isZip(a)) {
-        if (bytes.length > LIMITS.zipBytes) { parts.push(`\n[Ek: ${a.name}] ZIP çok büyük (${Math.round(bytes.length / 1e6)} MB); en fazla 25 MB okunur.`); continue; }
+        if (bytes.length > LIMITS.zipBytes) { parts.push(`\n[Ek: ${a.name}] ZIP çok büyük (${Math.round(bytes.length / 1e6)} MB); en fazla 50 MB okunur.`); continue; }
         const listed: string[] = []; const skipped: string[] = [];
-        let count = 0;
+        let count = 0, inflated = 0;
         const entries = unzipSync(new Uint8Array(bytes), {
           // Decide before inflating: skips huge entries (zip bombs), folders, secrets and binaries.
           filter: f => {
@@ -66,6 +66,9 @@ export async function expandAttachments(input: Attachment[] = []): Promise<Expan
             listed.push(`${f.name} (${f.originalSize} B)`);
             if (SECRET_NAME.test(f.name)) { skipped.push(`${f.name} (gizli bilgi olabilir, okunmadı)`); return false; }
             if (BINARY_EXT.test(f.name) || f.originalSize > LIMITS.entryBytes) return false;
+            // Cap what is inflated in total so a big archive cannot exhaust the server's memory.
+            if (inflated + f.originalSize > LIMITS.inflatedBytes) return false;
+            inflated += f.originalSize;
             return true;
           },
         });

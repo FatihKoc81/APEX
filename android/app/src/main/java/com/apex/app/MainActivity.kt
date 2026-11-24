@@ -479,15 +479,22 @@ fun ApexHome() {
     fun encodeAttachment(uri: Uri?): JSONArray {
         val attachments = JSONArray()
         if (uri == null) return attachments
-        val mimeType = activity.contentResolver.getType(uri) ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
-        val fileName = uri.lastPathSegment?.substringAfterLast('/')?.take(120) ?: "ek-dosya"
-        if (mimeType.startsWith("image/")) {
-            val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen görsel okunamadı")
-            if (bytes.size > 8 * 1024 * 1024) throw Exception("Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin.")
-            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
-        } else {
-            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", ""))
-        }
+        val resolver = activity.contentResolver
+        // Real file name (content:// Uris have ids like "msf:123" as their last segment).
+        val displayName = try {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) { null }
+        val fileName = (displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "ek-dosya").take(120)
+        val mimeType = resolver.getType(uri)?.takeIf { it != "application/octet-stream" }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
+            ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
+        val limit = if (mimeType.startsWith("image/")) 8L * 1024 * 1024 else 50L * 1024 * 1024
+        val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
+        if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "Dosya 50 MB sınırını aşıyor.")
+        // Before this, non-image files were sent with empty data, so ZIPs never reached the server.
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen dosya okunamadı")
+        if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "Dosya 50 MB sınırını aşıyor.")
+        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
     }
 
@@ -582,7 +589,9 @@ fun ApexHome() {
                 for (attempt in 0..1) {
                     try {
                         val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
-                        reply = http.newCall(req).execute().use { r ->
+                        // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
+                        val client = if (body.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
+                        reply = client.newCall(req).execute().use { r ->
                             val raw = r.body?.string() ?: "{}"
                             if (!r.isSuccessful) throw readError(r.code, raw)
                             JSONObject(raw)

@@ -308,6 +308,19 @@ test("ZIP, PDF and text attachments are read; secrets and binaries are not", asy
   assert.equal(safePath("./app\\src//Main.kt"), "app/src/Main.kt");
 });
 
+test("uploads up to 50 MB are accepted and archive inflation is capped", async () => {
+  const { LIMITS } = await import("../src/files.js");
+  assert.equal(LIMITS.zipBytes, 50_000_000);
+  assert.ok(LIMITS.inflatedBytes <= 60_000_000);
+  // The JSON body limit must fit a 50 MB file as base64 (~67 MB).
+  const token = await enroll();
+  const big = "A".repeat(Math.ceil(50_000_000 / 3) * 4);
+  process.env.OPENAI_API_KEY = "k";
+  llm.transport.call = async () => ({ text: "ok", model: "m" });
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "dosya" }], attachments: [{ name: "b.bin", mimeType: "application/octet-stream", data: big }] });
+  assert.equal(r.status, 200);
+});
+
 test("POST /chat puts the ZIP contents into the user's message", async () => {
   const { zipSync, strToU8 } = await import("fflate");
   process.env.OPENAI_API_KEY = "k";

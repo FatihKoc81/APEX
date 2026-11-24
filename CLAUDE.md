@@ -115,6 +115,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   The app strips markdown (`speakableText`), speaks sentence by sentence (`speakLive`) and ends the
   listening turn after ~0.9 s of silence.
 
+- Provider resilience (2026-11-24, from Render logs): Groq had retired `llama-3.3-70b-versatile` and
+  Gemini's model answered 404, so both now look up a working model from `/models` once and remember it
+  (`pickModel`, also in the executor tool loop). Empty balance / no credits (OpenAI, Anthropic, DeepSeek
+  on 2026-11-24) is error kind `quota` with a 30-minute cooldown. OpenRouter's free router gets one more
+  roll after an empty answer. Voice picks the first healthy lane in `APEX_VOICE_PROVIDER_ORDER`.
+- Android: floating header — messages scroll behind the status bar and the top pills with a fade.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with
@@ -134,7 +141,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 5. Web search toggle is disabled in the app until a server-side search provider exists.
 6. Non-image attachments are sent by name only; add PDF/text extraction.
 7. Show the `/agents` org chart and per-tier task events in the Android app.
-8. Kimi (`KIMI_API_KEY`) and Evren (`FK_EVREN_API_KEY`) keys are in Render but not wired as
+8. Top up OpenAI, Anthropic and DeepSeek credits (all returned "no credits / insufficient balance" on
+   2026-11-24); until then only free lanes (OpenRouter free, Groq, Gemini) answer. FreeLLMAPI returned
+   HTTP 530 (its origin/tunnel is down).
+9. Kimi (`KIMI_API_KEY`) and Evren (`FK_EVREN_API_KEY`) keys are in Render but not wired as
    providers yet; Evren's base URL and pricing are unknown.
 
 ## Next goals

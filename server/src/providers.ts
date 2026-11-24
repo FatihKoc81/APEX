@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { executeGithubTool } from "./github.js";
 import { sanitizeError } from "./logger.js";
-import { chat, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
+import { chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
 
 export type ProviderName = ProviderId;
@@ -40,8 +40,15 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
  for(let round=0;round<8;round++) {
    let data:any;
    try {
-     const response=await fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
-     data=await response.json().catch(()=>({})); if(!response.ok) throw new Error(sanitizeError(data.error?.message||`${cfg.label} HTTP ${response.status}`));
+     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
+     let response=await send();
+     data=await response.json().catch(()=>({}));
+     // Retired model (e.g. Groq dropped llama-3.3-70b-versatile): switch to an available one; safe because nothing ran yet in this round.
+     if(response.status===404 && MODEL_GONE_RE.test(data.error?.message||"HTTP 404")){
+       const next=await discoverModel(cfg,AbortSignal.timeout(15_000),cfg.model);
+       if(next && next!==cfg.model){ cfg.model=next; response=await send(); data=await response.json().catch(()=>({})); }
+     }
+     if(!response.ok) throw new Error(sanitizeError(data.error?.message||`${cfg.label} HTTP ${response.status}`));
    } catch(e:any) { throw new ToolLoopError(provider,toolsExecuted,e?.message||String(e)); }
    const message=data.choices?.[0]?.message; if(!message) throw new ToolLoopError(provider,toolsExecuted,`${cfg.label} boş yanıt verdi`);
    messages.push(message); if(message.content) finalText+=message.content;

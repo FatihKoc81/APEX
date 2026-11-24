@@ -910,64 +910,11 @@ fun ApexHome() {
             }
         ) {
         Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 10.dp)) {
-                // Top bar: menu left, model title centred, action pill right.
-                // Left and right slots share one width so the title stays centred.
-                Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(TopSlotWidth)) {
-                        Surface(color = CardColor, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
-                            IconButton(onClick = { scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() },
-                                modifier = Modifier.size(width = 58.dp, height = 46.dp)) {
-                                Icon(Icons.Default.Menu, contentDescription = "Sohbet geçmişi ve ayarlar", tint = TextMain, modifier = Modifier.size(23.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Box {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(12.dp)).clickable { modelMenu = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("APEX", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            if (selectedProvider != "auto") Text(" $selectedLabel", color = TextMuted, fontSize = 15.sp, maxLines = 1)
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Model seç", tint = TextMuted, modifier = Modifier.size(20.dp))
-                        }
-                        DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }, containerColor = CardColor) {
-                            DropdownMenuItem(
-                                text = { Column { Text("Otomatik"); Text("En hızlı çalışan sağlayıcı, sorun olursa yedeğe geçer", fontSize = 11.sp, color = TextMuted) } },
-                                trailingIcon = { if (selectedProvider == "auto") Icon(Icons.Default.Check, null, tint = TextMain) },
-                                onClick = { selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenu = false }
-                            )
-                            providers.filter { it.configured }.forEach { p ->
-                                DropdownMenuItem(
-                                    text = { Column { Text(p.label); Text(p.model + if (!p.healthy) " • sorunlu" else "", fontSize = 11.sp, color = if (p.healthy) TextMuted else ErrorRed) } },
-                                    trailingIcon = { if (selectedProvider == p.id) Icon(Icons.Default.Check, null, tint = TextMain) },
-                                    onClick = { selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenu = false }
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Box(Modifier.width(TopSlotWidth), contentAlignment = Alignment.CenterEnd) {
-                        // Oval pill: new chat (pen) and history + options (lines).
-                        Surface(color = CardColor, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
-                            Row(Modifier.height(46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { newChat() }, enabled = !sending, modifier = Modifier.size(width = 46.dp, height = 46.dp)) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet (öncekisi geçmişe kaydedilir)", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(21.dp))
-                                }
-                                Box(Modifier.width(1.dp).height(22.dp).background(CardBorder))
-                                IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(width = 46.dp, height = 46.dp)) {
-                                    Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = "Seçenekler", tint = TextMain, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
+            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp
+            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (chatMessages.isEmpty() && !sending && taskEvents.isEmpty()) {
-                        Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
                             Spacer(Modifier.height(22.dp))
                             Text(if (userName.isNotBlank()) "$greeting. Nasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
@@ -981,7 +928,7 @@ fun ApexHome() {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp),
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             itemsIndexed(chatMessages) { index, msg ->
@@ -1064,6 +1011,70 @@ fun ApexHome() {
                         }
                     }
                 }
+            }
+
+            // Floating header over the conversation ("endless" top): messages scroll
+            // behind the status bar and the pills, softened by a short fade.
+            Box(
+                Modifier.fillMaxWidth().background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to ApexCanvas.copy(alpha = 0.92f), 0.55f to ApexCanvas.copy(alpha = 0.7f), 1f to Color.Transparent
+                    )
+                ).padding(bottom = 14.dp)
+            ) {
+                    // Top bar: menu left, model title centred, action pill right.
+                    // Left and right slots share one width so the title stays centred.
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(TopSlotWidth)) {
+                            Surface(color = CardColor, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
+                                IconButton(onClick = { scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() },
+                                    modifier = Modifier.size(width = 58.dp, height = 46.dp)) {
+                                    Icon(Icons.Default.Menu, contentDescription = "Sohbet geçmişi ve ayarlar", tint = TextMain, modifier = Modifier.size(23.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(12.dp)).clickable { modelMenu = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("APEX", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                if (selectedProvider != "auto") Text(" $selectedLabel", color = TextMuted, fontSize = 15.sp, maxLines = 1)
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Model seç", tint = TextMuted, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }, containerColor = CardColor) {
+                                DropdownMenuItem(
+                                    text = { Column { Text("Otomatik"); Text("En hızlı çalışan sağlayıcı, sorun olursa yedeğe geçer", fontSize = 11.sp, color = TextMuted) } },
+                                    trailingIcon = { if (selectedProvider == "auto") Icon(Icons.Default.Check, null, tint = TextMain) },
+                                    onClick = { selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenu = false }
+                                )
+                                providers.filter { it.configured }.forEach { p ->
+                                    DropdownMenuItem(
+                                        text = { Column { Text(p.label); Text(p.model + if (!p.healthy) " • sorunlu" else "", fontSize = 11.sp, color = if (p.healthy) TextMuted else ErrorRed) } },
+                                        trailingIcon = { if (selectedProvider == p.id) Icon(Icons.Default.Check, null, tint = TextMain) },
+                                        onClick = { selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.width(TopSlotWidth), contentAlignment = Alignment.CenterEnd) {
+                            // Oval pill: new chat (pen) and history + options (lines).
+                            Surface(color = CardColor, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
+                                Row(Modifier.height(46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { newChat() }, enabled = !sending, modifier = Modifier.size(width = 46.dp, height = 46.dp)) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet (öncekisi geçmişe kaydedilir)", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(21.dp))
+                                    }
+                                    Box(Modifier.width(1.dp).height(22.dp).background(CardBorder))
+                                    IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(width = 46.dp, height = 46.dp)) {
+                                        Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = "Seçenekler", tint = TextMain, modifier = Modifier.size(22.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
 
             if (liveVoice) VoiceModeScreen(

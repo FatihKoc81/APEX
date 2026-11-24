@@ -120,7 +120,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`pickModel`, also in the executor tool loop). Empty balance / no credits (OpenAI, Anthropic, DeepSeek
   on 2026-11-24) is error kind `quota` with a 30-minute cooldown. OpenRouter's free router gets one more
   roll after an empty answer. Voice picks the first healthy lane in `APEX_VOICE_PROVIDER_ORDER`.
-- Android: floating header — messages scroll behind the status bar and the top pills with a fade.
+- Android: Gemini-style header (owner's screen recording, 2026-11-24): no pills or bar, two-line menu
+  glyph, "APEX Otomatik ⌄" left-aligned next to it, pen and ⋯ on the right, 52 dp row; the
+  conversation scrolls behind the status bar and the header under a dark fade.
 - Voice speed measured 2026-11-24 in production: 5 voice turns, all Groq `gpt-oss-120b`, server time
   0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
   when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being

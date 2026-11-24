@@ -28,6 +28,7 @@ after(() => { server.close(); });
 beforeEach(() => {
   for (const k of PROVIDER_ENV) delete process.env[k];
   llm.resetProviderHealth();
+  llm.resetResolvedModels();
   llm.transport.call = realCall;
 });
 
@@ -126,6 +127,78 @@ test("OpenAI-compatible adapter parses replies and maps HTTP errors", async () =
     globalThis.fetch = (async () => new Response("<html>bad gateway</html>", { status: 502 })) as any;
     await assert.rejects(llm.chat({ messages: [{ role: "user", content: "x" }] }), (e: any) => e.attempts[0].errorKind === "upstream");
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("a retired model is replaced from the provider's /models list", async () => {
+  process.env.GROQ_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  const usedModels: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "whisper-large-v3" }, { id: "llama-3.1-8b-instant" }, { id: "openai/gpt-oss-120b" }] }), { status: 200 });
+      const model = JSON.parse(init.body).model; usedModels.push(model);
+      if (model === "llama-3.3-70b-versatile") return new Response(JSON.stringify({ error: { message: "The model `llama-3.3-70b-versatile` does not exist or you do not have access to it." } }), { status: 404 });
+      return new Response(JSON.stringify({ model, choices: [{ message: { content: "selam" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "x" }] });
+    assert.equal(r.reply, "selam");
+    assert.equal(r.provider, "groq");
+    assert.equal(r.model, "openai/gpt-oss-120b");
+    // Remembered: the next call goes straight to the working model.
+    await llm.chat({ messages: [{ role: "user", content: "y" }] });
+    assert.deepEqual(usedModels, ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-120b"]);
+    assert.equal(llm.providerConfigs().find(c => c.id === "groq")!.model, "openai/gpt-oss-120b");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("pickModel prefers the newest stable Gemini flash model", () => {
+  assert.equal(llm.pickModel("gemini", ["models/gemini-2.5-flash", "models/gemini-3.0-flash", "models/gemini-3.5-flash-preview", "models/text-embedding-004"]), "gemini-3.0-flash");
+  assert.equal(llm.pickModel("gemini", ["models/gemini-flash-latest", "models/gemini-3.0-flash"]), "gemini-flash-latest");
+});
+
+test("an empty balance is classed as quota and skipped for a long time", async () => {
+  assert.equal(llm.kindFromStatus(402, "Insufficient Balance"), "quota");
+  assert.equal(llm.kindFromStatus(429, "You have no credits remaining."), "quota");
+  assert.equal(llm.kindFromStatus(400, "Your credit balance is too low"), "quota");
+  assert.equal(llm.kindFromStatus(429, "Too many requests"), "rate_limit");
+  process.env.OPENAI_API_KEY = "k"; process.env.OPENROUTER_API_KEY = "k";
+  llm.transport.call = async (cfg) => {
+    if (cfg.id === "openai") throw new llm.ProviderError("openai", "quota", "no credits", 429);
+    return { text: "ok", model: "m" };
+  };
+  await llm.chat({ messages: [{ role: "user", content: "x" }] });
+  const cd = llm.providerHealth("openai").cooldownUntil!;
+  assert.ok(Date.parse(cd) - Date.now() > 25 * 60_000);
+});
+
+test("openrouter's free router gets one more roll after an empty answer", async () => {
+  process.env.OPENROUTER_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = (async () => {
+      calls++;
+      const content = calls === 1 ? "" : "dolu";
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "x" }] });
+    assert.equal(r.reply, "dolu");
+    assert.equal(calls, 2);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("a requested provider falls back to healthy providers before ones in cooldown", async () => {
+  process.env.GROQ_API_KEY = "k"; process.env.OPENAI_API_KEY = "k"; process.env.OPENROUTER_API_KEY = "k";
+  const order: string[] = [];
+  llm.transport.call = async (cfg) => {
+    order.push(cfg.id);
+    if (cfg.id !== "openrouter") throw new llm.ProviderError(cfg.id, "quota", "no credits", 402);
+    return { text: "ok", model: "m" };
+  };
+  await llm.chat({ messages: [{ role: "user", content: "a" }], provider: "openai" }); // openai now in cooldown
+  order.length = 0;
+  await llm.chat({ messages: [{ role: "user", content: "b" }], provider: "groq" });
+  assert.deepEqual(order, ["groq", "openrouter"]);
 });
 
 // ---- auth ------------------------------------------------------------------

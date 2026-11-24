@@ -6,7 +6,7 @@ import { createTask, getTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
 import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
-import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, testProviders, type ProviderId } from "./llm.js";
+import { AllProvidersFailedError, chat, PROVIDER_IDS, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 
@@ -39,7 +39,9 @@ export const VOICE_SYSTEM_PROMPT =
 function voiceProvider(): ProviderId | undefined {
   const order = (process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openai,openrouter").split(",").map(s => s.trim().toLowerCase());
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
-  return order.find((p): p is ProviderId => configured.has(p as ProviderId));
+  const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
+  // Skip lanes in cooldown (empty balance, retired model, outage) so voice does not wait on them.
+  return usable.find(p => providerHealth(p).healthy) ?? usable[0];
 }
 
 const deviceKey = (req: Request) => (req as any).device?.id ?? req.ip ?? "unknown";

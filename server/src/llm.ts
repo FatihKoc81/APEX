@@ -64,7 +64,7 @@ export function providerConfigs(): ProviderConfig[] {
       id: def.id, label: def.label, kind: def.kind,
       baseUrl: baseUrl?.replace(/\/+$/, ""),
       key: keyEnv ? env(keyEnv) : undefined,
-      keyEnv, model: env(def.modelEnv) ?? def.defaultModel,
+      keyEnv, model: resolvedModels.get(def.id) ?? env(def.modelEnv) ?? def.defaultModel,
       configured: missing.length === 0, missing,
     };
   });
@@ -95,8 +95,9 @@ function markFail(id: ProviderId, err: ProviderError) {
   x.failures++;
   x.lastError = err.message; x.lastErrorAt = new Date().toISOString();
   // Bad keys will not fix themselves; transient errors back off exponentially.
-  const base = err.kind === "auth" ? 10 * 60_000 : 15_000;
-  x.cooldownUntil = Date.now() + Math.min(base * 2 ** Math.min(x.failures - 1, 4), 15 * 60_000);
+  // An empty balance / used-up quota also stays empty for a while: skip it for 30 minutes.
+  const base = err.kind === "quota" ? 30 * 60_000 : err.kind === "auth" ? 10 * 60_000 : 15_000;
+  x.cooldownUntil = Date.now() + Math.min(base * 2 ** Math.min(x.failures - 1, 4), Math.max(base, 15 * 60_000));
 }
 export function providerHealth(id: ProviderId) {
   const x = h(id);
@@ -111,13 +112,15 @@ export function resetProviderHealth() { health.clear(); }
 
 // ---- errors ----------------------------------------------------------------
 
-export type ErrorKind = "timeout" | "auth" | "rate_limit" | "upstream" | "bad_request" | "empty" | "network" | "refusal" | "config";
+export type ErrorKind = "timeout" | "auth" | "quota" | "rate_limit" | "upstream" | "bad_request" | "empty" | "network" | "refusal" | "config";
 export class ProviderError extends Error {
   constructor(public provider: ProviderId, public kind: ErrorKind, message: string, public status?: number) {
     super(sanitizeError(message));
   }
 }
-function kindFromStatus(status: number): ErrorKind {
+const QUOTA_RE = /credit|balance|quota|billing|insufficient|payment/i;
+export function kindFromStatus(status: number, message = ""): ErrorKind {
+  if (status === 402 || ((status === 400 || status === 403 || status === 429) && QUOTA_RE.test(message))) return "quota";
   if (status === 401 || status === 403) return "auth";
   if (status === 408) return "timeout";
   if (status === 429) return "rate_limit";
@@ -134,7 +137,63 @@ export const SYSTEM_PROMPT =
 
 type CallInput = { system: string; messages: ChatMessage[]; attachments: Attachment[]; maxTokens: number; signal: AbortSignal };
 
+// ---- model discovery --------------------------------------------------------
+// Providers retire models (Groq dropped llama-3.3-70b-versatile, Google retires
+// Gemini versions). When the configured model is gone, APEX asks the provider's
+// /models list once, picks the best available chat model and remembers it.
+
+const resolvedModels = new Map<ProviderId, string>();
+export function resetResolvedModels() { resolvedModels.clear(); }
+
+const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
+  groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
+  gemini: [/^gemini-flash-latest$/, /^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
+};
+const NON_CHAT_RE = /whisper|tts|embed|guard|image|vision-only|audio|transcribe|moderation|aqa|imagen|veo|live|native-audio/i;
+
+export function pickModel(provider: ProviderId, ids: string[]): string | undefined {
+  const clean = ids.map(i => i.replace(/^models\//, "")).filter(i => !NON_CHAT_RE.test(i));
+  // Newest version first within each preference (e.g. gemini-3.0-flash before gemini-2.5-flash).
+  const byVersion = [...clean].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const re of MODEL_PREFERENCES[provider] ?? []) {
+    const hit = byVersion.find(i => re.test(i) && !/preview|exp/i.test(i)) ?? byVersion.find(i => re.test(i));
+    if (hit) return hit;
+  }
+  return clean[0];
+}
+
+export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, failed: string): Promise<string | undefined> {
+  try {
+    const r = await fetch(`${cfg.baseUrl}/models`, { headers: { authorization: `Bearer ${cfg.key}` }, signal });
+    if (!r.ok) return undefined;
+    const data: any = await r.json();
+    const ids: string[] = (data?.data ?? data?.models ?? []).map((m: any) => String(m?.id ?? m?.name ?? "")).filter(Boolean);
+    const pick = pickModel(cfg.id, ids.filter(i => i.replace(/^models\//, "") !== failed));
+    if (pick) { resolvedModels.set(cfg.id, pick); log.warn("llm.model_replaced", { provider: cfg.id, from: failed, to: pick }); }
+    return pick;
+  } catch { return undefined; }
+}
+
+export const MODEL_GONE_RE = /model|not found|does not exist|decommissioned|deprecated|no longer/i;
+
 async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
+  const model = cfg.model;
+  try {
+    return await callOpenAIOnce(cfg, model, input);
+  } catch (e) {
+    if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
+    // The configured model was retired: switch to an available one and retry once.
+    if (e.status === 404 && (MODEL_GONE_RE.test(e.message) || e.message === "HTTP 404") && cfg.id !== "openrouter") {
+      const next = await discoverModel(cfg, input.signal, model);
+      if (next && next !== model) return callOpenAIOnce(cfg, next, input);
+    }
+    // openrouter/free routes each call to a random free model; some answer empty, so roll once more.
+    if (e.kind === "empty" && cfg.id === "openrouter") return callOpenAIOnce(cfg, model, input);
+    throw e;
+  }
+}
+
+async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInput): Promise<{ text: string; model: string }> {
   const msgs: any[] = [{ role: "system", content: input.system }];
   input.messages.forEach((m, i) => {
     const isLast = i === input.messages.length - 1;
@@ -153,7 +212,7 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
   try {
     response = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST", headers, signal: input.signal,
-      body: JSON.stringify({ model: cfg.model, messages: msgs, temperature: 0.3, max_tokens: input.maxTokens, stream: false }),
+      body: JSON.stringify({ model, messages: msgs, temperature: 0.3, max_tokens: input.maxTokens, stream: false }),
     });
   } catch (e: any) {
     if (input.signal.aborted) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");
@@ -164,12 +223,12 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* non-JSON error page */ }
   if (!response.ok) {
     const msg = data?.error?.message || data?.message || `HTTP ${response.status}`;
-    throw new ProviderError(cfg.id, kindFromStatus(response.status), msg, response.status);
+    throw new ProviderError(cfg.id, kindFromStatus(response.status, msg), msg, response.status);
   }
   const content = data?.choices?.[0]?.message?.content;
   const text = Array.isArray(content) ? content.map((p: any) => p?.text ?? "").join("") : content;
   if (typeof text !== "string" || !text.trim()) throw new ProviderError(cfg.id, "empty", "Sağlayıcı boş yanıt döndürdü");
-  return { text: text.trim(), model: data.model || cfg.model };
+  return { text: text.trim(), model: data.model || model };
 }
 
 const anthropicClients = new Map<string, Anthropic>();
@@ -227,7 +286,7 @@ async function callAnthropic(cfg: ProviderConfig, input: CallInput): Promise<{ t
     if (e instanceof ProviderError) throw e;
     if (input.signal.aborted || e instanceof Anthropic.APIUserAbortError) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");
     if (e instanceof Anthropic.APIConnectionError) throw new ProviderError(cfg.id, "network", e.message);
-    if (e instanceof Anthropic.APIError && typeof e.status === "number") throw new ProviderError(cfg.id, kindFromStatus(e.status), e.message, e.status);
+    if (e instanceof Anthropic.APIError && typeof e.status === "number") throw new ProviderError(cfg.id, kindFromStatus(e.status, e.message), e.message, e.status);
     throw new ProviderError(cfg.id, "upstream", e?.message || String(e));
   }
 }
@@ -272,7 +331,10 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
     if (!configs.get(requested)?.configured) {
       if (opts.strict) throw new AllProvidersFailedError([], `${requested} sağlayıcısı sunucuda yapılandırılmamış.`);
       queue = order;
-    } else queue = opts.strict ? [requested] : [requested, ...order.filter(p => p !== requested)];
+    } else {
+      const rest = order.filter(p => p !== requested);
+      queue = opts.strict ? [requested] : [requested, ...rest.filter(p => providerHealth(p).healthy), ...rest.filter(p => !providerHealth(p).healthy)];
+    }
   } else {
     // Healthy providers first; providers in cooldown stay at the end as a last resort.
     queue = [...order.filter(p => providerHealth(p).healthy), ...order.filter(p => !providerHealth(p).healthy)];

@@ -1570,9 +1570,9 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = glowSpin }.background(
-                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFF4FD8FF), Color(0xFF5B6CFF), Color(0xFF9B6BFF), Color(0xFF4FD8FF))), CircleShape))
+                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFFF2A2A), Color(0xFFB8BEC8), Color(0xFF8A0F0F), Color(0xFFFF2A2A))), CircleShape))
                 Box(Modifier.fillMaxSize(0.86f).background(
-                    androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF1B1F3A), Color(0xFF101327))), CircleShape),
+                    androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF1A0A0A), Color(0xFF0A0A0A))), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(painter = painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.fillMaxSize(0.82f).clip(RoundedCornerShape(30.dp)))

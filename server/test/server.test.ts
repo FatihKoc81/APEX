@@ -363,3 +363,27 @@ test("GET /agents returns the org chart without keys", async () => {
   assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "groq");
   assert.ok(body.specialists.every((s: any) => s.activeProvider !== "anthropic"));
 });
+
+test("POST /chat voice mode uses the short spoken prompt and a fast provider first", async () => {
+  process.env.OPENROUTER_API_KEY = "k"; process.env.GROQ_API_KEY = "k";
+  process.env.APEX_PROVIDER_ORDER = "openrouter,groq";
+  const seen: { id: string; system: string; maxTokens: number; count: number }[] = [];
+  llm.transport.call = async (cfg, input) => {
+    seen.push({ id: cfg.id, system: input.system, maxTokens: input.maxTokens, count: input.messages.length });
+    return { text: "Merhaba!", model: cfg.model };
+  };
+  const token = await enroll();
+  const messages = Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
+  messages.push({ role: "user", content: "Selam" });
+  const r = await post("/chat", token, { messages, voice: true });
+  assert.equal(r.status, 200);
+  assert.equal(seen[0].id, "groq", "voice prefers the fast provider over the text-chat order");
+  assert.match(seen[0].system, /sesli/);
+  assert.equal(seen[0].maxTokens, 400);
+  assert.equal(seen[0].count, 12, "voice keeps only recent context");
+  // Text chat is unchanged.
+  seen.length = 0;
+  await post("/chat", token, { messages: [{ role: "user", content: "Selam" }] });
+  assert.equal(seen[0].id, "openrouter");
+  assert.doesNotMatch(seen[0].system, /sesli/);
+});

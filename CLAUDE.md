@@ -58,7 +58,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/auth/me` | device | token check |
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
-| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
@@ -110,6 +110,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   real providers in production).
 - Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,
   light icons); composer is one pill with `+` inside on the left.
+- Live voice: `/chat` takes `voice: true` → `VOICE_SYSTEM_PROMPT` (short, spoken, no markdown), 400 tokens,
+  last 12 messages, fast provider first (`APEX_VOICE_PROVIDER_ORDER`, default groq,gemini,openai,openrouter).
+  The app strips markdown (`speakableText`), speaks sentence by sentence (`speakLive`) and ends the
+  listening turn after ~0.9 s of silence.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

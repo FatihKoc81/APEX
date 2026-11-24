@@ -208,6 +208,7 @@ test("reasoning models get room to answer and short thinking", () => {
   assert.equal(b.reasoning_effort, "low");
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).max_tokens, 4096);
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).reasoning_effort, undefined);
+  assert.equal(llm.openAIBody("gemini", "gemini-3.7-flash", [], 400).reasoning_effort, "low");
 });
 
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {

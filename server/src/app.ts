@@ -27,7 +27,20 @@ const chatSchema = z.object({
   strict: z.boolean().optional(),
   attachments: z.array(attachmentSchema).max(4).optional(),
   conversationId: z.string().max(100).optional(),
+  voice: z.boolean().optional(),
 });
+
+// Live voice mode: short spoken answers from a fast provider.
+export const VOICE_SYSTEM_PROMPT =
+  "Sen APEX'sin ve kullanıcıyla sesli, canlı bir sohbettesin. Yanıtın yüksek sesle okunacak: " +
+  "doğal, samimi, konuşma dilinde Türkçe yaz; çoğu zaman bir-üç kısa cümle yeterli. Madde işareti, başlık, " +
+  "tablo, kod bloğu, emoji, yıldız veya diğer biçimlendirme kullanma; sayıları ve kısaltmaları okunacak gibi yaz. " +
+  "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma.";
+function voiceProvider(): ProviderId | undefined {
+  const order = (process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openai,openrouter").split(",").map(s => s.trim().toLowerCase());
+  const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
+  return order.find((p): p is ProviderId => configured.has(p as ProviderId));
+}
 
 const deviceKey = (req: Request) => (req as any).device?.id ?? req.ip ?? "unknown";
 
@@ -89,7 +102,7 @@ export function createApp() {
     if (body.messages[body.messages.length - 1].role !== "user") return res.status(400).json({ error: "Son mesaj kullanıcıdan olmalı", code: "invalid_request" });
     if (!body.messages[body.messages.length - 1].content.trim() && !body.attachments?.length) return res.status(400).json({ error: "Mesaj boş olamaz", code: "invalid_request" });
     // Keep the most recent context within a sane size.
-    let messages = body.messages;
+    let messages = body.voice ? body.messages.slice(-12) : body.messages;
     let total = 0;
     const kept: typeof messages = [];
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -99,7 +112,12 @@ export function createApp() {
     }
     messages = kept;
     try {
-      const result = await chat({ messages, attachments: body.attachments, provider: body.provider, strict: body.strict, requestId: (req as any).requestId });
+      const voice = body.voice && !body.attachments?.length;
+      const provider = voice && (!body.provider || body.provider === "auto") ? voiceProvider() : body.provider;
+      const result = await chat({
+        messages, attachments: body.attachments, provider, strict: body.strict, requestId: (req as any).requestId,
+        ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 } : {}),
+      });
       return res.json(result);
     } catch (e: any) {
       if (e instanceof AllProvidersFailedError) {

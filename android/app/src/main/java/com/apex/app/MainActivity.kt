@@ -245,6 +245,28 @@ private fun readError(code: Int, raw: String): ApiException {
     return ApiException(code, json.optString("code"), message)
 }
 
+/** Remove markdown and symbols that text-to-speech would read aloud. */
+fun speakableText(raw: String): String = raw
+    .replace(Regex("```[\\s\\S]*?```"), " ")
+    .replace(Regex("`([^`]*)`"), "$1")
+    .replace(Regex("!?\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+    .replace(Regex("(?m)^\\s{0,3}(#{1,6}|>|[-*+•]|\\d+[.)])\\s+"), "")
+    .replace(Regex("[*_~#|]+"), "")
+    .replace(Regex("https?://\\S+"), "bağlantı")
+    .replace(Regex("[\\p{So}\\p{Cn}]"), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
+/** Speak a reply sentence by sentence so speech starts sooner and pauses sound natural. */
+fun speakLive(tts: TextToSpeech, answer: String) {
+    val sentences = Regex("(?<=[.!?…])\\s+").split(speakableText(answer).take(3900)).map { it.trim() }.filter { it.isNotEmpty() }
+    if (sentences.isEmpty()) { tts.speak(" ", TextToSpeech.QUEUE_FLUSH, null, "apex-live-reply"); return }
+    sentences.forEachIndexed { i, sentence ->
+        val id = if (i == sentences.lastIndex) "apex-live-reply" else "apex-live-$i"
+        tts.speak(sentence, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Draw behind the status and navigation bars (ChatGPT-style full-screen canvas);
@@ -515,12 +537,14 @@ fun ApexHome() {
         val history = chatMessages.filter { !it.error }.takeLast(30)
         val token = deviceToken
         val provider = selectedProvider
+        val voiceTurn = liveVoice
         sending = true
         Thread {
             try {
                 val messages = JSONArray()
                 history.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.text)) }
-                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", encodeAttachment(fileToSend)).toString()
+                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", encodeAttachment(fileToSend))
+                    .apply { if (voiceTurn) put("voice", true) }.toString()
                 var lastError: Exception? = null
                 var reply: JSONObject? = null
                 // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
@@ -545,7 +569,7 @@ fun ApexHome() {
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
                         voiceState = "speaking"; voiceCaption = answer
-                        tts.speak(answer.take(3900), TextToSpeech.QUEUE_FLUSH, null, "apex-live-reply")
+                        speakLive(tts, answer)
                     }
                 }
             } catch (e: Exception) {
@@ -615,7 +639,7 @@ fun ApexHome() {
         tts.setSpeechRate(1.05f)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                activity.runOnUiThread { if (liveVoice && utteranceId == "apex-live-reply") voiceState = "speaking" }
+                activity.runOnUiThread { if (liveVoice && utteranceId?.startsWith("apex-live") == true) voiceState = "speaking" }
             }
             override fun onDone(utteranceId: String?) {
                 // In voice mode, listen again as soon as APEX finishes speaking.
@@ -741,6 +765,11 @@ fun ApexHome() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    if (liveVoice) {
+                        // End the turn sooner after the user stops talking (honoured by most recognizers).
+                        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                    }
                 }
                 try { speechPreview = ""; recognizer.startListening(intent) }
                 catch (_: Exception) { listening = false; liveVoice = false; voiceState = "idle"; status = "MİKROFON BAŞLATILAMADI" }

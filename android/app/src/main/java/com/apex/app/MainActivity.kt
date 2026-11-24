@@ -494,7 +494,12 @@ fun ApexHome() {
         val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
         if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
         // Before this, non-image files were sent with empty data, so ZIPs never reached the server.
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen dosya okunamadı")
+        // Read at most limit + 1 bytes, so an unknown size (-1) can never load a huge file into memory.
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(64 * 1024); var total = 0L
+            while (true) { val n = input.read(buf); if (n < 0) break; total += n; if (total > limit) break; out.write(buf, 0, n) }
+            if (total > limit) ByteArray((limit + 1).toInt()) else out.toByteArray()
+        } ?: throw Exception("Eklenen dosya okunamadı")
         if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
         attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments

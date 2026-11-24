@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -207,6 +207,20 @@ test("reasoning models get room to answer and short thinking", () => {
   assert.equal(b.reasoning_effort, "low");
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).max_tokens, 4096);
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).reasoning_effort, undefined);
+});
+
+test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
+  process.env.FK_EVREN_API_KEY = "evren_llm_test";
+  const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;
+  assert.equal(cfg().configured, true);
+  assert.equal(cfg().baseUrl, "https://evren-llmapi.ssyz.org.tr/v1");
+  process.env.EVREN_FREE_UNTIL = "2020-01-01T00:00:00Z";
+  assert.equal(cfg().configured, false);
+  process.env.APEX_APPROVED_PAID_PROVIDERS = "evren";
+  assert.equal(cfg().configured, true);
+  delete process.env.APEX_APPROVED_PAID_PROVIDERS; delete process.env.EVREN_FREE_UNTIL;
+  assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T20:00:00Z")), true);
+  assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T21:00:00Z")), false); // 1 Dec 00:00 Türkiye
 });
 
 // ---- auth ------------------------------------------------------------------

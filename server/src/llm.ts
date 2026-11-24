@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router";
+  | "freellmapi" | "omniroute" | "9router" | "evren";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -40,6 +40,8 @@ const DEFS: Def[] = [
   { id: "openrouter", label: "OpenRouter", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "OPENROUTER_MODEL", defaultModel: "openrouter/free" },
   { id: "groq", label: "Groq", kind: "openai", keyEnvs: ["GROQ_API_KEY"], baseUrl: "https://api.groq.com/openai/v1", modelEnv: "GROQ_MODEL", defaultModel: "llama-3.3-70b-versatile" },
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
+  // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
+  { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -52,13 +54,21 @@ function env(name: string): string | undefined {
   return v ? v : undefined;
 }
 
+export function evrenAllowed(now = Date.now()): boolean {
+  const approved = (env("APEX_APPROVED_PAID_PROVIDERS") ?? "").toLowerCase().split(",").map(x => x.trim()).includes("evren");
+  const until = Date.parse(env("EVREN_FREE_UNTIL") ?? "2026-12-01T00:00:00+03:00");
+  return approved || !(now >= until);
+}
+
 /** Read provider configuration from the environment (at call time, so tests and restarts see changes). */
 export function providerConfigs(): ProviderConfig[] {
   return DEFS.map(def => {
     const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
-    const baseUrl = def.baseUrl ?? (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined);
+    const baseUrl = (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined) ?? def.baseUrl;
     const missing: string[] = [];
     if (!keyEnv) missing.push(def.keyEnvs[0]);
+    // EVREN's free quota ends on 1 Dec 2026; afterwards it stays off until the owner approves it.
+    if (def.id === "evren" && !evrenAllowed()) missing.push("EVREN_FREE_UNTIL (ücretsiz dönem bitti; APEX_APPROVED_PAID_PROVIDERS=evren ile onaylayın)");
     if (def.kind === "openai" && !baseUrl && def.baseUrlEnv) missing.push(def.baseUrlEnv);
     return {
       id: def.id, label: def.label, kind: def.kind,
@@ -147,6 +157,7 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
+  evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   gemini: [/^gemini-flash-latest$/, /^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
 };
 const NON_CHAT_RE = /whisper|tts|embed|guard|image|vision-only|audio|transcribe|moderation|aqa|imagen|veo|live|native-audio/i;

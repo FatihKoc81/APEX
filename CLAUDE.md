@@ -40,7 +40,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
-  `workflow_dispatch` (inputs `prompt`, `model` default `groq/llama-3.3-70b-versatile`, `task_id`).
+  `workflow_dispatch` (inputs `prompt`, `model` default `groq/openai/gpt-oss-120b`, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
   owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
   The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.

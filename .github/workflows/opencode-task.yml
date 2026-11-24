@@ -12,9 +12,9 @@ on:
         required: true
         type: string
       model:
-        description: "provider/model — ör. groq/llama-3.3-70b-versatile veya openrouter/<model>"
+        description: "provider/model — ör. groq/openai/gpt-oss-120b veya openrouter/openrouter/free"
         required: false
-        default: "groq/llama-3.3-70b-versatile"
+        default: "groq/openai/gpt-oss-120b"
         type: string
       task_id:
         description: "APEX görev kimliği (isteğe bağlı)"

@@ -11,13 +11,14 @@ const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
 type Checkpoint = { notes: string; transcript: string[] };
 type TaskAttachment = { name:string; mimeType:string; data:string };
-function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[]} {
+// attachments: images the models see; uploads: raw files (ZIPs…) the executor can commit with upload_files.
+function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[];uploads:TaskAttachment[]} {
   try {
     const parsed=JSON.parse(raw);
     if (parsed && typeof parsed.instruction === "string")
-      return {instruction:parsed.instruction,attachments:Array.isArray(parsed.attachments)?parsed.attachments:[]};
+      return {instruction:parsed.instruction,attachments:Array.isArray(parsed.attachments)?parsed.attachments:[],uploads:Array.isArray(parsed.uploads)?parsed.uploads:[]};
   } catch {}
-  return {instruction:raw,attachments:[]};
+  return {instruction:raw,attachments:[],uploads:[]};
 }
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
@@ -28,10 +29,10 @@ function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
   db.prepare("UPDATE tasks SET step=?,result=?,updated_at=? WHERE id=?")
     .run(step,JSON.stringify(cp),new Date().toISOString(),id);
 }
-export function createTask(instruction:string,attachments:TaskAttachment[] = []) {
+export function createTask(instruction:string,attachments:TaskAttachment[] = [],uploads:TaskAttachment[] = []) {
   const id=randomUUID(), now=new Date().toISOString();
   db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES(?,?,?,?,?)")
-    .run(id,JSON.stringify({instruction,attachments}),"queued",now,now);
+    .run(id,JSON.stringify({instruction,attachments,uploads}),"queued",now,now);
   event(id,"queued","ok","Görev kuyruğa alındı; otomatik devam motoru başlatıldı");
   return id;
 }
@@ -85,7 +86,7 @@ export type TurnResult = { decision:string; status:"CONTINUE"|"COMPLETE"|"BLOCKE
  *  4. Gemini, Quality and Security managers audit the result (tier 3: review, tests, verification).
  *  5. Claude takes the final decision: CONTINUE, COMPLETE or BLOCKED.
  */
-export async function runHierarchyTurn(taskId:string,instruction:string,cp:Checkpoint,step:number,configured:ProviderName[]):Promise<TurnResult> {
+export async function runHierarchyTurn(taskId:string,instruction:string,cp:Checkpoint,step:number,configured:ProviderName[],uploads:TaskAttachment[]=[]):Promise<TurnResult> {
   const history=cp.transcript.slice(-6).join("\n\n").slice(-18000)||"(Yok)";
   const context=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}`;
   const honesty="Yapmadığın işlemi yapılmış gibi söyleme; varsayımlarını belirt; ana emrin dışına çıkma.";
@@ -109,11 +110,12 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 3. Execution with GitHub tools (Software manager, tier 3 workers)
   const execPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÖNETİCİ VE UZMAN RAPORLARI:\n${briefs.join("\n\n")}\n\nPlanı ve raporları kullanarak gerçek uygulamayı yap; sadece rapor yazıp bırakma. Görev bitmediyse sonraki tur için açık not bırak. Harici erişim veya ücretli işlem gerekiyorsa yapma, açıkça belirt.`;
-  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub deposunda dosya okuma/yazma ve Actions iş akışı başlatma araçların var; gerekiyorsa çağır. Sadece yapılandırılmış APEX deposunda ve izin verilen proje dosyalarında işlem yap. Her değişiklikten sonra sonucu kontrol et. Birden çok dosyaya dokunan, derleme veya test gerektiren işleri kendin yazmak yerine OpenCode kodlama ajanına ver: dispatch_workflow aracını workflow "opencode-task.yml" ve inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"} ile çağır. OpenCode testleri çalıştırıp PR açar; PR'ı kullanıcı birleştirir. Gönderdiysen bunu ve PR'ın kullanıcı onayı beklediğini notlarına yaz. ${honesty}`;
+  const uploadNote=uploads.length?` Kullanıcı bu emre dosya ekledi (${uploads.map(u=>u.name).join(", ")}); depoya koymak için upload_files aracını kullan.`:"";
+  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur: değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request ile PR aç, PR'ı sahibi birleştirir. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
   let execution="", execProvider:ProviderName|undefined;
   const execErrors:string[]=[];
   for(const provider of executorCandidates(configured)) {
-    try { execution=await askWithTools(execSystem,execPrompt,provider); execProvider=provider; break; }
+    try { execution=await askWithTools(execSystem,execPrompt,provider,{taskId,uploads}); execProvider=provider; break; }
     catch(e) {
       execErrors.push(`${provider}: ${errText(e)}`);
       event(taskId,"execution","warning",`Yazılım Müdürü ${provider} ile çalışamadı: ${errText(e)}`,provider);
@@ -186,7 +188,7 @@ export async function workerLoop() {
           if((Date.now()-started)/60000>MAX_MINUTES) throw new Error("Güvenli çalışma süresi sınırına ulaşıldı; kayıt korundu.");
           step++;
           event(task.id,"iteration","running",`Komuta zinciri çalışıyor • tur ${step}/${MAX_STEPS}`);
-          const turn=await runHierarchyTurn(task.id,taskInput.instruction,cp,step,configured);
+          const turn=await runHierarchyTurn(task.id,taskInput.instruction,cp,step,configured,taskInput.uploads);
           saveCheckpoint(task.id,step,cp);
           if(turn.status==="BLOCKED") {
             db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run("İnsan onayı, ücretli işlem onayı veya harici erişim gerekiyor. Ayrıntı görev kaydında.",new Date().toISOString(),task.id);

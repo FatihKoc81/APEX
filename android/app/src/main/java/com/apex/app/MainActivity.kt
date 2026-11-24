@@ -498,20 +498,13 @@ fun ApexHome() {
         return attachments
     }
 
-    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
-    fun startTask(instruction: String) {
+    /** Follow an agent task until it ends; progress shows in the typing indicator. */
+    fun pollTask(id: String) {
         val token = deviceToken
         sending = true
-        taskEvents = listOf("Görev sunucuya gönderiliyor")
+        taskEvents = listOf("Görev başladı")
         Thread {
             try {
-                val json = JSONObject().put("instruction", instruction).put("attachments", JSONArray()).toString()
-                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
-                val id = http.newCall(req).execute().use { r ->
-                    val raw = r.body?.string() ?: "{}"
-                    if (!r.isSuccessful) throw readError(r.code, raw)
-                    JSONObject(raw).getString("id")
-                }
                 while (true) {
                     Thread.sleep(2500)
                     val poll = Request.Builder().url(apiUrl("/tasks/$id")).header("Authorization", "Bearer $token").get().build()
@@ -541,10 +534,36 @@ fun ApexHome() {
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                    chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
                 activity.runOnUiThread { sending = false }
+            }
+        }.start()
+    }
+
+    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
+    fun startTask(instruction: String, file: Uri? = null) {
+        val token = deviceToken
+        sending = true
+        taskEvents = listOf("Görev sunucuya gönderiliyor")
+        Thread {
+            try {
+                val json = JSONObject().put("instruction", instruction).put("attachments", encodeAttachment(file)).toString()
+                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
+                val client = if (json.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
+                val id = client.newCall(req).execute().use { r ->
+                    val raw = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) throw readError(r.code, raw)
+                    JSONObject(raw).getString("id")
+                }
+                activity.runOnUiThread { sending = false; pollTask(id) }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                    sending = false
+                }
             }
         }.start()
     }
@@ -565,7 +584,7 @@ fun ApexHome() {
             command = ""; attachmentUri = null; attachmentLabel = ""
         }
         persist()
-        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim()); return }
+        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend); return }
 
         // Conversation context: successful turns only, most recent last.
         val history = chatMessages.filter { !it.error }.takeLast(30)
@@ -607,6 +626,9 @@ fun ApexHome() {
                 val outFiles = materializeFiles(activity, result.optJSONArray("files"))
                 activity.runOnUiThread {
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
+                    // The server turned the order into an agent task: follow it in this chat.
+                    val taskId = result.optString("taskId")
+                    if (taskId.isNotBlank()) mainHandler.post { pollTask(taskId) }
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {

@@ -393,6 +393,73 @@ test("POST /chat returns files and tells the model how to write them", async () 
   assert.match(body.reply, /📎 not\.txt/);
 });
 
+test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
+  const { isTaskOrder } = await import("../src/app.js");
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur"])
+    assert.equal(isTaskOrder(t), true, t);
+  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey"])
+    assert.equal(isTaskOrder(t), false, t);
+});
+
+test("POST /chat starts a task for an app order and keeps the uploaded ZIP", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const worker = await import("../src/worker.js");
+  process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  const zip = Buffer.from(zipSync({ "proje/index.html": strToU8("<h1>x</h1>") })).toString("base64");
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "Bu projeyi GitHub'a yükle ve uygulama yap" }], attachments: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] });
+  const body = await r.json();
+  assert.equal(r.status, 200);
+  assert.ok(body.taskId);
+  const task: any = worker.getTask(body.taskId);
+  const stored = JSON.parse(task.instruction);
+  assert.equal(stored.uploads.length, 1);
+  assert.match(stored.instruction, /<h1>x<\/h1>/);
+  worker.setTaskControl(body.taskId, "cancel");
+});
+
+test("GitHub tools: app repos are separate, APEX itself only changes on a task branch", async () => {
+  const gh = await import("../src/github.js");
+  assert.deepEqual(gh.resolveRepo("APEX"), { full: "FatihKoc81/APEX", self: true });
+  assert.deepEqual(gh.resolveRepo("hava-app"), { full: "FatihKoc81/hava-app", self: false });
+  assert.throws(() => gh.resolveRepo("baska/repo"));
+  assert.throws(() => gh.checkPath("server/.env", false));
+  assert.throws(() => gh.checkPath("../x", false));
+  assert.throws(() => gh.checkPath("render.yaml", true)); // not on APEX's allow list
+  assert.equal(gh.checkPath("app/src/Main.kt", false), "app/src/Main.kt");
+  assert.equal(gh.targetBranch(true, { taskId: "abcdef123456" }), "apex/abcdef12");
+  assert.equal(gh.targetBranch(false, {}), "main");
+
+  // upload_files unpacks the ZIP (dropping its top folder) and commits to the app repo's main.
+  const { zipSync, strToU8 } = await import("fflate");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const calls: { method: string; url: string; body: any }[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ method: init.method || "GET", url: String(url), body });
+      const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      if (/git\/ref\/heads\/main$/.test(url)) return ok({ object: { sha: "c0" } });
+      if (/git\/commits\/c0$/.test(url)) return ok({ tree: { sha: "t0" } });
+      if (/git\/blobs$/.test(url)) return ok({ sha: "b" + calls.length });
+      if (/git\/trees$/.test(url)) return ok({ sha: "t1" });
+      if (/git\/commits$/.test(url)) return ok({ sha: "c1", html_url: "https://github.com/x/commit/c1" });
+      if (/git\/refs\/heads\/main$/.test(url)) return ok({});
+      return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    }) as any;
+    const zip = Buffer.from(zipSync({ "proje/README.md": strToU8("# Demo"), "proje/app/Main.kt": strToU8("fun main(){}"), "proje/.env": strToU8("KEY=x") })).toString("base64");
+    const out = JSON.parse(await gh.executeGithubTool("upload_files", { repo: "demo-app" }, { taskId: "t1", uploads: [{ name: "proje.zip", mimeType: "application/zip", data: zip }] }));
+    assert.equal(out.success, true);
+    assert.equal(out.branch, "main");
+    assert.equal(out.files, 2);
+    assert.ok(out.skipped.some((s: string) => s.startsWith(".env")));
+    const tree = calls.find(c => /git\/trees$/.test(c.url))!.body.tree.map((t: any) => t.path).sort();
+    assert.deepEqual(tree, ["README.md", "app/Main.kt"]);
+    assert.ok(calls.every(c => c.url.includes("FatihKoc81/demo-app")));
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

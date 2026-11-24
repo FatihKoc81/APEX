@@ -12,9 +12,9 @@ on:
         required: true
         type: string
       model:
-        description: "provider/model — ör. groq/llama-3.3-70b-versatile veya openrouter/<model>"
+        description: "provider/model — ör. openrouter/openrouter/free (Groq ücretsiz katmanı 8K token/dk ile OpenCode için yetersiz)"
         required: false
-        default: "groq/llama-3.3-70b-versatile"
+        default: "openrouter/openrouter/free"
         type: string
       task_id:
         description: "APEX görev kimliği (isteğe bağlı)"
@@ -59,6 +59,7 @@ jobs:
           cat > opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
+            "small_model": "openrouter/openrouter/free",
             "permission": { "edit": "allow", "bash": "allow", "webfetch": "allow" }
           }
           JSON
@@ -73,8 +74,18 @@ jobs:
             echo "GÖREV:"
             printf '%s\n' "$PROMPT"
           } > /tmp/opencode-prompt.txt
-          opencode run --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt
+          set -o pipefail
+          rc=0
+          timeout 20m opencode run --print-logs --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt || rc=$?
           rm -f opencode.json
+          if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"' /tmp/opencode-output.txt; then
+            [ "$rc" -eq 124 ] && echo "::error::OpenCode 20 dakika sınırını aştı ve durduruldu."
+            echo "::error::OpenCode başarısız oldu (çıkış kodu $rc)."
+            echo "--- Kullanılabilir ücretsiz modeller:"
+            opencode models groq 2>/dev/null | head -n 40 || true
+            opencode models openrouter 2>/dev/null | grep -i ':free\|/free' | head -n 40 || true
+            exit 1
+          fi
       - name: Server tests
         id: tests
         continue-on-error: true

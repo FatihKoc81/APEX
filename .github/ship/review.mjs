@@ -57,16 +57,20 @@ async function candidatesFor(lane) {
   } catch { return lane.name.startsWith("Gemini") ? ["gemini-flash-latest"] : ["openrouter/free"]; }
 }
 
-/** Split a unified diff into pieces of at most `max` characters, on file boundaries when possible. */
+/** Split a unified diff into pieces of at most `max` characters, on hunk boundaries when possible. */
 export function splitDiff(diff, max) {
   const files = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  const chunks = []; let cur = "";
+  const chunks = [];
   for (let f of files) {
-    while (f.length > max) { if (cur) { chunks.push(cur); cur = ""; } chunks.push(f.slice(0, max)); f = f.slice(max); }
-    if (cur.length + f.length > max) { chunks.push(cur); cur = ""; }
-    cur += f;
+    const parts = f.split(/\n(?=@@ -)/);
+    let cur = parts[0] || "";
+    for (let i = 1; i < parts.length; i++) {
+      const p = "\n" + parts[i];
+      if (cur.length > 0 && cur.length + p.length > max) { chunks.push(cur); cur = p; }
+      else cur += p;
+    }
+    if (cur) chunks.push(cur);
   }
-  if (cur) chunks.push(cur);
   return chunks;
 }
 
@@ -132,11 +136,11 @@ async function main() {
     const models = await candidatesFor(lane);
     const chunks = splitDiff(diff, lane.chunk);
     console.log(`${lane.name}: ${chunks.length} parça, modeller: ${models.join(", ")}`);
-    const all = []; let ok = true; let m = 0;
+    const all = []; let ok = true;
     for (let i = 0; i < chunks.length && ok; i++) {
       if (i && lane.pauseMs) await new Promise(r => setTimeout(r, lane.pauseMs));
       const user = `PROJECT RULES (CLAUDE.md, excerpt):\n${rules}\n\nDIFF part ${i + 1}/${chunks.length}${truncated ? " (whole diff truncated)" : ""}:\n${chunks[i]}`;
-      let part = null, tries = 0;
+      let part = null, tries = 0, m = 0;
       while (!part && m < models.length && tries < models.length + 1) {
         tries++;
         try {

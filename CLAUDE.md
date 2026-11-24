@@ -47,7 +47,9 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
 - `.github/workflows/apex-ship.yml` + `.github/ship/` — APEX Ship (like Claude Ship), owner decision
   2026-11-24: free models only, runs on every same-repo PR from OWNER/MEMBER/COLLABORATOR.
-  `review.mjs` asks OpenRouter free → Groq → Gemini for JSON findings and comments on the PR;
+  `review.mjs` asks OpenRouter (best free code model from `/models`, e.g. qwen coder) → Gemini → Groq
+  for JSON findings, splitting big diffs by file into chunks (first run on PR #28 timed out on one
+  72k-character request), and comments on the PR;
   high/medium findings go to OpenCode (`openrouter/openrouter/free`), which pushes a fix commit to the
   PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
   comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with

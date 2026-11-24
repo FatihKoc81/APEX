@@ -260,6 +260,22 @@ test("Gemini keeps swapping when the replacement model is overloaded too", async
   } finally { globalThis.fetch = realFetch; }
 });
 
+test("a screen-sharing voice turn goes to a vision provider with the screen prompt", async () => {
+  process.env.GROQ_API_KEY = "k"; process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  let seen: any; let used = "";
+  llm.transport.call = async (cfg, input) => { used = cfg.id; seen = input; return { text: "Ekranda ayarlar açık.", model: "m" }; };
+  const r = await post("/chat", token, { voice: true, screen: true, messages: [{ role: "user", content: "Ekranda ne var?" }], attachments: [{ name: "ekran.jpg", mimeType: "image/jpeg", data: "AAAA" }] });
+  assert.equal(r.status, 200);
+  assert.equal(used, "openai"); // groq is first for plain voice, but cannot see images
+  assert.match(seen.system, /ekranını seninle canlı paylaşıyor/);
+  assert.equal(seen.attachments.length, 1);
+  assert.equal(seen.maxTokens, 400);
+  // Plain voice still prefers the fast lane.
+  await post("/chat", token, { voice: true, messages: [{ role: "user", content: "Selam" }] });
+  assert.equal(used, "groq");
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

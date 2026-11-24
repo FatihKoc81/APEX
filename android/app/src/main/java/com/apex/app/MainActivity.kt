@@ -309,6 +309,23 @@ fun ApexHome() {
     // Barge-in: while APEX speaks the microphone stays open; real user speech stops the voice.
     var bargeIn by remember { mutableStateOf(false) }
     var speakingText by remember { mutableStateOf("") }
+    // Barge-in sessions restarted during the current reply (each restart can beep; capped).
+    var bargeRestarts by remember { mutableIntStateOf(0) }
+    // The recognizer beeps on every start/stop. While APEX only listens, those streams are muted.
+    val beepsMuted = remember { booleanArrayOf(false) }
+    val audioManager = remember { activity.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+    fun muteBeeps(mute: Boolean) {
+        if (beepsMuted[0] == mute) return
+        for (stream in intArrayOf(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.STREAM_SYSTEM)) {
+            try { audioManager.adjustStreamVolume(stream, if (mute) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        }
+        beepsMuted[0] = mute
+        // Remembered so a crash or kill while muted is undone on the next start.
+        prefs.edit().putBoolean("beeps_muted", mute).apply()
+    }
+    LaunchedEffect(Unit) {
+        if (prefs.getBoolean("beeps_muted", false)) { beepsMuted[0] = true; muteBeeps(false) }
+    }
     // Recent microphone levels for the dictation waveform inside the composer.
     val dictationLevels = remember { mutableStateListOf<Float>() }
     // Set when the user taps ✓ during dictation: the recognised text is sent right away.
@@ -318,6 +335,7 @@ fun ApexHome() {
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
     var sending by remember { mutableStateOf(false) }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var toggleScreenShare: () -> Unit by remember { mutableStateOf({}) }
     val tts = remember { TextToSpeech(activity, null) }
     var providers by remember { mutableStateOf(listOf<ProviderInfo>()) }
     var selectedProvider by remember { mutableStateOf(prefs.getString("selected_provider", "auto") ?: "auto") }
@@ -551,8 +569,12 @@ fun ApexHome() {
             try {
                 val messages = JSONArray()
                 history.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.text)) }
-                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", encodeAttachment(fileToSend))
-                    .apply { if (voiceTurn) put("voice", true) }.toString()
+                // Screen sharing: a voice turn carries the current screen frame.
+                val frame = if (voiceTurn && ScreenShare.active.value) ScreenShare.captureJpegBase64() else null
+                val attachments = if (frame != null) JSONArray().put(JSONObject().put("name", "ekran.jpg").put("mimeType", "image/jpeg").put("data", frame))
+                    else encodeAttachment(fileToSend)
+                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", attachments)
+                    .apply { if (voiceTurn) put("voice", true); if (frame != null) put("screen", true) }.toString()
                 var lastError: Exception? = null
                 var reply: JSONObject? = null
                 // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
@@ -577,6 +599,7 @@ fun ApexHome() {
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
                         voiceState = "speaking"; voiceCaption = answer; speakingText = speakableText(answer)
+                        muteBeeps(false); bargeRestarts = 0
                         speakLive(tts, answer)
                         // Listen while speaking so the user can interrupt (after the first words started).
                         mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 400)
@@ -689,6 +712,24 @@ fun ApexHome() {
             attachmentLabel = "Kamera görüntüsü eklendi"
         } else attachmentLabel = ""
     }
+    val screenCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            try { ScreenShare.start(activity, r.resultCode, data); status = "EKRAN PAYLAŞILIYOR" }
+            catch (e: Exception) { status = "EKRAN PAYLAŞIMI BAŞLATILAMADI" }
+        } else status = "EKRAN PAYLAŞIMI İPTAL EDİLDİ"
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    toggleScreenShare = {
+        if (ScreenShare.active.value) { ScreenShare.stop(activity); status = "EKRAN PAYLAŞIMI DURDURULDU" }
+        else {
+            // The notification lets the user stop sharing from anywhere (Android 13+ asks first).
+            if (android.os.Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val mpm = activity.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+            screenCapture.launch(mpm.createScreenCaptureIntent())
+        }
+    }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startVoiceCapture?.invoke() else { status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false; voiceState = "idle" }
     }
@@ -721,7 +762,7 @@ fun ApexHome() {
                 if (bargeIn) {
                     // The barge-in session ended without the user speaking: reopen it while APEX still talks.
                     bargeIn = false
-                    if (voiceState == "speaking") mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 300)
+                    if (voiceState == "speaking" && bargeRestarts < 2) { bargeRestarts++; mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 300) }
                     return
                 }
                 when (error) {
@@ -732,8 +773,8 @@ fun ApexHome() {
                         speechRecognizer?.cancel()
                         mainHandler.postDelayed({ if (liveVoice && voiceState == "listening") startVoiceCapture?.invoke() }, 600)
                     }
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { liveVoice = false; voiceState = "idle"; status = "MİKROFON İZNİ GEREKLİ" }
-                    else -> { voiceState = "error"; voiceCaption = "Ses tanınamadı (kod $error). Tekrar denemek için küreye dokun." }
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { liveVoice = false; voiceState = "idle"; muteBeeps(false); status = "MİKROFON İZNİ GEREKLİ" }
+                    else -> { voiceState = "error"; muteBeeps(false); voiceCaption = "Ses tanınamadı (kod $error). Tekrar denemek için küreye dokun." }
                 }
             }
             override fun onResults(results: Bundle?) {
@@ -745,7 +786,7 @@ fun ApexHome() {
                     if (voiceState == "speaking") {
                         if (!isBargeIn(spoken, speakingText)) {
                             // Only APEX's own voice was heard: keep speaking and keep listening.
-                            mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200)
+                            if (bargeRestarts < 2) { bargeRestarts++; mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200) }
                             return
                         }
                         tts.stop()
@@ -758,6 +799,7 @@ fun ApexHome() {
                         liveVoice = false; voiceState = "idle"; voiceRms = 0f
                         mainHandler.removeCallbacksAndMessages(null)
                         speechRecognizer?.cancel()
+                        muteBeeps(false)
                         tts.speak("Tamam, görüşmek üzere.", TextToSpeech.QUEUE_FLUSH, null, "apex-voice-bye")
                         status = "SESLİ SOHBET KAPATILDI"
                         return
@@ -789,7 +831,7 @@ fun ApexHome() {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        onDispose { recognizer?.destroy(); speechRecognizer = null }
+        onDispose { recognizer?.destroy(); speechRecognizer = null; muteBeeps(false) }
     }
     startVoiceCapture = {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -810,8 +852,10 @@ fun ApexHome() {
                         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                     }
                 }
+                // Only APEX listening (not speaking): mute the start/stop beeps of the recognizer.
+                if (liveVoice && !bargeIn) muteBeeps(true)
                 try { speechPreview = ""; recognizer.startListening(intent) }
-                catch (_: Exception) { listening = false; liveVoice = false; voiceState = "idle"; status = "MİKROFON BAŞLATILAMADI" }
+                catch (_: Exception) { listening = false; liveVoice = false; voiceState = "idle"; muteBeeps(false); status = "MİKROFON BAŞLATILAMADI" }
             }
         }
     }
@@ -823,6 +867,8 @@ fun ApexHome() {
     }
     fun stopVoiceMode() {
         liveVoice = false; voiceState = "idle"; voiceRms = 0f; bargeIn = false
+        muteBeeps(false)
+        if (ScreenShare.active.value) ScreenShare.stop(activity)
         mainHandler.removeCallbacksAndMessages(null)
         tts.stop(); speechRecognizer?.cancel(); listening = false
     }
@@ -1142,7 +1188,8 @@ fun ApexHome() {
 
             if (liveVoice) VoiceModeScreen(
                 state = voiceState, rms = voiceRms, caption = voiceCaption, model = selectedLabel,
-                onTap = { voiceTap() }, onEnd = { stopVoiceMode() }
+                screenSharing = ScreenShare.active.value,
+                onTap = { voiceTap() }, onEnd = { stopVoiceMode() }, onToggleScreen = { toggleScreenShare() }
             )
 
             if (dubOpen && deviceToken.isNotBlank()) DubScreen(
@@ -1373,7 +1420,7 @@ private fun TypingIndicator(taskEvents: List<String>) {
 
 /** Full-screen voice conversation: listen → think → speak → listen again. */
 @Composable
-private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: String, onTap: () -> Unit, onEnd: () -> Unit) {
+private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: String, screenSharing: Boolean, onTap: () -> Unit, onEnd: () -> Unit, onToggleScreen: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "voice")
     val breathe by transition.animateFloat(0.92f, 1.06f, infiniteRepeatable(tween(if (state == "speaking") 420 else 1300), RepeatMode.Reverse), label = "breathe")
     val glowSpin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(if (state == "thinking") 1400 else 6000, easing = LinearEasing)), label = "glow")
@@ -1390,6 +1437,16 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Sesli sohbet", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             Text(model, color = TextMuted, fontSize = 12.sp)
+            if (screenSharing) {
+                Spacer(Modifier.height(10.dp))
+                Surface(color = AccentBlue.copy(alpha = 0.18f), shape = RoundedCornerShape(50)) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(AccentBlue))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ekranın paylaşılıyor • başka uygulamaya geçip konuşabilirsin", color = TextMain, fontSize = 12.sp)
+                    }
+                }
+            }
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(210.dp).graphicsLayer { scaleX = scale; scaleY = scale }
@@ -1411,7 +1468,11 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
             Text(caption, color = TextMuted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, maxLines = 5,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp))
             Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(60.dp).clip(CircleShape).background(if (screenSharing) AccentBlue else CardColor).clickable(onClick = onToggleScreen), contentAlignment = Alignment.Center) {
+                    Icon(if (screenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                        contentDescription = if (screenSharing) "Ekran paylaşımını durdur" else "Ekranı paylaş", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
                 Box(Modifier.size(60.dp).clip(CircleShape).background(CardColor).clickable(onClick = onTap), contentAlignment = Alignment.Center) {
                     Icon(if (state == "speaking") Icons.Default.Stop else Icons.Default.Mic, contentDescription = "Kes / tekrar dinle", tint = TextMain, modifier = Modifier.size(26.dp))
                 }

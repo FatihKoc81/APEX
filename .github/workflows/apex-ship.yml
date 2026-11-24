@@ -1,0 +1,51 @@
+# APEX Ship: every PR is reviewed by a free model, findings are fixed by OpenCode and the PR
+# is re-reviewed (max 3 reviews). A clean PR with passing server tests gets the
+# "apex-onaylı" label and an approval comment. Merging stays the owner's decision.
+# Owner decisions (2026-11-24): free models only; runs automatically on every PR.
+name: APEX Ship (İncele → Düzelt → Onayla)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: apex-ship-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  ship:
+    # Same-repo PRs from trusted authors only: the fix step runs an agent with API keys.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      # Free providers only.
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reset approval for the new commits
+        run: |
+          git fetch -q origin "$BASE_REF"
+          gh pr edit "$PR_NUMBER" --remove-label "apex-onaylı" >/dev/null 2>&1 || true
+      - name: Install OpenCode
+        run: npm install -g opencode-ai@1.19.6
+      - name: Review → fix → approve
+        run: bash .github/ship/ship.sh

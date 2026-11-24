@@ -45,6 +45,16 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
   The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.
   PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
+- `.github/workflows/apex-ship.yml` + `.github/ship/` — APEX Ship (like Claude Ship), owner decision
+  2026-11-24: free models only, runs on every same-repo PR from OWNER/MEMBER/COLLABORATOR.
+  `review.mjs` asks OpenRouter (best free code model from `/models`, e.g. qwen coder) → Gemini → Groq
+  for JSON findings, splitting big diffs by file into chunks (first run on PR #28 timed out on one
+  72k-character request), and comments on the PR. Each lane tries up to four candidate models
+  (OpenRouter free list, Gemini newest stable flash from `/models`) and skips busy/retired ones;
+  high/medium findings go to OpenCode (`openrouter/openrouter/free`), which pushes a fix commit to the
+  PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
+  comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with
+  `GITHUB_TOKEN`, so they do not re-trigger CI; pull the branch before pushing to a PR Ship has fixed.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -58,7 +68,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/auth/me` | device | token check |
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
-| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?, screen?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
@@ -133,6 +143,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
   when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being
   spoken (filters APEX's own echo). Not yet tested on a device.
+- Live screen sharing in voice mode (like Gemini Live), 2026-11-24: `ScreenShareService` (foreground
+  service, types mediaProjection|microphone) keeps the latest frame in an ImageReader (~720 px wide);
+  each voice turn attaches it as `ekran.jpg` with `screen: true`. Server: `SCREEN_VOICE_PROMPT`, first
+  healthy provider in `APEX_VISION_PROVIDER_ORDER` (default openai,gemini,anthropic), 400 tokens.
+  One frame per spoken turn, not a video stream. Unit test only; not yet tested on a device
+  (background speech recognition while another app is open may be refused by some recognizers).
+  Owner test on a Galaxy A52s (2026-11-24): screen sharing worked (Facebook screen described
+  correctly), but the recognizer beeped every few seconds while silent (it times out and restarts).
+  Fix: `muteBeeps` mutes STREAM_MUSIC/NOTIFICATION/SYSTEM while APEX only listens and unmutes before
+  it speaks or when voice mode ends (pref `beeps_muted` undoes it after a crash); barge-in sessions
+  restart at most twice per reply. Side effect: other apps' sound is muted while APEX is listening.
 
 - Dubbing (2026-11-24): drawer → **Dublaj** (`DubScreen.kt`). `server/src/dubbing.ts` dispatches
   `FatihKoc81/VIDEO-OTOMASYON` `.github/workflows/dub-kaggle.yml` (token `DUB_GITHUB_TOKEN` or `GITHUB_TOKEN`,

@@ -79,7 +79,9 @@ jobs:
           rm -f opencode.json
           if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"\|^Error:' /tmp/opencode-output.txt; then
             echo "::error::OpenCode başarısız oldu (çıkış kodu $rc)."
-            for f in ~/.local/share/opencode/log/*.log; do [ -f "$f" ] && { echo "--- $f"; tail -n 80 "$f"; }; done
+            echo "--- Kullanılabilir ücretsiz modeller:"
+            opencode models groq 2>/dev/null | head -n 40 || true
+            opencode models openrouter 2>/dev/null | grep -i ':free\|/free' | head -n 40 || true
             exit 1
           fi
       - name: Server tests

@@ -22,6 +22,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.foundation.lazy.items
@@ -832,7 +836,7 @@ fun ApexHome() {
 
     val selectedLabel = if (selectedProvider == "auto") "Otomatik" else providers.firstOrNull { it.id == selectedProvider }?.label ?: selectedProvider
 
-    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF212121), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
+    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF000000), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
         if (enrollmentOpen) {
             AlertDialog(
                 onDismissRequest = { if (!enrollmentBusy) enrollmentOpen = false },
@@ -871,6 +875,16 @@ fun ApexHome() {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
+        var drawerSearchOpen by remember { mutableStateOf(false) }
+        var drawerQuery by remember { mutableStateOf("") }
+        var showAllChats by remember { mutableStateOf(false) }
+        var pendingDelete by remember { mutableStateOf<SavedChat?>(null) }
+        pendingDelete?.let { chat ->
+            AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") },
+                text = { Text(chat.title, maxLines = 2) },
+                confirmButton = { TextButton(onClick = { deleteSavedChat(chat); pendingDelete = null }) { Text("Sil", color = ErrorRed) } },
+                dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } })
+        }
         var nameInput by remember { mutableStateOf("") }
         val userName = remember(nameDialog) { prefs.getString("user_name", "")?.trim().orEmpty() }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -895,50 +909,79 @@ fun ApexHome() {
             gesturesEnabled = !liveVoice,
             scrimColor = Color.Black.copy(alpha = 0.55f),
             drawerContent = {
-                ModalDrawerSheet(drawerContainerColor = ApexCanvas, drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp), modifier = Modifier.width(312.dp)) {
-                    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Row(Modifier.padding(start = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Image(painter = painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)))
+                // ChatGPT-style drawer: dark grey sheet, large title + search, menu rows, a flat
+                // history list with the open chat highlighted, blue new-chat pill and a green avatar.
+                ModalDrawerSheet(drawerContainerColor = DrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(0.8f)) {
+                    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+                        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (drawerSearchOpen) {
+                                Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(48.dp)) {
+                                    Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                        if (drawerQuery.isEmpty()) Text("Sohbetlerde ara", color = TextMuted, fontSize = 16.sp)
+                                        BasicTextField(value = drawerQuery, onValueChange = { drawerQuery = it }, singleLine = true,
+                                            textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(TextMain), modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            } else {
+                                Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            }
                             Spacer(Modifier.width(10.dp))
-                            Text("APEX", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        DrawerRow(Icons.Outlined.Edit, "Yeni sohbet", enabled = !sending) { newChat(); closeDrawer() }
-                        Text("Sohbet geçmişi", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp))
-                        val fmt = remember { java.text.SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (chatMessages.isNotEmpty()) item(key = "current") {
-                                val title = chatMessages.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Şu anki sohbet"
-                                Surface(color = CardColor, shape = RoundedCornerShape(14.dp), onClick = { closeDrawer() }, modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        Text(title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                        Text("Şu anki sohbet", color = TextMuted, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                            if (archive.isEmpty() && chatMessages.isEmpty()) item(key = "empty") {
-                                Text("Henüz kayıtlı sohbet yok.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
-                            }
-                            items(archive, key = { it.id }) { chat ->
-                                Surface(color = Color.Transparent, shape = RoundedCornerShape(14.dp), onClick = { openSavedChat(chat); closeDrawer() }, modifier = Modifier.fillMaxWidth()) {
-                                    Row(Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(chat.title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Text(fmt.format(java.util.Date(chat.updatedAt)), color = TextMuted, fontSize = 12.sp)
-                                        }
-                                        IconButton(onClick = { deleteSavedChat(chat) }) {
-                                            Icon(Icons.Outlined.Delete, contentDescription = "Sohbeti sil", tint = TextMuted, modifier = Modifier.size(19.dp))
-                                        }
-                                    }
+                            Surface(color = Color.Transparent, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                                onClick = { drawerSearchOpen = !drawerSearchOpen; if (!drawerSearchOpen) drawerQuery = "" }, modifier = Modifier.size(52.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(if (drawerSearchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp))
                                 }
                             }
                         }
-                        HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 8.dp))
-                        DrawerRow(Icons.Default.Person, "Hitap adı") { closeDrawer(); nameInput = userName; nameDialog = true }
-                        DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true }
-                        DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() }
-                        DrawerRow(Icons.Default.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true }
-                        DrawerRow(Icons.Default.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") }
-                        Text(status, fontSize = 11.sp, color = if (isErrorStatus(status)) ErrorRed else TextMuted, maxLines = 2, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
+                        val query = drawerQuery.trim().lowercase(Locale("tr", "TR"))
+                        val shown = archive.filter { query.isEmpty() || it.title.lowercase(Locale("tr", "TR")).contains(query) }
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                            if (query.isEmpty()) {
+                                item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
+                                item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
+                                item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
+                                item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
+                                item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
+                                item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }
+                                if (chatMessages.isNotEmpty()) item(key = "current") {
+                                    val title = chatMessages.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Şu anki sohbet"
+                                    HistoryRow(title, selected = true, onClick = { closeDrawer() }, onLongClick = {})
+                                }
+                            }
+                            if (shown.isEmpty() && (query.isNotEmpty() || chatMessages.isEmpty())) item(key = "empty") {
+                                Text(if (query.isEmpty()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                            }
+                            val visible = if (showAllChats || query.isNotEmpty()) shown else shown.take(8)
+                            items(visible, key = { it.id }) { chat ->
+                                HistoryRow(chat.title, selected = false, onClick = { openSavedChat(chat); closeDrawer() }, onLongClick = { pendingDelete = chat })
+                            }
+                            if (!showAllChats && query.isEmpty() && shown.size > 8) item(key = "all") {
+                                Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp,
+                                    modifier = Modifier.fillMaxWidth().clickable { showAllChats = true }.padding(horizontal = 24.dp, vertical = 14.dp))
+                            }
+                            if (isErrorStatus(status)) item(key = "status") {
+                                Text(status, fontSize = 12.sp, color = ErrorRed, maxLines = 2, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = AccentBlue, shape = RoundedCornerShape(50), enabled = !sending, onClick = { newChat(); closeDrawer() }, modifier = Modifier.height(54.dp)) {
+                                Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Sohbet", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Surface(color = Color.Transparent, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                                onClick = { closeDrawer(); nameInput = userName; nameDialog = true }, modifier = Modifier.size(54.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(40.dp).clip(CircleShape).background(AvatarGreen), contentAlignment = Alignment.Center) {
+                                        Text(initials(userName), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1031,14 +1074,14 @@ fun ApexHome() {
                             }
                             Spacer(Modifier.width(4.dp))
                             Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(if (sending) CardBorder else Color.White)
+                                Modifier.size(38.dp).clip(CircleShape).background(if (sending) CardBorder else if (canSend) Color.White else AccentBlue)
                                     .clickable(enabled = !sending) { if (canSend) sendChat(command) else startVoiceMode() },
                                 contentAlignment = Alignment.Center
                             ) {
                                 when {
                                     sending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TextMain)
                                     canSend -> Icon(Icons.Default.ArrowUpward, contentDescription = "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
-                                    else -> Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.Black, modifier = Modifier.size(21.dp))
+                                    else -> Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp))
                                 }
                             }
                             }
@@ -1162,7 +1205,11 @@ private fun TwoLineMenuIcon(color: Color) {
         drawLine(color, androidx.compose.ui.geometry.Offset(size.width * 0.12f, y2), androidx.compose.ui.geometry.Offset(size.width * 0.66f, y2), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
-private val ApexCanvas = Color(0xFF212121)
+private val ApexCanvas = Color(0xFF000000)          // ChatGPT dark: pure black canvas
+private val DrawerColor = Color(0xFF212121)
+private val DrawerSelected = Color(0xFF424242)
+private val AccentBlue = Color(0xFF2F6BF2)
+private val AvatarGreen = Color(0xFF1FA463)
 private val CardColor = Color(0xFF303030)
 private val CardBorder = Color(0xFF424242)
 private val TextMain = Color(0xFFECECEC)
@@ -1220,13 +1267,27 @@ private fun isErrorStatus(s: String) =
 
 @Composable
 private fun DrawerRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(color = Color.Transparent, shape = RoundedCornerShape(14.dp), enabled = enabled, onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(21.dp))
-            Spacer(Modifier.width(14.dp))
-            Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 15.sp)
-        }
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.width(18.dp))
+        Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 18.sp)
     }
+}
+
+/** A chat in the drawer: flat full-width row, the open chat highlighted; long press to delete. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Text(title, color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().background(if (selected) DrawerSelected else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 24.dp, vertical = 16.dp))
+}
+
+/** Up to two initials for the avatar ("Fatih Koç" → "FK"); "A" when no name is set. */
+internal fun initials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "A"
+    return parts.take(2).joinToString("") { it.first().uppercase(Locale("tr", "TR")) }
 }
 
 @Composable

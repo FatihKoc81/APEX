@@ -123,6 +123,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Android: Gemini-style header (owner's screen recording, 2026-11-24): no pills or bar, two-line menu
   glyph, "APEX Otomatik ⌄" left-aligned next to it, pen and ⋯ on the right, 52 dp row; the
   conversation scrolls behind the status bar and the header under a dark fade.
+- Android colours/drawer like ChatGPT dark (owner's screenshot, 2026-11-24): pure black canvas,
+  drawer #212121 full height with "APEX" title + search, menu rows, flat history (open chat #424242,
+  long press to delete, "Tümünü gör…" after 8), blue "Sohbet" pill (#2F6BF2) and green initials avatar;
+  the voice button is blue.
 - Voice speed measured 2026-11-24 in production: 5 voice turns, all Groq `gpt-oss-120b`, server time
   0.32–1.08 s. Barge-in: while APEX speaks the recognizer stays open (`bargeIn`); `isBargeIn` stops TTS
   when the heard words are a short command (dur/sus/bekle/tamam…) or mostly not in the sentence being

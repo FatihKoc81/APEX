@@ -12,9 +12,9 @@ on:
         required: true
         type: string
       model:
-        description: "provider/model — ör. groq/openai/gpt-oss-120b veya openrouter/openrouter/free"
+        description: "provider/model — ör. openrouter/openrouter/free (Groq ücretsiz katmanı 8K token/dk ile OpenCode için yetersiz)"
         required: false
-        default: "groq/openai/gpt-oss-120b"
+        default: "openrouter/openrouter/free"
         type: string
       task_id:
         description: "APEX görev kimliği (isteğe bağlı)"
@@ -75,9 +75,10 @@ jobs:
           } > /tmp/opencode-prompt.txt
           set -o pipefail
           rc=0
-          opencode run --print-logs --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt || rc=$?
+          timeout 20m opencode run --print-logs --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt || rc=$?
           rm -f opencode.json
           if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"\|^Error:' /tmp/opencode-output.txt; then
+            [ "$rc" -eq 124 ] && echo "::error::OpenCode 20 dakika sınırını aştı ve durduruldu."
             echo "::error::OpenCode başarısız oldu (çıkış kodu $rc)."
             echo "--- Kullanılabilir ücretsiz modeller:"
             opencode models groq 2>/dev/null | head -n 40 || true

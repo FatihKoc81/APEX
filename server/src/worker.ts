@@ -109,7 +109,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 3. Execution with GitHub tools (Software manager, tier 3 workers)
   const execPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÖNETİCİ VE UZMAN RAPORLARI:\n${briefs.join("\n\n")}\n\nPlanı ve raporları kullanarak gerçek uygulamayı yap; sadece rapor yazıp bırakma. Görev bitmediyse sonraki tur için açık not bırak. Harici erişim veya ücretli işlem gerekiyorsa yapma, açıkça belirt.`;
-  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub deposunda dosya okuma/yazma ve Actions iş akışı başlatma araçların var; gerekiyorsa çağır. Sadece yapılandırılmış APEX deposunda ve izin verilen proje dosyalarında işlem yap. Her değişiklikten sonra sonucu kontrol et. ${honesty}`;
+  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub deposunda dosya okuma/yazma ve Actions iş akışı başlatma araçların var; gerekiyorsa çağır. Sadece yapılandırılmış APEX deposunda ve izin verilen proje dosyalarında işlem yap. Her değişiklikten sonra sonucu kontrol et. Birden çok dosyaya dokunan, derleme veya test gerektiren işleri kendin yazmak yerine OpenCode kodlama ajanına ver: dispatch_workflow aracını workflow "opencode-task.yml" ve inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"} ile çağır. OpenCode testleri çalıştırıp PR açar; PR'ı kullanıcı birleştirir. Gönderdiysen bunu ve PR'ın kullanıcı onayı beklediğini notlarına yaz. ${honesty}`;
   let execution="", execProvider:ProviderName|undefined;
   const execErrors:string[]=[];
   for(const provider of executorCandidates(configured)) {

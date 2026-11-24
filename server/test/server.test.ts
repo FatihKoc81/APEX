@@ -329,7 +329,9 @@ test("a hierarchy turn runs CEO → managers → executor → audit → CEO deci
   let toolProvider = "";
   globalThis.fetch = (async (url: any, init: any) => {
     toolProvider = String(url);
-    assert.ok(JSON.parse(init.body).tools, "executor sends GitHub tools");
+    const sent = JSON.parse(init.body);
+    assert.ok(sent.tools, "executor sends GitHub tools");
+    assert.match(sent.messages[0].content, /opencode-task\.yml/, "executor knows it can hand work to OpenCode");
     return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Uygulandı." } }] }), { status: 200 });
   }) as typeof fetch;
   try {
@@ -356,7 +358,8 @@ test("GET /agents returns the org chart without keys", async () => {
   assert.equal(body.ceo.activeProvider, "anthropic");
   assert.equal(body.managers.length, 6);
   assert.equal(body.specialists.length, 8);
-  assert.equal(body.workers.length, 8);
+  assert.equal(body.workers.length, 9);
+  assert.ok(body.workers.some((w: any) => w.id === "opencode" && w.parent === "yazilim"));
   assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "groq");
   assert.ok(body.specialists.every((s: any) => s.activeProvider !== "anthropic"));
 });

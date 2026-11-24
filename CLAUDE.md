@@ -31,14 +31,20 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   CEO (plan, assignment, final decision; the only paid lane, `anthropic`). Tier 1 managers: GPT
   (openai), Gemini (gemini), Yazılım (groq — executes GitHub tools), Sistem (openrouter),
   Kalite and Güvenlik (free gateways). Tier 2: 8 domain specialists picked from the CEO's
-  `EKİP:` line or by keywords (`APEX_MAX_SPECIALISTS`, default 3). Tier 3: 8 worker roles carried
-  inside the manager prompts. Rules: `PAID_PROVIDERS` = anthropic, deepseek (DeepSeek bills per
+  `EKİP:` line or by keywords (`APEX_MAX_SPECIALISTS`, default 3). Tier 3: 9 worker roles carried
+  inside the manager prompts, including the OpenCode coding agent (below). Rules: `PAID_PROVIDERS` = anthropic, deepseek (DeepSeek bills per
   token, owner decision 2026-11-23); no lane uses a paid provider unless it is the CEO's own
   (`anthropic`) or listed in `APEX_APPROVED_PAID_PROVIDERS`; on quota/error an agent
   moves to the next free provider; paid steps make the CEO return `BLOCKED` for owner approval.
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
+- `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
+  `workflow_dispatch` (inputs `prompt`, `model` default `groq/llama-3.3-70b-versatile`, `task_id`).
+  Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
+  owner's approval. Only `groq/`, `openrouter/`, `google/` models; keys from repository secrets.
+  The Yazılım executor hands multi-file / test-needing work to it via `dispatch_workflow`.
+  PRs opened with `GITHUB_TOKEN` do not trigger other workflows, so CI does not run on them.
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -53,7 +59,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
-| GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 8 workers with active/fallback provider |
+| GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
@@ -122,6 +128,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 5. Web search toggle is disabled in the app until a server-side search provider exists.
 6. Non-image attachments are sent by name only; add PDF/text extraction.
 7. Show the `/agents` org chart and per-tier task events in the Android app.
+8. Kimi (`KIMI_API_KEY`) and Evren (`FK_EVREN_API_KEY`) keys are in Render but not wired as
+   providers yet; Evren's base URL and pricing are unknown.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

@@ -73,8 +73,15 @@ jobs:
             echo "GÖREV:"
             printf '%s\n' "$PROMPT"
           } > /tmp/opencode-prompt.txt
-          opencode run --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt
+          set -o pipefail
+          rc=0
+          opencode run --print-logs --model "$MODEL" "$(cat /tmp/opencode-prompt.txt)" 2>&1 | tee /tmp/opencode-output.txt || rc=$?
           rm -f opencode.json
+          if [ "$rc" -ne 0 ] || grep -q '"name": "UnknownError"\|^Error:' /tmp/opencode-output.txt; then
+            echo "::error::OpenCode başarısız oldu (çıkış kodu $rc)."
+            for f in ~/.local/share/opencode/log/*.log; do [ -f "$f" ] && { echo "--- $f"; tail -n 80 "$f"; }; done
+            exit 1
+          fi
       - name: Server tests
         id: tests
         continue-on-error: true

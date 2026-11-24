@@ -201,6 +201,14 @@ test("a requested provider falls back to healthy providers before ones in cooldo
   assert.deepEqual(order, ["groq", "openrouter"]);
 });
 
+test("reasoning models get room to answer and short thinking", () => {
+  const b = llm.openAIBody("groq", "openai/gpt-oss-120b", [], 16);
+  assert.equal(b.max_tokens, 1024);
+  assert.equal(b.reasoning_effort, "low");
+  assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).max_tokens, 4096);
+  assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).reasoning_effort, undefined);
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

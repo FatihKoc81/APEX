@@ -193,6 +193,17 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
   }
 }
 
+/**
+ * Reasoning models (gpt-oss on Groq, many OpenRouter free models) spend part of
+ * max_tokens on hidden thinking; a tiny cap leaves the answer empty. Keep a floor
+ * (it is only a ceiling, short answers stay short) and ask gpt-oss to think briefly.
+ */
+export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number) {
+  const body: Record<string, unknown> = { model, messages, temperature: 0.3, max_tokens: Math.max(maxTokens, 1024), stream: false };
+  if (/gpt-oss/i.test(model) && provider !== "openrouter") body.reasoning_effort = "low";
+  return body;
+}
+
 async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInput): Promise<{ text: string; model: string }> {
   const msgs: any[] = [{ role: "system", content: input.system }];
   input.messages.forEach((m, i) => {
@@ -212,7 +223,7 @@ async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInp
   try {
     response = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST", headers, signal: input.signal,
-      body: JSON.stringify({ model, messages: msgs, temperature: 0.3, max_tokens: input.maxTokens, stream: false }),
+      body: JSON.stringify(openAIBody(cfg.id, model, msgs, input.maxTokens)),
     });
   } catch (e: any) {
     if (input.signal.aborted) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");

@@ -55,6 +55,15 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   PR branch; up to 3 reviews. Clean review + passing server tests → label `apex-onaylı`, approval
   comment (and an approving review if the repo allows it). Never merges. Its fix commits are pushed with
   `GITHUB_TOKEN`, so they do not re-trigger CI; pull the branch before pushing to a PR Ship has fixed.
+- `server/src/github.ts` — executor GitHub tools (owner decision 2026-11-24): every ordered app gets its
+  OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main);
+  "kendini güncelle" targets APEX itself, but only on branch `apex/<task>` + `open_pull_request` (never
+  main; Ship reviews, the owner merges). Multi-file commits via the Git data API; `.env`/keys never
+  written; APEX paths limited to `SELF_ROOTS`. `upload_files` commits the ZIP/files attached to the order
+  (stored as task `uploads`). `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
+  "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
+  Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write
+  (not verified from here: the session proxy hides the token's scope).
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -179,7 +188,20 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    service (custom domain in Render, CNAME in Cloudflare) and verify `/health`.
 4. Verify the APK on a real device (enroll, chat, fallback, retry, history after restart).
 5. Web search toggle is disabled in the app until a server-side search provider exists.
-6. Non-image attachments are sent by name only; add PDF/text extraction.
+6. Done 2026-11-24: `server/src/files.ts` (`expandAttachments`) reads ZIP (fflate; skips `.env`, keys,
+   binaries, entries > 2 MB, max 1000 entries / 5 MB per ZIP / 40 MB inflated), PDF
+   (unpdf) and text/code files into the last user
+   message (120k chars total) for `/chat` and `/tasks`; images stay image attachments.
+   The app used to send non-image files with empty `data` (the real cause of "ZIP açılamıyor"); it now
+   sends the bytes, the real display name, and uses a 10-minute call timeout for big uploads. Owner
+   decision (2026-11-24, after the 512 MB free-plan memory warning): 5 MB per file (images 8 MB); a bigger
+   project is sent as up to 4 ZIP parts in one message (multi-select), all read and all unpacked by
+   `upload_files`. Body limit 36 MB.
+6b. Done 2026-11-24 (owner request): APEX hands out files. `FILE_PROMPT` tells the model to write
+   ```dosya:<name> blocks; `server/src/outputs.ts` (`extractFiles`) cuts them out, packs
+   `x.zip/<path>` entries into one ZIP (fflate) and returns `files` from `/chat` (PDFs as text). The app
+   (`OutputFiles.kt`) renders PDFs with `PdfDocument`, shows file cards with "İndir" (MediaStore →
+   Downloads/APEX, then opens the file) and code blocks with a "Kopyala" button (`splitSegments`).
 7. Show the `/agents` org chart and per-tier task events in the Android app.
 8. Verified 2026-11-24 after PR #22 (`/admin/providers/test`): openai, anthropic, groq
    (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)

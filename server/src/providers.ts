@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-import { executeGithubTool } from "./github.js";
+import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js";
 import { sanitizeError } from "./logger.js";
 import { chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
@@ -20,11 +20,7 @@ export function providerStatus() {
   }));
 }
 
-const githubTools = [
- {type:"function",function:{name:"read_file",description:"Read a text file from the configured GitHub repository. Only approved project paths are allowed.",parameters:{type:"object",properties:{path:{type:"string"}},required:["path"],additionalProperties:false}}},
- {type:"function",function:{name:"write_file",description:"Create or update a text file in the configured GitHub repository. Provide the complete new file content. Changes are committed to the configured branch.",parameters:{type:"object",properties:{path:{type:"string"},content:{type:"string"},message:{type:"string"}},required:["path","content","message"],additionalProperties:false}}},
- {type:"function",function:{name:"dispatch_workflow",description:"Dispatch an existing GitHub Actions workflow file on the configured branch.",parameters:{type:"object",properties:{workflow:{type:"string"},inputs:{type:"object"}},required:["workflow"],additionalProperties:false}}}
-] as const;
+const githubTools = githubToolDefs;
 
 /** Thrown by the tool loop; `toolsExecuted` tells callers whether a fallback would repeat writes. */
 export class ToolLoopError extends Error {
@@ -32,12 +28,13 @@ export class ToolLoopError extends Error {
 }
 
 /** Tool-calling loop (GitHub tools) on any OpenAI-compatible provider. */
-export async function askWithTools(system:string,prompt:string,provider:ProviderName="openai"):Promise<string> {
+export async function askWithTools(system:string,prompt:string,provider:ProviderName="openai",ctx:ToolContext={}):Promise<string> {
  const cfg=providerConfigs().find(c=>c.id===provider)!;
  if(!cfg || cfg.kind!=="openai" || !cfg.configured) throw new ToolLoopError(provider,false,`${provider} araç çağrısı için yapılandırılmamış`);
  const messages:any[]=[{role:"system",content:system},{role:"user",content:prompt}];
  let finalText="", toolsExecuted=false;
- for(let round=0;round<8;round++) {
+ // Building an app takes several rounds (create repo, write files, check, fix).
+ for(let round=0;round<16;round++) {
    let data:any;
    try {
      const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto"})});
@@ -55,7 +52,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
    const calls=message.tool_calls||[]; if(!calls.length) return finalText||"(Yürütücü metin yanıtı üretmedi)";
    for(const call of calls) {
      let result:string;
-     try { const args=JSON.parse(call.function.arguments||"{}"); result=await executeGithubTool(call.function.name,args); }
+     try { const args=JSON.parse(call.function.arguments||"{}"); result=await executeGithubTool(call.function.name,args,ctx); }
      catch(e:any) { result=JSON.stringify({success:false,error:e.message||String(e)}); }
      toolsExecuted=true;
      messages.push({role:"tool",tool_call_id:call.id,content:result});

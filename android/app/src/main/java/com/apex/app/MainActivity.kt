@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -183,6 +184,7 @@ data class ChatMsg(
     val provider: String = "",
     val attachment: String = "",
     val error: Boolean = false,
+    val files: List<OutFile> = emptyList(),
 )
 
 data class ProviderInfo(val id: String, val label: String, val configured: Boolean, val model: String, val healthy: Boolean, val lastError: String)
@@ -194,14 +196,14 @@ private fun loadHistory(prefs: android.content.SharedPreferences): List<ChatMsg>
     val arr = JSONArray(prefs.getString("chat_history", "[]") ?: "[]")
     (0 until arr.length()).map { i ->
         val o = arr.getJSONObject(i)
-        ChatMsg(o.optString("role"), o.optString("text"), o.optString("provider"), o.optString("attachment"), o.optBoolean("error"))
+        ChatMsg(o.optString("role"), o.optString("text"), o.optString("provider"), o.optString("attachment"), o.optBoolean("error"), jsonToOutFiles(o.optJSONArray("files")))
     }.filter { it.role == "user" || it.role == "assistant" }
 } catch (_: Exception) { emptyList() }
 
 private fun saveHistory(prefs: android.content.SharedPreferences, messages: List<ChatMsg>) {
     val arr = JSONArray()
     messages.takeLast(200).forEach { m ->
-        arr.put(JSONObject().put("role", m.role).put("text", m.text).put("provider", m.provider).put("attachment", m.attachment).put("error", m.error))
+        arr.put(JSONObject().put("role", m.role).put("text", m.text).put("provider", m.provider).put("attachment", m.attachment).put("error", m.error).put("files", outFilesToJson(m.files)))
     }
     prefs.edit().putString("chat_history", arr.toString()).apply()
 }
@@ -295,6 +297,8 @@ fun ApexHome() {
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
+    // More parts sent with the same message (a big project as several ZIPs of up to 5 MB each).
+    var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var dubOpen by remember { mutableStateOf(false) }
@@ -475,35 +479,45 @@ fun ApexHome() {
         }.start()
     }
 
-    fun encodeAttachment(uri: Uri?): JSONArray {
+    fun encodeOne(uri: Uri): JSONArray {
         val attachments = JSONArray()
-        if (uri == null) return attachments
-        val mimeType = activity.contentResolver.getType(uri) ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
-        val fileName = uri.lastPathSegment?.substringAfterLast('/')?.take(120) ?: "ek-dosya"
-        if (mimeType.startsWith("image/")) {
-            val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Eklenen görsel okunamadı")
-            if (bytes.size > 8 * 1024 * 1024) throw Exception("Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin.")
-            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
-        } else {
-            attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", ""))
-        }
+        val resolver = activity.contentResolver
+        // Real file name (content:// Uris have ids like "msf:123" as their last segment).
+        val displayName = try {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) { null }
+        val fileName = (displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "ek-dosya").take(120)
+        val mimeType = resolver.getType(uri)?.takeIf { it != "application/octet-stream" }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
+            ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
+        // Owner decision (2026-11-24): files up to 5 MB each; bigger projects go as several ZIP parts.
+        val limit = if (mimeType.startsWith("image/")) 8L * 1024 * 1024 else 5L * 1024 * 1024
+        val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
+        if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
+        // Before this, non-image files were sent with empty data, so ZIPs never reached the server.
+        // Read at most limit + 1 bytes, so an unknown size (-1) can never load a huge file into memory.
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(64 * 1024); var total = 0L
+            while (true) { val n = input.read(buf); if (n < 0) break; total += n; if (total > limit) break; out.write(buf, 0, n) }
+            if (total > limit) ByteArray((limit + 1).toInt()) else out.toByteArray()
+        } ?: throw Exception("Eklenen dosya okunamadı")
+        if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
+        attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
     }
+    fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
+        val all = JSONArray()
+        for (u in listOfNotNull(uri) + extras) { val one = encodeOne(u); for (i in 0 until one.length()) all.put(one.get(i)) }
+        return all
+    }
 
-    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
-    fun startTask(instruction: String) {
+    /** Follow an agent task until it ends; progress shows in the typing indicator. */
+    fun pollTask(id: String) {
         val token = deviceToken
         sending = true
-        taskEvents = listOf("Görev sunucuya gönderiliyor")
+        taskEvents = listOf("Görev başladı")
         Thread {
             try {
-                val json = JSONObject().put("instruction", instruction).put("attachments", JSONArray()).toString()
-                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
-                val id = http.newCall(req).execute().use { r ->
-                    val raw = r.body?.string() ?: "{}"
-                    if (!r.isSuccessful) throw readError(r.code, raw)
-                    JSONObject(raw).getString("id")
-                }
                 while (true) {
                     Thread.sleep(2500)
                     val poll = Request.Builder().url(apiUrl("/tasks/$id")).header("Authorization", "Bearer $token").get().build()
@@ -533,10 +547,36 @@ fun ApexHome() {
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                    chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
                 activity.runOnUiThread { sending = false }
+            }
+        }.start()
+    }
+
+    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
+    fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList()) {
+        val token = deviceToken
+        sending = true
+        taskEvents = listOf("Görev sunucuya gönderiliyor")
+        Thread {
+            try {
+                val json = JSONObject().put("instruction", instruction).put("attachments", encodeAttachment(file, extras)).toString()
+                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
+                val client = if (json.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
+                val id = client.newCall(req).execute().use { r ->
+                    val raw = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) throw readError(r.code, raw)
+                    JSONObject(raw).getString("id")
+                }
+                activity.runOnUiThread { sending = false; pollTask(id) }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                    sending = false
+                }
             }
         }.start()
     }
@@ -549,15 +589,16 @@ fun ApexHome() {
         if (sending) return
         val text = rawText.trim()
         val fileToSend = if (isRetry) null else attachmentUri
+        val extrasToSend = if (isRetry) emptyList() else extraUris
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
         if (!isRetry) {
             chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
-            command = ""; attachmentUri = null; attachmentLabel = ""
+            command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
         }
         persist()
-        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim()); return }
+        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
 
         // Conversation context: successful turns only, most recent last.
         val history = chatMessages.filter { !it.error }.takeLast(30)
@@ -572,7 +613,7 @@ fun ApexHome() {
                 // Screen sharing: a voice turn carries the current screen frame.
                 val frame = if (voiceTurn && ScreenShare.active.value) ScreenShare.captureJpegBase64() else null
                 val attachments = if (frame != null) JSONArray().put(JSONObject().put("name", "ekran.jpg").put("mimeType", "image/jpeg").put("data", frame))
-                    else encodeAttachment(fileToSend)
+                    else encodeAttachment(fileToSend, extrasToSend)
                 val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", attachments)
                     .apply { if (voiceTurn) put("voice", true); if (frame != null) put("screen", true) }.toString()
                 var lastError: Exception? = null
@@ -581,7 +622,9 @@ fun ApexHome() {
                 for (attempt in 0..1) {
                     try {
                         val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
-                        reply = http.newCall(req).execute().use { r ->
+                        // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
+                        val client = if (body.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
+                        reply = client.newCall(req).execute().use { r ->
                             val raw = r.body?.string() ?: "{}"
                             if (!r.isSuccessful) throw readError(r.code, raw)
                             JSONObject(raw)
@@ -593,8 +636,13 @@ fun ApexHome() {
                 val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
                 val answer = result.optString("reply").trim()
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
+                // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
+                val outFiles = materializeFiles(activity, result.optJSONArray("files"))
                 activity.runOnUiThread {
-                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label))
+                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
+                    // The server turned the order into an agent task: follow it in this chat.
+                    val taskId = result.optString("taskId")
+                    if (taskId.isNotBlank()) mainHandler.post { pollTask(taskId) }
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
@@ -639,7 +687,7 @@ fun ApexHome() {
         val hadMessages = chatMessages.isNotEmpty()
         archiveCurrent()
         command = ""; chatMessages.clear(); taskEvents = emptyList()
-        attachmentUri = null; attachmentLabel = ""; persist()
+        attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""; persist()
         status = if (hadMessages) "YENİ SOHBET • ÖNCEKİ SOHBET GEÇMİŞE KAYDEDİLDİ" else "YENİ SOHBET"
     }
 
@@ -699,8 +747,12 @@ fun ApexHome() {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) { attachmentUri = uri; attachmentLabel = "Fotoğraf eklendi" }
     }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { attachmentUri = uri; attachmentLabel = "Dosya eklendi" }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            val picked = uris.take(4)
+            attachmentUri = picked.first(); extraUris = picked.drop(1)
+            attachmentLabel = if (picked.size == 1) "Dosya eklendi" else "${picked.size} dosya eklendi" + if (uris.size > 4) " (en fazla 4)" else ""
+        }
     }
     val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap != null) {
@@ -1062,7 +1114,16 @@ fun ApexHome() {
                                     showRetry = msg.error && index == chatMessages.lastIndex && !sending,
                                     onRetry = { retryLast() },
                                     onSpeak = { tts.speak(msg.text.take(3900), TextToSpeech.QUEUE_FLUSH, null, "apex-read-$index") },
-                                    onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg.text)); status = "KOPYALANDI" }
+                                    onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg.text)); toast(activity, "Kopyalandı") },
+                                    onCopyText = { t -> clipboard.setText(androidx.compose.ui.text.AnnotatedString(t)); toast(activity, "Kopyalandı") },
+                                    onDownload = { f ->
+                                        val uri = try { saveToDownloads(activity, f) } catch (_: Exception) { null }
+                                        if (uri == null) toast(activity, "Dosya kaydedilemedi")
+                                        else {
+                                            toast(activity, "İndirilenler/APEX klasörüne kaydedildi: ${f.name}")
+                                            openDownloaded(activity, uri, f.mimeType)
+                                        }
+                                    }
                                 )
                             }
                             if (sending) item { TypingIndicator(taskEvents) }
@@ -1074,7 +1135,7 @@ fun ApexHome() {
                     Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
                         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
-                            IconButton(onClick = { attachmentUri = null; attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
+                            IconButton(onClick = { attachmentUri = null; extraUris = emptyList(); attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Eki kaldır", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -1360,7 +1421,8 @@ private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit, onSpeak: () -> Unit, onCopy: () -> Unit) {
+private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit, onSpeak: () -> Unit, onCopy: () -> Unit,
+                          onCopyText: (String) -> Unit = {}, onDownload: (OutFile) -> Unit = {}) {
     if (msg.role == "user") {
         Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
             Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) {
@@ -1383,7 +1445,14 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
                 Icon(Icons.Default.Refresh, null, tint = TextMain, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Tekrar dene", color = TextMain)
             }
         } else {
-            SelectionContainer { Text(msg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+            // Prose as text, code blocks in their own box with a copy button.
+            splitSegments(msg.text).forEach { seg ->
+                when (seg) {
+                    is Segment.Prose -> SelectionContainer { Text(seg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+                    is Segment.Code -> CodeBlock(seg.lang, seg.code) { onCopyText(seg.code) }
+                }
+            }
+            msg.files.forEach { f -> FileCard(f) { onDownload(f) } }
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = TextMuted, modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.GraphicEq, contentDescription = "Sesli oku", tint = TextMuted, modifier = Modifier.size(18.dp)) }
@@ -1392,6 +1461,60 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
         }
     }
 }
+
+/** Code block with its language and a copy button (ChatGPT style). */
+@Composable
+private fun CodeBlock(lang: String, code: String, onCopy: () -> Unit) {
+    Surface(color = Color(0xFF171717), shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF262626)).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(lang.ifBlank { "metin" }, color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TextMuted, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kopyala", color = TextMuted, fontSize = 12.sp)
+                }
+            }
+            SelectionContainer {
+                Text(code, color = TextMain, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(14.dp))
+            }
+        }
+    }
+}
+
+/** A file APEX produced: icon, name, size and a download button. */
+@Composable
+private fun FileCard(file: OutFile, onDownload: () -> Unit) {
+    val icon = when {
+        file.mimeType == "application/pdf" -> Icons.Default.PictureAsPdf
+        file.mimeType == "application/zip" -> Icons.Default.FolderZip
+        else -> Icons.Default.Description
+    }
+    Surface(color = CardColor, shape = RoundedCornerShape(16.dp), onClick = onDownload, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(AccentBlue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(file.name, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(humanSize(file.size), color = TextMuted, fontSize = 12.sp)
+            }
+            Surface(color = AccentBlue, shape = RoundedCornerShape(50), onClick = onDownload) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("İndir", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+private fun toast(context: android.content.Context, text: String) =
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
 
 private val ThinkingOrange = Color(0xFFD97757)
 private val ThinkingWords = listOf("Düşünüyor", "Tartıyor", "Araştırıyor", "Bağlantı kuruyor", "Yanıtı hazırlıyor", "Gözden geçiriyor")
@@ -1454,9 +1577,9 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = glowSpin }.background(
-                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFF4FD8FF), Color(0xFF5B6CFF), Color(0xFF9B6BFF), Color(0xFF4FD8FF))), CircleShape))
+                    androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFFF2A2A), Color(0xFFB8BEC8), Color(0xFF8A0F0F), Color(0xFFFF2A2A))), CircleShape))
                 Box(Modifier.fillMaxSize(0.86f).background(
-                    androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF1B1F3A), Color(0xFF101327))), CircleShape),
+                    androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0xFF1A0A0A), Color(0xFF0A0A0A))), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(painter = painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.fillMaxSize(0.82f).clip(RoundedCornerShape(30.dp)))

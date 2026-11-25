@@ -7,7 +7,6 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -116,8 +114,9 @@ private fun downloadDub(context: Context, token: String, id: String): Uri {
     }
 }
 
+/** Dubbing panel shown inside the ⋯ bottom sheet (owner request 2026-11-25: no full page, rounded cards). */
 @Composable
-fun DubScreen(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAuthLoss: () -> Unit) {
+fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAuthLoss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var jobs by remember { mutableStateOf(loadDubJobs(prefs)) }
@@ -129,7 +128,6 @@ fun DubScreen(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAu
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var downloading by remember { mutableStateOf<String?>(null) }
-    BackHandler(onBack = onClose)
 
     fun fail(e: Exception) {
         if (e is ApiException && e.status == 401) { onAuthLoss(); onClose(); return }
@@ -186,71 +184,63 @@ fun DubScreen(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAu
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = ApexCanvas, contentColor = TextMain) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri", tint = TextMain) }
-                Text("Dublaj", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    val cardShape = RoundedCornerShape(18.dp)
+    val fieldShape = RoundedCornerShape(14.dp)
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextMain, unfocusedTextColor = TextMain, focusedBorderColor = AccentBlue, unfocusedBorderColor = CardBorder, focusedLabelColor = TextMuted, unfocusedLabelColor = TextMuted, cursorColor = TextMain)
+    Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Dublaj", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+        Text("Videoyu oyuncuların kendi sesiyle Türkçeye çevirir. 1 dakikalık video 15–40 dk sürebilir.",
+            color = TextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
+        Column(Modifier.fillMaxWidth().background(ApexCanvas, cardShape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(url, { url = it }, label = { Text("Video bağlantısı (https://…)") }, singleLine = true, shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(lang, { lang = it.take(3) }, label = { Text("Dil (ör. en)") }, singleLine = true, shape = fieldShape, colors = fieldColors, modifier = Modifier.width(130.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Dudak senkronu", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(lipsync, { lipsync = it }, colors = SwitchDefaults.colors(checkedTrackColor = AccentBlue))
             }
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                Text("Videoyu oyuncuların kendi sesiyle Türkçeye çevirir, istersen dudakları da uydurur. " +
-                    "Ücretsiz Kaggle GPU'sunda çalışır; 1 dakikalık video 15–40 dakika sürebilir.", color = TextMuted, fontSize = 14.sp)
-                Spacer(Modifier.height(16.dp))
-                val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextMain, unfocusedTextColor = TextMain, focusedBorderColor = AccentBlue, unfocusedBorderColor = CardBorder, focusedLabelColor = TextMuted, unfocusedLabelColor = TextMuted, cursorColor = TextMain)
-                OutlinedTextField(url, { url = it }, label = { Text("Video bağlantısı (https://…mp4)") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(lang, { lang = it.take(3) }, label = { Text("Kaynak dil, ör. en (boş = otomatik)") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Dudak senkronu", fontSize = 16.sp)
-                        Text("Daha uzun sürer; yüzü net çekimlerde iyi çalışır", color = TextMuted, fontSize = 12.sp)
-                    }
-                    Switch(lipsync, { lipsync = it }, colors = SwitchDefaults.colors(checkedTrackColor = AccentBlue))
-                }
-                Row(Modifier.fillMaxWidth().clickable { consent = !consent }.padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-                    Checkbox(consent, { consent = it }, colors = CheckboxDefaults.colors(checkedColor = AccentBlue))
-                    Text("Videonun haklarına sahibim ve sesi kopyalanacak kişiler izin verdi. Ses klonu modeli (XTTS-v2) yalnızca ticari olmayan kullanım içindir; videoya \"Yapay zekâ ile dublajlandı\" etiketi eklenir.",
-                        color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
-                }
-                Button(onClick = { start() }, enabled = !busy && consent && isHttpsUrl(url), colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 16.sp) }
-                if (url.isNotBlank() && !isHttpsUrl(url)) Text("Bağlantı https:// ile başlamalı.", color = ErrorRed, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                if (message.isNotBlank()) Text(message, color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+            Row(Modifier.fillMaxWidth().clickable { consent = !consent }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(consent, { consent = it }, colors = CheckboxDefaults.colors(checkedColor = AccentBlue))
+                Text("Haklar bende, seslerin sahipleri izin verdi. Ticari olmayan kullanım; videoya \"Yapay zekâ ile dublajlandı\" etiketi eklenir.",
+                    color = TextMuted, fontSize = 11.sp, lineHeight = 14.sp)
+            }
+            if (url.isNotBlank() && !isHttpsUrl(url)) Text("Bağlantı https:// ile başlamalı.", color = ErrorRed, fontSize = 12.sp)
+            Button(onClick = { start() }, enabled = !busy && consent && isHttpsUrl(url), shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue), modifier = Modifier.fillMaxWidth().height(46.dp)) {
+                Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 15.sp)
+            }
+            if (message.isNotBlank()) Text(message, color = TextMuted, fontSize = 12.sp)
+        }
 
-                Spacer(Modifier.height(24.dp))
-                Text("İşlerim", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                if (jobs.isEmpty()) Text("Henüz dublaj işi yok.", color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
-                val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
-                jobs.forEach { job ->
-                    val st = statuses[job.id]
-                    Column(Modifier.padding(top = 10.dp).fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp))
-                        .border(1.dp, CardBorder, RoundedCornerShape(14.dp)).padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(job.url.substringAfterLast('/').ifBlank { job.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
-                                Text(fmt.format(Date(job.createdAt)) + if (job.lipsync) " • dudak senkronu" else "", color = TextMuted, fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id) }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
-                            }
-                        }
+        Text("İşlerim", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
+        if (jobs.isEmpty()) Text("Henüz dublaj işi yok.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+        val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
+        jobs.forEach { job ->
+            val st = statuses[job.id]
+            Column(Modifier.fillMaxWidth().background(ApexCanvas, cardShape).padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(job.url.substringAfterLast('/').ifBlank { job.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
                         val label = dubStatusLabel(st, System.currentTimeMillis() - job.createdAt)
-                        Text(label, color = if (st?.status == "failed") ErrorRed else if (st?.status == "done") Color(0xFF7BE495) else TextMain, fontSize = 14.sp)
-                        Row(Modifier.padding(top = 6.dp)) {
-                            if (st?.status == "done" && st?.videoReady == true) {
-                                Button(onClick = { download(job) }, enabled = downloading == null, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) {
-                                    Text(if (downloading == job.id) "İndiriliyor…" else "İndir ve aç")
-                                }
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            if (st != null && st.runUrl.isNotBlank()) TextButton(onClick = {
-                                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
-                            }) { Text("GitHub'da gör", color = TextMuted) }
-                        }
+                        Text(fmt.format(Date(job.createdAt)) + " • " + label, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                            color = if (st?.status == "failed") ErrorRed else if (st?.status == "done") Color(0xFF7BE495) else TextMuted)
+                    }
+                    IconButton(onClick = { jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id) }) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
                     }
                 }
-                Spacer(Modifier.height(32.dp))
+                Row {
+                    if (st?.status == "done" && st.videoReady) {
+                        TextButton(onClick = { download(job) }, enabled = downloading == null) {
+                            Text(if (downloading == job.id) "İndiriliyor…" else "İndir ve aç", color = AccentBlue)
+                        }
+                    }
+                    if (st != null && st.runUrl.isNotBlank()) TextButton(onClick = {
+                        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
+                    }) { Text("GitHub'da gör", color = TextMuted) }
+                }
             }
         }
+        Spacer(Modifier.height(4.dp))
     }
 }

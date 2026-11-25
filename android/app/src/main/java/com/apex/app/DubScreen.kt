@@ -133,7 +133,7 @@ internal fun nextDubLang(code: String): String = DUB_LANGS[(DUB_LANGS.indexOf(co
 private const val DUB_CONSENT_KEY = "dub_consent"
 
 /** Same height as the + sheet (three 100 dp tiles + two rows), so both sheets open to the same line. */
-internal val DubPanelHeight = 248.dp
+internal val DubPanelHeight = 280.dp
 
 /**
  * Dubbing panel inside the ⋯ bottom sheet (owner request 2026-11-25): as tall as the + sheet, no

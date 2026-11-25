@@ -1374,8 +1374,7 @@ fun ApexHome() {
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (deviceToken.isBlank()) {
-                            Text("Dublaj", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
-                            SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Dublaj için davet koduyla giriş gerekli") { historyOpen = false; enrollmentOpen = true }
+                            SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Davet koduyla giriş") { historyOpen = false; enrollmentOpen = true }
                         } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() })
                     }
                 }

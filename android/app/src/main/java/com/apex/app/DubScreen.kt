@@ -9,13 +9,22 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -114,24 +123,42 @@ private fun downloadDub(context: Context, token: String, id: String): Uri {
     }
 }
 
-/** Dubbing panel shown inside the ⋯ bottom sheet (owner request 2026-11-25: no full page, rounded cards). */
+/** Source languages the tile cycles through ("" = detect automatically). */
+internal val DUB_LANGS = listOf("", "en", "de", "fr", "es", "it", "ru", "ar", "ja", "ko", "zh")
+
+internal fun dubLangLabel(code: String) = if (code.isBlank()) "Otomatik" else code.uppercase(Locale.ROOT)
+
+internal fun nextDubLang(code: String): String = DUB_LANGS[(DUB_LANGS.indexOf(code).coerceAtLeast(0) + 1) % DUB_LANGS.size]
+
+private const val DUB_CONSENT_KEY = "dub_consent"
+
+/** Same height as the + sheet (three 100 dp tiles + two rows), so both sheets open to the same line. */
+internal val DubPanelHeight = 248.dp
+
+/**
+ * Dubbing panel inside the ⋯ bottom sheet (owner request 2026-11-25): as tall as the + sheet, no
+ * explanatory text, tile buttons like the + sheet. Consent is asked once in a dialog.
+ */
 @Composable
 fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAuthLoss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var jobs by remember { mutableStateOf(loadDubJobs(prefs)) }
     val statuses = remember { mutableStateMapOf<String, DubJobStatus>() }
     var url by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf("") }
     var lipsync by remember { mutableStateOf(true) }
-    var consent by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
     var downloading by remember { mutableStateOf<String?>(null) }
+    var showJobs by remember { mutableStateOf(false) }
+    var askConsent by remember { mutableStateOf(false) }
+
+    fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
 
     fun fail(e: Exception) {
         if (e is ApiException && e.status == 401) { onAuthLoss(); onClose(); return }
-        message = e.message ?: "Sunucuya ulaşılamadı."
+        toast(e.message ?: "Sunucuya ulaşılamadı.")
     }
 
     suspend fun refresh(job: DubJob) {
@@ -149,9 +176,10 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     }
 
     fun start() {
-        busy = true; message = ""
+        if (!prefs.getBoolean(DUB_CONSENT_KEY, false)) { askConsent = true; return }
+        busy = true
         val body = JSONObject().put("sourceUrl", url.trim()).put("lipsync", lipsync).put("consent", true)
-        if (lang.isNotBlank()) body.put("sourceLang", lang.trim().lowercase(Locale.ROOT))
+        if (lang.isNotBlank()) body.put("sourceLang", lang)
         scope.launch {
             try {
                 val id = withContext(Dispatchers.IO) {
@@ -166,81 +194,124 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 val job = DubJob(id, url.trim(), System.currentTimeMillis(), lipsync)
                 jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
-                url = ""; message = "Dublaj başladı. Bu ekranı kapatabilirsin; durum burada güncellenir."
+                url = ""; showJobs = true; toast("Dublaj başladı")
             } catch (e: Exception) { fail(e) } finally { busy = false }
         }
     }
 
     fun download(job: DubJob) {
-        downloading = job.id; message = "Video indiriliyor…"
+        downloading = job.id
         scope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) { downloadDub(context, token, job.id) }
-                message = "Kaydedildi: Filmler/APEX"
+                toast("Kaydedildi: Filmler/APEX")
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (e: android.content.ActivityNotFoundException) {
-                message = "Kaydedildi: Filmler/APEX (açacak oynatıcı bulunamadı)"
+                toast("Kaydedildi: Filmler/APEX")
             } catch (e: Exception) { fail(e) } finally { downloading = null }
         }
     }
 
-    val cardShape = RoundedCornerShape(18.dp)
-    val fieldShape = RoundedCornerShape(14.dp)
-    val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextMain, unfocusedTextColor = TextMain, focusedBorderColor = AccentBlue, unfocusedBorderColor = CardBorder, focusedLabelColor = TextMuted, unfocusedLabelColor = TextMuted, cursorColor = TextMain)
-    Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Dublaj", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
-        Text("Videoyu oyuncuların kendi sesiyle Türkçeye çevirir. 1 dakikalık video 15–40 dk sürebilir.",
-            color = TextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
-        Column(Modifier.fillMaxWidth().background(ApexCanvas, cardShape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(url, { url = it }, label = { Text("Video bağlantısı (https://…)") }, singleLine = true, shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(lang, { lang = it.take(3) }, label = { Text("Dil (ör. en)") }, singleLine = true, shape = fieldShape, colors = fieldColors, modifier = Modifier.width(130.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("Dudak senkronu", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Switch(lipsync, { lipsync = it }, colors = SwitchDefaults.colors(checkedTrackColor = AccentBlue))
-            }
-            Row(Modifier.fillMaxWidth().clickable { consent = !consent }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(consent, { consent = it }, colors = CheckboxDefaults.colors(checkedColor = AccentBlue))
-                Text("Haklar bende, seslerin sahipleri izin verdi. Ticari olmayan kullanım; videoya \"Yapay zekâ ile dublajlandı\" etiketi eklenir.",
-                    color = TextMuted, fontSize = 11.sp, lineHeight = 14.sp)
-            }
-            if (url.isNotBlank() && !isHttpsUrl(url)) Text("Bağlantı https:// ile başlamalı.", color = ErrorRed, fontSize = 12.sp)
-            Button(onClick = { start() }, enabled = !busy && consent && isHttpsUrl(url), shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue), modifier = Modifier.fillMaxWidth().height(46.dp)) {
-                Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 15.sp)
-            }
-            if (message.isNotBlank()) Text(message, color = TextMuted, fontSize = 12.sp)
-        }
+    if (askConsent) AlertDialog(
+        onDismissRequest = { askConsent = false },
+        containerColor = CardColor,
+        title = { Text("Haklar sende mi?", color = TextMain) },
+        text = { Text("Videonun ve seslerin hakları sende, ticari olmayan kullanım. Videoya \"Yapay zekâ ile dublajlandı\" etiketi eklenir.", color = TextMuted) },
+        confirmButton = { TextButton(onClick = { askConsent = false; prefs.edit().putBoolean(DUB_CONSENT_KEY, true).apply(); start() }) { Text("Evet, başlat", color = AccentBlue) } },
+        dismissButton = { TextButton(onClick = { askConsent = false }) { Text("Vazgeç", color = TextMuted) } }
+    )
 
-        Text("İşlerim", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
-        if (jobs.isEmpty()) Text("Henüz dublaj işi yok.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-        val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
-        jobs.forEach { job ->
-            val st = statuses[job.id]
-            Column(Modifier.fillMaxWidth().background(ApexCanvas, cardShape).padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(job.url.substringAfterLast('/').ifBlank { job.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                        val label = dubStatusLabel(st, System.currentTimeMillis() - job.createdAt)
-                        Text(fmt.format(Date(job.createdAt)) + " • " + label, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                            color = if (st?.status == "failed") ErrorRed else if (st?.status == "done") Color(0xFF7BE495) else TextMuted)
-                    }
-                    IconButton(onClick = { jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id) }) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
-                    }
+    val urlOk = isHttpsUrl(url)
+    Column(Modifier.fillMaxWidth().height(DubPanelHeight), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!showJobs) {
+            // Link pill: paste button on the right, red outline only for a wrong link.
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).background(ApexCanvas, RoundedCornerShape(18.dp))
+                    .border(1.dp, if (url.isNotBlank() && !urlOk) ErrorRed else Color.Transparent, RoundedCornerShape(18.dp))
+                    .padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Link, contentDescription = null, tint = TextMuted, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(1f)) {
+                    if (url.isEmpty()) Text("Video bağlantısı", color = TextMuted, fontSize = 16.sp)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = url, onValueChange = { url = it.trim() }, singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(TextMain), modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                Row {
-                    if (st?.status == "done" && st.videoReady) {
-                        TextButton(onClick = { download(job) }, enabled = downloading == null) {
-                            Text(if (downloading == job.id) "İndiriliyor…" else "İndir ve aç", color = AccentBlue)
+                if (url.isEmpty()) IconButton(onClick = { clipboard.getText()?.text?.trim()?.let { url = it } }) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = "Yapıştır", tint = TextMain)
+                } else IconButton(onClick = { url = "" }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Temizle", tint = TextMuted)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DubTile(Icons.Outlined.Translate, dubLangLabel(lang), Modifier.weight(1f)) { lang = nextDubLang(lang) }
+                DubTile(Icons.Outlined.Face, "Dudak senk.", Modifier.weight(1f), active = lipsync) { lipsync = !lipsync }
+                DubTile(Icons.Outlined.VideoLibrary, if (jobs.isEmpty()) "İşlerim" else "İşlerim (${jobs.size})", Modifier.weight(1f)) { showJobs = true }
+            }
+            Button(
+                onClick = { start() }, enabled = !busy && urlOk, shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White, disabledContainerColor = ApexCanvas, disabledContentColor = TextMuted),
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                else Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showJobs = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri", tint = TextMain) }
+                Text("İşlerim", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (jobs.isEmpty()) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.VideoLibrary, contentDescription = "İş yok", tint = CardBorder, modifier = Modifier.size(44.dp))
+                }
+                val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
+                jobs.forEach { job ->
+                    val st = statuses[job.id]
+                    Row(Modifier.fillMaxWidth().background(ApexCanvas, RoundedCornerShape(18.dp)).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(job.url.substringAfterLast('/').ifBlank { job.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, color = TextMain)
+                            Text(fmt.format(Date(job.createdAt)) + " • " + dubStatusLabel(st, System.currentTimeMillis() - job.createdAt),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                                color = if (st?.status == "failed") ErrorRed else if (st?.status == "done") Color(0xFF7BE495) else TextMuted)
+                        }
+                        if (st?.status == "done" && st.videoReady) FilledIconButton(
+                            onClick = { download(job) }, enabled = downloading == null,
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = AccentBlue, contentColor = Color.White)
+                        ) {
+                            if (downloading == job.id) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Download, contentDescription = "İndir ve aç")
+                        }
+                        if (st != null && st.runUrl.isNotBlank()) IconButton(onClick = {
+                            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
+                        }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "GitHub'da gör", tint = TextMuted) }
+                        IconButton(onClick = { jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
                         }
                     }
-                    if (st != null && st.runUrl.isNotBlank()) TextButton(onClick = {
-                        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
-                    }) { Text("GitHub'da gör", color = TextMuted) }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** A 100 dp tile like the + sheet's Kamera/Fotoğraflar/Dosyalar; [active] adds a blue outline and icon. */
+@Composable
+private fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier.height(100.dp), color = ApexCanvas, shape = RoundedCornerShape(20.dp), onClick = onClick,
+        border = if (active) androidx.compose.foundation.BorderStroke(1.5.dp, AccentBlue) else null
+    ) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(icon, contentDescription = null, tint = if (active) AccentBlue else TextMain, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.height(8.dp)); Text(title, color = TextMain, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

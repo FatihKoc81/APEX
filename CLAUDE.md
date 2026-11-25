@@ -185,7 +185,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   restart at most twice per reply. Side effect: other apps' sound is muted while APEX is listening.
 
 - Dubbing (2026-11-24): drawer → **Dublaj** or the header ⋯ (owner request 2026-11-25: the ⋯ sheet is now only the
-  dubbing panel `DubPanel` in `DubScreen.kt`, no full page, rounded 18 dp cards; "Sohbeti paylaş" moved to the drawer). `server/src/dubbing.ts` dispatches
+  dubbing panel `DubPanel` in `DubScreen.kt`, no full page; same 248 dp height as the + sheet, no explanatory text: link pill with paste, tiles Dil (cycles Otomatik/EN/DE…) · Dudak senk. · İşlerim (jobs view in the same height), blue "Dublajı başlat"; consent asked once in a dialog, pref `dub_consent`; "Sohbeti paylaş" moved to the drawer). `server/src/dubbing.ts` dispatches
   `FatihKoc81/VIDEO-OTOMASYON` `.github/workflows/dub-kaggle.yml` (token `DUB_GITHUB_TOKEN` or `GITHUB_TOKEN`,
   needs Actions write on that repo; `DUB_GITHUB_REF` default `main`), which runs `dub_clone.py` in a private Kaggle
   GPU kernel (Demucs, Whisper, NLLB, XTTS-v2 voice clone — non-commercial licence, LatentSync lip sync). Stateless:

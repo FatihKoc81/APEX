@@ -247,6 +247,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
    Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
+10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
+   and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
+   e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`
+   every 5 min while a task is queued/running; `GET /tasks/:id` 404 is `task_not_found`; the app restarts a
+   lost order once from the beginning (`pollTask(…, instruction)`, attachments not resent). A deploy still kills
+   a running task; real fix = persistent store (Render Postgres / external DB).
 11. Dubbing go-live: merge VIDEO-OTOMASYON branch to `main`, add its secrets `KAGGLE_USERNAME`/`KAGGLE_KEY`,
    give Render `DUB_GITHUB_TOKEN` (fine-grained, VIDEO-OTOMASYON, Actions read/write), run one real job.
 

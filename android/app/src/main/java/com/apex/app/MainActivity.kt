@@ -559,8 +559,14 @@ fun ApexHome() {
         return all
     }
 
-    /** Follow an agent task until it ends; progress shows in the typing indicator. */
-    fun pollTask(id: String) {
+    // Set after startTask is defined below (local functions cannot be referenced before their declaration).
+    var restartTask: (String) -> Unit = {}
+    /**
+     * Follow an agent task until it ends; progress shows in the typing indicator.
+     * Render's free disk is wiped on every deploy/restart, so a running task can vanish (404
+     * task_not_found). Then the order is started again once, from the beginning.
+     */
+    fun pollTask(id: String, instruction: String? = null, restarted: Boolean = false) {
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev başladı")
@@ -602,7 +608,15 @@ fun ApexHome() {
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: ${e.message}", error = true)); taskEvents = emptyList(); persist()
+                    val lost = e is ApiException && e.status == 404
+                    if (lost && !instruction.isNullOrBlank() && !restarted) {
+                        chatMessages.add(ChatMsg("assistant", "Sunucu yeniden başladığı için görev kaydı silindi. Görevi baştan başlatıyorum.", "görev"))
+                        taskEvents = emptyList(); persist(); sending = false
+                        mainHandler.post { restartTask(instruction) }
+                        return@runOnUiThread
+                    }
+                    val reason = if (lost) "Sunucu yeniden başladığı için görev kaydı silindi. Emri tekrar gönderin." else e.message
+                    chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: $reason", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
                 activity.runOnUiThread { sending = false }
@@ -648,7 +662,7 @@ fun ApexHome() {
     }
 
     /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
-    fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList()) {
+    fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList(), restarted: Boolean = false) {
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev sunucuya gönderiliyor")
@@ -662,7 +676,7 @@ fun ApexHome() {
                     if (!r.isSuccessful) throw readError(r.code, raw)
                     JSONObject(raw).getString("id")
                 }
-                activity.runOnUiThread { sending = false; pollTask(id) }
+                activity.runOnUiThread { sending = false; pollTask(id, instruction, restarted) }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
@@ -672,6 +686,7 @@ fun ApexHome() {
             }
         }.start()
     }
+    restartTask = { instruction -> startTask(instruction, restarted = true) }
 
     /**
      * Send a chat message. Guarded by [sending] so a double tap cannot create a
@@ -737,7 +752,7 @@ fun ApexHome() {
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
                     // The server turned the order into an agent task: follow it in this chat.
                     val taskId = result.optString("taskId")
-                    if (taskId.isNotBlank()) mainHandler.post { pollTask(taskId) }
+                    if (taskId.isNotBlank()) mainHandler.post { pollTask(taskId, message) }
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {

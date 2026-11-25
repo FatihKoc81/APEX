@@ -205,7 +205,7 @@ export function createApp() {
     const id = createTask(expanded.text ? `${instruction}\n\n${expanded.text}` : instruction, expanded.attachments, uploads);
     return res.status(202).json({ id, status: "queued" });
   });
-  app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "not found" }); });
+  app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "Görev bulunamadı: sunucu yeniden başladığı için görev kaydı silinmiş olabilir.", code: "task_not_found" }); });
   // The owner's explicit "birleştir" in the app: merge the PRs this task opened (green checks only).
   app.post("/tasks/:id/merge", requireDevice, rateLimit({ name: "merge", windowMs: 60_000, max: 6, key: deviceKey }), async (req, res) => {
     if (req.body?.confirm !== true) return res.status(400).json({ error: "Birleştirme için açık onay gerekli", code: "confirm_required" });

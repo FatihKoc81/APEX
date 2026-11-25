@@ -774,3 +774,29 @@ test("POST /chat voice mode uses the short spoken prompt and a fast provider fir
   assert.equal(seen[0].id, "openrouter");
   assert.doesNotMatch(seen[0].system, /sesli/);
 });
+
+test("unknown task id answers 404 task_not_found so the app can restart the task", async () => {
+  const token = await enroll();
+  const r = await fetch(`${base}/tasks/does-not-exist`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 404);
+  assert.equal((await r.json()).code, "task_not_found");
+});
+
+test("keep-alive pings /health only while a task is queued or running", async () => {
+  const { keepAliveTick } = await import("../src/keepalive.js");
+  const { db } = await import("../src/db.js");
+  const realFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (u: any) => { urls.push(String(u)); return new Response("{}"); }) as any;
+  try {
+    db.prepare("UPDATE tasks SET status='completed' WHERE status IN ('queued','running')").run();
+    assert.equal(await keepAliveTick("https://apex.example"), false);
+    assert.equal(await keepAliveTick(undefined), false);
+    db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES('ka-1','x','running',?,?)").run(new Date().toISOString(), new Date().toISOString());
+    assert.equal(await keepAliveTick("https://apex.example/"), true);
+    assert.deepEqual(urls, ["https://apex.example/health"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    db.prepare("DELETE FROM tasks WHERE id='ka-1'").run();
+  }
+});

@@ -559,6 +559,8 @@ fun ApexHome() {
         return all
     }
 
+    // Set after startTask is defined below (local functions cannot be referenced before their declaration).
+    var restartTask: (String) -> Unit = {}
     /**
      * Follow an agent task until it ends; progress shows in the typing indicator.
      * Render's free disk is wiped on every deploy/restart, so a running task can vanish (404
@@ -610,7 +612,7 @@ fun ApexHome() {
                     if (lost && !instruction.isNullOrBlank() && !restarted) {
                         chatMessages.add(ChatMsg("assistant", "Sunucu yeniden başladığı için görev kaydı silindi. Görevi baştan başlatıyorum.", "görev"))
                         taskEvents = emptyList(); persist(); sending = false
-                        mainHandler.post { startTask(instruction, restarted = true) }
+                        mainHandler.post { restartTask(instruction) }
                         return@runOnUiThread
                     }
                     val reason = if (lost) "Sunucu yeniden başladığı için görev kaydı silindi. Emri tekrar gönderin." else e.message
@@ -684,6 +686,7 @@ fun ApexHome() {
             }
         }.start()
     }
+    restartTask = { instruction -> startTask(instruction, restarted = true) }
 
     /**
      * Send a chat message. Guarded by [sending] so a double tap cannot create a

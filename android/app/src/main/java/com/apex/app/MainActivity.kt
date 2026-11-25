@@ -404,7 +404,6 @@ fun ApexHome() {
     fun persist() = saveHistory(prefs, chatMessages.toList())
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
-    var videoOpen by remember { mutableStateOf(false) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -1354,7 +1353,6 @@ fun ApexHome() {
                     IconButton(onClick = { newChat() }, enabled = !sending) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet (öncekisi geçmişe kaydedilir)", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(22.dp))
                     }
-                    IconButton(onClick = { videoOpen = true }) { LetterBadge("V", VideoRed, "Video") }
                     IconButton(onClick = { historyOpen = true }) { LetterBadge("D", AccentBlue, "Dublaj") }
                 }
             }
@@ -1378,26 +1376,6 @@ fun ApexHome() {
                         if (deviceToken.isBlank()) {
                             SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Davet koduyla giriş") { historyOpen = false; enrollmentOpen = true }
                         } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() })
-                    }
-                }
-            }
-
-            if (videoOpen) {
-                ModalBottomSheet(
-                    onDismissRequest = { videoOpen = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = CardColor,
-                    contentColor = TextMain,
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).width(36.dp).height(5.dp).background(CardBorder, RoundedCornerShape(50))) }
-                ) {
-                    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp).height(DubPanelHeight)
-                        .background(ApexCanvas, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            LetterBadge("V", VideoRed, null, size = 72.dp)
-                            Spacer(Modifier.height(14.dp))
-                            Text("Video yakında", color = TextMuted, fontSize = 15.sp)
-                        }
                     }
                 }
             }
@@ -1437,11 +1415,8 @@ fun ApexHome() {
 
 private val HeaderHeight = 52.dp
 
-internal val VideoRed = Color(0xFFE53935)            // the red of the APEX logo's X
-
 /**
- * Header monogram (owner request 2026-11-25): a shaped letter instead of ⋯ — "D" for dubbing,
- * "V" for video. Bold italic letter with a steel-to-accent gradient inside a rounded outline.
+ * Header monogram (owner request 2026-11-25): a shaped letter instead of ⋯ — "D" for dubbing. Bold italic letter with a steel-to-accent gradient inside a rounded outline.
  */
 @Composable
 internal fun LetterBadge(letter: String, accent: Color, description: String?, size: androidx.compose.ui.unit.Dp = 28.dp) {

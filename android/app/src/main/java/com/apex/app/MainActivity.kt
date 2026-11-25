@@ -349,7 +349,6 @@ fun ApexHome() {
     var pendingMergeTask by remember { mutableStateOf(prefs.getString("pending_merge_task", null)) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
-    var dubOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -1147,7 +1146,8 @@ fun ApexHome() {
                         val shown = archive.filter { query.isEmpty() || it.title.lowercase(Locale("tr", "TR")).contains(query) }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                             if (query.isEmpty()) {
-                                item(key = "m0") { DrawerRow(Icons.Default.RecordVoiceOver, "Dublaj") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else dubOpen = true } }
+                                item(key = "m0") { DrawerRow(Icons.Default.RecordVoiceOver, "Dublaj") { closeDrawer(); historyOpen = true } }
+                                item(key = "m0b") { DrawerRow(Icons.Outlined.Share, "Sohbeti paylaş") { closeDrawer(); if (chatMessages.isNotEmpty()) shareChat() else toast(activity, "Paylaşılacak sohbet yok") } }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
                                 item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
@@ -1363,24 +1363,20 @@ fun ApexHome() {
                 onTap = { voiceTap() }, onEnd = { stopVoiceMode() }, onToggleScreen = { toggleScreenShare() }
             )
 
-            if (dubOpen && deviceToken.isNotBlank()) DubScreen(
-                token = deviceToken, prefs = prefs,
-                onClose = { dubOpen = false }, onAuthLoss = { handleAuthLoss() }
-            )
-
             if (historyOpen) {
                 ModalBottomSheet(
                     onDismissRequest = { historyOpen = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     containerColor = CardColor,
                     contentColor = TextMain,
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).width(36.dp).height(5.dp).background(CardBorder, RoundedCornerShape(50))) }
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Seçenekler", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
-                        SheetRow(Icons.Outlined.Share, "Sohbeti paylaş", "Mevcut sohbeti metin olarak gönder veya kaydet", enabled = chatMessages.isNotEmpty()) { historyOpen = false; shareChat() }
-                        SheetRow(Icons.Default.GraphicEq, "Sesli sohbet", "APEX ile konuşarak sohbet et") { historyOpen = false; startVoiceMode() }
-                        SheetRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları", "Modeller ve bağlantı testi") { historyOpen = false; connectorsOpen = true }
+                        if (deviceToken.isBlank()) {
+                            Text("Dublaj", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
+                            SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Dublaj için davet koduyla giriş gerekli") { historyOpen = false; enrollmentOpen = true }
+                        } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() })
                     }
                 }
             }

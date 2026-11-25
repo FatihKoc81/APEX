@@ -18,7 +18,7 @@ export class DubError extends Error {
 
 export const dubConfigured = () => Boolean(token());
 
-async function gh(path: string, init: RequestInit = {}): Promise<Response> {
+export async function gh(path: string, init: RequestInit = {}, missing = "Dublaj iş akışı bulunamadı (dub-kaggle.yml main dalında olmalı)."): Promise<Response> {
   if (!token()) throw new DubError(503, "dub_not_configured", "Dublaj için sunucuda DUB_GITHUB_TOKEN (veya GITHUB_TOKEN) tanımlı değil.");
   const url = path.startsWith("https://") ? path : `https://api.github.com/repos/${repo()}/${path}`;
   const res = await fetch(url, {
@@ -26,10 +26,10 @@ async function gh(path: string, init: RequestInit = {}): Promise<Response> {
     headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "apex-server", ...(init.headers || {}) },
   });
   if (res.status === 401 || res.status === 403) throw new DubError(502, "dub_github_denied", "GitHub erişimi reddedildi: token'ın VIDEO-OTOMASYON deposunda Actions izni olmalı.");
-  if (res.status === 404 && init.method === "POST") throw new DubError(502, "dub_workflow_missing", "Dublaj iş akışı bulunamadı (dub-kaggle.yml main dalında olmalı).");
+  if (res.status === 404 && init.method === "POST") throw new DubError(502, "dub_workflow_missing", missing);
   return res;
 }
-async function ghJson(path: string): Promise<any> {
+export async function ghJson(path: string): Promise<any> {
   const res = await gh(path);
   if (!res.ok) throw new DubError(502, "dub_github_error", `GitHub API HTTP ${res.status}`);
   return res.json();

@@ -93,7 +93,7 @@ private val downloadHttp by lazy {
     http.newBuilder().readTimeout(5, TimeUnit.MINUTES).callTimeout(20, TimeUnit.MINUTES).build()
 }
 
-private fun apiGet(path: String, token: String): JSONObject {
+internal fun apiGet(path: String, token: String): JSONObject {
     val req = Request.Builder().url(apiUrl(path)).header("Authorization", "Bearer $token").get().build()
     return http.newCall(req).execute().use { r ->
         val raw = r.body?.string() ?: "{}"
@@ -103,14 +103,17 @@ private fun apiGet(path: String, token: String): JSONObject {
 }
 
 /** Downloads the dubbed video into Movies/APEX and returns its content URI (Android 10+). */
-private fun downloadDub(context: Context, token: String, id: String): Uri {
+private fun downloadDub(context: Context, token: String, id: String): Uri = downloadToMovies(context, token, "/dub/$id/video", "APEX-dublaj-$id.mp4")
+
+/** Streams an MP4 from the API into Movies/APEX and returns its content URI (Android 10+). */
+internal fun downloadToMovies(context: Context, token: String, path: String, displayName: String): Uri {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("Videoyu kaydetmek için Android 10 veya üstü gerekli.")
-    val req = Request.Builder().url(apiUrl("/dub/$id/video")).header("Authorization", "Bearer $token").get().build()
+    val req = Request.Builder().url(apiUrl(path)).header("Authorization", "Bearer $token").get().build()
     return downloadHttp.newCall(req).execute().use { r ->
         if (!r.isSuccessful) throw readError(r.code, r.body?.string() ?: "")
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "APEX-dublaj-$id.mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/APEX")
             put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -347,7 +350,7 @@ internal fun dubSheetSwipe(full: Boolean, dy: Float): Boolean? = when {
 
 /** A 100 dp tile like the + sheet's Kamera/Fotoğraflar/Dosyalar; [active] adds a blue outline and icon. */
 @Composable
-private fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
+internal fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, modifier: Modifier, active: Boolean = false, onClick: () -> Unit) {
     Surface(
         modifier = modifier.height(100.dp), color = ApexCanvas, shape = RoundedCornerShape(20.dp), onClick = onClick,
         border = if (active) androidx.compose.foundation.BorderStroke(1.5.dp, AccentBlue) else null

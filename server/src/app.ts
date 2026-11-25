@@ -12,6 +12,7 @@ import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerCon
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
+import { VIDEO_ID_RE, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
 const startedAt = Date.now();
@@ -41,6 +42,13 @@ const dubSchema = z.object({
   lipsync: z.boolean().default(true),
   // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
   consent: z.literal(true),
+});
+
+const videoSchema = z.object({
+  prompt: z.string().trim().max(1500).default(""),
+  aspect: z.enum(["9:16", "16:9"]).default("9:16"),
+  durationSeconds: z.number().int().min(15).max(180).default(60),
+  voice: z.enum(["erkek", "kadın"]).default("erkek"),
 });
 
 // Live voice mode: short spoken answers from a fast provider.
@@ -257,6 +265,38 @@ export function createApp() {
       res.setHeader("content-length", String(video.length));
       return res.end(video);
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
+  });
+
+  // Video generation (formerly NEXORA): VIDEO-OTOMASYON generate-video.yml, stateless like dubbing.
+  const videoFail = (res: Response, e: any, requestId: string) => {
+    if (e instanceof DubError) return res.status(e.status).json({ error: e.message, code: e.code });
+    log.error("video.unexpected", { requestId, error: sanitizeError(e?.message) });
+    return res.status(502).json({ error: "Video servisine ulaşılamadı", code: "video_unavailable" });
+  };
+  app.post("/video", requireDevice, rateLimit({ name: "video", windowMs: 60 * 60_000, max: Number(process.env.APEX_VIDEO_RATE_PER_HOUR || 10), key: deviceKey }), async (req, res) => {
+    const parsed = videoSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz video isteği", code: "invalid_request" });
+    try {
+      const { id } = await startVideo(parsed.data);
+      log.info("video.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, videoId: id, aspect: parsed.data.aspect, seconds: parsed.data.durationSeconds });
+      return res.status(202).json({ id, status: "pending" });
+    } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+  app.get("/video/:id", requireDevice, rateLimit({ name: "video-status", windowMs: 60_000, max: 60, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!VIDEO_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try { return res.json(await videoStatus(id)); } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+  app.get("/video/:id/file", requireDevice, rateLimit({ name: "video-file", windowMs: 10 * 60_000, max: 10, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!VIDEO_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try {
+      const video = await videoFile(id);
+      res.setHeader("content-type", "video/mp4");
+      res.setHeader("content-disposition", `attachment; filename="video-${id}.mp4"`);
+      res.setHeader("content-length", String(video.length));
+      return res.end(video);
+    } catch (e) { return videoFail(res, e, (req as any).requestId); }
   });
 
   app.get("/admin/devices", requireAdmin, (_req, res) => res.json(listDevices()));

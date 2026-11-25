@@ -98,6 +98,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
+| POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
+| GET | `/video/:id`, `/video/:id/file` | device | same states as dubbing; MP4 from artifact `video-<id>` |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
 ## Commands
@@ -191,6 +193,16 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   GPU kernel (Demucs, Whisper, NLLB, XTTS-v2 voice clone — non-commercial licence, LatentSync lip sync). Stateless:
   the job id lives in the run name `Dublaj <id>`; jobs are listed per device in SharedPreferences `dub_jobs`; the
   video is saved to Movies/APEX (Android 10+). Unit tests only; the Kaggle/GPU path has not run for real yet.
+
+- Video (NEXORA moved into APEX, owner request 2026-11-25): the header pen is now a stylised V (`VeeIcon`);
+  a new chat is the drawer's "Sohbet" pill. V opens `VideoSheet` (`VideoScreen.kt`, own overlay, not
+  ModalBottomSheet): same height as the + sheet (280 dp content), drag up → full screen with the job list,
+  drag down → back / close. Tiles: oran 9:16/16:9 · süre 30/60/90/120 · ses Erkek/Kadın · İşlerim; prompt pill;
+  blue "Videoyu oluştur". Jobs in SharedPreferences `video_jobs`. `server/src/video.ts` dispatches
+  `generate-video.yml` (same token as dubbing); `video_pipeline.py` there: script via free Groq
+  (`DUB_LLM_API_KEY`, else `OPENAI_API_KEY`), edge-tts voice, Pixabay clips (`PIXABAY_API_KEY`, else dark
+  background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
+  was not built locally (no Android SDK here; CI builds it).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

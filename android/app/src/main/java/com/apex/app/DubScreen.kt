@@ -29,6 +29,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -222,8 +226,35 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     )
 
     val urlOk = isHttpsUrl(url)
-    Column(Modifier.fillMaxWidth().height(DubPanelHeight), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!showJobs) {
+    // Opens as tall as the + sheet every time; a swipe up makes it full screen, a swipe down shrinks it
+    // back (and a second swipe down closes the sheet as usual).
+    var full by remember { mutableStateOf(false) }
+    val fullHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val panelHeight by androidx.compose.animation.core.animateDpAsState(if (full) fullHeight else DubPanelHeight, label = "dubHeight")
+    Column(
+        Modifier.fillMaxWidth().height(panelHeight).pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var total = 0f
+                var mine = false
+                var passed = false
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if (mine) { change.consume(); continue }
+                    if (passed) continue
+                    if (change.isConsumed) { passed = true; continue }   // an inner list is scrolling
+                    total += change.positionChange().y
+                    if (kotlin.math.abs(total) > viewConfiguration.touchSlop) {
+                        val expand = dubSheetSwipe(full, total)
+                        if (expand != null) { full = expand; mine = true; change.consume() } else passed = true
+                    }
+                }
+            }
+        },
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (!showJobs || full) {
             // Link pill: paste button on the right, red outline only for a wrong link.
             Row(
                 Modifier.fillMaxWidth().height(56.dp).background(ApexCanvas, RoundedCornerShape(18.dp))
@@ -255,16 +286,18 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
             Button(
                 onClick = { start() }, enabled = !busy && urlOk, shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White, disabledContainerColor = ApexCanvas, disabledContentColor = TextMuted),
-                modifier = Modifier.fillMaxWidth().weight(1f)
+                modifier = if (full) Modifier.fillMaxWidth().height(72.dp) else Modifier.fillMaxWidth().weight(1f)
             ) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                 else Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showJobs = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri", tint = TextMain) }
+        }
+        if (showJobs || full) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!full) IconButton(onClick = { showJobs = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri", tint = TextMain) }
+                else Spacer(Modifier.width(6.dp))
                 Text("İşlerim", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -300,6 +333,16 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
             }
         }
     }
+}
+
+/**
+ * Swipe on the dubbing sheet: up while compact → true (full screen), down while full → false
+ * (back to the + sheet height), anything else → null (the sheet handles it, e.g. closes).
+ */
+internal fun dubSheetSwipe(full: Boolean, dy: Float): Boolean? = when {
+    dy < 0 && !full -> true
+    dy > 0 && full -> false
+    else -> null
 }
 
 /** A 100 dp tile like the + sheet's Kamera/Fotoğraflar/Dosyalar; [active] adds a blue outline and icon. */

@@ -19,6 +19,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Edit
@@ -1351,9 +1353,7 @@ fun ApexHome() {
                     IconButton(onClick = { newChat() }, enabled = !sending) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet (öncekisi geçmişe kaydedilir)", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(22.dp))
                     }
-                    IconButton(onClick = { historyOpen = true }) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = "Seçenekler", tint = TextMain, modifier = Modifier.size(24.dp))
-                    }
+                    IconButton(onClick = { historyOpen = true }) { LetterBadge("D", AccentBlue, "Dublaj") }
                 }
             }
 
@@ -1414,6 +1414,28 @@ fun ApexHome() {
 }
 
 private val HeaderHeight = 52.dp
+
+/**
+ * Header monogram (owner request 2026-11-25): a shaped letter instead of ⋯ — "D" for dubbing. Bold italic letter with a steel-to-accent gradient inside a rounded outline.
+ */
+@Composable
+internal fun LetterBadge(letter: String, accent: Color, description: String?, size: androidx.compose.ui.unit.Dp = 28.dp) {
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), accent))
+    Box(
+        Modifier.size(size)
+            .border(androidx.compose.foundation.BorderStroke((size.value / 18f).dp, brush), RoundedCornerShape(size * 0.3f))
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            letter,
+            style = androidx.compose.ui.text.TextStyle(
+                brush = brush, fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, letterSpacing = 0.sp
+            )
+        )
+    }
+}
 
 /** Gemini's menu glyph: two thin lines, the lower one shorter. */
 @Composable

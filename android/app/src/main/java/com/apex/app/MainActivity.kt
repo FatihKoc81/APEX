@@ -105,11 +105,7 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
                 if (downloadUrl.isNullOrBlank()) {
                     android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
                 } else {
-                    android.app.AlertDialog.Builder(activity)
-                        .setTitle("$appTitle güncellemesi")
-                        .setMessage("$releaseName sürümü indirilsin ve kurulsun mu?")
-                        .setNegativeButton("Şimdi değil", null)
-                        .setPositiveButton("İndir ve kur") { _, _ ->
+                    showUpdateCard(activity, "$appTitle güncellemesi", "$releaseName sürümü indirilsin ve kurulsun mu?") {
                             try {
                                 if (android.os.Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
                                     val settings = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -149,7 +145,7 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
                             } catch (e: Exception) {
                                 android.widget.Toast.makeText(activity, e.message ?: "Güncelleme başlatılamadı", android.widget.Toast.LENGTH_LONG).show()
                             }
-                        }.show()
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -158,6 +154,56 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
             }
         }
     }.start()
+}
+
+/** Update prompt styled like the owner's F-TRADE card: dark navy, rounded corners, blue outline, outlined buttons. */
+private fun showUpdateCard(activity: ComponentActivity, title: String, message: String, onInstall: () -> Unit) {
+    val density = activity.resources.displayMetrics.density
+    fun px(dp: Int) = (dp * density).toInt()
+    fun outline(radiusDp: Int, fill: Int, stroke: Int) = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = px(radiusDp).toFloat(); setColor(fill); setStroke(px(2), stroke)
+    }
+    val dialog = android.app.Dialog(activity)
+    val card = android.widget.LinearLayout(activity).apply {
+        orientation = android.widget.LinearLayout.VERTICAL
+        setPadding(px(22), px(22), px(22), px(20))
+        background = outline(24, 0xFF0B1424.toInt(), 0xFF2A6FD6.toInt())
+    }
+    card.addView(android.widget.TextView(activity).apply {
+        text = title.uppercase(Locale("tr", "TR"))
+        setTextColor(android.graphics.Color.WHITE)
+        textSize = 18f
+        letterSpacing = 0.04f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+    })
+    card.addView(android.widget.TextView(activity).apply {
+        text = message
+        setTextColor(0xFFAEB9CC.toInt())
+        textSize = 15f
+        setLineSpacing(0f, 1.15f)
+        setPadding(0, px(10), 0, 0)
+    })
+    fun button(label: String, stroke: Int, textColor: Int, topDp: Int, onClick: () -> Unit) {
+        card.addView(android.widget.TextView(activity).apply {
+            text = label
+            gravity = android.view.Gravity.CENTER
+            setTextColor(textColor)
+            textSize = 15f
+            letterSpacing = 0.03f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = outline(16, android.graphics.Color.TRANSPARENT, stroke)
+            isClickable = true
+            setOnClickListener { dialog.dismiss(); onClick() }
+        }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(52)).apply { topMargin = px(topDp) })
+    }
+    button("İNDİR VE KUR", 0xFF2F8BFF.toInt(), 0xFF4DA8FF.toInt(), 22, onInstall)
+    button("ŞİMDİ DEĞİL", 0xFF566275.toInt(), 0xFFC5CEDC.toInt(), 12) {}
+    dialog.setContentView(card)
+    dialog.window?.apply {
+        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        setLayout(activity.resources.displayMetrics.widthPixels - px(40), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    dialog.show()
 }
 
 private val Cyan = Color(0xFF65E5FF)

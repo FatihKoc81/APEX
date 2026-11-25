@@ -147,6 +147,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   real providers in production).
 - Android logo (2026-11-25, owner's image "APEX YAPAY ZEKA ÜSSÜ", steel frame + red X): `apex_mark.png`, launcher
   mipmaps and the adaptive foreground (logo fills the 72 dp visible area on black).
+- Android update prompt (2026-11-25, like the owner's F-TRADE card): `showUpdateCard` — navy card, 24 dp corners,
+  blue outline, outlined "İNDİR VE KUR" (blue) and "ŞİMDİ DEĞİL" (grey) buttons.
 - Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,
   light icons); composer is one pill with `+` inside on the left.
 - Live voice: `/chat` takes `voice: true` → `VOICE_SYSTEM_PROMPT` (short, spoken, no markdown), 400 tokens,

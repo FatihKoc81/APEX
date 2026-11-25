@@ -56,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -402,6 +404,7 @@ fun ApexHome() {
     fun persist() = saveHistory(prefs, chatMessages.toList())
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
+    var videoOpen by remember { mutableStateOf(false) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -1348,8 +1351,9 @@ fun ApexHome() {
                             }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { newChat() }, enabled = !sending) {
-                        Icon(Icons.Outlined.Edit, contentDescription = "Yeni sohbet (öncekisi geçmişe kaydedilir)", tint = if (sending) TextMuted else TextMain, modifier = Modifier.size(22.dp))
+                    // Video (formerly NEXORA); a new chat is the drawer's "Sohbet" pill.
+                    IconButton(onClick = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true }) {
+                        VeeIcon(TextMain, Modifier.semantics { contentDescription = "Video" })
                     }
                     IconButton(onClick = { historyOpen = true }) {
                         Icon(Icons.Default.MoreHoriz, contentDescription = "Seçenekler", tint = TextMain, modifier = Modifier.size(24.dp))
@@ -1379,6 +1383,8 @@ fun ApexHome() {
                     }
                 }
             }
+
+            if (videoOpen) VideoSheet(token = deviceToken, prefs = prefs, onDismiss = { videoOpen = false }, onAuthLoss = { videoOpen = false; handleAuthLoss() })
 
             if (addExpanded) {
                 ModalBottomSheet(

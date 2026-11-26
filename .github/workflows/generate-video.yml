@@ -72,6 +72,7 @@ jobs:
           DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python video_pipeline.py
       - name: Yayınla (TikTok, Reels, Shorts)
         if: ${{ inputs.publish }}

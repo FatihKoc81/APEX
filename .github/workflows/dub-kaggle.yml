@@ -20,7 +20,7 @@ on:
         required: false
         default: "true"
       consent:
-        description: "Hak/izin ve XTTS ticari olmayan lisans onayı (true olmalı)"
+        description: "Videonun hakları ve ses sahiplerinin izni (true olmalı)"
         required: true
 
 permissions:
@@ -54,6 +54,7 @@ jobs:
           LIPSYNC: ${{ inputs.lipsync }}
           CONSENT: ${{ inputs.consent }}
           DUB_REF: ${{ vars.DUB_REF || 'main' }}
+          DUB_VOICE_ENGINE: ${{ vars.DUB_VOICE_ENGINE || 'chatterbox' }}
           DUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder

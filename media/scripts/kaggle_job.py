@@ -5,6 +5,7 @@
 
 Her iş kendi özel (private) Kaggle çekirdeğinde çalışır: dublaj-<job_id>.
 Hiçbir anahtar çekirdeğe yazılmaz; çeviri Kaggle'da yerel NLLB ile yapılır.
+Ses motoru DUB_VOICE_ENGINE: chatterbox (varsayılan, MIT, kendi sanal ortamında) veya xtts.
 """
 import argparse
 import base64
@@ -19,6 +20,7 @@ from urllib.parse import urlparse
 
 JOB_RE = re.compile(r"^[a-f0-9]{12}$")
 LANG_RE = re.compile(r"^([a-z]{2,3})?$")
+ENGINES = ("chatterbox", "xtts")
 # Betikler APEX deposunun media/ klasöründe (2026-11-26, VIDEO-OTOMASYON'dan taşındı).
 REPO = os.environ.get("DUB_REPO_URL") or "https://github.com/FatihKoc81/APEX"
 SUBDIR = "media"
@@ -37,9 +39,17 @@ def sh(cmd, check=True, **kw):
 try:
     sh(["bash", "-c", "apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core libgl1 > /dev/null"], check=False)
     sh(["git", "clone", "-q", "--depth", "1", "-b", P["ref"], P["repo"], W + "/repo"])
-    sh([sys.executable, "-m", "pip", "install", "-q", "coqui-tts", "demucs==4.0.1", "faster-whisper==1.1.1",
-        "edge-tts==7.3.1", "sentencepiece", "requests"])
-    cmd = [sys.executable, "dub_clone.py", P["source_url"], "--izinli", "--whisper-model", "medium"]
+    base = ["demucs==4.0.1", "faster-whisper==1.1.1", "edge-tts==7.3.1", "sentencepiece", "requests"]
+    cmd = [sys.executable, "dub_clone.py", P["source_url"], "--izinli", "--whisper-model", "medium",
+           "--voice-engine", P["voice_engine"]]
+    if P["voice_engine"] == "chatterbox":  # MIT; kendi torch/transformers sürümleri ayrı ortamda
+        sh([sys.executable, "-m", "pip", "install", "-q", "virtualenv"] + base)
+        cb = W + "/cb-venv"
+        sh([sys.executable, "-m", "virtualenv", "-q", cb])
+        sh([cb + "/bin/pip", "install", "-q", "chatterbox-tts==0.1.7", "requests"])
+        cmd += ["--chatterbox-python", cb + "/bin/python"]
+    else:
+        sh([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"] + base)
     if P["source_lang"]:
         cmd += ["--source-lang", P["source_lang"]]
     if P["lipsync"]:
@@ -72,16 +82,19 @@ def validate(job_id, source_url, source_lang, consent):
     if not LANG_RE.match(source_lang or ""):
         raise ValueError("Kaynak dil kodu 2-3 küçük harf olmalı (ör. en) ya da boş.")
     if consent != "true":
-        raise ValueError("Hak/izin ve XTTS ticari olmayan lisans onayı gerekli.")
+        raise ValueError("Videonun hakları ve ses sahiplerinin izni onaylanmalı.")
 
 
-def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main"):
+def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox"):
     validate(job_id, source_url, source_lang, consent)
+    voice_engine = (voice_engine or "chatterbox").strip().lower()
+    if voice_engine not in ENGINES:
+        raise ValueError("DUB_VOICE_ENGINE chatterbox veya xtts olmalı.")
     if not re.match(r"^[A-Za-z0-9_-]{1,64}$", username or ""):
         raise ValueError("KAGGLE_USERNAME eksik veya geçersiz.")
     slug = "dublaj-" + job_id
     params = {"repo": REPO, "subdir": SUBDIR, "ref": ref, "source_url": source_url, "source_lang": source_lang,
-              "lipsync": lipsync == "true"}
+              "lipsync": lipsync == "true", "voice_engine": voice_engine}
     encoded = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -131,7 +144,7 @@ def main(argv=None):
         e = os.environ
         kid = build(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""),
                     e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""), e.get("LIPSYNC", "false"),
-                    e.get("CONSENT", ""), e.get("DUB_REF", "main"))
+                    e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"))
         print(kid)
         gh = e.get("GITHUB_OUTPUT")
         if gh:

@@ -1,11 +1,14 @@
 """Oyuncunun kendi sesiyle Türkçe dublaj + dudak senkronu (GPU: Kaggle / Colab).
 
 Akış: kaynak → Demucs ile konuşma / arka plan ayrımı → konuşmanın yazıya dökülmesi
-→ konuşmacı gruplama (XTTS ses imzası) → Türkçe çeviri → her konuşmacının kendi sesiyle
-Türkçe seslendirme (XTTS-v2, ses klonu) → zamanlama → isteğe bağlı LatentSync dudak senkronu
+→ konuşmacı gruplama (ses imzası) → Türkçe çeviri → her konuşmacının kendi sesiyle
+Türkçe seslendirme (ses klonu) → zamanlama → isteğe bağlı LatentSync dudak senkronu
 → arka plan + Türkçe konuşma + "Yapay zekâ ile dublajlandı" etiketi.
 
-Lisans: XTTS-v2 modeli Coqui Public Model License altındadır, YALNIZCA ticari olmayan kullanım.
+Ses motoru (`--voice-engine`, ortamda DUB_VOICE_ENGINE):
+  chatterbox (varsayılan): Resemble AI Chatterbox Multilingual, MIT lisansı (ticari kullanım serbest),
+      ayrı sanal ortamda `chatterbox_worker.py` ile çalışır; çıktıda duyulmaz yapay zekâ filigranı var.
+  xtts: Coqui XTTS-v2, Coqui Public Model License, YALNIZCA ticari olmayan kullanım.
 İzin: Yalnızca hakkına sahip olduğun ve sesi kopyalanan kişilerin izin verdiği videolar
 (`--izinli` olmadan çalışmaz). Üretilen videolar yapay zekâ etiketi taşır; yayımlarken
 platformun "yapay zekâ ile oluşturuldu/değiştirildi" seçeneğini de işaretle.
@@ -108,8 +111,70 @@ def cut(src, dst, start, end, rate=22050):
     return dst
 
 
+# ---------------------------------------------------------------- Chatterbox ses klonu (MIT)
+class ChatterboxVoices:
+    """chatterbox_worker.py'yi kendi sanal ortamında başlatır ve satır satır JSON ile konuşur.
+    XttsVoices ile aynı arayüz: signature(), embed(), latents, speak()."""
+    name = "chatterbox_multilingual"
+
+    def __init__(self, python_bin, workdir, worker=None, popen=subprocess.Popen):
+        import numpy as np
+
+        self.np = np
+        worker = worker or str(Path(__file__).resolve().with_name("chatterbox_worker.py"))
+        Path(workdir).mkdir(parents=True, exist_ok=True)
+        self.proc = popen([python_bin, worker, "--workdir", str(workdir)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, bufsize=1,
+                          cwd=str(Path(worker).resolve().parent))
+        self.latents = {}
+        ready = self._read()
+        if not ready.get("ready"):
+            raise RuntimeError("Chatterbox başlatılamadı: %s" % ready.get("error", "bilinmiyor"))
+
+    def _read(self):
+        for line in self.proc.stdout:
+            if line.startswith("@@"):
+                return json.loads(line[2:])
+        raise RuntimeError("Chatterbox işçisi kapandı (çıkış kodu %s)" % self.proc.poll())
+
+    def ask(self, **msg):
+        self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+        reply = self._read()
+        if not reply.get("ok"):
+            raise RuntimeError("Chatterbox: %s" % reply.get("error", "hata"))
+        return reply
+
+    def signature(self, wav_path):
+        return self.np.asarray(self.ask(op="sig", wav=str(wav_path))["vec"], dtype=self.np.float32)
+
+    def embed(self, wav_paths):
+        ref_id = str(len(self.latents))
+        self.ask(op="ref", id=ref_id, wavs=[str(p) for p in wav_paths])
+        return ref_id
+
+    def speak(self, text, dst, speaker):
+        self.ask(op="speak", id=self.latents[speaker], text=text, dst=str(dst))
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=30)
+        except Exception:
+            self.proc.kill()
+
+
+def voice_engine(value=None, env=os.environ):
+    v = (value or env.get("DUB_VOICE_ENGINE") or "chatterbox").strip().lower()
+    if v not in ("chatterbox", "xtts"):
+        raise ValueError("Ses motoru chatterbox veya xtts olmalı.")
+    return v
+
+
 # ---------------------------------------------------------------- XTTS ses klonu
 class XttsVoices:
+    name = "xtts_v2"
+
     def __init__(self, device=None):
         import torch
         from TTS.api import TTS
@@ -199,8 +264,11 @@ def main(argv=None):
     ap.add_argument("--latentsync-dir", default="LatentSync")
     ap.add_argument("--latentsync-python", default=sys.executable)
     ap.add_argument("--burn-subtitles", action="store_true")
+    ap.add_argument("--voice-engine", default="", help="chatterbox (MIT, varsayılan) veya xtts (ticari değil)")
+    ap.add_argument("--chatterbox-python", default=sys.executable)
     a = ap.parse_args(argv)
     require_consent(a.izinli)
+    engine = voice_engine(a.voice_engine)
 
     out = dp.OUT
     out.mkdir(parents=True, exist_ok=True)
@@ -221,8 +289,8 @@ def main(argv=None):
         raise RuntimeError("Videoda konuşma algılanmadı.")
     segments = dp.merge_short(segments)
 
-    print("3/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (XTTS)…", flush=True)
-    voices = XttsVoices()
+    print("3/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
+    voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
     n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
 
@@ -237,6 +305,8 @@ def main(argv=None):
     track, places, durs = dp.voice_track(
         segments, total, lambda text, dst, spk: voices.speak(text, dst, spk), None,
         work / "tts", voice_of=lambda s: s.speaker, ext="wav")
+    if hasattr(voices, "close"):
+        voices.close()
     srt = dp.write_srt(segments, places, durs, out / "dublaj_tr.srt")
 
     picture = video
@@ -252,7 +322,7 @@ def main(argv=None):
     final = dp.mix(picture, track, srt, out / "video_dublaj.mp4", burn=a.burn_subtitles,
                    background=background, label=dp.AI_LABEL)
     (out / "dublaj.json").write_text(json.dumps({
-        "ai_generated": True, "voice_clone": "xtts_v2", "lipsync": synced,
+        "ai_generated": True, "voice_clone": voices.name, "lipsync": synced,
         "source_language": lang, "speakers": n_speakers, "seconds": round(total, 1),
         "lines": [{"start": round(p, 2), "speaker": s.speaker, "src": s.text, "tr": s.tr}
                   for s, p in zip(segments, places)],

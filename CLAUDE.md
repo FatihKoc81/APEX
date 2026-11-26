@@ -230,8 +230,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   → `token_times` → short lines (`captions_timed`, no orphan last words). Old bug fixed: SRT was drawn on libass'
   384×288 canvas, so FontSize 38 was ~250 px on 1080×1920 and lines ran off screen; captions/title are now ASS in
   video pixels (`srt_to_ass`). Unit tests + local FFmpeg render with fake clips/voice; not yet run in Actions
-  (edge-tts and Pixabay unreachable from this sandbox). Next: try VoiceStudio (AGPL-3.0) on Kaggle as an XTTS-v2
-  replacement for dubbing.
+  (edge-tts and Pixabay unreachable from this sandbox).
+- Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
+  OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
+  Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI
+  Chatterbox Multilingual (`chatterbox-tts==0.1.7`, MIT code + weights per the model card, Turkish included, Perth
+  watermark in the output) through `chatterbox_worker.py` (own virtualenv in the kernel, because the package pins
+  torch 2.6 / transformers 5.2; JSON lines over stdin, replies prefixed `@@`). `DUB_VOICE_ENGINE` (repository
+  variable, default chatterbox; `xtts` = old XTTS-v2) → `kaggle_job.py build` → `--voice-engine`.
+  Unit tests + the real worker run end to end with stub chatterbox/librosa/torch modules; the real model has not run
+  (Hugging Face is blocked from this sandbox, no GPU here). Still non-commercial: the Kaggle kernel translates with
+  NLLB-200 (CC-BY-NC) because no API key goes into the kernel.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

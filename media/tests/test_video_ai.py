@@ -53,7 +53,7 @@ class VideoAITest(unittest.TestCase):
             ai.time.sleep = orig
         body = h.calls[-1][2]["json"]
         self.assertEqual(body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore")
-        self.assertIn("belgesel anlatıcısı", body["contents"][0]["parts"][0]["text"])
+        self.assertEqual(body["contents"][0]["parts"][0]["text"], "Merhaba")
 
     def test_align_words_keeps_script_spelling(self):
         heard = [(0.0, 0.4, "ay"), (0.5, 1.0, "aslinda"), (1.1, 1.5, "bir"), (2.0, 2.6, "doğdu")]
@@ -98,16 +98,29 @@ class VideoAITest(unittest.TestCase):
         self.assertAlmostEqual(out[1][0], 2 / 3)
         self.assertEqual(h.calls[0][2]["data"]["timestamp_granularities[]"], "word")
 
-    def test_fit_audio_speeds_up_long_voice(self):
+    def test_intro_end_finds_where_the_script_starts(self):
+        script = "Ay aslında bir kazadan doğdu."
+        heard = [(0.0, 0.4, "Aşağıdaki"), (0.4, 0.9, "metni"), (0.9, 1.5, "okuyacağım"), (1.8, 2.0, "Ay"), (2.0, 2.6, "aslında"), (2.6, 2.8, "bir")]
+        self.assertEqual(ai.intro_end(script, heard), 1.8)
+        self.assertEqual(ai.intro_end(script, heard[3:]), 0.0)
+        self.assertEqual(ai.intro_end(script, [(0.0, 0.3, "Ah"), (0.3, 0.5, "Ay"), (0.5, 1.0, "aslında")]), 0.0)  # tek kelime fark kesilmez
+        self.assertEqual(ai.intro_end(script, []), 0.0)
+
+    def test_trim_audio_cuts_the_intro(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "v.mp3"
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=12", str(p)], check=True)
-            dur = lambda x: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                                            "-of", "default=nw=1:nk=1", str(x)], text=True))
-            total, speed = ai.fit_audio(p, 10, dur)
-            self.assertAlmostEqual(speed, 12 / 10.5, places=2)
-            self.assertLess(total, 11.0)
-            self.assertEqual(ai.fit_audio(p, 30, dur)[1], 1.0)  # kısa ses olduğu gibi kalır
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=6", str(p)], check=True)
+            ai.trim_audio(p, 2.0)
+            dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(p)], text=True))
+            self.assertAlmostEqual(dur, 4.12, delta=0.1)
+
+    def test_no_instruction_is_sent_to_the_voice(self):
+        h = H(get=lambda u, kw: R({"models": [{"name": "models/gemini-3.1-flash-tts"}]}),
+              post=lambda u, kw: R({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000",
+                                                    "data": base64.b64encode(b"\x10\x00" * 4800).decode()}}]}}]}))
+        with tempfile.TemporaryDirectory() as d:
+            ai.gemini_tts("Ay doğdu.", "erkek", Path(d) / "v.mp3", "k", h)
+        self.assertEqual(h.calls[-1][2]["json"]["contents"][0]["parts"][0]["text"], "Ay doğdu.")
 
     def test_still_filter_motions(self):
         self.assertIn("(1+0.12*t/3.00)", ai.still_filter(1080, 1920, 3.0, "zoom_in"))

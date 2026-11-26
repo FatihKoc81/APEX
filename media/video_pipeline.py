@@ -40,8 +40,9 @@ def frame_size(aspect):
 
 
 def word_range(duration):
-    # Gemini anlatıcısı sakin konuşuyor: ölçüm 2026-11-26, 63 kelime 41,3 sn → ~1.55 kelime/sn.
-    wps = 1.6 if (os.environ.get("GEMINI_API_KEY") and os.environ.get("VIDEO_TTS", "gemini") == "gemini") else WORDS_PER_SECOND
+    # Gemini anlatıcısı sakin konuşuyor: ölçüm 2026-11-26, 63 kelime 41,3 sn, 50 kelime 34,3 sn → ~1.5 kelime/sn.
+    # Ses hiç hızlandırılmaz (sahibi istemedi); süre kelime sayısıyla tutturulur.
+    wps = 1.5 if (os.environ.get("GEMINI_API_KEY") and os.environ.get("VIDEO_TTS", "gemini") == "gemini") else WORDS_PER_SECOND
     target = round(duration * wps)
     return max(25, round(target * 0.85)), max(30, round(target * 1.05))
 
@@ -202,16 +203,19 @@ def make_voice(story, cfg):
         p = OUT / "voice.mp3"
         try:
             model = ai.gemini_tts(story["script"], cfg["voice_key"], p, gem)
-            before = media_duration(p)
-            after, speed = ai.fit_audio(p, cfg["duration"], media_duration)
-            print("Ses: %d kelime, %.1f sn%s" % (len(story["script"].split()), before,
-                                                 " → %.1f sn (x%.2f)" % (after, speed) if speed > 1 else ""))
             words = []
             if groq:
                 try:
-                    words = ai.align_words(story["script"], ai.whisper_words(p, groq))
+                    heard = ai.whisper_words(p, groq)
+                    cut = ai.intro_end(story["script"], heard)
+                    if cut > 0:  # senaryoda olmayan bir girişle başladıysa kes
+                        print("Ses: baştaki %.1f sn senaryo dışı, kesildi" % cut)
+                        ai.trim_audio(p, cut)
+                        heard = ai.whisper_words(p, groq)
+                    words = ai.align_words(story["script"], heard)
                 except Exception as e:
                     print("UYARI: Whisper kelime zamanı alınamadı:", type(e).__name__)
+            print("Ses: %d kelime, %.1f sn (hızlandırma yok)" % (len(story["script"].split()), media_duration(p)))
             return p, words, "gemini:" + model
         except Exception as e:
             print("UYARI: Gemini sesi olmadı, edge-tts'e geçiliyor:", type(e).__name__, str(e)[:120])

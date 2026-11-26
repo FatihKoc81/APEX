@@ -66,7 +66,7 @@ class VideoAITest(unittest.TestCase):
 
     def test_images_cloudflare_then_pollinations(self):
         jpg = b"\xff\xd8" + b"0" * 6000
-        os.environ.update(CLOUDFLARE_ACCOUNT_ID="a", CLOUDFLARE_AI_TOKEN="t")
+        os.environ.update(CLOUDFLARE_ACCOUNT_ID="a", CLOUDFLARE_AI_TOKEN="t", POLLINATIONS_TOKEN="p")
         state = {"n": 0}
         def post(u, kw):
             state["n"] += 1
@@ -80,7 +80,7 @@ class VideoAITest(unittest.TestCase):
                 self.assertEqual(len(paths), 3)
                 self.assertEqual(engines, ["cloudflare", "pollinations", "cloudflare"])
         finally:
-            del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"]
+            del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"], os.environ["POLLINATIONS_TOKEN"]
         self.assertIn("no text", h.calls[0][2]["json"]["prompt"])
         poll = [c for c in h.calls if c[0] == "GET"][0][1]
         self.assertIn("width=1080&height=1920", poll)

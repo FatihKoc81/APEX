@@ -75,6 +75,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_AI_TOKEN: ${{ secrets.CLOUDFLARE_AI_TOKEN }}
+          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
           VIDEO_VISUALS: ${{ vars.VIDEO_VISUALS || 'ai' }}
           VIDEO_TTS: ${{ vars.VIDEO_TTS || 'gemini' }}
           MUSIC_URL: ${{ vars.MUSIC_URL }}

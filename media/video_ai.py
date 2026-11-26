@@ -3,7 +3,7 @@
 Hepsi ücretsiz katmanlarla çalışır ve hepsinin bir yedeği var; bir servis düşerse video yine üretilir:
   ses      Gemini TTS (GEMINI_API_KEY)                 → yoksa edge-tts (video_pipeline.get_audio)
   zaman    Groq Whisper kelime zamanları (DUB_LLM_API_KEY) → yoksa metni süreye eşit böl
-  görsel   Cloudflare Workers AI Flux (CLOUDFLARE_*)      → Pollinations → Pixabay stok video
+  görsel   Cloudflare Workers AI Flux (CLOUDFLARE_*)      → Pollinations (POLLINATIONS_TOKEN) → Pixabay stok video
 """
 import base64, difflib, json, os, re, subprocess, time, unicodedata, urllib.parse
 from pathlib import Path
@@ -146,9 +146,12 @@ def cloudflare_image(prompt, path, http=requests):
 
 
 def pollinations_image(prompt, path, w, h, http=requests):
+    token = (os.environ.get("POLLINATIONS_TOKEN") or "").strip()
+    if not token:  # 2026-11-26: anonim istekler 402 Payment Required alıyor
+        raise AIError("Pollinations anahtarı yok")
     url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) +
            f"?width={w}&height={h}&nologo=true&private=true&model=flux&seed={int.from_bytes(os.urandom(3), 'big')}")
-    r = http.get(url, timeout=150)
+    r = http.get(url, headers={"Authorization": "Bearer " + token}, timeout=150)
     r.raise_for_status()
     if "image/" not in r.headers.get("content-type", "image/"):
         raise AIError("Pollinations görsel döndürmedi")
@@ -158,7 +161,7 @@ def pollinations_image(prompt, path, w, h, http=requests):
 def make_images(prompts, out_dir, w, h, http=requests):
     """Her sahne için bir görsel; Cloudflare olmazsa Pollinations. Hiçbiri olmazsa boş liste (stok videoya düşülür)."""
     paths, engines = [], []
-    use_cf = True
+    use_cf, use_poll = True, True
     for i, p in enumerate(prompts):
         path = Path(out_dir) / ("img_%02d.jpg" % i)
         prompt = styled(p, h > w)
@@ -169,11 +172,12 @@ def make_images(prompts, out_dir, w, h, http=requests):
             except Exception as e:
                 print("Görsel %d: Cloudflare olmadı: %s" % (i + 1, str(e)[:120]))
                 use_cf = not isinstance(e, AIError) or "yok" not in str(e)  # anahtar yoksa bir daha deneme
-        if not engine:
+        if not engine and use_poll:
             try:
                 engine = pollinations_image(prompt, path, w if w <= 1080 else 1080, h if h <= 1920 else 1920, http)
             except Exception as e:
                 print("Görsel %d: Pollinations olmadı: %s" % (i + 1, str(e)[:120]))
+                use_poll = "yok" not in str(e)
                 engine = None
         if engine and path.exists() and path.stat().st_size > 5000:
             paths.append(path); engines.append(engine)

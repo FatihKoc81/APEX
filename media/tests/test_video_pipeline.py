@@ -47,6 +47,13 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual([x["query"] for x in legacy["scenes"]], ["moon surface"])
         self.assertEqual(vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q"}')["scenes"], [])
 
+    def test_fit_length_keeps_hook_and_closing(self):
+        st = {"scenes": [{"say": "kanca bir iki"}, {"say": "a b c"}, {"say": "d e f"}, {"say": "g h i"}, {"say": "soru mu?"}],
+              "script": ""}
+        out = vp.fit_length(st, 9)
+        self.assertEqual([x["say"] for x in out["scenes"]], ["kanca bir iki", "a b c", "soru mu?"])
+        self.assertEqual(out["script"], "kanca bir iki a b c soru mu?")
+
     def test_scene_spans_follow_the_voice(self):
         scenes = [{"say": "Ay bir kazadan doğdu."}, {"say": "Dev bir gezegen çarptı!"}, {"say": "Sence?"}]
         timed = [(0.2, 0.5, "Ay"), (0.5, 0.8, "bir"), (0.8, 1.2, "kazadan"), (1.2, 1.9, "doğdu."), (2.4, 2.7, "Dev"),

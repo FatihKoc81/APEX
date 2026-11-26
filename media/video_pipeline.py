@@ -88,7 +88,8 @@ def story_prompt(cfg, hour=None):
         "3. Cümleler kısa (en fazla 12 kelime), konuşma dilinde, enerjik; sen diye hitap et. Liste numarası söyleme.\n"
         "4. Son: tek cümlelik çarpıcı bir kapanış ve yorumlara yazdıracak tek bir soru.\n"
         "5. Doğrulanmamış iddia, politik propaganda ve yalan clickbait yok.\n"
-        f"6. Anlatımı sırasıyla yaklaşık {scene_count(cfg['duration'])} sahneye böl (her sahne 1 kısa cümle, ~3 saniye). "
+        f"6. Anlatımı sırasıyla tam {scene_count(cfg['duration'])} sahneye böl; her sahne 1 kısa cümle, 5-7 kelime (~3 saniye). "
+        f"Tüm sahnelerin toplamı {lo}-{hi} kelimeyi GEÇMESİN. "
         "Her sahnenin 'say' alanı seslendirilecek metnin O PARÇASI olsun; tüm 'say'ler art arda okunduğunda anlatımın tamamı çıksın. "
         "'query': tam o cümlede anlatılanı gösteren 2-4 kelimelik somut İngilizce Pixabay video araması (gerçek çekim; "
         "soyut kavram değil, kamerayla çekilebilecek bir şey: 'full moon night sky', 'asteroid impact', 'earth from space'). "
@@ -142,6 +143,19 @@ def llm_lanes(env=os.environ):
     return lanes
 
 
+def fit_length(story, max_words):
+    """Model uzun yazarsa: kanca (ilk) ve kapanış (son) sahneleri kalır, sondan bir önceki sahneden geriye doğru atılır."""
+    scenes = story.get("scenes") or []
+    count = lambda: sum(len(sc["say"].split()) for sc in scenes)
+    if not scenes or not all(sc["say"] for sc in scenes):
+        return story
+    while len(scenes) > 2 and count() > max_words:
+        scenes.pop(len(scenes) - 2)
+    story["scenes"] = scenes
+    story["script"] = " ".join(sc["say"] for sc in scenes)
+    return story
+
+
 def make_story(cfg):
     lanes = llm_lanes()
     if not lanes:
@@ -155,7 +169,7 @@ def make_story(cfg):
                 r = requests.post(base + "/chat/completions", headers={"Authorization": "Bearer " + key},
                                   json={"model": model, "temperature": 0.8, "messages": messages}, timeout=120)
                 r.raise_for_status()
-                return parse_story(r.json()["choices"][0]["message"]["content"])
+                return fit_length(parse_story(r.json()["choices"][0]["message"]["content"]), round(word_range(cfg["duration"])[1] * 1.1))
             except Exception as e:  # next try / next lane
                 last = e
     raise RuntimeError("Senaryo üretilemedi: " + type(last).__name__)

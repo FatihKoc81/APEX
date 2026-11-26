@@ -202,6 +202,10 @@ def make_voice(story, cfg):
         p = OUT / "voice.mp3"
         try:
             model = ai.gemini_tts(story["script"], cfg["voice_key"], p, gem)
+            before = media_duration(p)
+            after, speed = ai.fit_audio(p, cfg["duration"], media_duration)
+            print("Ses: %d kelime, %.1f sn%s" % (len(story["script"].split()), before,
+                                                 " → %.1f sn (x%.2f)" % (after, speed) if speed > 1 else ""))
             words = []
             if groq:
                 try:

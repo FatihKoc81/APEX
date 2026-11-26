@@ -12,8 +12,8 @@ import requests
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_VOICES = {"erkek": "Charon", "kadın": "Kore", "kadin": "Kore"}
-NARRATION_STYLE = ("Aşağıdaki Türkçe metni, merak uyandıran, enerjik ve sıcak bir belgesel anlatıcısı gibi oku. "
-                   "Doğal vurgular yap, cümle aralarında kısa duraklar ver, aceleye getirme:\n\n")
+NARRATION_STYLE = ("Aşağıdaki Türkçe metni, merak uyandıran, enerjik ve sıcak bir belgesel anlatıcısı gibi, "
+                   "tempolu ve akıcı oku; doğal vurgular yap, cümleler arasında uzun duraklama yapma:\n\n")
 
 
 class AIError(Exception):
@@ -203,6 +203,19 @@ def still_filter(w, h, take, motion):
         x = f"(iw-ow)*t/{take:.2f}" if motion == "pan_right" else f"(iw-ow)*(1-t/{take:.2f})"
         move = f"scale={int(w * 1.14) // 2 * 2}:-2:flags=bicubic,crop={w}:{h}:x='{x}':y='(ih-oh)/2'"
     return base + "," + move + ",eq=contrast=1.05:saturation=1.12,vignette=PI/6,fps=30,format=yuv420p"
+
+
+def fit_audio(path, target_seconds, duration_fn, max_speed=1.3):
+    """Ses istenen süreden uzunsa tonu bozmadan hızlandırır (atempo, en çok max_speed)."""
+    total = duration_fn(path)
+    speed = min(max_speed, total / (target_seconds * 1.05))
+    if speed <= 1.02:
+        return total, 1.0
+    tmp = Path(path).with_name("voice_fast.mp3")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(path), "-af", "atempo=%.3f" % speed,
+                    "-c:a", "libmp3lame", "-b:a", "192k", str(tmp)], check=True)
+    tmp.replace(path)
+    return duration_fn(path), speed
 
 
 def tr_upper(s):

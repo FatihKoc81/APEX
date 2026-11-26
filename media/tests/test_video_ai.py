@@ -1,4 +1,4 @@
-import base64, json, os, sys, tempfile, unittest
+import base64, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import video_ai as ai
@@ -97,6 +97,17 @@ class VideoAITest(unittest.TestCase):
         self.assertEqual([w for _, _, w in out], ["Ay", "nasıl", "oluştu"])
         self.assertAlmostEqual(out[1][0], 2 / 3)
         self.assertEqual(h.calls[0][2]["data"]["timestamp_granularities[]"], "word")
+
+    def test_fit_audio_speeds_up_long_voice(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "v.mp3"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=12", str(p)], check=True)
+            dur = lambda x: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                                            "-of", "default=nw=1:nk=1", str(x)], text=True))
+            total, speed = ai.fit_audio(p, 10, dur)
+            self.assertAlmostEqual(speed, 12 / 10.5, places=2)
+            self.assertLess(total, 11.0)
+            self.assertEqual(ai.fit_audio(p, 30, dur)[1], 1.0)  # kısa ses olduğu gibi kalır
 
     def test_still_filter_motions(self):
         self.assertIn("(1+0.12*t/3.00)", ai.still_filter(1080, 1920, 3.0, "zoom_in"))

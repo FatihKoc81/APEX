@@ -75,7 +75,8 @@ jobs:
         run: |
           mkdir -p kout
           kaggle kernels output "${{ steps.build.outputs.kernel_id }}" -p kout || true
-          if [ -f kout/output/error.txt ]; then echo "Kaggle hatası:"; cat kout/output/error.txt; fi
+          if [ -f kout/output/uyari.txt ]; then echo "::warning::Dudak senkronu kurulamadı"; cat kout/output/uyari.txt; fi
+          if [ -f kout/output/error.txt ]; then echo "Kaggle hatası:"; cat kout/output/error.txt; tail -n 60 kout/*.log || true; fi
           ls -la kout/output || true
           test -f kout/output/video_dublaj.mp4
       - name: Videoyu sakla

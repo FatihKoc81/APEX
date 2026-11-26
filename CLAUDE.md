@@ -238,6 +238,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   clone loads (translation is now step 3, speakers step 4); NLLB only as a warned fallback
   (`DUB_LOCAL_TRANSLATOR=nllb` forces it). `dublaj.json` records `translator` and `voice_clone`. Kernel installs
   `transformers>=4.56` + `accelerate`. Unit tests with a fake chat model; the real model has not run here.
+- Dubbing lip sync fix (2026-11-27, owner screenshot: all 3 jobs "Başarısız"): every real run (APEX Actions
+  45905063691, 45906675281, 45906759239) reached Kaggle and died installing LatentSync — its `requirements.txt` pins
+  `mediapipe==0.10.11`, which has no cp312 wheel, and Kaggle now runs Python 3.12 (upstream wants 3.10). The kernel now
+  builds `ls-venv` with `uv venv --python 3.10` (uv downloads its own 3.10), installs with uv, pins LatentSync to commit
+  a229c39, and if that setup still fails the dub finishes without lip sync (`uyari.txt`, `dublaj.json` lipsync false)
+  instead of failing. The workflow prints `uyari.txt` and the kernel log tail on errors. Checked here: deps resolve on
+  3.10, insightface/python-speech-features/mediapipe build/install in a 3.10 venv; not yet run on Kaggle.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

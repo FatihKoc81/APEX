@@ -29,6 +29,7 @@ SUBDIR = "media"
 KERNEL = r'''
 import base64, json, os, shutil, subprocess, sys
 P = json.loads(base64.b64decode("__PARAMS__").decode("utf-8"))
+LS_COMMIT = "a229c3948406bc2cf6eaf4873e662e70c6a04746"  # bytedance/LatentSync, 2026-11-26
 W = "/tmp/dub"
 OUT = "/kaggle/working/output"
 os.makedirs(W, exist_ok=True); os.makedirs(OUT, exist_ok=True)
@@ -55,14 +56,25 @@ try:
     if P["source_lang"]:
         cmd += ["--source-lang", P["source_lang"]]
     if P["lipsync"]:
+        # LatentSync Python 3.10 ister (mediapipe==0.10.11'in 3.12 paketi yok; Kaggle 3.12):
+        # uv kendi 3.10'unu indirir. Kurulamazsa dublaj dudak senkronu olmadan biter.
         ls, venv = W + "/LatentSync", W + "/ls-venv"
-        sh([sys.executable, "-m", "pip", "install", "-q", "virtualenv"])
-        sh([sys.executable, "-m", "virtualenv", "-q", venv])
-        sh(["git", "clone", "-q", "--depth", "1", "https://github.com/bytedance/LatentSync", ls])
-        sh([venv + "/bin/pip", "install", "-q", "-r", "requirements.txt", "huggingface_hub[cli]"], cwd=ls)
-        sh([venv + "/bin/huggingface-cli", "download", "ByteDance/LatentSync-1.5", "latentsync_unet.pt",
-            "whisper/tiny.pt", "--local-dir", "checkpoints"], cwd=ls)
-        cmd += ["--lipsync", "--latentsync-dir", ls, "--latentsync-python", venv + "/bin/python"]
+        try:
+            sh([sys.executable, "-m", "pip", "install", "-q", "uv"])
+            sh(["git", "clone", "-q", "https://github.com/bytedance/LatentSync", ls])
+            sh(["git", "checkout", "-q", LS_COMMIT], cwd=ls)
+            sh(["uv", "venv", "-q", "--python", "3.10", venv])
+            r = sh(["uv", "pip", "install", "--python", venv + "/bin/python", "--index-strategy",
+                    "unsafe-best-match", "-r", "requirements.txt", "huggingface_hub[cli]"],
+                   cwd=ls, check=False, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("LatentSync kurulumu: " + "\n".join((r.stderr or r.stdout).strip().splitlines()[-15:]))
+            sh([venv + "/bin/huggingface-cli", "download", "ByteDance/LatentSync-1.5", "latentsync_unet.pt",
+                "whisper/tiny.pt", "--local-dir", "checkpoints"], cwd=ls)
+            cmd += ["--lipsync", "--latentsync-dir", ls, "--latentsync-python", venv + "/bin/python"]
+        except Exception as e:
+            print("UYARI: dudak senkronu kurulamadı, dublaj onsuz sürüyor:\n" + str(e)[:3000], flush=True)
+            open(OUT + "/uyari.txt", "w").write(str(e)[:3000])
     env = dict(os.environ, COQUI_TOS_AGREED="1", DUB_OUTPUT_DIR=W + "/output")
     env.pop("DUB_LLM_API_KEY", None)
     sh(cmd, cwd=W + "/repo/" + P["subdir"], env=env)

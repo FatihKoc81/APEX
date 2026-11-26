@@ -57,6 +57,48 @@ class KaggleJobTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="bark")
 
+    def _run_kernel(self, d, uv_fails):
+        """Çekirdeği sahte subprocess ile çalıştırır; dublaj komutunu döndürür."""
+        import subprocess
+        from unittest import mock
+        kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true", "true")
+        work, out = Path(d) / "w", Path(d) / "o"
+        src = (Path(d) / "run.py").read_text().replace("/tmp/dub", str(work)).replace(
+            "/kaggle/working/output", str(out))
+        calls = []
+
+        def fake_run(cmd, check=True, **kw):
+            calls.append(cmd)
+            if cmd[:3] == ["uv", "pip", "install"] and uv_fails:
+                return subprocess.CompletedProcess(cmd, 1, "", "x\nNo solution found: mediapipe")
+            if "dub_clone.py" in cmd:
+                (work / "output").mkdir(parents=True, exist_ok=True)
+                for n in ("video_dublaj.mp4", "dublaj_tr.srt", "dublaj.json"):
+                    (work / "output" / n).write_text("x")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch("subprocess.run", fake_run):
+            exec(compile(src, "run.py", "exec"), {"__name__": "__main__"})
+        return calls, out
+
+    def test_kernel_lipsync_uses_python310(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = self._run_kernel(d, uv_fails=False)
+            self.assertIn(["uv", "venv", "-q", "--python", "3.10", str(Path(d) / "w" / "ls-venv")], calls)
+            self.assertIn(["git", "checkout", "-q", "a229c3948406bc2cf6eaf4873e662e70c6a04746"], calls)
+            dub = next(c for c in calls if "dub_clone.py" in c)
+            self.assertIn("--lipsync", dub)
+            self.assertTrue((out / "video_dublaj.mp4").exists())
+            self.assertFalse((out / "uyari.txt").exists())
+
+    def test_kernel_lipsync_install_failure_still_dubs(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = self._run_kernel(d, uv_fails=True)
+            dub = next(c for c in calls if "dub_clone.py" in c)
+            self.assertNotIn("--lipsync", dub)
+            self.assertIn("mediapipe", (out / "uyari.txt").read_text())
+            self.assertTrue((out / "video_dublaj.mp4").exists())
+            self.assertFalse((out / "error.txt").exists())
+
     def test_build_rejects_bad_username(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             kj.build(d, "", OK["job_id"], OK["source_url"], "", "false", "true")

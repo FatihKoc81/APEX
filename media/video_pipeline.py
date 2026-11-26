@@ -10,13 +10,16 @@ Ortam değişkenleri (hepsi isteğe bağlı):
   VIDEO_VOICE     "erkek" (varsayılan) veya "kadın"
   DUB_LLM_API_KEY / GROQ_API_KEY, OPENAI_API_KEY, PIXABAY_API_KEY
 """
-import asyncio, json, os, re, subprocess
+import asyncio, json, math, os, re, subprocess
 from pathlib import Path
 import requests
 
+import video_ai as ai
+
 OUT = Path("output")
 VOICES = {"erkek": "tr-TR-AhmetNeural", "kadın": "tr-TR-EmelNeural", "kadin": "tr-TR-EmelNeural"}
-WORDS_PER_SECOND = 2.5  # +12% hızlı edge-tts Türkçe ses ~2.5 kelime/sn
+WORDS_PER_SECOND = 2.4  # Gemini / +12% edge-tts Türkçe anlatım ~2.4 kelime/sn
+SCENE_SECONDS = 3.0     # yapay zekâ görseli başına süre
 
 
 def settings(env=os.environ):
@@ -26,9 +29,10 @@ def settings(env=os.environ):
     except ValueError:
         duration = 60
     duration = max(15, min(180, duration))
-    voice = VOICES.get(env.get("VIDEO_VOICE", "").strip().lower(), VOICES["erkek"])
+    voice_key = "kadın" if env.get("VIDEO_VOICE", "").strip().lower() in ("kadın", "kadin") else "erkek"
+    voice = VOICES[voice_key]
     prompt = (env.get("VIDEO_PROMPT") or "").strip()[:1500]
-    return {"prompt": prompt, "aspect": aspect, "duration": duration, "voice": voice}
+    return {"prompt": prompt, "aspect": aspect, "duration": duration, "voice": voice, "voice_key": voice_key}
 
 
 def frame_size(aspect):
@@ -60,6 +64,10 @@ def auto_topic(hour):
     return AUTO_TOPICS[hour % len(AUTO_TOPICS)]
 
 
+def scene_count(duration):
+    return max(4, min(24, math.ceil(duration / SCENE_SECONDS)))
+
+
 def story_prompt(cfg, hour=None):
     lo, hi = word_range(cfg["duration"])
     if not cfg["prompt"] and os.environ.get("VIDEO_MODE", "").strip() == "auto":
@@ -78,11 +86,14 @@ def story_prompt(cfg, hour=None):
         "3. Cümleler kısa (en fazla 12 kelime), konuşma dilinde, enerjik; sen diye hitap et. Liste numarası söyleme.\n"
         "4. Son: tek cümlelik çarpıcı bir kapanış ve yorumlara yazdıracak tek bir soru.\n"
         "5. Doğrulanmamış iddia, politik propaganda ve yalan clickbait yok.\n"
+        f"6. {scene_count(cfg['duration'])} adet image_prompts yaz: anlatımın sırasıyla her ~3 saniyesini gösteren, "
+        "konuya birebir uyan, sinematik, ayrıntılı İngilizce görsel tarifi (özne, ortam, ışık, açı); yazı, logo, gerçek kişi adı yok.\n"
         "Yalnızca JSON döndür: "
         '{"title":"ekrana büyük yazılacak 3-6 kelimelik merak uyandıran kanca (soru veya şaşırtıcı iddia)",'
         '"script":"seslendirme metni","caption":"merak uyandıran kısa açıklama ve konuyla doğrudan ilgili 3-5 hashtag",'
         '"pixabay_query":"3-5 English search words","scenes":["anlatım sırasıyla 8-12 sahne için 2-4 kelimelik '
-        'somut İngilizce stok video araması; gerçek çekim, hareketli, sinematik (kişi adı, logo, çizgi film yok)"]}'
+        'somut İngilizce stok video araması; gerçek çekim, hareketli, sinematik (kişi adı, logo, çizgi film yok)"],'
+        '"image_prompts":["English cinematic image description for scene 1", "..."]}'
     )
 
 
@@ -98,6 +109,8 @@ def parse_story(raw):
     story = {k: str(obj[k]).strip() for k in ("title", "script", "caption", "pixabay_query")}
     scenes = obj.get("scenes") if isinstance(obj.get("scenes"), list) else []
     story["scenes"] = [str(x).strip()[:60] for x in scenes if str(x).strip()][:12]
+    imgs = obj.get("image_prompts") if isinstance(obj.get("image_prompts"), list) else []
+    story["image_prompts"] = [str(x).strip()[:500] for x in imgs if str(x).strip()][:24]
     return story
 
 
@@ -150,6 +163,27 @@ def get_audio(script, voice):
     return p, words
 
 
+def make_voice(story, cfg):
+    """Ses + kelime zamanları. Önce Gemini (doğal anlatıcı) + Whisper zamanları, olmazsa edge-tts."""
+    gem = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    groq = (os.environ.get("DUB_LLM_API_KEY") or os.environ.get("GROQ_API_KEY") or "").strip()
+    if gem and os.environ.get("VIDEO_TTS", "gemini") == "gemini":
+        p = OUT / "voice.mp3"
+        try:
+            model = ai.gemini_tts(story["script"], cfg["voice_key"], p, gem)
+            words = []
+            if groq:
+                try:
+                    words = ai.align_words(story["script"], ai.whisper_words(p, groq))
+                except Exception as e:
+                    print("UYARI: Whisper kelime zamanı alınamadı:", type(e).__name__)
+            return p, words, "gemini:" + model
+        except Exception as e:
+            print("UYARI: Gemini sesi olmadı, edge-tts'e geçiliyor:", type(e).__name__, str(e)[:120])
+    p, words = get_audio(story["script"], cfg["voice"])
+    return p, words, "edge-tts"
+
+
 def group_words(words, max_words=3, max_chars=18):
     """Kelime zamanlarını kısa, sesle senkron parçalara böler: [(başlangıç, bitiş, [(s, e, kelime), ...])]."""
     out, cur = [], []
@@ -186,6 +220,12 @@ def ass_text(t):
 
 
 HIGHLIGHT = "&H0000D7FF&"  # sarı (ASS renkleri BGR)
+FONTS = Path(__file__).resolve().parent / "fonts"
+
+
+def caption_font():
+    """Poppins ExtraBold (iş akışı indirir) varsa o, yoksa DejaVu Sans."""
+    return ("Poppins ExtraBold", 0) if (FONTS / "Poppins-ExtraBold.ttf").exists() else ("DejaVu Sans", -1)
 
 
 def karaoke_lines(groups):
@@ -199,7 +239,7 @@ def karaoke_lines(groups):
                 continue
             parts = []
             for j, (_, _, w) in enumerate(ws):
-                w = ass_text(w)
+                w = ass_text(ai.tr_upper(w))
                 parts.append("{\\c%s\\fscx112\\fscy112}%s{\\c&H00FFFFFF&\\fscx100\\fscy100}" % (HIGHLIGHT, w) if j == i else w)
             pop = "{\\fscx86\\fscy86\\t(0,90,\\fscx100\\fscy100)}" if i == 0 else ""
             lines.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,%s%s" % (ass_time(start), ass_time(end), pop, " ".join(parts)))
@@ -209,21 +249,22 @@ def karaoke_lines(groups):
 def build_ass(groups, title, w, h, hook_seconds=2.6):
     """Kare boyutunda (PlayRes = video) ASS: kanca başlık ortada, altyazı kelime kelime vurgulu; taşma yok."""
     vertical = h > w
-    cap, tit = (112, 120) if vertical else (78, 92)
+    cap, tit = (138, 128) if vertical else (92, 100)
+    font, bold = caption_font()
     side = 80 if vertical else 160
-    cap_v = int(h * 0.27) if vertical else int(h * 0.12)
+    cap_v = int(h * 0.30) if vertical else int(h * 0.12)
     head = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Cap,DejaVu Sans,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,%d,%d,%d,1\n"
-        "Style: Hook,DejaVu Sans,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,3,26,0,5,%d,%d,0,1\n\n"
+        "Style: Cap,%s,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,%d,0,0,0,100,100,1,0,1,9,4,2,%d,%d,%d,1\n"
+        "Style: Hook,%s,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB4000000,%d,0,0,0,100,100,1,0,3,28,0,5,%d,%d,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    ) % (w, h, cap, side, side, cap_v, tit, side, side)
+    ) % (w, h, font, cap, bold, side, side, cap_v, font, tit, bold, side, side)
     lines = []
     if title:
         lines.append("Dialogue: 1,%s,%s,Hook,,0,0,0,,{\\fad(120,250)\\fscx70\\fscy70\\t(0,180,\\fscx100\\fscy100)\\c%s}%s"
-                     % (ass_time(0), ass_time(hook_seconds), HIGHLIGHT, ass_text(title)))
+                     % (ass_time(0), ass_time(hook_seconds), HIGHLIGHT, ass_text(ai.tr_upper(title))))
         # Kanca ekrandayken altyazıyı gizle: üst üste iki yazı olmasın.
         groups = [(max(gs, hook_seconds), ge, [x for x in ws if x[1] > hook_seconds] or ws) for gs, ge, ws in groups if ge > hook_seconds]
     return head + "\n".join(lines + karaoke_lines(groups)) + "\n"
@@ -327,11 +368,27 @@ def main():
     w, h = frame_size(cfg["aspect"])
     story = make_story(cfg)
     (OUT / "metadata.json").write_text(json.dumps({**story, "aspect": cfg["aspect"]}, ensure_ascii=False, indent=2), encoding="utf-8")
-    audio, words = get_audio(story["script"], cfg["voice"])
+    audio, words, voice_engine = make_voice(story, cfg)
     total = media_duration(audio)
-    urls = find_clips(story, cfg["aspect"])
     silent = OUT / "silent.mp4"
-    if urls:
+    images, engines, urls = [], [], []
+    if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and story.get("image_prompts"):
+        images, engines = ai.make_images(story["image_prompts"][:scene_count(total)], OUT, w, h)
+    if not images:
+        urls = find_clips(story, cfg["aspect"])
+    if images:  # yapay zekâ görselleri: her biri eşit süre, yumuşak hareketle
+        segments, seglen = [], total / len(images)
+        for i, img in enumerate(images):
+            take = seglen if i < len(images) - 1 else total - seglen * i + 0.05
+            seg = OUT / ("seg_%02d.mp4" % i)
+            run(["ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(img),
+                 "-vf", ai.still_filter(w, h, take, ai.MOTIONS[i % len(ai.MOTIONS)]), "-an",
+                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
+            segments.append(seg)
+        listing = OUT / "concat.txt"
+        listing.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in segments), encoding="utf-8")
+        run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
+    elif urls:
         segments, seglen = [], float(os.environ.get("VIDEO_CUT_SECONDS") or 2.6)  # hızlı kesmeler izletir
         n = max(1, int(total // seglen) + 1)
         for i in range(n):
@@ -351,10 +408,11 @@ def main():
     else:  # no Pixabay key or no hits: dark background, captions carry the video
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x0d1020:s={w}x{h}:r=30", "-t", str(total),
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(silent)])
-    groups = group_words(words) if words else even_groups(story["script"], total)
+    groups = group_words(words, 2, 14) if words else even_groups(story["script"], total, 2)
     ass = OUT / "captions.ass"; ass.write_text(build_ass(groups, story["title"], w, h), encoding="utf-8")
     bar = 14 if h > w else 10
-    vf = ("subtitles=" + str(ass.resolve()) +
+    fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
+    vf = ("subtitles=" + str(ass.resolve()) + fonts +
           f",drawbox=x=0:y=ih-{bar}:w='iw*t/{total:.3f}':h={bar}:color=0xFFD700@0.95:t=fill")  # ilerleme çubuğu
     music = pick_music()
     mix = audio_mix(bool(music), total)
@@ -365,7 +423,8 @@ def main():
             "-map", "[a]" if mix else "1:a:0", "-t", "%.3f" % total, "-c:v", "libx264", "-preset", "medium", "-crf", "20",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(OUT / "video.mp4")]
     subprocess.run(cmd, check=True)
-    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "clips": len(urls), "music": bool(music)}, ensure_ascii=False))
+    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "clips": len(urls), "images": len(images),
+                      "imageEngines": sorted(set(engines)), "voice": voice_engine, "timedWords": len(words), "music": bool(music)}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

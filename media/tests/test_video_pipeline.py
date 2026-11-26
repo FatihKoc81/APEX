@@ -53,20 +53,21 @@ class SettingsTest(unittest.TestCase):
         lines = vp.karaoke_lines(g)
         self.assertEqual(len(lines), 2)
         self.assertIn("0:00:00.00,0:00:00.50", lines[0])
-        self.assertIn("{\\c&H0000D7FF&\\fscx112\\fscy112}bir{", lines[0])
+        self.assertIn("{\\c&H0000D7FF&\\fscx112\\fscy112}BİR{", lines[0])
         self.assertIn("\\t(0,90", lines[0])  # ilk kelimede pop
         self.assertIn("0:00:00.50,0:00:01.00", lines[1])
-        self.assertIn("bir {\\c&H0000D7FF&", lines[1])
+        self.assertIn("BİR {\\c&H0000D7FF&", lines[1])
 
     def test_ass_uses_frame_size_hook_and_escapes(self):
         g = [(0.0, 1.5, [(0.0, 1.5, "kancada")]), (2.0, 4.0, [(2.0, 2.8, "sonra"), (2.9, 4.0, "{x}")])]
         a = vp.build_ass(g, "Başlık", 1080, 1920)
         self.assertIn("PlayResX: 1080\nPlayResY: 1920", a)
         self.assertIn("Hook,,0,0,0,,{\\fad(120,250)", a)
-        self.assertIn("Başlık", a)
+        self.assertIn("BAŞLIK", a)
+        self.assertIn("Style: Cap,Poppins ExtraBold,", a)  # font depoda
         self.assertNotIn("kancada", a)  # kanca ekrandayken altyazı yok
         self.assertIn("0:00:02.60,0:00:02.90", a)
-        self.assertIn("(x)", a)
+        self.assertIn("(X)", a)
         self.assertEqual(vp.ass_time(65.432), "0:01:05.43")
 
     def test_visual_and_audio_filters(self):

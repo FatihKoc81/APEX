@@ -1,0 +1,191 @@
+"""Yapay zekâ parçaları: Gemini sesi, Groq Whisper kelime zamanları, Cloudflare/Pollinations görselleri.
+
+Hepsi ücretsiz katmanlarla çalışır ve hepsinin bir yedeği var; bir servis düşerse video yine üretilir:
+  ses      Gemini TTS (GEMINI_API_KEY)                 → yoksa edge-tts (video_pipeline.get_audio)
+  zaman    Groq Whisper kelime zamanları (DUB_LLM_API_KEY) → yoksa metni süreye eşit böl
+  görsel   Cloudflare Workers AI Flux (CLOUDFLARE_*)      → Pollinations → Pixabay stok video
+"""
+import base64, difflib, json, os, re, subprocess, time, unicodedata, urllib.parse
+from pathlib import Path
+
+import requests
+
+GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_VOICES = {"erkek": "Charon", "kadın": "Kore", "kadin": "Kore"}
+NARRATION_STYLE = ("Aşağıdaki Türkçe metni, merak uyandıran, enerjik ve sıcak bir belgesel anlatıcısı gibi oku. "
+                   "Doğal vurgular yap, cümle aralarında kısa duraklar ver, aceleye getirme:\n\n")
+
+
+class AIError(Exception):
+    pass
+
+
+# --- Gemini TTS -----------------------------------------------------------------------------
+
+def gemini_tts_model(key, http=requests):
+    """/models içinden en yeni 'flash ... tts' modelini seçer (adlar değiştiği için sabitlenmez)."""
+    pinned = (os.environ.get("GEMINI_TTS_MODEL") or "").strip()
+    if pinned:
+        return pinned
+    r = http.get(GEMINI + "/models", params={"key": key, "pageSize": 200}, timeout=30)
+    r.raise_for_status()
+    names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
+             if "tts" in m.get("name", "") and "generateContent" in (m.get("supportedGenerationMethods") or ["generateContent"])]
+    if not names:
+        raise AIError("Gemini'de TTS modeli yok")
+
+    def rank(n):  # flash > pro (ücretsiz kota), kararlı > önizleme, yüksek sürüm > düşük
+        ver = [int(x) for x in re.findall(r"\d+", n.split("-tts")[0])[:2]]
+        return ("flash" in n, "preview" not in n, ver)
+    return sorted(names, key=rank)[-1]
+
+
+def gemini_tts(text, voice_key, out_mp3, key, http=requests):
+    model = gemini_tts_model(key, http)
+    body = {"contents": [{"parts": [{"text": NARRATION_STYLE + text}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {
+                "voiceName": os.environ.get("VIDEO_GEMINI_VOICE") or GEMINI_VOICES.get(voice_key, "Charon")}}}}}
+    last = None
+    for attempt in range(3):  # Google yoğunlukta 503/429 verebiliyor
+        r = http.post(f"{GEMINI}/models/{model}:generateContent", params={"key": key}, json=body, timeout=180)
+        if r.status_code in (429, 500, 503):
+            last = r.status_code; time.sleep(4 * (attempt + 1)); continue
+        r.raise_for_status()
+        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        rate = int((re.search(r"rate=(\d+)", part.get("mimeType", "")) or [0, 24000])[1])
+        pcm = Path(out_mp3).with_suffix(".pcm"); pcm.write_bytes(base64.b64decode(part["data"]))
+        cmd = ["ffmpeg", "-y", "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", str(pcm)]
+        tail = ["-c:a", "libmp3lame", "-b:a", "192k", str(out_mp3)]
+        if subprocess.run(cmd + ["-af", "loudnorm=I=-15:TP=-1.5"] + tail).returncode != 0:  # ses seviyesini eşitle
+            subprocess.run(cmd + tail, check=True)
+        return model
+    raise AIError(f"Gemini TTS HTTP {last}")
+
+
+# --- Groq Whisper kelime zamanları ----------------------------------------------------------
+
+def whisper_words(audio_path, key, http=requests):
+    with open(audio_path, "rb") as f:
+        r = http.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": "Bearer " + key},
+                      files={"file": (Path(audio_path).name, f, "audio/mpeg")},
+                      data={"model": os.environ.get("APEX_WHISPER_MODEL", "whisper-large-v3-turbo"), "language": "tr",
+                            "response_format": "verbose_json", "timestamp_granularities[]": "word"}, timeout=180)
+    r.raise_for_status()
+    return [(float(w["start"]), float(w["end"]), str(w["word"]).strip()) for w in r.json().get("words", []) if str(w.get("word", "")).strip()]
+
+
+def norm(w):
+    w = unicodedata.normalize("NFKD", w.lower().replace("ı", "i")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", w)
+
+
+def align_words(script, heard):
+    """Senaryonun kendi kelimelerine (doğru yazım ve noktalama) Whisper'ın duyduğu zamanları verir."""
+    words = script.split()
+    if not words or not heard:
+        return []
+    a, b = [norm(w) for w in words], [norm(h[2]) for h in heard]
+    times = [None] * len(words)
+    for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            times[blk.a + k] = heard[blk.b + k][:2]
+    # Eşleşmeyenleri komşu zamanlar arasına yay.
+    end = heard[-1][1]
+    i = 0
+    while i < len(words):
+        if times[i] is not None:
+            i += 1; continue
+        j = i
+        while j < len(words) and times[j] is None:
+            j += 1
+        lo = times[i - 1][1] if i > 0 else 0.0
+        hi = times[j][0] if j < len(words) else end
+        step = max(0.05, (hi - lo) / (j - i))
+        for k in range(i, j):
+            times[k] = (lo + (k - i) * step, lo + (k - i + 1) * step)
+        i = j
+    return [(s, e, w) for (s, e), w in zip(times, words)]
+
+
+# --- Görseller ------------------------------------------------------------------------------
+
+IMAGE_STYLE = ("cinematic still, dramatic lighting, rich colors, ultra detailed, photorealistic, shallow depth of field, "
+               "vertical 9:16 composition with the main subject centered, no text, no letters, no watermark, no logo")
+
+
+def styled(prompt, vertical=True):
+    style = IMAGE_STYLE if vertical else IMAGE_STYLE.replace("vertical 9:16 composition with the main subject centered", "wide 16:9 composition")
+    return (prompt.strip().rstrip(".") + ", " + style)[:900]
+
+
+def cloudflare_image(prompt, path, http=requests):
+    account = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    token = (os.environ.get("CLOUDFLARE_AI_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not account or not token:
+        raise AIError("Cloudflare anahtarı yok")
+    model = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
+    r = http.post(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
+                  headers={"Authorization": "Bearer " + token}, json={"prompt": prompt, "steps": 8, "seed": int.from_bytes(os.urandom(3), "big")}, timeout=120)
+    if "image/" in r.headers.get("content-type", ""):
+        Path(path).write_bytes(r.content); return "cloudflare"
+    data = r.json()
+    if not r.ok or not data.get("success", True):
+        raise AIError("Cloudflare HTTP %d" % r.status_code)
+    Path(path).write_bytes(base64.b64decode(data["result"]["image"])); return "cloudflare"
+
+
+def pollinations_image(prompt, path, w, h, http=requests):
+    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) +
+           f"?width={w}&height={h}&nologo=true&private=true&model=flux&seed={int.from_bytes(os.urandom(3), 'big')}")
+    r = http.get(url, timeout=150)
+    r.raise_for_status()
+    if "image/" not in r.headers.get("content-type", "image/"):
+        raise AIError("Pollinations görsel döndürmedi")
+    Path(path).write_bytes(r.content); return "pollinations"
+
+
+def make_images(prompts, out_dir, w, h, http=requests):
+    """Her sahne için bir görsel; Cloudflare olmazsa Pollinations. Hiçbiri olmazsa boş liste (stok videoya düşülür)."""
+    paths, engines = [], []
+    use_cf = True
+    for i, p in enumerate(prompts):
+        path = Path(out_dir) / ("img_%02d.jpg" % i)
+        prompt = styled(p, h > w)
+        engine = None
+        if use_cf:
+            try:
+                engine = cloudflare_image(prompt, path, http)
+            except Exception as e:
+                use_cf = not isinstance(e, AIError) or "yok" not in str(e)  # anahtar yoksa bir daha deneme
+        if not engine:
+            try:
+                engine = pollinations_image(prompt, path, w if w <= 1080 else 1080, h if h <= 1920 else 1920, http)
+            except Exception:
+                engine = None
+        if engine and path.exists() and path.stat().st_size > 5000:
+            paths.append(path); engines.append(engine)
+    if len(paths) < max(2, len(prompts) // 2):  # çoğu başarısızsa görsel yolunu bırak
+        return [], []
+    return paths, engines
+
+
+MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right")
+
+
+def still_filter(w, h, take, motion):
+    """Durağan görsele yumuşak hareket: büyütüp kırpar; kayma t'ye göre (titremesiz, her kare yeniden hesaplanır)."""
+    base = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1"
+    if motion == "zoom_in":
+        z = f"(1+0.12*t/{take:.2f})"
+        move = f"scale=w='trunc({w}*{z}/2)*2':h=-2:eval=frame:flags=bicubic,crop={w}:{h}"
+    elif motion == "zoom_out":
+        z = f"(1.12-0.12*t/{take:.2f})"
+        move = f"scale=w='trunc({w}*{z}/2)*2':h=-2:eval=frame:flags=bicubic,crop={w}:{h}"
+    else:
+        x = f"(iw-ow)*t/{take:.2f}" if motion == "pan_right" else f"(iw-ow)*(1-t/{take:.2f})"
+        move = f"scale={int(w * 1.14) // 2 * 2}:-2:flags=bicubic,crop={w}:{h}:x='{x}':y='(ih-oh)/2'"
+    return base + "," + move + ",eq=contrast=1.05:saturation=1.12,vignette=PI/6,fps=30,format=yuv420p"
+
+
+def tr_upper(s):
+    return s.replace("i", "İ").replace("ı", "I").upper()

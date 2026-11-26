@@ -204,6 +204,16 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`DUB_LLM_API_KEY`, else `OPENAI_API_KEY`), edge-tts voice, Pixabay clips (`PIXABAY_API_KEY`, else dark
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
+- Social publishing (owner request 2026-11-26, replaces a Grok-made setup in the separate repo `FatihKoc81/X-VIDEO`
+  — that repo only makes hourly Releases; the TikTok uploads came from an app the owner authorised on TikTok, which
+  only the owner can revoke): VIDEO-OTOMASYON `scripts/publish.py` uploads the run's own `output/video.mp4` to TikTok
+  (Content Posting API, `is_aigc`), Instagram Reels (resumable upload) and YouTube Shorts (`containsSyntheticMedia`),
+  each only if its secrets exist (`TIKTOK_*`, `IG_ACCESS_TOKEN`, `YT_*`); silent (mean < −50 dB) or < 5 s videos are
+  refused. `generate-video.yml` input `publish` (sent by `/video` only when `publish: true`, so older workflows keep
+  working); a run where only the "Yayınla" step failed still counts as done with `publishFailed`. `autopilot.yml`
+  runs hourly at :17 (skips without platform secrets); `GET/POST /video/autopilot {enabled}` enables/disables that
+  workflow. App: tile "Yayınla"/"Yayınlama" (pref `video_publish`) and the "Saatlik otomatik video" switch above
+  the job list. Unit tests only; no platform keys yet, nothing has been uploaded by this path.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
@@ -306,6 +316,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    a running task; real fix = persistent store (Render Postgres / external DB).
 11. Dubbing go-live: merge VIDEO-OTOMASYON branch to `main`, add its secrets `KAGGLE_USERNAME`/`KAGGLE_KEY`,
    give Render `DUB_GITHUB_TOKEN` (fine-grained, VIDEO-OTOMASYON, Actions read/write), run one real job.
+12. Publishing go-live: merge the VIDEO-OTOMASYON PR, add the TikTok/Instagram/YouTube secrets (table in its README),
+   turn on "Saatlik otomatik video" in the app. Unaudited TikTok apps post SELF_ONLY and unverified YouTube projects
+   upload private; public posts need each platform's app review. X-VIDEO's "Saatlik niş video" workflow should be
+   disabled (no push access from the 2026-11-26 session).
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

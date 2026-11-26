@@ -14,7 +14,7 @@ import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerCon
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
-import { VIDEO_ID_RE, startVideo, videoFile, videoStatus } from "./video.js";
+import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
 const startedAt = Date.now();
@@ -51,7 +51,10 @@ const videoSchema = z.object({
   aspect: z.enum(["9:16", "16:9"]).default("9:16"),
   durationSeconds: z.number().int().min(15).max(180).default(60),
   voice: z.enum(["erkek", "kadın"]).default("erkek"),
+  // Upload the finished video to the owner's TikTok, Reels and Shorts (VIDEO-OTOMASYON publish.py).
+  publish: z.boolean().default(false),
 });
+const autopilotSchema = z.object({ enabled: z.boolean() });
 
 // Live voice mode: short spoken answers from a fast provider.
 export const VOICE_SYSTEM_PROMPT =
@@ -309,8 +312,21 @@ export function createApp() {
     if (!parsed.success) return res.status(400).json({ error: "Geçersiz video isteği", code: "invalid_request" });
     try {
       const { id } = await startVideo(parsed.data);
-      log.info("video.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, videoId: id, aspect: parsed.data.aspect, seconds: parsed.data.durationSeconds });
+      log.info("video.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, videoId: id, aspect: parsed.data.aspect, seconds: parsed.data.durationSeconds, publish: parsed.data.publish });
       return res.status(202).json({ id, status: "pending" });
+    } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+  // Registered before /video/:id so "autopilot" is not read as a job id.
+  app.get("/video/autopilot", requireDevice, rateLimit({ name: "video-autopilot", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
+    try { return res.json(await autopilotStatus()); } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+  app.post("/video/autopilot", requireDevice, rateLimit({ name: "video-autopilot-set", windowMs: 60_000, max: 10, key: deviceKey }), async (req, res) => {
+    const parsed = autopilotSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz istek: enabled true/false olmalı", code: "invalid_request" });
+    try {
+      const status = await setAutopilot(parsed.data.enabled);
+      log.info("video.autopilot", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, enabled: parsed.data.enabled });
+      return res.json(status);
     } catch (e) { return videoFail(res, e, (req as any).requestId); }
   });
   app.get("/video/:id", requireDevice, rateLimit({ name: "video-status", windowMs: 60_000, max: 60, key: deviceKey }), async (req, res) => {

@@ -225,17 +225,6 @@ test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free perio
   assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T21:00:00Z")), false); // 1 Dec 00:00 Türkiye
 });
 
-test("Experiential Labs is wired with the free DeepSeek model and never discovers a paid one", () => {
-  process.env.EXPERIENTIAL_API_KEY = "xpl_test";
-  const cfg = llm.providerConfigs().find(c => c.id === "experiential")!;
-  assert.equal(cfg.configured, true);
-  assert.equal(cfg.baseUrl, "https://api.experientiallabs.ai/v1");
-  assert.equal(cfg.model, "deepseek-v4.1-flash-uncensored-fast:free");
-  assert.equal(llm.pickModel("experiential", ["deepseek-v4.1-flash-uncensored-fast", "gpt-5", "qwen3-coder:free"]), "qwen3-coder:free");
-  assert.equal(llm.pickModel("experiential", ["deepseek-v4.1-flash-uncensored-fast", "gpt-5"]), undefined);
-  delete process.env.EXPERIENTIAL_API_KEY;
-});
-
 test("an overloaded Gemini model (503) is swapped for another one", async () => {
   process.env.GEMINI_API_KEY = "k";
   const realFetch = globalThis.fetch;

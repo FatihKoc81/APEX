@@ -31,8 +31,6 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
-      - key: EXPERIENTIAL_API_KEY
-        sync: false
       - key: FREELLMAPI_BASE_URL
         sync: false
       - key: FREELLMAPI_API_KEY

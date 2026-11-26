@@ -38,7 +38,7 @@ try:
     sh(["bash", "-c", "apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core libgl1 > /dev/null"], check=False)
     sh(["git", "clone", "-q", "--depth", "1", "-b", P["ref"], P["repo"], W + "/repo"])
     sh([sys.executable, "-m", "pip", "install", "-q", "coqui-tts", "demucs==4.0.1", "faster-whisper==1.1.1",
-        "edge-tts==7.0.0", "sentencepiece", "requests"])
+        "edge-tts==7.3.1", "sentencepiece", "requests"])
     cmd = [sys.executable, "dub_clone.py", P["source_url"], "--izinli", "--whisper-model", "medium"]
     if P["source_lang"]:
         cmd += ["--source-lang", P["source_lang"]]

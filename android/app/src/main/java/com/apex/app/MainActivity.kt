@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.contentDescription
@@ -1599,7 +1600,10 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
                     is Segment.Code -> CodeBlock(seg.lang, seg.code) { onCopyText(seg.code) }
                 }
             }
-            msg.files.forEach { f -> FileCard(f) { onDownload(f) } }
+            msg.files.forEach { f ->
+                if (f.mimeType.startsWith("image/")) GeneratedImage(f) { onDownload(f) }
+                FileCard(f) { onDownload(f) }
+            }
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = TextMuted, modifier = Modifier.size(17.dp)) }
                 IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.GraphicEq, contentDescription = "Sesli oku", tint = TextMuted, modifier = Modifier.size(18.dp)) }
@@ -1629,6 +1633,25 @@ private fun CodeBlock(lang: String, code: String, onCopy: () -> Unit) {
             }
         }
     }
+}
+
+/** A picture APEX drew (Pollinations / OpenAI), shown in the chat; tap saves and opens it. */
+@Composable
+private fun GeneratedImage(file: OutFile, onOpen: () -> Unit) {
+    val bitmap = remember(file.path) {
+        try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+            android.graphics.BitmapFactory.decodeFile(file.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (_: Exception) { null }
+    } ?: return
+    Image(
+        bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
+        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
+    )
 }
 
 /** A file APEX produced: icon, name, size and a download button. */

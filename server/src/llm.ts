@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "venice";
+  | "freellmapi" | "omniroute" | "9router" | "evren";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -31,8 +31,6 @@ type Def = {
   id: ProviderId; label: string; kind: "openai" | "anthropic";
   keyEnvs: string[]; baseUrl?: string; baseUrlEnv?: string;
   modelEnv: string; defaultModel: string;
-  /** Never part of automatic fallback; used only when the owner picks it in the app. */
-  explicitOnly?: boolean;
 };
 
 const DEFS: Def[] = [
@@ -44,17 +42,12 @@ const DEFS: Def[] = [
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
   { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
-  // Venice uncensored model through the existing OpenRouter key (owner request 2026-11-26).
-  // No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
-  { id: "venice", label: "Venice (sansürsüz)", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "VENICE_MODEL", defaultModel: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free", explicitOnly: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
 ];
 
 export const PROVIDER_IDS = DEFS.map(d => d.id);
-export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
-const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id));
 
 function env(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -90,8 +83,8 @@ export function providerConfigs(): ProviderConfig[] {
 /** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
 export function providerOrder(): ProviderId[] {
   const raw = env("APEX_PROVIDER_ORDER");
-  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => AUTO_PROVIDER_IDS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...AUTO_PROVIDER_IDS])];
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...PROVIDER_IDS])];
 }
 
 // ---- health / cooldown -----------------------------------------------------
@@ -164,7 +157,6 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
-  venice: [/venice.*:free$/, /dolphin.*:free$/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
@@ -172,9 +164,7 @@ const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
 const NON_CHAT_RE = /whisper|tts|embed|guard|image|vision-only|audio|transcribe|moderation|aqa|imagen|veo|live|native-audio/i;
 
 export function pickModel(provider: ProviderId, ids: string[]): string | undefined {
-  let clean = ids.map(i => i.replace(/^models\//, "")).filter(i => !NON_CHAT_RE.test(i));
-  // Venice runs on the OpenRouter key: only its free uncensored variants, never a paid or filtered model.
-  if (provider === "venice") clean = clean.filter(i => i.endsWith(":free") && /venice|dolphin/i.test(i));
+  const clean = ids.map(i => i.replace(/^models\//, "")).filter(i => !NON_CHAT_RE.test(i));
   // Newest version first within each preference (e.g. gemini-3.0-flash before gemini-2.5-flash).
   const byVersion = [...clean].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   for (const re of MODEL_PREFERENCES[provider] ?? []) {

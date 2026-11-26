@@ -136,12 +136,13 @@ def cloudflare_image(prompt, path, http=requests):
         raise AIError("Cloudflare anahtarı yok")
     model = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
     r = http.post(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
-                  headers={"Authorization": "Bearer " + token}, json={"prompt": prompt, "steps": 8, "seed": int.from_bytes(os.urandom(3), "big")}, timeout=120)
+                  headers={"Authorization": "Bearer " + token}, json={"prompt": prompt, "steps": 8}, timeout=120)  # sunucudaki çalışan istekle aynı
     if "image/" in r.headers.get("content-type", ""):
         Path(path).write_bytes(r.content); return "cloudflare"
     data = r.json()
     if not r.ok or not data.get("success", True):
-        raise AIError("Cloudflare HTTP %d" % r.status_code)
+        msg = "; ".join(str(e.get("message", ""))[:100] for e in (data.get("errors") or []) if isinstance(e, dict))
+        raise AIError("Cloudflare HTTP %d %s" % (r.status_code, msg))
     Path(path).write_bytes(base64.b64decode(data["result"]["image"])); return "cloudflare"
 
 

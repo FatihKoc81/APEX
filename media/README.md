@@ -16,8 +16,8 @@ XTTS-v2 ticari olmayan lisanslıdır.
 
 ## Hesaplara yükleme (TikTok, Instagram Reels, YouTube Shorts)
 - `scripts/publish.py` yalnızca aynı çalışmada üretilen `output/video.mp4`'yi yükler; sessiz veya 5 sn'den kısa
-  videoyu reddeder. "Yapay zekâ ile üretildi" etiketi yok (sahip kararı 2026-11-26); repository variable `AI_LABEL=true`
-  açıklama notunu, TikTok `is_aigc` ve YouTube `containsSyntheticMedia` işaretini açar (gerçekçi yapay insan/ses klonu içeren videolar için).
+  videoyu reddeder. Videolar "yapay zekâ ile üretildi" etiketiyle gider (açıklama notu, TikTok `is_aigc`, YouTube
+  `containsSyntheticMedia`; sahip kararı 2026-11-26). Repository variable `AI_LABEL=false` kapatır.
 - **Varsayılan herkese açık** (sahip kararı 2026-11-26). Gizli için `TIKTOK_PRIVACY=SELF_ONLY` / `YT_PRIVACY=private`.
   Denetimden geçmemiş TikTok uygulaması yalnızca `SELF_ONLY` sunar (o zaman o seçilir); doğrulanmamış YouTube
   projesinin yüklemeleri Google tarafından gizliye kilitlenir.

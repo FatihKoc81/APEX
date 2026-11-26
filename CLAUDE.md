@@ -87,7 +87,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   `PIXABAY_API_KEY`. Keep VIDEO-OTOMASYON until a real dub + video job has run from APEX (its TikTok
   verification file and privacy/terms pages may still be in use).
 - Social publishing (owner request 2026-11-26, ported into `media/` from the other session's unmerged APEX #49 /
-  VIDEO-OTOMASYON #3): `media/scripts/publish.py` uploads the run's own video to TikTok (Content Posting API; no AI label by owner decision 2026-11-26, `AI_LABEL=true` turns on `is_aigc`/`containsSyntheticMedia` and the caption note),
+  VIDEO-OTOMASYON #3): `media/scripts/publish.py` uploads the run's own video to TikTok (Content Posting API; AI label on by default, owner decision 2026-11-26: `is_aigc`/`containsSyntheticMedia` + caption note; `AI_LABEL=false` turns it off),
   Reels and Shorts, each only if its secrets exist; silent or < 5 s videos are refused. **Public by default** (owner
   decision 2026-11-26: "herkese açık olarak otomatik"; private via `TIKTOK_PRIVACY=SELF_ONLY`/`YT_PRIVACY=private`;
   an unaudited TikTok app only offers SELF_ONLY, an unverified YouTube project locks uploads private).

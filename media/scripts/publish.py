@@ -95,10 +95,9 @@ def duration_of(path: Path) -> float:
 # --- metinler -------------------------------------------------------------------------------
 
 def ai_label(env=os.environ) -> bool:
-    """"Yapay zekâ ile üretildi" etiketi yalnızca AI_LABEL=true iken (sahip kararı 2026-11-26: etiketsiz).
-    Stok görüntü + metin okuma (TTS) gerçek kişi/olay taklidi değildir; gerçekçi yapay insan, ses klonu
-    veya sahte olay içeren videolarda platform kuralları gereği AI_LABEL=true yapılmalı."""
-    return (env.get("AI_LABEL") or "").strip().lower() == "true"
+    """"Yapay zekâ ile üretildi" etiketi varsayılan olarak açık (sahip kararı 2026-11-26);
+    yalnızca AI_LABEL=false kapatır (TikTok is_aigc, YouTube containsSyntheticMedia, açıklama notu)."""
+    return (env.get("AI_LABEL") or "").strip().lower() != "false"
 
 
 def texts(meta: dict, env=os.environ) -> dict:

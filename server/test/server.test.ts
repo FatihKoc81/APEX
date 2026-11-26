@@ -819,9 +819,21 @@ test("image requests are recognised; questions and repo orders are not", async (
     { role: "user" as const, content: "bir araba çiz" },
     { role: "assistant" as const, content: `${img.IMAGE_REPLY_MARK} (Pollinations).` },
   ];
-  assert.deepEqual(img.imagePlan([...prev, { role: "user", content: "Beğenmedim, Open yapsın" }]), { request: "bir araba çiz", engine: "openai" });
-  assert.deepEqual(img.imagePlan([{ role: "user", content: "bir araba çiz" }]), { request: "bir araba çiz", engine: "free" });
+  assert.deepEqual(img.imagePlan([...prev, { role: "user", content: "Beğenmedim, Open yapsın" }]), { request: "bir araba çiz", requests: ["bir araba çiz"], engine: "openai" });
+  assert.deepEqual(img.imagePlan([{ role: "user", content: "bir araba çiz" }]), { request: "bir araba çiz", requests: ["bir araba çiz"], engine: "free" });
   assert.equal(img.imagePlan([{ role: "user", content: "open yapsın" }]), null); // no image before it
+  // Changes add up: the owner's real follow-up after a limousine picture (2026-11-26).
+  const edit = img.imagePlan([...prev, { role: "user", content: "aslan resmi olsun ve teker sayısı biraz fazla olsun" }]);
+  assert.deepEqual(edit?.requests, ["bir araba çiz", "aslan resmi olsun ve teker sayısı biraz fazla olsun"]);
+  assert.equal(edit?.engine, "free");
+  const twoEdits = img.imagePlan([...prev, { role: "user", content: "kırmızı olsun" }, { role: "assistant", content: `${img.IMAGE_REPLY_MARK} (Cloudflare Flux).` }, { role: "user", content: "OpenAI ile tekrar yap" }]);
+  assert.deepEqual(twoEdits?.requests, ["bir araba çiz", "kırmızı olsun"]);
+  assert.equal(twoEdits?.engine, "openai");
+  // A question after a picture is chat, not a new picture.
+  assert.equal(img.imagePlan([...prev, { role: "user", content: "bu hangi marka?" }]), null);
+  assert.equal(img.wantsOpenAI("OpenAI ile yap"), true); // "I" must not become dotless "ı"
+  assert.equal(img.pickOpenAIImageModel(["gpt-4.1", "dall-e-3", "gpt-image-1.5", "gpt-image-1-mini"]), "gpt-image-1.5");
+  assert.equal(img.pickOpenAIImageModel(["gpt-4.1", "dall-e-3"]), "dall-e-3");
 });
 
 test("POST /chat draws with Pollinations, and 'Open yapsın' redraws with OpenAI", async () => {
@@ -887,4 +899,62 @@ test("Cloudflare Flux draws first when configured and Pollinations takes over wh
     globalThis.fetch = realFetch;
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
   }
+});
+
+test("OpenAI images switch to a model the account has; Cloudflare SDXL follows a Flux refusal", async () => {
+  const img = await import("../src/images.js");
+  img.resetOpenAIImageModel();
+  process.env.OPENAI_API_KEY = "k"; process.env.GROQ_API_KEY = "k";
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
+  llm.transport.call = async () => ({ text: "a red limousine with a lion emblem", model: "m" });
+  const realFetch = globalThis.fetch;
+  const used: string[] = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "gpt-4.1" }, { id: "dall-e-3" }] }), { status: 200 });
+    if (u.endsWith("/images/generations")) {
+      const b = JSON.parse(init.body); used.push(b.model);
+      if (b.model === "gpt-image-1") return new Response(JSON.stringify({ error: { message: "The model 'gpt-image-1' does not exist." } }), { status: 400 });
+      assert.equal(b.response_format, "b64_json");
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("dalle").toString("base64") }] }), { status: 200 });
+    }
+    if (u.includes("flux-1-schnell")) return new Response(JSON.stringify({ success: false, errors: [{ message: "AiError: Input prompt contains NSFW content." }] }), { status: 400 });
+    if (u.includes("stable-diffusion-xl-lightning")) return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const o = await img.generateImage(["kırmızı limuzin", "aslan olsun"], "openai");
+    assert.equal(o.model, "dall-e-3"); assert.deepEqual(used, ["gpt-image-1", "dall-e-3"]);
+    const c = await img.generateImage("kırmızı limuzin çiz", "free");
+    assert.equal(c.engine, "cloudflare"); assert.equal(c.label, "Cloudflare SDXL"); assert.equal(c.mimeType, "image/png");
+  } finally {
+    globalThis.fetch = realFetch; img.resetOpenAIImageModel();
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
+});
+
+test("POST /transcribe sends the audio to Groq Whisper in Turkish and returns the text", async () => {
+  process.env.GROQ_API_KEY = "gk";
+  const token = await enroll();
+  const realFetch = globalThis.fetch;
+  let form: FormData | undefined;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.startsWith(base)) return realFetch(url, init);
+    assert.equal(u, "https://api.groq.com/openai/v1/audio/transcriptions");
+    assert.equal(init.headers.authorization, "Bearer gk");
+    form = init.body;
+    return new Response(JSON.stringify({ text: " kırmızı bir limuzin çiz " }), { status: 200 });
+  }) as any;
+  try {
+    const audio = Buffer.alloc(4000, 7).toString("base64");
+    const r = await post("/transcribe", token, { audio, mimeType: "audio/mp4" });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.text, "kırmızı bir limuzin çiz");
+    assert.equal(form?.get("language"), "tr");
+    assert.equal(form?.get("model"), "whisper-large-v3-turbo");
+    const short = await post("/transcribe", token, { audio: Buffer.alloc(200).toString("base64") });
+    assert.equal(short.status, 400);
+  } finally { globalThis.fetch = realFetch; }
 });

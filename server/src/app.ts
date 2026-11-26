@@ -9,6 +9,7 @@ import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } 
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
+import { transcribe, TranscribeError } from "./transcribe.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -176,7 +177,7 @@ export function createApp() {
       if (plan) {
         const t0 = Date.now();
         try {
-          const img = await generateImage(plan.request, plan.engine, (req as any).requestId);
+          const img = await generateImage(plan.requests, plan.engine, (req as any).requestId);
           const ext = img.mimeType === "image/png" ? "png" : img.mimeType === "image/webp" ? "webp" : "jpg";
           const hint = img.engine !== "openai" ? " Beğenmezsen “Open yapsın” yaz, OpenAI ile yeniden çizerim (ücretli)." : "";
           return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,
@@ -216,6 +217,20 @@ export function createApp() {
   });
 
   // APEX command structure (CEO → managers → specialists → workers) with live provider assignment.
+  // Dictation: the app sends the recorded audio, Whisper (Groq, free) returns the text.
+  const transcribeSchema = z.object({ audio: z.string().min(100).max(14_000_000), mimeType: z.string().max(60).default("audio/mp4") });
+  app.post("/transcribe", requireDevice, rateLimit({ name: "transcribe", windowMs: 60_000, max: Number(process.env.APEX_TRANSCRIBE_RATE_PER_MIN || 30), key: deviceKey }), async (req, res) => {
+    const parsed = transcribeSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz ses kaydı", code: "invalid_request" });
+    try {
+      const out = await transcribe(parsed.data.audio, parsed.data.mimeType, (req as any).requestId);
+      return res.json(out);
+    } catch (e: any) {
+      if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));
 
   // Long-running agent tasks (GitHub tools, multi-agent review).

@@ -8,3 +8,8 @@ android/build/
 android/app/build/
 android/local.properties
 android/app/*.keystore
+media/output/
+media/kout/
+media/kernel/
+__pycache__/
+*.pyc

@@ -81,7 +81,7 @@ test("POST /dub dispatches the workflow with a job id", async () => {
   const { id } = await r.json();
   assert.match(id, /^[a-f0-9]{12}$/);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/VIDEO-OTOMASYON/actions/workflows/dub-kaggle.yml/dispatches");
+  assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/APEX/actions/workflows/dub-kaggle.yml/dispatches");
   assert.equal(calls[0].auth, "Bearer ghp_test");
   assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, source_url: good.sourceUrl, source_lang: "en", lipsync: "true", consent: "true" } });
 });

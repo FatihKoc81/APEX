@@ -259,7 +259,7 @@ export function createApp() {
     return setTaskControl(String(req.params.id), action as any) ? res.json({ ok: true }) : res.status(404).json({ error: "not found" });
   });
 
-  // Dubbing (VIDEO-OTOMASYON workflow on the owner's free Kaggle GPU). Stateless: GitHub holds the job.
+  // Dubbing (APEX dub-kaggle.yml, media/, on the owner's free Kaggle GPU). Stateless: GitHub holds the job.
   const dubFail = (res: Response, e: any, requestId: string) => {
     if (e instanceof DubError) return res.status(e.status).json({ error: e.message, code: e.code });
     log.error("dub.unexpected", { requestId, error: sanitizeError(e?.message) });
@@ -298,7 +298,7 @@ export function createApp() {
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });
 
-  // Video generation (formerly NEXORA): VIDEO-OTOMASYON generate-video.yml, stateless like dubbing.
+  // Video generation (formerly NEXORA): APEX generate-video.yml (media/), stateless like dubbing.
   const videoFail = (res: Response, e: any, requestId: string) => {
     if (e instanceof DubError) return res.status(e.status).json({ error: e.message, code: e.code });
     log.error("video.unexpected", { requestId, error: sanitizeError(e?.message) });

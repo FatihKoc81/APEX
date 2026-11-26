@@ -21,6 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.CropLandscape
 import androidx.compose.material.icons.outlined.CropPortrait
 import androidx.compose.material.icons.outlined.Delete
@@ -56,7 +59,7 @@ import java.util.Date
 import java.util.Locale
 
 /** A video job this device started (formerly NEXORA). GitHub holds the run; the server keeps nothing. */
-data class VideoJob(val id: String, val prompt: String, val aspect: String, val createdAt: Long)
+data class VideoJob(val id: String, val prompt: String, val aspect: String, val createdAt: Long, val publish: Boolean = false)
 
 private const val VIDEO_JOBS_KEY = "video_jobs"
 private const val VIDEO_POLL_MS = 15_000L
@@ -65,13 +68,13 @@ internal fun loadVideoJobs(prefs: SharedPreferences): List<VideoJob> = try {
     val arr = JSONArray(prefs.getString(VIDEO_JOBS_KEY, "[]") ?: "[]")
     (0 until arr.length()).map { i ->
         val o = arr.getJSONObject(i)
-        VideoJob(o.getString("id"), o.optString("prompt"), o.optString("aspect", "9:16"), o.optLong("createdAt"))
+        VideoJob(o.getString("id"), o.optString("prompt"), o.optString("aspect", "9:16"), o.optLong("createdAt"), o.optBoolean("publish"))
     }
 } catch (_: Exception) { emptyList() }
 
 internal fun saveVideoJobs(prefs: SharedPreferences, jobs: List<VideoJob>) {
     val arr = JSONArray()
-    jobs.take(30).forEach { arr.put(JSONObject().put("id", it.id).put("prompt", it.prompt).put("aspect", it.aspect).put("createdAt", it.createdAt)) }
+    jobs.take(30).forEach { arr.put(JSONObject().put("id", it.id).put("prompt", it.prompt).put("aspect", it.aspect).put("createdAt", it.createdAt).put("publish", it.publish)) }
     prefs.edit().putString(VIDEO_JOBS_KEY, arr.toString()).apply()
 }
 
@@ -176,6 +179,12 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     var aspect by remember { mutableStateOf(prefs.getString("video_aspect", "9:16") ?: "9:16") }
     var duration by remember { mutableIntStateOf(prefs.getInt("video_duration", 60)) }
     var voice by remember { mutableStateOf(prefs.getString("video_voice", "erkek") ?: "erkek") }
+    // "Yayınla": the extra video also goes to the owner's TikTok, Reels and Shorts.
+    var publish by remember { mutableStateOf(prefs.getBoolean("video_publish", false)) }
+    val publishFailed = remember { mutableStateMapOf<String, Boolean>() }
+    // Hourly autopilot (APEX autopilot.yml, on by default); null = not loaded yet.
+    var autopilot by remember { mutableStateOf<JSONObject?>(null) }
+    var autopilotBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<String?>(null) }
 
@@ -185,7 +194,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         toast(e.message ?: "Sunucuya ulaşılamadı.")
     }
     fun save(key: String, value: Any) = prefs.edit().apply {
-        when (value) { is Int -> putInt(key, value); else -> putString(key, value.toString()) }
+        when (value) { is Int -> putInt(key, value); is Boolean -> putBoolean(key, value); else -> putString(key, value.toString()) }
     }.apply()
 
     LaunchedEffect(token) {
@@ -194,16 +203,40 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                 try {
                     val o = withContext(Dispatchers.IO) { apiGet("/video/${job.id}", token) }
                     statuses[job.id] = DubJobStatus(o.optString("status"), o.optString("step"), o.optString("conclusion"), o.optString("runUrl"), o.optBoolean("videoReady"))
+                    if (o.optBoolean("publishFailed")) publishFailed[job.id] = true
                 } catch (e: Exception) { fail(e) }
             }
             delay(VIDEO_POLL_MS)
         }
     }
 
+    LaunchedEffect(token, expanded) {
+        if (!expanded) return@LaunchedEffect
+        try { autopilot = withContext(Dispatchers.IO) { apiGet("/video/autopilot", token) } } catch (e: Exception) { if (e is ApiException && e.status == 401) onAuthLoss() }
+    }
+
+    fun switchAutopilot(on: Boolean) {
+        autopilotBusy = true
+        scope.launch {
+            try {
+                autopilot = withContext(Dispatchers.IO) {
+                    val req = Request.Builder().url(apiUrl("/video/autopilot")).header("Authorization", "Bearer $token")
+                        .post(JSONObject().put("enabled", on).toString().toRequestBody(JSON_TYPE)).build()
+                    http.newCall(req).execute().use { r ->
+                        val raw = r.body?.string() ?: "{}"
+                        if (!r.isSuccessful) throw readError(r.code, raw)
+                        JSONObject(raw)
+                    }
+                }
+                toast(if (on) "Saatlik otomatik video açık" else "Saatlik otomatik video kapalı")
+            } catch (e: Exception) { fail(e) } finally { autopilotBusy = false }
+        }
+    }
+
     fun start() {
         busy = true
         val text = prompt.trim()
-        val body = JSONObject().put("prompt", text).put("aspect", aspect).put("durationSeconds", duration).put("voice", voice)
+        val body = JSONObject().put("prompt", text).put("aspect", aspect).put("durationSeconds", duration).put("voice", voice).put("publish", publish)
         scope.launch {
             try {
                 val id = withContext(Dispatchers.IO) {
@@ -215,10 +248,10 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                         JSONObject(raw).getString("id")
                     }
                 }
-                jobs = listOf(VideoJob(id, text, aspect, System.currentTimeMillis())) + jobs; saveVideoJobs(prefs, jobs)
+                jobs = listOf(VideoJob(id, text, aspect, System.currentTimeMillis(), publish)) + jobs; saveVideoJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
                 prompt = ""; save("video_draft", "")
-                toast("Video hazırlanıyor")
+                toast(if (publish) "Video hazırlanıyor, hesaplarına yüklenecek" else "Video hazırlanıyor")
                 if (!expanded) onExpand()
             } catch (e: Exception) { fail(e) } finally { busy = false }
         }
@@ -266,6 +299,10 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             DubTile(Icons.Outlined.RecordVoiceOver, if (voice == "kadın") "Kadın" else "Erkek", Modifier.weight(1f)) {
                 voice = if (voice == "kadın") "erkek" else "kadın"; save("video_voice", voice)
             }
+            DubTile(if (publish) Icons.Outlined.CloudUpload else Icons.Outlined.CloudOff, if (publish) "Yayınla" else "Yayınlama", Modifier.weight(1f), active = publish) {
+                publish = !publish; save("video_publish", publish)
+                toast(if (publish) "TikTok, Reels ve Shorts'a herkese açık yüklenecek" else "Yalnızca video hazırlanacak")
+            }
             DubTile(Icons.Outlined.VideoLibrary, if (jobs.isEmpty()) "İşlerim" else "İşlerim (${jobs.size})", Modifier.weight(1f), active = expanded) { onExpand() }
         }
         Button(
@@ -279,6 +316,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             Text(if (busy) "Başlatılıyor…" else "Videoyu oluştur", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         if (expanded) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AutopilotRow(autopilot, autopilotBusy) { switchAutopilot(it) }
             if (jobs.isEmpty()) Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.VideoLibrary, contentDescription = "İş yok", tint = CardBorder, modifier = Modifier.size(48.dp))
             }
@@ -291,7 +329,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(job.prompt.ifBlank { "Serbest konu" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, color = TextMain)
-                        Text(fmt.format(Date(job.createdAt)) + " • " + videoStatusLabel(st, System.currentTimeMillis() - job.createdAt),
+                        Text(fmt.format(Date(job.createdAt)) + " • " + videoStatusLabel(st, System.currentTimeMillis() - job.createdAt) + publishNote(job.publish, st, publishFailed[job.id] == true),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
                             color = if (st?.status == "failed") ErrorRed else if (st?.status == "done") Color(0xFF7BE495) else TextMuted)
                     }
@@ -313,3 +351,44 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         }
     }
 }
+
+internal fun publishNote(asked: Boolean, s: DubJobStatus?, failed: Boolean): String = when {
+    !asked -> ""
+    failed -> " • yükleme başarısız"
+    s?.status == "done" -> " • hesaplara yüklendi"
+    s?.status == "failed" -> ""
+    else -> " • yüklenecek"
+}
+
+// "Saatlik otomatik": every hour a new video goes to TikTok, Reels and Shorts (autopilot.yml).
+@Composable
+private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -> Unit) {
+    val available = info?.optBoolean("available", false) == true
+    val enabled = info?.optBoolean("enabled", false) == true
+    val last = info?.optJSONArray("runs")?.optJSONObject(0)
+    val sub = when {
+        info == null -> "Yükleniyor…"
+        !available -> "Henüz kurulmadı"
+        last == null -> if (enabled) "Her saat TikTok, Reels, Shorts" else "Kapalı"
+        else -> "Son: " + autopilotWhen(last.optString("at")) + " • " + when (last.optString("status")) {
+            "done" -> "yüklendi"; "failed" -> "başarısız"; "running" -> "hazırlanıyor"; else -> "sırada"
+        }
+    }
+    Row(Modifier.fillMaxWidth().background(ApexCanvas, RoundedCornerShape(18.dp)).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = if (enabled) AccentBlue else TextMuted, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Saatlik otomatik video", fontSize = 15.sp, color = TextMain)
+            Text(sub, fontSize = 12.sp, color = if (last?.optString("status") == "failed") ErrorRed else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentBlue, strokeWidth = 2.dp)
+        else Switch(checked = enabled, enabled = available, onCheckedChange = onSwitch,
+            colors = SwitchDefaults.colors(checkedTrackColor = AccentBlue, checkedThumbColor = Color.White))
+    }
+}
+
+internal fun autopilotWhen(iso: String): String = try {
+    val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+    SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(f.parse(iso)!!)
+} catch (_: Exception) { "—" }

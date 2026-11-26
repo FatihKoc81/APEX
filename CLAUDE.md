@@ -86,6 +86,17 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   to roll back. Secrets needed in APEX's Actions: `KAGGLE_USERNAME`, `KAGGLE_KEY`, `DUB_LLM_API_KEY`,
   `PIXABAY_API_KEY`. Keep VIDEO-OTOMASYON until a real dub + video job has run from APEX (its TikTok
   verification file and privacy/terms pages may still be in use).
+- Social publishing (owner request 2026-11-26, ported into `media/` from the other session's unmerged APEX #49 /
+  VIDEO-OTOMASYON #3): `media/scripts/publish.py` uploads the run's own video to TikTok (Content Posting API; AI label on by default, owner decision 2026-11-26: `is_aigc`/`containsSyntheticMedia` + caption note; `AI_LABEL=false` turns it off),
+  Reels and Shorts, each only if its secrets exist; silent or < 5 s videos are refused. **Public by default** (owner
+  decision 2026-11-26: "herkese açık olarak otomatik"; private via `TIKTOK_PRIVACY=SELF_ONLY`/`YT_PRIVACY=private`;
+  an unaudited TikTok app only offers SELF_ONLY, an unverified YouTube project locks uploads private).
+  `generate-video.yml` input `publish` (sent by `/video` only when `publish: true`); a run where only the "Yayınla" step
+  failed is done with `publishFailed`. `autopilot.yml` (hourly :17) **is on by default** once a platform secret exists;
+  repository variable `AUTOPILOT_ON=false` stops it; `GET/POST /video/autopilot {enabled}` sets that variable and enables/disables the
+  workflow (token needs Variables read/write too). App: tile "Yayınla" (pref `video_publish`) and the "Saatlik
+  otomatik video" switch. Unit tests only; no platform keys yet, nothing uploaded by this path. The 4 TikTok videos the
+  owner saw on 2026-11-26 did not come from any APEX/VIDEO-OTOMASYON/X-VIDEO/NEXORA run (none posted that day).
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -313,7 +324,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    a running task; real fix = persistent store (Render Postgres / external DB).
 11. Dubbing/video go-live (after the media/ move): add `KAGGLE_USERNAME`/`KAGGLE_KEY`/`DUB_LLM_API_KEY`/`PIXABAY_API_KEY`
    to APEX's Actions secrets, give Render's `DUB_GITHUB_TOKEN` Actions read/write on APEX (or unset it so `GITHUB_TOKEN`
-   is used), run one real dub and one video job, then archive VIDEO-OTOMASYON.
+   is used), run one real dub and one video job, then archive VIDEO-OTOMASYON (after TikTok's app review: its
+   Terms/Privacy URLs point at VIDEO-OTOMASYON's GitHub Pages).
+12. Publishing go-live: add the TikTok (and optionally IG/YT) secrets to APEX, give `DUB_GITHUB_TOKEN` Variables
+   read/write, try one video with "Yayınla"; the autopilot then posts hourly (switch in the app stops it).
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

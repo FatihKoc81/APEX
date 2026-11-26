@@ -128,7 +128,7 @@ def story_style_prompt(cfg, lo, hi, topic):
         f"{cfg['duration']} saniyelik Türkçe bir belgesel kısa video için TEK bir gerçek hikâye anlat. Anlatım {lo}-{hi} kelime.\n"
         "Kurgu sırası:\n"
         "1. İlk cümle: hikâyenin en çarpıcı sonucunu ya da en tuhaf anını söyle ama nasıl olduğunu sakla "
-        "(örnek: 'Atari'yi durduran tek şey, Nintendo'nun kartuşlara koyduğu küçük bir kilit çipiydi.').\n"
+        "(yalnızca biçim örneği, bu konuyu KULLANMA: 'Bir şirketi batıran şey, tek bir yanlış yazılmış rakamdı.').\n"
         "2. Arka plan: kim, ne zaman, nerede; somut isim, yıl, yer, rakam.\n"
         "3. Engel ya da çatışma: işler neden zorlaştı.\n"
         "4. Beklenmedik dönüş: kimsenin tahmin etmediği hamle ya da gerçek.\n"

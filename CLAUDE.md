@@ -294,6 +294,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    uses Whisper too (owner: "Geçir Whisper'a onu da"): `startLive` records, a level-based VAD (0.4 s noise calibration,
    threshold max(600, 2.2×noise), turn ends after 1.1 s silence, max 30 s) → `/transcribe` → `sendChat`; no background
    barge-in any more (tap the orb to interrupt or to end a turn early); stop phrases still end voice mode.
+   Production 2026-11-26 (merge 4269f6f): edit chain verified ("kırmızı limuzin, üstünde aslan" + "teker sayısı fazla
+   olsun" → red multi-wheel limousine with a lion, Cloudflare Flux 3.8 s). `/transcribe` answered a plain 2 s tone with
+   "Altyazı M.K." (Whisper hallucination) → `cleanTranscript` drops such lines. OpenAI image not run (paid).
    Unit tests only; APK built by CI, not yet on the device.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,

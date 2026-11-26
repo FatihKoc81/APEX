@@ -10,6 +10,15 @@ export class TranscribeError extends Error { constructor(public status: number, 
 /** Words that steer Whisper towards the owner's vocabulary (names it would otherwise misspell). */
 const HINT = "APEX, GitHub, Render, Cloudflare, OpenAI, Gemini, Groq, görsel, uygulama, birleştir, limuzin.";
 
+// Whisper invents these on silence, noise or music (seen live 2026-11-26: a plain tone → "Altyazı M.K.").
+const HALLUCINATIONS = [/^altyaz[ıi]([\s.:]|$)/, /izledi[ğg]iniz i[çc]in te[şs]ekk[üu]r/i, /abone olmay[ıi] unutmay[ıi]n/i,
+  /^(m\.?k\.?|\.+|…|-+)$/i, /^(teşekkürler|teşekkür ederim)[.!]?$/i, /altyaz[ıi] (m\.?k|by|:)/i, /amara\.org/i, /^\[.*\]$/];
+export function cleanTranscript(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  const low = t.toLocaleLowerCase("tr");
+  return HALLUCINATIONS.some(re => re.test(low)) ? "" : t;
+}
+
 export async function transcribe(audioBase64: string, mimeType: string, requestId?: string): Promise<{ text: string; model: string; ms: number }> {
   const groq = providerConfigs().find(c => c.id === "groq");
   if (!groq?.key) throw new TranscribeError(503, "no_transcriber", "Sunucuda ses tanıma için Groq anahtarı yok.");
@@ -32,7 +41,7 @@ export async function transcribe(audioBase64: string, mimeType: string, requestI
     const r = await fetch(`${base}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${groq.key}` }, body: form, signal: ctrl.signal });
     const data: any = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`Groq HTTP ${r.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`);
-    const text = String(data?.text ?? "").trim();
+    const text = cleanTranscript(String(data?.text ?? ""));
     const ms = Date.now() - t0;
     log.info("transcribe.ok", { requestId, model, bytes: bytes.length, ms, chars: text.length });
     return { text, model, ms };

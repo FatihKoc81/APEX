@@ -958,3 +958,12 @@ test("POST /transcribe sends the audio to Groq Whisper in Turkish and returns th
     assert.equal(short.status, 400);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("Whisper's made-up lines on silence are dropped", async () => {
+  const { cleanTranscript } = await import("../src/transcribe.js");
+  assert.equal(cleanTranscript("Altyazı M.K."), "");
+  assert.equal(cleanTranscript("İzlediğiniz için teşekkür ederim."), "");
+  assert.equal(cleanTranscript("Teşekkürler."), "");
+  assert.equal(cleanTranscript(" kırmızı bir limuzin çiz "), "kırmızı bir limuzin çiz");
+  assert.equal(cleanTranscript("teşekkürler, şimdi bir kedi çiz"), "teşekkürler, şimdi bir kedi çiz");
+});

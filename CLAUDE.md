@@ -291,7 +291,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    OkHttp call (`chatCall`), adding "Durduruldu." with retry. Dictation: the mic button records AAC 16 kHz mono
    (`MediaRecorder`, MIC source, max 5 min) and `POST /transcribe {audio, mimeType}` → Groq `whisper-large-v3-turbo`
    (`APEX_WHISPER_MODEL`, language tr, vocabulary prompt) → text into the composer (✓ sends it). Live voice mode
-   still uses the phone's recognizer. Unit tests only; APK built by CI, not yet on the device.
+   uses Whisper too (owner: "Geçir Whisper'a onu da"): `startLive` records, a level-based VAD (0.4 s noise calibration,
+   threshold max(600, 2.2×noise), turn ends after 1.1 s silence, max 30 s) → `/transcribe` → `sendChat`; no background
+   barge-in any more (tap the orb to interrupt or to end a turn early); stop phrases still end voice mode.
+   Unit tests only; APK built by CI, not yet on the device.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
    e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`

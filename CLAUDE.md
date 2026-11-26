@@ -223,14 +223,6 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
 
-- Video quality (2026-11-26, ideas from MoneyPrinterTurbo, MIT; owner picked it from X posts): `video_pipeline.py`
-  asks the model for `scenes` (English stock search words in story order, `scene_count`); each 4.5 s segment takes an
-  unused clip of its own scene (`plan_clips`), orientation-matched, no 4K downloads (`pick_rendition`), random start
-  inside the clip; optional `PEXELS_API_KEY` beside Pixabay. Captions follow the voice: edge-tts `WordBoundary` timings
-  → `token_times` → short lines (`captions_timed`, no orphan last words). Old bug fixed: SRT was drawn on libass'
-  384×288 canvas, so FontSize 38 was ~250 px on 1080×1920 and lines ran off screen; captions/title are now ASS in
-  video pixels (`srt_to_ass`). Unit tests + local FFmpeg render with fake clips/voice; not yet run in Actions
-  (edge-tts and Pixabay unreachable from this sandbox).
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

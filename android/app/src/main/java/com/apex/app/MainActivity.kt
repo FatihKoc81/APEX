@@ -922,7 +922,7 @@ fun ApexHome() {
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingWhisper[0]) { pendingWhisper[0] = false; startWhisper?.invoke() } else startVoiceCapture?.invoke() } else {
-            pendingWhisper[0] = false status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false; voiceState = "idle" }
+            pendingWhisper[0] = false; status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false; voiceState = "idle" }
     }
     DisposableEffect(activity) {
         val recognizer = if (SpeechRecognizer.isRecognitionAvailable(activity)) SpeechRecognizer.createSpeechRecognizer(activity) else null

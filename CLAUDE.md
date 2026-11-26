@@ -260,6 +260,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
    Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
+10a. Experiential Labs wired 2026-11-26 as provider `experiential` (owner request): `https://api.experientiallabs.ai/v1`
+   (override `EXPERIENTIAL_BASE_URL`), key `EXPERIENTIAL_API_KEY`/`XPL_API_KEY` (`xpl_…`), default model
+   `deepseek-v4.1-flash-uncensored-fast:free` (`EXPERIENTIAL_MODEL`); `/models` discovery only picks `:free` ids.
+   In FREE_PROVIDERS and the default fallback order (after EVREN). Unit tests only; the key is not in Render yet,
+   so it has not answered a real request.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
    e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`

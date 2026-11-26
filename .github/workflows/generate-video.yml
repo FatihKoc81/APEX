@@ -59,7 +59,7 @@ jobs:
       - name: Install system tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
           python -m pip install -r requirements.txt
       - name: Generate video
         id: gen
@@ -78,6 +78,7 @@ jobs:
           POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
           VIDEO_VISUALS: ${{ vars.VIDEO_VISUALS || 'ai' }}
           VIDEO_TTS: ${{ vars.VIDEO_TTS || 'gemini' }}
+          VIDEO_STYLE: ${{ vars.VIDEO_STYLE || 'story' }}
           MUSIC_URL: ${{ vars.MUSIC_URL }}
         run: python video_pipeline.py
       - name: Yayınla (TikTok, Reels, Shorts)

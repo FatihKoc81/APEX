@@ -122,6 +122,12 @@ class VideoAITest(unittest.TestCase):
             ai.gemini_tts("Ay doğdu.", "erkek", Path(d) / "v.mp3", "k", h)
         self.assertEqual(h.calls[-1][2]["json"]["contents"][0]["parts"][0]["text"], "Ay doğdu.")
 
+    def test_band_layout(self):
+        self.assertEqual(ai.band_geometry(1080, 1920), (608, 576))
+        f = ai.band_filter(1080, 1920, 4.0, "zoom_in")
+        self.assertIn("boxblur", f); self.assertIn("overlay=0:576", f); self.assertTrue(f.endswith("[v]"))
+        self.assertIn("crop=1080:608:x='(iw-ow)*t/4.00'", ai.band_filter(1080, 1920, 4.0, "pan_right"))
+
     def test_still_filter_motions(self):
         self.assertIn("(1+0.12*t/3.00)", ai.still_filter(1080, 1920, 3.0, "zoom_in"))
         self.assertIn("(1.12-0.12*t/3.00)", ai.still_filter(1080, 1920, 3.0, "zoom_out"))

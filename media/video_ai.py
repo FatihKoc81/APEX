@@ -161,13 +161,13 @@ def pollinations_image(prompt, path, w, h, http=requests):
     Path(path).write_bytes(r.content); return "pollinations"
 
 
-def make_images(prompts, out_dir, w, h, http=requests):
+def make_images(prompts, out_dir, w, h, http=requests, wide=None):
     """Her sahne için bir görsel; Cloudflare olmazsa Pollinations. Hiçbiri olmazsa boş liste (stok videoya düşülür)."""
     paths, engines = [], []
     use_cf, use_poll = True, True
     for i, p in enumerate(prompts):
         path = Path(out_dir) / ("img_%02d.jpg" % i)
-        prompt = styled(p, h > w)
+        prompt = styled(p, (h > w) if wide is None else not wide)
         engine = None
         if use_cf:
             try:
@@ -191,6 +191,33 @@ def make_images(prompts, out_dir, w, h, http=requests):
 
 
 MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right")
+
+
+def band_geometry(w, h):
+    """Hikâye düzeni (dikey): ortada 16:9 görsel bandı; altında cümle."""
+    bh = int(round(w * 9 / 16 / 2)) * 2
+    top = int(h * 0.30) // 2 * 2
+    return bh, top
+
+
+def band_filter(w, h, take, motion, src="[0:v]"):
+    """Arka planda aynı görüntünün karartılmış bulanık hali, ortada 16:9 bantta görüntünün kendisi (yavaş hareketle)."""
+    bh, top = band_geometry(w, h)
+    if motion == "zoom_out":
+        z = f"(1.10-0.10*t/{take:.2f})"
+    else:
+        z = f"(1+0.10*t/{take:.2f})"
+    if motion in ("pan_left", "pan_right"):
+        x = f"(iw-ow)*t/{take:.2f}" if motion == "pan_right" else f"(iw-ow)*(1-t/{take:.2f})"
+        move = f"scale={int(w * 1.12) // 2 * 2}:-2:flags=bicubic,crop={w}:{bh}:x='{x}':y='(ih-oh)/2'"
+    else:
+        move = f"scale=w='trunc({w}*{z}/2)*2':h=-2:eval=frame:flags=bicubic,crop={w}:{bh}"
+    return (f"{src}split=2[a][b];"
+            f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,crop={w // 4}:{h // 4},boxblur=12:2,"
+            f"scale={w}:{h},eq=brightness=-0.30:saturation=0.75,setsar=1[bg];"
+            f"[b]scale={w}:{bh}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{bh},setsar=1,{move},"
+            f"eq=contrast=1.04:saturation=1.08[fg];"
+            f"[bg][fg]overlay=0:{top},fps=30,format=yuv420p[v]")
 
 
 def still_filter(w, h, take, motion):

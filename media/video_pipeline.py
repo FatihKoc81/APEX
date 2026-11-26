@@ -68,8 +68,16 @@ def auto_topic(hour, yday=0):
     return AUTO_TOPICS[(yday * 6 + hour // 4) % len(AUTO_TOPICS)]
 
 
-def scene_count(duration):
-    return max(4, min(24, math.ceil(duration / SCENE_SECONDS)))
+def video_style(aspect="9:16"):
+    """story: sahibin örneği (Güngör Web) gibi ortada 16:9 görsel + altında cümle; shorts: tam ekran, kanca kartı."""
+    if aspect == "16:9":
+        return "shorts"
+    return "story" if os.environ.get("VIDEO_STYLE", "story") == "story" else "shorts"
+
+
+def scene_count(duration, style="shorts"):
+    per = 4.5 if style == "story" else SCENE_SECONDS
+    return max(4, min(24, math.ceil(duration / per)))
 
 
 def story_prompt(cfg, hour=None):
@@ -80,6 +88,8 @@ def story_prompt(cfg, hour=None):
         cfg = {**cfg, "prompt": auto_topic(now.tm_hour if hour is None else hour, now.tm_yday if hour is None else 0)}
     topic = cfg["prompt"] or "Tarih, teknoloji, bilim, uzay, otomobil veya ilginç bilgiler arasından özgün, doğrulanabilir bir konu seç."
     shape = "yatay (16:9) YouTube videosu" if cfg["aspect"] == "16:9" else "dikey (9:16) kısa video (TikTok, Reels, Shorts)"
+    if video_style(cfg["aspect"]) == "story":
+        return story_style_prompt(cfg, lo, hi, cfg["prompt"])
     return (
         f"Konu / talimat: {topic}\n\n"
         f"Bunun için {cfg['duration']} saniyelik, izleyeni sonuna kadar tutan Türkçe {shape} yaz. Anlatım {lo}-{hi} kelime.\n"
@@ -104,6 +114,66 @@ def story_prompt(cfg, hour=None):
         '"pixabay_query":"videonun genel konusu için 2-3 English search words",'
         '"scenes":[{"say":"seslendirme cümlesi","query":"english stock video search","image":"english cinematic image description"}]}'
     )
+
+
+STORY_TOPICS = ("teknoloji ve oyun tarihinden", "bilim ve keşif tarihinden", "iş dünyası ve markalardan",
+                "havacılık ve otomobil tarihinden", "internet ve yazılım tarihinden", "mühendislik ve icatlardan")
+
+
+def story_style_prompt(cfg, lo, hi, topic):
+    topic = topic or ("Az bilinen, gerçek ve doğrulanabilir bir hikâye seç: " + STORY_TOPICS[int.from_bytes(os.urandom(1), "big") % len(STORY_TOPICS)])
+    n = scene_count(cfg["duration"], "story")
+    return (
+        f"Konu / talimat: {topic}\n\n"
+        f"{cfg['duration']} saniyelik Türkçe bir belgesel kısa video için TEK bir gerçek hikâye anlat. Anlatım {lo}-{hi} kelime.\n"
+        "Kurgu sırası:\n"
+        "1. İlk cümle: hikâyenin en çarpıcı sonucunu ya da en tuhaf anını söyle ama nasıl olduğunu sakla "
+        "(örnek: 'Atari'yi durduran tek şey, Nintendo'nun kartuşlara koyduğu küçük bir kilit çipiydi.').\n"
+        "2. Arka plan: kim, ne zaman, nerede; somut isim, yıl, yer, rakam.\n"
+        "3. Engel ya da çatışma: işler neden zorlaştı.\n"
+        "4. Beklenmedik dönüş: kimsenin tahmin etmediği hamle ya da gerçek.\n"
+        "5. Sonuç ve tek cümlelik akılda kalan kapanış.\n"
+        "Dil: akıcı, sakin ama sürükleyici belgesel anlatıcısı; 'sen' diye hitap etme, soru sormak zorunlu değil, "
+        "abartılı ünlem ve 'inanılmaz', 'şok' gibi boş sözler yok. Yalnızca doğrulanabilir gerçekler; emin olmadığın ayrıntıyı yazma.\n"
+        f"Anlatımı sırasıyla tam {n} sahneye böl; her sahne 1 cümle, 8-14 kelime. Tüm sahnelerin toplamı {hi} kelimeyi geçmesin. "
+        "Her sahnenin 'say' alanı anlatımın o parçası; 'image': tam o cümlede anlatılanı gösteren ayrıntılı İngilizce "
+        "belgesel fotoğraf tarifi (belirli nesne, yer, dönem, ışık; gerçekçi; yazı ve logo yok; gerçek kişilerin yüzü yok, "
+        "insanları arkadan, uzaktan ya da elleriyle göster); 'query': aynı şey için 2-4 kelimelik İngilizce stok video araması. "
+        "'look' tüm görsellerin ortak üslubu (ör. 'cinematic 1980s documentary, warm tungsten light, film grain').\n"
+        "Yalnızca JSON döndür: "
+        '{"title":"videonun 4-8 kelimelik başlığı","look":"ortak İngilizce görsel üslup",'
+        '"caption":"merak uyandıran kısa açıklama ve konuyla ilgili 3-5 hashtag","pixabay_query":"2-3 English words",'
+        '"scenes":[{"say":"anlatım cümlesi","image":"english documentary photo description","query":"english stock search"}]}'
+    )
+
+
+def story_cues(timed, max_chars=64):
+    """Hikâye düzeni altyazısı: cümle cümle (en çok 2 satır, ~31 harf/satır), uzunsa son virgülden bölünür."""
+    cues, cur = [], []
+    for w in timed:
+        if cur and len(" ".join(x[2] for x in cur + [w])) > max_chars:
+            commas = [i for i, x in enumerate(cur[:-1]) if re.search(r"[,;:]$", x[2])]
+            cut = commas[-1] + 1 if commas else len(cur)
+            cues.append(cur[:cut]); cur = cur[cut:]
+        cur.append(w)
+        if re.search(r"[.!?…]$", w[2]) or (re.search(r"[,;:]$", w[2]) and len(" ".join(x[2] for x in cur)) > max_chars * 0.55):
+            cues.append(cur); cur = []
+    if cur:
+        cues.append(cur)
+    return [(c[0][0], cues[i + 1][0][0] if i + 1 < len(cues) else c[-1][1] + 0.4, " ".join(x[2] for x in c)) for i, c in enumerate(cues)]
+
+
+def build_story_ass(cues, w, h):
+    bh, top = ai.band_geometry(w, h)
+    head = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Story,Liberation Sans,58,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,2.5,3,8,70,70,%d,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    ) % (w, h, top + bh + 36)
+    lines = ["Dialogue: 0,%s,%s,Story,,0,0,0,,{\\fad(80,80)}%s" % (ass_time(s), ass_time(e), ass_text(t)) for s, e, t in cues if t.strip()]
+    return head + "\n".join(lines) + "\n"
 
 
 def parse_story(raw):
@@ -444,12 +514,14 @@ def main():
     audio, words, voice_engine = make_voice(story, cfg)
     total = media_duration(audio)
     silent = OUT / "silent.mp4"
+    style = video_style(cfg["aspect"])
     timed = ai.align_words(story["script"], words) if words else timed_by_chars(story["script"], total)
     spans = scene_spans(story["scenes"], timed, total)
     images, engines, plan = [], [], []
     if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
         look = story.get("look") or ""
-        images, engines = ai.make_images([sc["image"] + (", " + look if look else "") for _, _, sc in spans], OUT, w, h)
+        images, engines = ai.make_images([sc["image"] + (", " + look if look else "") for _, _, sc in spans], OUT, w, h,
+                                         wide=(style == "story"))
         if len(images) != len(spans):
             images = []  # sahne ile görsel sırası kaymasın
     if not images:
@@ -459,9 +531,11 @@ def main():
         for i, ((start, end, _), img) in enumerate(zip(spans, images)):
             take = end - start
             seg = OUT / ("seg_%02d.mp4" % i)
-            run(["ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(img),
-                 "-vf", ai.still_filter(w, h, take, ai.MOTIONS[i % len(ai.MOTIONS)]), "-an",
-                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
+            motion = ai.MOTIONS[i % len(ai.MOTIONS)]
+            look = (["-filter_complex", ai.band_filter(w, h, take, motion), "-map", "[v]"] if style == "story"
+                    else ["-vf", ai.still_filter(w, h, take, motion)])
+            run(["ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(img)] + look +
+                ["-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
             segments.append(seg)
     elif plan:  # stok video: her klip kendi cümlesi söylenirken ekranda
         raws = {}
@@ -471,8 +545,10 @@ def main():
                 raws[url] = OUT / ("raw_%02d.mp4" % len(raws))
                 rr = requests.get(url, timeout=120); rr.raise_for_status(); raws[url].write_bytes(rr.content)
             seg = OUT / ("seg_%02d.mp4" % i)
-            run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raws[url]), "-t", "%.3f" % take,
-                 "-vf", scale_filter(w, h, take, i % 2 == 0), "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
+            look = (["-filter_complex", ai.band_filter(w, h, take, "zoom_in" if i % 2 == 0 else "zoom_out"), "-map", "[v]"]
+                    if style == "story" else ["-vf", scale_filter(w, h, take, i % 2 == 0)])
+            run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raws[url]), "-t", "%.3f" % take] + look +
+                ["-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
             segments.append(seg)
     if segments:
         listing = OUT / "concat.txt"
@@ -481,12 +557,16 @@ def main():
     else:  # no Pixabay key or no hits: dark background, captions carry the video
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x0d1020:s={w}x{h}:r=30", "-t", str(total),
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(silent)])
-    groups = group_words(timed, 2, 14)
-    ass = OUT / "captions.ass"; ass.write_text(build_ass(groups, story["title"], w, h), encoding="utf-8")
-    bar = 14 if h > w else 10
+    ass = OUT / "captions.ass"
     fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
-    vf = ("subtitles=" + str(ass.resolve()) + fonts +
-          f",drawbox=x=0:y=ih-{bar}:w='iw*t/{total:.3f}':h={bar}:color=0xFFD700@0.95:t=fill")  # ilerleme çubuğu
+    if style == "story":  # örnekteki gibi: cümle görselin altında, ilerleme çubuğu yok (TikTok kendi çubuğunu gösterir)
+        ass.write_text(build_story_ass(story_cues(timed), w, h), encoding="utf-8")
+        vf = "subtitles=" + str(ass.resolve()) + fonts
+    else:
+        ass.write_text(build_ass(group_words(timed, 2, 14), story["title"], w, h), encoding="utf-8")
+        bar = 14 if h > w else 10
+        vf = ("subtitles=" + str(ass.resolve()) + fonts +
+              f",drawbox=x=0:y=ih-{bar}:w='iw*t/{total:.3f}':h={bar}:color=0xFFD700@0.95:t=fill")  # ilerleme çubuğu
     music = pick_music()
     mix = audio_mix(bool(music), total)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-y", "-i", str(silent), "-i", str(audio)]
@@ -496,7 +576,7 @@ def main():
             "-map", "[a]" if mix else "1:a:0", "-t", "%.3f" % total, "-c:v", "libx264", "-preset", "medium", "-crf", "20",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(OUT / "video.mp4")]
     subprocess.run(cmd, check=True)
-    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "scenes": len(spans), "clips": len(plan), "images": len(images),
+    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "style": style, "scenes": len(spans), "clips": len(plan), "images": len(images),
                       "imageEngines": sorted(set(engines)), "voice": voice_engine, "timedWords": len(words), "music": bool(music)}, ensure_ascii=False))
 
 

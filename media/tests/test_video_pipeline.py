@@ -47,6 +47,26 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual([x["query"] for x in legacy["scenes"]], ["moon surface"])
         self.assertEqual(vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q"}')["scenes"], [])
 
+    def test_story_cues_and_ass(self):
+        words = "Atari'yi durduran tek şey, Nintendo'nun küçük bir kilit çipiydi. Bu çip olmadan kartuş çalışmıyordu.".split()
+        timed = [(i * 0.5, i * 0.5 + 0.4, w) for i, w in enumerate(words)]
+        cues = vp.story_cues(timed)
+        self.assertEqual([c[2] for c in cues], ["Atari'yi durduran tek şey, Nintendo'nun küçük bir kilit çipiydi.",
+                                                "Bu çip olmadan kartuş çalışmıyordu."])
+        self.assertEqual(cues[0][1], cues[1][0])  # bir sonraki cümleye kadar ekranda
+        a = vp.build_story_ass(cues, 1080, 1920)
+        self.assertIn("Style: Story,Liberation Sans,58", a)
+        self.assertIn(",8,70,70,1220,1", a)  # görsel bandının hemen altı: 576 + 608 + 36
+        self.assertIn("{\\fad(80,80)}Atari'yi", a)
+        os.environ["VIDEO_STYLE"] = "shorts"
+        try:
+            self.assertEqual(vp.video_style("9:16"), "shorts")
+        finally:
+            del os.environ["VIDEO_STYLE"]
+        self.assertEqual(vp.video_style("9:16"), "story")
+        self.assertEqual(vp.video_style("16:9"), "shorts")
+        self.assertIn("TEK bir gerçek hikâye", vp.story_prompt(vp.settings({})))
+
     def test_fit_length_keeps_hook_and_closing(self):
         st = {"scenes": [{"say": "kanca bir iki"}, {"say": "a b c"}, {"say": "d e f"}, {"say": "g h i"}, {"say": "soru mu?"}],
               "script": ""}

@@ -829,3 +829,56 @@ test("keep-alive pings /health only while a task is queued or running", async ()
     db.prepare("DELETE FROM tasks WHERE id='ka-1'").run();
   }
 });
+
+// ---- images ------------------------------------------------------------------
+
+test("image requests are recognised; questions and repo orders are not", async () => {
+  const img = await import("../src/images.js");
+  assert.equal(img.isImageRequest("Basit bir araba görseli oluştur"), true);
+  assert.equal(img.isImageRequest("bir araba çiz"), true);
+  assert.equal(img.isImageRequest("kedi resmi yap"), true);
+  assert.equal(img.isImageRequest("görsel nedir?"), false);
+  assert.equal(img.isImageRequest("github'a logo yükle"), false);
+  assert.equal(img.isImageRequest("bugün hava nasıl"), false);
+  const prev = [
+    { role: "user" as const, content: "bir araba çiz" },
+    { role: "assistant" as const, content: `${img.IMAGE_REPLY_MARK} (Pollinations).` },
+  ];
+  assert.deepEqual(img.imagePlan([...prev, { role: "user", content: "Beğenmedim, Open yapsın" }]), { request: "bir araba çiz", engine: "openai" });
+  assert.deepEqual(img.imagePlan([{ role: "user", content: "bir araba çiz" }]), { request: "bir araba çiz", engine: "pollinations" });
+  assert.equal(img.imagePlan([{ role: "user", content: "open yapsın" }]), null); // no image before it
+});
+
+test("POST /chat draws with Pollinations, and 'Open yapsın' redraws with OpenAI", async () => {
+  process.env.GROQ_API_KEY = "k"; process.env.OPENAI_API_KEY = "k";
+  const token = await enroll();
+  llm.transport.call = async () => ({ text: "a simple red car, studio light", model: "m" });
+  const realFetch = globalThis.fetch;
+  const hits: string[] = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.startsWith(base)) return realFetch(url, init);
+    hits.push(u);
+    if (u.startsWith("https://image.pollinations.ai/prompt/")) return new Response(new Uint8Array([0xff, 0xd8, 0xff, 1, 2]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    if (u.endsWith("/images/generations")) {
+      assert.equal(JSON.parse(init.body).prompt, "a simple red car, studio light");
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("png!").toString("base64") }] }), { status: 200 });
+    }
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const r1 = await post("/chat", token, { messages: [{ role: "user", content: "Basit bir araba görseli oluştur" }] });
+    assert.equal(r1.status, 200);
+    const j1 = await r1.json();
+    assert.equal(j1.provider, "pollinations");
+    assert.equal(j1.files[0].mimeType, "image/jpeg");
+    assert.match(hits[0], /a%20simple%20red%20car/);
+    const r2 = await post("/chat", token, { messages: [
+      { role: "user", content: "Basit bir araba görseli oluştur" }, { role: "assistant", content: j1.reply },
+      { role: "user", content: "Beğenmedim, Open yapsın" }] });
+    const j2 = await r2.json();
+    assert.equal(j2.provider, "openai");
+    assert.equal(j2.files[0].mimeType, "image/png");
+    assert.equal(Buffer.from(j2.files[0].data, "base64").toString(), "png!");
+  } finally { globalThis.fetch = realFetch; }
+});

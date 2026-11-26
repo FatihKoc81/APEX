@@ -265,7 +265,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `cognitivecomputations/dolphin-mistral-24b-venice-edition:free` (`VENICE_MODEL`). No safety filter, so
    `explicitOnly`: never in `providerOrder()`/auto fallback (even if listed in `APEX_PROVIDER_ORDER`) nor in agent
    lanes; it answers only when picked in the app's model menu. `/models` discovery only picks free venice/dolphin ids.
-   Unit tests only; availability of the free model on OpenRouter not verified (OpenRouter blocked from this session).
+   Deployed 2026-11-26 (merge 74bbe24); `/admin/providers/test`: "This model is unavailable for free. The paid
+   version is available now" — OpenRouter ended the free variant. Venice stays failing (no paid switch) until the
+   owner approves the paid slug `cognitivecomputations/dolphin-mistral-24b-venice-edition` via `VENICE_MODEL`.
+10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
+   attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
+   picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;
+   `POLLINATIONS_BASE_URL`, `POLLINATIONS_MODEL` default flux, optional `POLLINATIONS_TOKEN`) draws 1024², returned as
+   `files` (image/jpeg). Reply starts with `IMAGE_REPLY_MARK` "Görsel hazır"; the owner's follow-up "Open yapsın"
+   (`imagePlan`, words open/openai/chatgpt/gpt/dall-e + yap/çiz/…) redraws the previous request with OpenAI
+   (`OPENAI_IMAGE_MODEL` default gpt-image-1, `OPENAI_IMAGE_QUALITY` medium) — paid, only on that explicit word.
+   Errors: 502 `image_failed`. App: `GeneratedImage` shows the picture above its file card. Unit tests only.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
    e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`

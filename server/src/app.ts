@@ -8,6 +8,7 @@ import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
+import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -170,6 +171,21 @@ export function createApp() {
       const screen = Boolean(body.voice && body.screen && images.length);
       // An order to build an app or to update APEX itself becomes an agent task ("emir vermek yeterli").
       const order = body.messages[body.messages.length - 1].content;
+      // "bir araba çiz" → a real picture (Pollinations, free); "Open yapsın" → OpenAI's paid image model.
+      const plan = !body.voice && !images.length && !isTaskOrder(order) ? imagePlan(body.messages) : null;
+      if (plan) {
+        const t0 = Date.now();
+        try {
+          const img = await generateImage(plan.request, plan.engine, (req as any).requestId);
+          const ext = img.mimeType === "image/png" ? "png" : img.mimeType === "image/webp" ? "webp" : "jpg";
+          const hint = img.engine === "pollinations" ? " Beğenmezsen “Open yapsın” yaz, OpenAI ile yeniden çizerim (ücretli)." : "";
+          return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,
+            model: img.model, latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [],
+            files: [{ name: `apex-gorsel-${Date.now()}.${ext}`, mimeType: img.mimeType, data: img.data, size: img.size }] });
+        } catch {
+          return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (Pollinations yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
+        }
+      }
       if (!body.voice && isTaskOrder(order)) {
         const uploads = (body.attachments ?? []).filter(a => !a.mimeType.startsWith("image/") && a.data);
         const id = createTask(messages[messages.length - 1].content, images, uploads);

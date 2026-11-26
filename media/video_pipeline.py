@@ -63,8 +63,9 @@ AUTO_TOPICS = (
 )
 
 
-def auto_topic(hour):
-    return AUTO_TOPICS[hour % len(AUTO_TOPICS)]
+def auto_topic(hour, yday=0):
+    """4 saatte bir yayın: günde 6 yuva; gün numarasıyla kaydırılır ki her gün aynı 6 konu gelmesin."""
+    return AUTO_TOPICS[(yday * 6 + hour // 4) % len(AUTO_TOPICS)]
 
 
 def scene_count(duration):
@@ -75,7 +76,8 @@ def story_prompt(cfg, hour=None):
     lo, hi = word_range(cfg["duration"])
     if not cfg["prompt"] and os.environ.get("VIDEO_MODE", "").strip() == "auto":
         import time
-        cfg = {**cfg, "prompt": auto_topic(time.gmtime().tm_hour if hour is None else hour)}
+        now = time.gmtime()
+        cfg = {**cfg, "prompt": auto_topic(now.tm_hour if hour is None else hour, now.tm_yday if hour is None else 0)}
     topic = cfg["prompt"] or "Tarih, teknoloji, bilim, uzay, otomobil veya ilginç bilgiler arasından özgün, doğrulanabilir bir konu seç."
     shape = "yatay (16:9) YouTube videosu" if cfg["aspect"] == "16:9" else "dikey (9:16) kısa video (TikTok, Reels, Shorts)"
     return (

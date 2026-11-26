@@ -22,9 +22,9 @@ XTTS-v2 ticari olmayan lisanslıdır.
   Denetimden geçmemiş TikTok uygulaması yalnızca `SELF_ONLY` sunar (o zaman o seçilir); doğrulanmamış YouTube
   projesinin yüklemeleri Google tarafından gizliye kilitlenir.
 - `generate-video.yml` girişi `publish=true` ise yükler (APEX Video panelindeki **Yayınla** karosu).
-- `.github/workflows/autopilot.yml` **Saatlik otomatik video** (her saat :17 UTC, 45 sn). **Açık başlar**: en az bir platform
-  secret'ı varsa her saat yayınlar; repository variable `AUTOPILOT_ON=false` durdurur. APEX'teki
-  "Saatlik otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır (token: Actions + Variables okuma/yazma).
+- `.github/workflows/autopilot.yml` **Otomatik video** (4 saatte bir, TR 03:17/07:17/11:17/15:17/19:17/23:17, 45 sn). **Açık başlar**: en az bir platform
+  secret'ı varsa 4 saatte bir yayınlar; repository variable `AUTOPILOT_ON=false` durdurur. APEX'teki
+  "Otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır (token: Actions + Variables okuma/yazma).
   İsteğe bağlı variables: `AUTOPILOT_TOPIC`, `AUTOPILOT_SECONDS`, `AUTOPILOT_VOICE`, `PUBLISH_TARGETS` (ör. `tiktok`).
 
 | Platform | Secret | Nereden |

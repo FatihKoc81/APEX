@@ -1,4 +1,4 @@
-import os, sys, unittest
+import json, os, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import video_pipeline as vp
 
@@ -33,10 +33,49 @@ class SettingsTest(unittest.TestCase):
         lanes = vp.llm_lanes({"DUB_LLM_API_KEY": "g", "OPENAI_API_KEY": "o"})
         self.assertEqual([l[0] for l in lanes], ["https://api.groq.com/openai/v1", "https://api.openai.com/v1"])
 
-    def test_scenes_are_optional(self):
-        s = vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q","scenes":["moon surface"," ",3]}')
-        self.assertEqual(s["scenes"], ["moon surface", "3"])
+    def test_scene_story_builds_script_from_says(self):
+        raw = json.dumps({"title": "T", "caption": "C", "look": "deep space, blue",
+                          "scenes": [{"say": "Ay bir kazadan doğdu.", "query": "moon", "image": "the moon"},
+                                     {"say": "Dev bir gezegen çarptı!", "query": "asteroid impact", "image": "impact"},
+                                     {"say": " ", "query": "x"}]})
+        s = vp.parse_story(raw)
+        self.assertEqual(s["script"], "Ay bir kazadan doğdu. Dev bir gezegen çarptı!")
+        self.assertEqual([x["query"] for x in s["scenes"]], ["moon", "asteroid impact"])
+        self.assertEqual(s["pixabay_query"], "moon")
+        self.assertEqual(s["look"], "deep space, blue")
+        legacy = vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q","scenes":["moon surface"," ",3]}')
+        self.assertEqual([x["query"] for x in legacy["scenes"]], ["moon surface"])
         self.assertEqual(vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q"}')["scenes"], [])
+
+    def test_scene_spans_follow_the_voice(self):
+        scenes = [{"say": "Ay bir kazadan doğdu."}, {"say": "Dev bir gezegen çarptı!"}, {"say": "Sence?"}]
+        timed = [(0.2, 0.5, "Ay"), (0.5, 0.8, "bir"), (0.8, 1.2, "kazadan"), (1.2, 1.9, "doğdu."), (2.4, 2.7, "Dev"),
+                 (2.7, 3.0, "bir"), (3.0, 3.5, "gezegen"), (3.5, 4.2, "çarptı!"), (4.8, 5.5, "Sence?")]
+        spans = vp.scene_spans(scenes, timed, 6.0)
+        self.assertEqual([(a, b) for a, b, _ in spans], [(0.0, 2.4), (2.4, 4.8), (4.8, 6.0)])
+        even = vp.scene_spans([{"say": ""}, {"say": ""}], timed, 6.0)
+        self.assertEqual([(a, b) for a, b, _ in even], [(0.0, 3.0), (3.0, 6.0)])
+        self.assertEqual(vp.scene_spans([], timed, 6.0), [])
+
+    def test_timed_by_chars_pauses_on_punctuation(self):
+        t = vp.timed_by_chars("Ay doğdu. Sonra", 10.0)
+        self.assertEqual([w for _, _, w in t], ["Ay", "doğdu.", "Sonra"])
+        self.assertAlmostEqual(t[-1][1], 10.0)
+        self.assertGreater(t[1][1] - t[1][0], t[2][1] - t[2][0])  # cümle sonu durak payı
+
+    def test_scene_clips_one_search_per_scene_no_repeats(self):
+        os.environ["PIXABAY_API_KEY"] = "k"
+        results = {"moon": ["m1", "m2"], "impact": ["i1"], "space": ["s1", "s2", "s3"]}
+        orig = vp.search_clips
+        vp.search_clips = lambda q, aspect, key: results.get(q, [])
+        try:
+            spans = [(0.0, 3.0, {"query": "moon"}), (3.0, 10.0, {"query": "impact"}), (10.0, 12.0, {"query": "nothing"})]
+            plan = vp.scene_clips(spans, {"pixabay_query": "space"}, "9:16")
+        finally:
+            vp.search_clips = orig; del os.environ["PIXABAY_API_KEY"]
+        # 7 sn'lik sahne 2 kesme: kendi araması (i1) + genel konu (s1); bulunamayan sahne genel konudan (s2)
+        self.assertEqual([u for _, _, u in plan], ["m1", "i1", "s1", "s2"])
+        self.assertEqual(plan[1][:2], (3.0, 6.5))
 
     def test_group_words_follow_speech(self):
         words = [(0.0, 0.3, "Ay"), (0.4, 0.8, "nasıl"), (0.9, 1.4, "oluştu?"), (1.6, 2.0, "Dev"), (2.1, 2.6, "bir"),
@@ -45,7 +84,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual([" ".join(w[2] for w in ws) for _, _, ws in g], ["Ay nasıl oluştu?", "Dev bir", "çarpışmayla", "başladı."])
         self.assertEqual(g[0][:2], (0.0, 1.6))  # bir sonraki parçaya kadar ekranda
         self.assertEqual(g[-1][1], 3.9)
-        self.assertEqual(vp.even_groups("bir iki üç dört", 4.0)[1], (3.0, 4.0, [(3.0, 4.0, "dört")]))
+        eg = vp.even_groups("bir iki üç dört", 4.0)
+        self.assertEqual(eg[1][2][0][2], "dört"); self.assertAlmostEqual(eg[1][1], 4.0)
         self.assertEqual(vp.even_groups("", 4.0), [])
 
     def test_karaoke_highlights_spoken_word(self):

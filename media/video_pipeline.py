@@ -88,31 +88,46 @@ def story_prompt(cfg, hour=None):
         "3. Cümleler kısa (en fazla 12 kelime), konuşma dilinde, enerjik; sen diye hitap et. Liste numarası söyleme.\n"
         "4. Son: tek cümlelik çarpıcı bir kapanış ve yorumlara yazdıracak tek bir soru.\n"
         "5. Doğrulanmamış iddia, politik propaganda ve yalan clickbait yok.\n"
-        f"6. {scene_count(cfg['duration'])} adet image_prompts yaz: anlatımın sırasıyla her ~3 saniyesini gösteren, "
-        "konuya birebir uyan, sinematik, ayrıntılı İngilizce görsel tarifi (özne, ortam, ışık, açı); yazı, logo, gerçek kişi adı yok.\n"
+        f"6. Anlatımı sırasıyla yaklaşık {scene_count(cfg['duration'])} sahneye böl (her sahne 1 kısa cümle, ~3 saniye). "
+        "Her sahnenin 'say' alanı seslendirilecek metnin O PARÇASI olsun; tüm 'say'ler art arda okunduğunda anlatımın tamamı çıksın. "
+        "'query': tam o cümlede anlatılanı gösteren 2-4 kelimelik somut İngilizce Pixabay video araması (gerçek çekim; "
+        "soyut kavram değil, kamerayla çekilebilecek bir şey: 'full moon night sky', 'asteroid impact', 'earth from space'). "
+        "'image': aynı sahne için ayrıntılı İngilizce sinematik görsel tarifi. Sahneler aynı dünyada geçsin, görsel olarak "
+        "birbirini tutsun; 'look' alanına tüm videonun ortak görsel üslubunu yaz (ör. 'deep space, cold blue tones, night').\n"
         "Yalnızca JSON döndür: "
         '{"title":"ekrana büyük yazılacak 3-6 kelimelik merak uyandıran kanca (soru veya şaşırtıcı iddia)",'
-        '"script":"seslendirme metni","caption":"merak uyandıran kısa açıklama ve konuyla doğrudan ilgili 3-5 hashtag",'
-        '"pixabay_query":"3-5 English search words","scenes":["anlatım sırasıyla 8-12 sahne için 2-4 kelimelik '
-        'somut İngilizce stok video araması; gerçek çekim, hareketli, sinematik (kişi adı, logo, çizgi film yok)"],'
-        '"image_prompts":["English cinematic image description for scene 1", "..."]}'
+        '"look":"ortak İngilizce görsel üslup, 4-8 kelime","caption":"merak uyandıran kısa açıklama ve konuyla doğrudan ilgili 3-5 hashtag",'
+        '"pixabay_query":"videonun genel konusu için 2-3 English search words",'
+        '"scenes":[{"say":"seslendirme cümlesi","query":"english stock video search","image":"english cinematic image description"}]}'
     )
 
 
 def parse_story(raw):
-    """Reads the model's JSON even when it is wrapped in a ``` block or has text around it."""
+    """Modelin JSON'unu okur (``` içinde ya da etrafında metin olsa da). Sahneli biçimde anlatım = sahnelerin 'say'leri."""
     m = re.search(r"\{.*\}", raw or "", re.S)
     if not m:
         raise ValueError("Senaryo JSON değil")
     obj = json.loads(m.group(0))
+    raw_scenes = obj.get("scenes") if isinstance(obj.get("scenes"), list) else []
+    scenes = []
+    for x in raw_scenes:
+        if isinstance(x, dict) and str(x.get("say") or "").strip():
+            scenes.append({"say": " ".join(str(x["say"]).split()), "query": str(x.get("query") or "").strip()[:60],
+                           "image": str(x.get("image") or "").strip()[:500]})
+    if scenes and not str(obj.get("script") or "").strip():
+        obj["script"] = " ".join(sc["say"] for sc in scenes)
+    if not str(obj.get("pixabay_query") or "").strip():
+        obj["pixabay_query"] = (scenes[0]["query"] if scenes else "")
     for k in ("title", "script", "caption", "pixabay_query"):
         if not str(obj.get(k) or "").strip():
             raise ValueError("Eksik alan: " + k)
     story = {k: str(obj[k]).strip() for k in ("title", "script", "caption", "pixabay_query")}
-    scenes = obj.get("scenes") if isinstance(obj.get("scenes"), list) else []
-    story["scenes"] = [str(x).strip()[:60] for x in scenes if str(x).strip()][:12]
-    imgs = obj.get("image_prompts") if isinstance(obj.get("image_prompts"), list) else []
-    story["image_prompts"] = [str(x).strip()[:500] for x in imgs if str(x).strip()][:24]
+    story["look"] = str(obj.get("look") or "").strip()[:120]
+    if not scenes:  # eski biçim: düz arama listesi, anlatıma eşit yayılır
+        legacy = [str(x).strip()[:60] for x in raw_scenes if isinstance(x, str) and str(x).strip()]
+        imgs = [str(x).strip()[:500] for x in (obj.get("image_prompts") or []) if str(x).strip()]
+        scenes = [{"say": "", "query": q, "image": imgs[i] if i < len(imgs) else q} for i, q in enumerate(legacy)]
+    story["scenes"] = scenes[:24]
     return story
 
 
@@ -202,14 +217,37 @@ def group_words(words, max_words=3, max_chars=18):
     return [(g[0][0], (out[i + 1][0][0] if i + 1 < len(out) else g[-1][1]), g) for i, g in enumerate(out)]
 
 
-def even_groups(script, total, max_words=3):
-    """Kelime zamanı gelmezse yedek: metni süreye eşit böler."""
+def timed_by_chars(script, total):
+    """Kelime zamanı yoksa: süreyi harf sayısına (ve noktalamadaki duraklara) göre paylaştırır."""
     words = script.split()
     if not words:
         return []
-    step = total / len(words)
-    timed = [(i * step, (i + 1) * step, w) for i, w in enumerate(words)]
+    weights = [len(w) + 2 + (4 if re.search(r"[.!?…]$", w) else 2 if re.search(r"[,;:]$", w) else 0) for w in words]
+    unit, t, out = total / sum(weights), 0.0, []
+    for w, k in zip(words, weights):
+        out.append((t, t + k * unit, w)); t += k * unit
+    return out
+
+
+def even_groups(script, total, max_words=3):
+    timed = timed_by_chars(script, total)
     return [(g[0][0], g[-1][1], g) for g in (timed[i:i + max_words] for i in range(0, len(timed), max_words))]
+
+
+def scene_spans(scenes, timed, total):
+    """Her sahnenin cümlesi seslendirmede ne zaman başlıyorsa görüntüsü de o anda gelir."""
+    if not scenes:
+        return []
+    if not timed or not all(sc["say"] for sc in scenes):  # cümle bilgisi yok: eşit böl
+        step = total / len(scenes)
+        return [(i * step, (i + 1) * step if i + 1 < len(scenes) else total, sc) for i, sc in enumerate(scenes)]
+    starts, idx = [], 0
+    for sc in scenes:
+        starts.append(timed[min(idx, len(timed) - 1)][0] if idx < len(timed) else total)
+        idx += len(sc["say"].split())
+    starts[0] = 0.0
+    spans = [(starts[i], starts[i + 1] if i + 1 < len(scenes) else total, sc) for i, sc in enumerate(scenes)]
+    return [sp for sp in spans if sp[1] - sp[0] > 0.3] or [(0.0, total, scenes[0])]
 
 
 def ass_time(t):
@@ -297,23 +335,31 @@ def search_clips(q, aspect, key, http=requests):
     return [u for u in (pick_file(h, vertical) for h in hits) if u]
 
 
-def find_clips(story, aspect):
-    """Her sahne için ayrı arama; anlatım sırasıyla, tekrarsız klip listesi."""
+def scene_clips(spans, story, aspect, max_cut=3.8):
+    """Her sahneye kendi aramasından klip(ler); uzun sahne aynı aramanın 2. klibiyle bölünür. Tekrar yok."""
     key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
     if not key:
         return []
-    queries = story.get("scenes") or []
-    main = story.get("pixabay_query") or ""
-    urls, seen = [], set()
-    for q in queries + [main, " ".join(main.split()[:2])]:
-        for u in search_clips(q, aspect, key)[:4 if q in queries else 10]:
-            if u not in seen:
-                seen.add(u); urls.append(u)
-                if q in queries:
-                    break  # sahne başına bir klip, sıra korunur
-        if len(urls) >= 14:
-            break
-    return urls
+    cache, used, plan = {}, set(), []
+    fallback = [story.get("pixabay_query") or "", " ".join((story.get("pixabay_query") or "").split()[:2])]
+    for start, end, sc in spans:
+        cuts = max(1, math.ceil((end - start) / max_cut))
+        pick = []
+        for q in [sc.get("query") or ""] + fallback:
+            if not q:
+                continue
+            if q not in cache:
+                cache[q] = search_clips(q, aspect, key)
+            pick += [u for u in cache[q] if u not in used and u not in pick]
+            if len(pick) >= cuts:
+                break
+        if not pick:
+            continue
+        step = (end - start) / cuts
+        for c in range(cuts):
+            u = pick[c % len(pick)]; used.add(u)
+            plan.append((start + c * step, start + (c + 1) * step, u))
+    return plan
 
 
 def media_duration(p):
@@ -373,44 +419,44 @@ def main():
     audio, words, voice_engine = make_voice(story, cfg)
     total = media_duration(audio)
     silent = OUT / "silent.mp4"
-    images, engines, urls = [], [], []
-    if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and story.get("image_prompts"):
-        images, engines = ai.make_images(story["image_prompts"][:scene_count(total)], OUT, w, h)
+    timed = ai.align_words(story["script"], words) if words else timed_by_chars(story["script"], total)
+    spans = scene_spans(story["scenes"], timed, total)
+    images, engines, plan = [], [], []
+    if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
+        look = story.get("look") or ""
+        images, engines = ai.make_images([sc["image"] + (", " + look if look else "") for _, _, sc in spans], OUT, w, h)
+        if len(images) != len(spans):
+            images = []  # sahne ile görsel sırası kaymasın
     if not images:
-        urls = find_clips(story, cfg["aspect"])
-    if images:  # yapay zekâ görselleri: her biri eşit süre, yumuşak hareketle
-        segments, seglen = [], total / len(images)
-        for i, img in enumerate(images):
-            take = seglen if i < len(images) - 1 else total - seglen * i + 0.05
+        plan = scene_clips(spans, story, cfg["aspect"])
+    segments = []
+    if images:  # yapay zekâ görselleri: her biri kendi cümlesi boyunca, yumuşak hareketle
+        for i, ((start, end, _), img) in enumerate(zip(spans, images)):
+            take = end - start
             seg = OUT / ("seg_%02d.mp4" % i)
             run(["ffmpeg", "-y", "-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(img),
                  "-vf", ai.still_filter(w, h, take, ai.MOTIONS[i % len(ai.MOTIONS)]), "-an",
                  "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
             segments.append(seg)
-        listing = OUT / "concat.txt"
-        listing.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in segments), encoding="utf-8")
-        run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
-    elif urls:
-        segments, seglen = [], float(os.environ.get("VIDEO_CUT_SECONDS") or 2.6)  # hızlı kesmeler izletir
-        n = max(1, int(total // seglen) + 1)
-        for i in range(n):
-            take = min(seglen, total - i * seglen)
-            if take <= 0.05:
-                break
-            raw, seg = OUT / ("raw_%02d.mp4" % (i % len(urls))), OUT / ("seg_%02d.mp4" % i)
-            if not raw.exists():
-                rr = requests.get(urls[i % len(urls)], timeout=120); rr.raise_for_status(); raw.write_bytes(rr.content)
-            offset = (i // len(urls)) * seglen  # aynı klip tekrar gelirse başka anından al
-            run(["ffmpeg", "-y", "-ss", "%.2f" % offset, "-stream_loop", "-1", "-i", str(raw), "-t", "%.3f" % take,
+    elif plan:  # stok video: her klip kendi cümlesi söylenirken ekranda
+        raws = {}
+        for i, (start, end, url) in enumerate(plan):
+            take = (plan[i + 1][0] if i + 1 < len(plan) else total) - start
+            if url not in raws:
+                raws[url] = OUT / ("raw_%02d.mp4" % len(raws))
+                rr = requests.get(url, timeout=120); rr.raise_for_status(); raws[url].write_bytes(rr.content)
+            seg = OUT / ("seg_%02d.mp4" % i)
+            run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raws[url]), "-t", "%.3f" % take,
                  "-vf", scale_filter(w, h, take, i % 2 == 0), "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)])
             segments.append(seg)
+    if segments:
         listing = OUT / "concat.txt"
         listing.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in segments), encoding="utf-8")
         run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
     else:  # no Pixabay key or no hits: dark background, captions carry the video
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x0d1020:s={w}x{h}:r=30", "-t", str(total),
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(silent)])
-    groups = group_words(words, 2, 14) if words else even_groups(story["script"], total, 2)
+    groups = group_words(timed, 2, 14)
     ass = OUT / "captions.ass"; ass.write_text(build_ass(groups, story["title"], w, h), encoding="utf-8")
     bar = 14 if h > w else 10
     fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
@@ -425,7 +471,7 @@ def main():
             "-map", "[a]" if mix else "1:a:0", "-t", "%.3f" % total, "-c:v", "libx264", "-preset", "medium", "-crf", "20",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(OUT / "video.mp4")]
     subprocess.run(cmd, check=True)
-    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "clips": len(urls), "images": len(images),
+    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1), "scenes": len(spans), "clips": len(plan), "images": len(images),
                       "imageEngines": sorted(set(engines)), "voice": voice_engine, "timedWords": len(words), "music": bool(music)}, ensure_ascii=False))
 
 

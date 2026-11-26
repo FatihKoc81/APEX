@@ -36,7 +36,7 @@ def gemini_tts_model(key, http=requests):
 
     def rank(n):  # flash > pro (ücretsiz kota), kararlı > önizleme, yüksek sürüm > düşük
         ver = [int(x) for x in re.findall(r"\d+", n.split("-tts")[0])[:2]]
-        return ("flash" in n, "preview" not in n, ver)
+        return ("flash" in n, "lite" not in n, "preview" not in n, ver)
     return sorted(names, key=rank)[-1]
 
 
@@ -71,7 +71,18 @@ def whisper_words(audio_path, key, http=requests):
                       data={"model": os.environ.get("APEX_WHISPER_MODEL", "whisper-large-v3-turbo"), "language": "tr",
                             "response_format": "verbose_json", "timestamp_granularities[]": "word"}, timeout=180)
     r.raise_for_status()
-    return [(float(w["start"]), float(w["end"]), str(w["word"]).strip()) for w in r.json().get("words", []) if str(w.get("word", "")).strip()]
+    data = r.json()
+    words = [(float(w["start"]), float(w["end"]), str(w["word"]).strip()) for w in data.get("words") or [] if str(w.get("word", "")).strip()]
+    if not words:  # kelime zamanı yoksa cümle (segment) zamanlarını kelimelere böl
+        for seg in data.get("segments") or []:
+            toks = str(seg.get("text", "")).split()
+            if not toks:
+                continue
+            s0, s1 = float(seg["start"]), float(seg["end"])
+            step = (s1 - s0) / len(toks)
+            words += [(s0 + i * step, s0 + (i + 1) * step, t) for i, t in enumerate(toks)]
+    print("Whisper: %d kelime zamanı (%s)" % (len(words), "kelime" if data.get("words") else "cümle"))
+    return words
 
 
 def norm(w):
@@ -156,14 +167,17 @@ def make_images(prompts, out_dir, w, h, http=requests):
             try:
                 engine = cloudflare_image(prompt, path, http)
             except Exception as e:
+                print("Görsel %d: Cloudflare olmadı: %s" % (i + 1, str(e)[:120]))
                 use_cf = not isinstance(e, AIError) or "yok" not in str(e)  # anahtar yoksa bir daha deneme
         if not engine:
             try:
                 engine = pollinations_image(prompt, path, w if w <= 1080 else 1080, h if h <= 1920 else 1920, http)
-            except Exception:
+            except Exception as e:
+                print("Görsel %d: Pollinations olmadı: %s" % (i + 1, str(e)[:120]))
                 engine = None
         if engine and path.exists() and path.stat().st_size > 5000:
             paths.append(path); engines.append(engine)
+    print("Görseller: %d/%d hazır %s" % (len(paths), len(prompts), sorted(set(engines))))
     if len(paths) < max(2, len(prompts) // 2):  # çoğu başarısızsa görsel yolunu bırak
         return [], []
     return paths, engines

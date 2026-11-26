@@ -25,7 +25,8 @@ class VideoAITest(unittest.TestCase):
 
     def test_gemini_model_pick(self):
         models = {"models": [{"name": "models/gemini-2.5-pro-preview-tts"}, {"name": "models/gemini-2.5-flash-preview-tts"},
-                             {"name": "models/gemini-3.1-flash-tts"}, {"name": "models/gemini-3.1-flash"}]}
+                             {"name": "models/gemini-3.1-flash-tts"}, {"name": "models/gemini-3.8-flash-lite-tts"},
+                             {"name": "models/gemini-3.1-flash"}]}
         h = H(get=lambda u, kw: R(models))
         self.assertEqual(ai.gemini_tts_model("k", h), "gemini-3.1-flash-tts")
         os.environ["GEMINI_TTS_MODEL"] = "pinned"
@@ -88,6 +89,14 @@ class VideoAITest(unittest.TestCase):
         h = H(get=lambda u, kw: R(None, 500), post=lambda u, kw: R({}, 500))
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(ai.make_images(["a", "b", "c", "d"], d, 1080, 1920, h), ([], []))
+
+    def test_whisper_falls_back_to_segments(self):
+        h = H(post=lambda u, kw: R({"segments": [{"start": 0.0, "end": 2.0, "text": " Ay nasıl oluştu"}]}))
+        with tempfile.NamedTemporaryFile(suffix=".mp3") as f:
+            out = ai.whisper_words(f.name, "k", h)
+        self.assertEqual([w for _, _, w in out], ["Ay", "nasıl", "oluştu"])
+        self.assertAlmostEqual(out[1][0], 2 / 3)
+        self.assertEqual(h.calls[0][2]["data"]["timestamp_granularities[]"], "word")
 
     def test_still_filter_motions(self):
         self.assertIn("(1+0.12*t/3.00)", ai.still_filter(1080, 1920, 3.0, "zoom_in"))

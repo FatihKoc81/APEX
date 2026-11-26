@@ -40,7 +40,9 @@ def frame_size(aspect):
 
 
 def word_range(duration):
-    target = round(duration * WORDS_PER_SECOND)
+    # Gemini anlatıcısı daha sakin konuşuyor (30 sn'lik metin 37,6 sn sürdü): ~2.0 kelime/sn.
+    wps = 2.0 if (os.environ.get("GEMINI_API_KEY") and os.environ.get("VIDEO_TTS", "gemini") == "gemini") else WORDS_PER_SECOND
+    target = round(duration * wps)
     return max(25, round(target * 0.85)), max(30, round(target * 1.05))
 
 

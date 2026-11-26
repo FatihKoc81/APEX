@@ -816,7 +816,7 @@ test("image requests are recognised; questions and repo orders are not", async (
     { role: "assistant" as const, content: `${img.IMAGE_REPLY_MARK} (Pollinations).` },
   ];
   assert.deepEqual(img.imagePlan([...prev, { role: "user", content: "Beğenmedim, Open yapsın" }]), { request: "bir araba çiz", engine: "openai" });
-  assert.deepEqual(img.imagePlan([{ role: "user", content: "bir araba çiz" }]), { request: "bir araba çiz", engine: "pollinations" });
+  assert.deepEqual(img.imagePlan([{ role: "user", content: "bir araba çiz" }]), { request: "bir araba çiz", engine: "free" });
   assert.equal(img.imagePlan([{ role: "user", content: "open yapsın" }]), null); // no image before it
 });
 
@@ -852,4 +852,35 @@ test("POST /chat draws with Pollinations, and 'Open yapsın' redraws with OpenAI
     assert.equal(j2.files[0].mimeType, "image/png");
     assert.equal(Buffer.from(j2.files[0].data, "base64").toString(), "png!");
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("Cloudflare Flux draws first when configured and Pollinations takes over when it fails", async () => {
+  const img = await import("../src/images.js");
+  process.env.GROQ_API_KEY = "k";
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc123"; process.env.CLOUDFLARE_AI_TOKEN = "cf_test";
+  llm.transport.call = async () => ({ text: "a red sports car", model: "m" });
+  const realFetch = globalThis.fetch;
+  let cfDown = false; const hits: string[] = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url); hits.push(u);
+    if (u === "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/black-forest-labs/flux-1-schnell") {
+      assert.equal(init.headers.authorization, "Bearer cf_test");
+      assert.equal(JSON.parse(init.body).prompt, "a red sports car");
+      if (cfDown) return new Response(JSON.stringify({ success: false, errors: [{ message: "quota" }] }), { status: 429 });
+      return new Response(JSON.stringify({ success: true, result: { image: Buffer.from("jpg!").toString("base64") } }), { status: 200 });
+    }
+    if (u.startsWith("https://image.pollinations.ai/")) return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const a = await img.generateImage("kırmızı spor araba çiz", "free");
+    assert.equal(a.engine, "cloudflare"); assert.equal(a.model, "flux-1-schnell");
+    assert.equal(Buffer.from(a.data, "base64").toString(), "jpg!");
+    cfDown = true;
+    const b = await img.generateImage("kırmızı spor araba çiz", "free");
+    assert.equal(b.engine, "pollinations");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
 });

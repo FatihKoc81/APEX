@@ -270,7 +270,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `files` (image/jpeg). Reply starts with `IMAGE_REPLY_MARK` "Görsel hazır"; the owner's follow-up "Open yapsın"
    (`imagePlan`, words open/openai/chatgpt/gpt/dall-e + yap/çiz/…) redraws the previous request with OpenAI
    (`OPENAI_IMAGE_MODEL` default gpt-image-1, `OPENAI_IMAGE_QUALITY` medium) — paid, only on that explicit word.
-   Errors: 502 `image_failed`. App: `GeneratedImage` shows the picture above its file card. Unit tests only.
+   Errors: 502 `image_failed`. App: `GeneratedImage` shows the picture above its file card.
+   Production check 2026-11-26 (merge 93a3c65): "Basit bir araba görseli oluştur" → Pollinations answered in 9 s but
+   with an off-prompt (no car), 768 px, watermarked picture (anonymous tier). So the free engine is now Cloudflare
+   Workers AI `@cf/black-forest-labs/flux-1-schnell` (`CLOUDFLARE_IMAGE_MODEL`, 8 steps) on the owner's Cloudflare
+   account: `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_AI_TOKEN` (API token with Workers AI read/edit); Pollinations is the
+   fallback when it is missing or fails. Free daily Workers AI allowance; no automatic paid usage.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
    e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`

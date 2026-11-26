@@ -93,6 +93,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/providers` | device | config + health per provider, never key values |
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?, screen?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
+| POST | `/transcribe` | device | `{audio (base64), mimeType}` → `{text, model, ms}`; Groq Whisper, Turkish; 30 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
@@ -280,6 +281,20 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    1024² red car on-prompt, 9.6 s, 623 KB JPEG. Owner's phone sent "basit bir araba görseli olmuştur" (autocorrect)
    → no verb matched → ASCII art from FreeLLMAPI; `VERB` now also takes such slips (olmuştur, olustur, at, gönder…). "Open yapsın" (OpenAI) not yet run for real. App image preview
    not yet seen on a device.
+10d. Owner feedback 2026-11-26 10:02 (screenshot + Render logs) → fixes: "Open yapsın" failed with "The model
+   'gpt-image-1' does not exist" → `pickOpenAIImageModel` reads `/models` (newest gpt-image*, else dall-e-3 with
+   `response_format: b64_json`) and remembers it; `wantsOpenAI` used the Turkish locale, so "OpenAI" became "openaı" and
+   never matched. Flux refused "red limousine with a lion" as NSFW → Cloudflare SDXL Lightning
+   (`CLOUDFLARE_IMAGE_FALLBACK_MODEL`) before Pollinations. Follow-ups after a picture ("aslan resmi olsun, teker
+   sayısı fazla olsun") are edits: `imagePlan` returns the picture's whole request chain and `englishPrompt` (Groq first,
+   `APEX_IMAGE_PROMPT_PROVIDER`) merges them. Stop: the composer shows ■ while a reply is pending and cancels the
+   OkHttp call (`chatCall`), adding "Durduruldu." with retry. Dictation: the mic button records AAC 16 kHz mono
+   (`MediaRecorder`, MIC source, max 5 min) and `POST /transcribe {audio, mimeType}` → Groq `whisper-large-v3-turbo`
+   (`APEX_WHISPER_MODEL`, language tr, vocabulary prompt) → text into the composer (✓ sends it). Live voice mode
+   uses Whisper too (owner: "Geçir Whisper'a onu da"): `startLive` records, a level-based VAD (0.4 s noise calibration,
+   threshold max(600, 2.2×noise), turn ends after 1.1 s silence, max 30 s) → `/transcribe` → `sendChat`; no background
+   barge-in any more (tap the orb to interrupt or to end a turn early); stop phrases still end voice mode.
+   Unit tests only; APK built by CI, not yet on the device.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,
    e.g. app closed) kills tasks the same way. Mitigations: `keepalive.ts` pings `RENDER_EXTERNAL_URL/health`

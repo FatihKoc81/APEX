@@ -1,6 +1,8 @@
 package com.apex.app
 
 import android.Manifest
+import android.os.Build
+import android.util.Base64
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -73,6 +75,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.Locale
@@ -391,6 +394,18 @@ fun ApexHome() {
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
     var sending by remember { mutableStateOf(false) }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Whisper dictation and the stop button (2026-11-26).
+    var startWhisper: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val pendingWhisper = remember { booleanArrayOf(false) }
+    var startLive: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val pendingLive = remember { booleanArrayOf(false) }
+    var liveRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    var liveFile by remember { mutableStateOf<File?>(null) }
+    var whisperRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    var whisperFile by remember { mutableStateOf<File?>(null) }
+    var transcribing by remember { mutableStateOf(false) }
+    val chatCall = remember { arrayOfNulls<okhttp3.Call>(1) }
+    val stoppedByUser = remember { booleanArrayOf(false) }
     var toggleScreenShare: () -> Unit by remember { mutableStateOf({}) }
     val tts = remember { TextToSpeech(activity, null) }
     var providers by remember { mutableStateOf(listOf<ProviderInfo>()) }
@@ -721,6 +736,7 @@ fun ApexHome() {
         val provider = selectedProvider
         val voiceTurn = liveVoice
         sending = true
+        stoppedByUser[0] = false
         Thread {
             try {
                 val messages = JSONArray()
@@ -739,15 +755,20 @@ fun ApexHome() {
                         val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
                         // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
                         val client = if (body.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
-                        reply = client.newCall(req).execute().use { r ->
+                        if (stoppedByUser[0]) throw IOException("Canceled")
+                        val call = client.newCall(req)
+                        chatCall[0] = call
+                        reply = call.execute().use { r ->
                             val raw = r.body?.string() ?: "{}"
                             if (!r.isSuccessful) throw readError(r.code, raw)
                             JSONObject(raw)
                         }
                         break
                     } catch (e: SocketTimeoutException) { lastError = e; break }
-                    catch (e: IOException) { lastError = e; if (attempt == 0) Thread.sleep(3000) }
+                    catch (e: IOException) { lastError = e; if (stoppedByUser[0]) break; if (attempt == 0) Thread.sleep(3000) }
                 }
+                chatCall[0] = null
+                if (stoppedByUser[0]) throw IOException("Canceled")
                 val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
                 val answer = result.optString("reply").trim()
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
@@ -769,6 +790,12 @@ fun ApexHome() {
                     }
                 }
             } catch (e: Exception) {
+                chatCall[0] = null
+                if (stoppedByUser[0]) {
+                    // The user tapped ■: no error bubble, just a short note with a retry button.
+                    activity.runOnUiThread { chatMessages.add(ChatMsg("assistant", "Durduruldu.", error = true)); status = "DURDURULDU"; persist() }
+                    return@Thread
+                }
                 val friendly = when (e) {
                     is ApiException -> e.message ?: "Sunucu hatası"
                     is SocketTimeoutException -> "Sunucu zamanında yanıt vermedi. Sunucu uyku modundan uyanıyor olabilir; tekrar deneyin."
@@ -898,7 +925,14 @@ fun ApexHome() {
         }
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startVoiceCapture?.invoke() else { status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false; voiceState = "idle" }
+        if (granted) {
+            when {
+                pendingWhisper[0] -> { pendingWhisper[0] = false; startWhisper?.invoke() }
+                pendingLive[0] -> { pendingLive[0] = false; startLive?.invoke() }
+                else -> startVoiceCapture?.invoke()
+            }
+        } else {
+            pendingWhisper[0] = false; pendingLive[0] = false; status = "MİKROFON İZNİ GEREKLİ"; listening = false; liveVoice = false; voiceState = "idle" }
     }
     DisposableEffect(activity) {
         val recognizer = if (SpeechRecognizer.isRecognitionAvailable(activity)) SpeechRecognizer.createSpeechRecognizer(activity) else null
@@ -1001,7 +1035,10 @@ fun ApexHome() {
         onDispose { recognizer?.destroy(); speechRecognizer = null; muteBeeps(false) }
     }
     startVoiceCapture = {
-        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        // Voice mode listens through Whisper (owner request 2026-11-26). While APEX speaks there is no
+        // background listening any more; tapping the orb interrupts it.
+        if (liveVoice) { if (bargeIn) bargeIn = false else startLive?.invoke() }
+        else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             audioPermission.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             val recognizer = speechRecognizer
@@ -1027,6 +1064,163 @@ fun ApexHome() {
         }
     }
 
+    fun newRecorder(f: File): android.media.MediaRecorder {
+        val rec = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(activity) else @Suppress("DEPRECATION") android.media.MediaRecorder()
+        rec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+        rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+        rec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+        rec.setAudioChannels(1); rec.setAudioSamplingRate(16_000); rec.setAudioEncodingBitRate(48_000)
+        rec.setOutputFile(f.absolutePath)
+        return rec
+    }
+    /** Blocking (call off the main thread): Whisper on the server turns a recording into text. */
+    fun transcribeFile(f: File, token: String): String {
+        val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+        val body = JSONObject().put("audio", b64).put("mimeType", "audio/mp4").toString()
+        val req = Request.Builder().url(apiUrl("/transcribe")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
+        return http.newCall(req).execute().use { r ->
+            val raw = r.body?.string() ?: "{}"
+            if (!r.isSuccessful) throw readError(r.code, raw)
+            JSONObject(raw).optString("text").trim()
+        }
+    }
+
+    // ---- Voice mode with Whisper: record, end the turn after ~1 s of silence, transcribe, send. ----
+    fun stopLiveRecorder(): File? {
+        val rec = liveRecorder ?: return null
+        liveRecorder = null
+        val ok = try { rec.stop(); true } catch (_: Exception) { false }
+        try { rec.release() } catch (_: Exception) {}
+        val f = liveFile; liveFile = null
+        return if (ok) f else { f?.delete(); null }
+    }
+    startLive = start@{
+        if (!liveVoice || liveRecorder != null) return@start
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingLive[0] = true; audioPermission.launch(Manifest.permission.RECORD_AUDIO); return@start
+        }
+        val f = File(activity.cacheDir, "canli-${System.currentTimeMillis()}.m4a")
+        val rec = newRecorder(f)
+        try {
+            rec.prepare(); rec.start()
+            liveFile = f; liveRecorder = rec; voiceState = "listening"; listening = true
+        } catch (_: Exception) {
+            try { rec.release() } catch (_: Exception) {}
+            f.delete(); liveVoice = false; voiceState = "idle"; status = "MİKROFON BAŞLATILAMADI"
+        }
+    }
+    fun finishLiveTurn(heard: Boolean) {
+        val f = stopLiveRecorder()
+        listening = false; voiceRms = 0f
+        if (!liveVoice) { f?.delete(); return }
+        if (!heard || f == null || f.length() < 1500) { f?.delete(); mainHandler.postDelayed({ startLive?.invoke() }, 100); return }
+        voiceState = "thinking"; voiceCaption = ""
+        val token = deviceToken
+        Thread {
+            try {
+                val spoken = transcribeFile(f, token)
+                activity.runOnUiThread {
+                    if (!liveVoice) return@runOnUiThread
+                    when {
+                        spoken.isBlank() -> { voiceState = "listening"; startLive?.invoke() }
+                        isVoiceStopCommand(spoken) -> {
+                            liveVoice = false; voiceState = "idle"; mainHandler.removeCallbacksAndMessages(null)
+                            tts.speak("Tamam, görüşmek üzere.", TextToSpeech.QUEUE_FLUSH, null, "apex-voice-bye")
+                            status = "SESLİ SOHBET KAPATILDI"
+                        }
+                        else -> { voiceCaption = spoken; sendChat(spoken) }
+                    }
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    if (liveVoice) { voiceState = "error"; voiceCaption = (e as? ApiException)?.message ?: "Ses yazıya çevrilemedi. Dokunup tekrar deneyin." }
+                }
+            } finally { f.delete() }
+        }.start()
+    }
+    // Simple voice-activity detection on the recorder's level: calibrate on the first 0.4 s, then a turn
+    // starts with speech above the noise floor (low threshold, so quiet speech counts) and ends after 1.1 s of silence.
+    LaunchedEffect(liveRecorder) {
+        val rec = liveRecorder ?: return@LaunchedEffect
+        var heard = false; var silentMs = 0; var totalMs = 0; var noise = 0f
+        while (liveRecorder === rec) {
+            kotlinx.coroutines.delay(100); totalMs += 100
+            if (liveRecorder !== rec) break
+            val amp = try { rec.maxAmplitude.toFloat() } catch (_: Exception) { 0f }
+            voiceRms = kotlin.math.sqrt(amp / 32767f) * 12f
+            if (totalMs <= 400) { noise = maxOf(noise, amp); continue }
+            val threshold = maxOf(600f, noise * 2.2f)
+            if (amp > threshold) { heard = true; silentMs = 0 } else if (heard) silentMs += 100
+            if ((heard && silentMs >= 1100) || totalMs >= 30_000) { finishLiveTurn(heard); break }
+            if (!heard && totalMs >= 15_000) { finishLiveTurn(false); break } // nothing said: start a fresh recording
+        }
+    }
+
+    // Microphone level for the waveform while Whisper dictation records.
+    LaunchedEffect(whisperRecorder) {
+        val rec = whisperRecorder ?: return@LaunchedEffect
+        while (whisperRecorder === rec) {
+            val amp = try { rec.maxAmplitude } catch (_: Exception) { 0 }
+            dictationLevels.add((kotlin.math.sqrt(amp / 32767f) * 1.7f).coerceIn(0.08f, 1f))
+            if (dictationLevels.size > 32) dictationLevels.removeAt(0)
+            kotlinx.coroutines.delay(80)
+        }
+    }
+    fun stopWhisperRecorder(): File? {
+        val rec = whisperRecorder ?: return null
+        whisperRecorder = null
+        val ok = try { rec.stop(); true } catch (_: Exception) { false }
+        try { rec.release() } catch (_: Exception) {}
+        val f = whisperFile; whisperFile = null
+        return if (ok) f else { f?.delete(); null }
+    }
+    fun cancelWhisperDictation() { stopWhisperRecorder()?.delete(); dictationLevels.clear() }
+    /** ✓ or auto-stop: Whisper on the server turns the recording into text (better than the phone on quiet speech). */
+    fun finishWhisperDictation(send: Boolean) {
+        val f = stopWhisperRecorder()
+        dictationLevels.clear()
+        if (f == null || f.length() < 1500) { f?.delete(); status = "SES KAYDI ÇOK KISA"; return }
+        transcribing = true
+        val token = deviceToken
+        Thread {
+            try {
+                val text = transcribeFile(f, token)
+                activity.runOnUiThread {
+                    transcribing = false
+                    val all = listOf(command.trim(), text).filter { it.isNotBlank() }.joinToString(" ")
+                    if (text.isBlank()) status = "SES ANLAŞILAMADI, TEKRAR DENEYİN"
+                    else if (send) { command = ""; sendChat(all) } else command = all
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    transcribing = false
+                    if (e is ApiException && e.status == 401) handleAuthLoss()
+                    status = "SES YAZIYA ÇEVRİLEMEDİ"
+                    toast(activity, (e as? ApiException)?.message ?: "Ses yazıya çevrilemedi, internet bağlantısını kontrol edin")
+                }
+            } finally { f.delete() }
+        }.start()
+    }
+    startWhisper = start@{
+        if (deviceToken.isBlank()) { enrollmentOpen = true; return@start }
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingWhisper[0] = true; audioPermission.launch(Manifest.permission.RECORD_AUDIO); return@start
+        }
+        tts.stop()
+        val f = File(activity.cacheDir, "dikte-${System.currentTimeMillis()}.m4a")
+        val rec = newRecorder(f)
+        try {
+            rec.setMaxDuration(5 * 60_000)
+            rec.setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) mainHandler.post { finishWhisperDictation(send = false) } }
+            rec.prepare(); rec.start()
+            dictationLevels.clear(); whisperFile = f; whisperRecorder = rec
+        } catch (_: Exception) {
+            try { rec.release() } catch (_: Exception) {}
+            f.delete(); status = "MİKROFON BAŞLATILAMADI"
+        }
+    }
+
     fun startVoiceMode() {
         if (deviceToken.isBlank()) { enrollmentOpen = true; return }
         tts.stop(); liveVoice = true; voiceState = "listening"; voiceCaption = ""; voiceRms = 0f
@@ -1038,12 +1232,14 @@ fun ApexHome() {
         if (ScreenShare.active.value) ScreenShare.stop(activity)
         mainHandler.removeCallbacksAndMessages(null)
         tts.stop(); speechRecognizer?.cancel(); listening = false
+        stopLiveRecorder()?.delete()
     }
     /** Tap on the orb: interrupt APEX while it speaks, or retry after an error. */
     fun voiceTap() {
         when (voiceState) {
             "speaking", "error" -> { tts.stop(); if (bargeIn) { bargeIn = false; speechRecognizer?.cancel() }; voiceState = "listening"; startVoiceCapture?.invoke() }
-            "listening" -> { speechRecognizer?.stopListening() }
+            // Tap while listening: end the turn now (Whisper gets what was said so far).
+            "listening" -> { if (liveRecorder != null) finishLiveTurn(heard = true) else speechRecognizer?.stopListening() }
             else -> {}
         }
     }
@@ -1267,8 +1463,25 @@ fun ApexHome() {
                                 Icon(Icons.Default.Add, contentDescription = "Ekle", tint = TextMain, modifier = Modifier.size(24.dp))
                             }
                             Spacer(Modifier.width(4.dp))
-                            val dictating = listening && !liveVoice
-                            if (dictating) {
+                            val whisperOn = whisperRecorder != null || transcribing
+                            val dictating = (listening && !liveVoice) || whisperOn
+                            if (transcribing) {
+                                Row(Modifier.weight(1f).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TextMuted)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Ses yazıya çevriliyor…", color = TextMuted, fontSize = 15.sp)
+                                }
+                            } else if (whisperRecorder != null) {
+                                DictationWaveform(dictationLevels, Modifier.weight(1f).height(36.dp))
+                                IconButton(onClick = { cancelWhisperDictation() }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dikteyi iptal et", tint = TextMain, modifier = Modifier.size(22.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    Modifier.size(38.dp).clip(CircleShape).background(Color.White).clickable { finishWhisperDictation(send = true) },
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir ve gönder", tint = Color.Black, modifier = Modifier.size(21.dp)) }
+                            } else if (dictating) {
                                 // ChatGPT-style dictation: live waveform in place of the text field,
                                 // cancel (✕) and finish (✓) on the right; the composer does not move.
                                 DictationWaveform(dictationLevels, Modifier.weight(1f).height(36.dp))
@@ -1293,18 +1506,25 @@ fun ApexHome() {
                                 )
                             }
                             if (!canSend && !sending) {
-                                IconButton(onClick = { liveVoice = false; dictationLevels.clear(); startVoiceCapture?.invoke() }, modifier = Modifier.size(40.dp)) {
+                                IconButton(onClick = { liveVoice = false; dictationLevels.clear(); startWhisper?.invoke() }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Mic, contentDescription = "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Spacer(Modifier.width(4.dp))
                             Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(if (sending) CardBorder else if (canSend) Color.White else AccentBlue)
-                                    .clickable(enabled = !sending) { if (canSend) sendChat(command) else startVoiceMode() },
+                                Modifier.size(38.dp).clip(CircleShape).background(if (sending) Color.White else if (canSend) Color.White else AccentBlue)
+                                    .clickable {
+                                        when {
+                                            // ■ stops the reply being written: the request is cancelled at once.
+                                            sending -> { val c = chatCall[0]; if (c != null) { stoppedByUser[0] = true; c.cancel() } else toast(activity, "Görev arka planda sürüyor") }
+                                            canSend -> sendChat(command)
+                                            else -> startVoiceMode()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 when {
-                                    sending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TextMain)
+                                    sending -> Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.Black))
                                     canSend -> Icon(Icons.Default.ArrowUpward, contentDescription = "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
                                     else -> Icon(Icons.Default.GraphicEq, contentDescription = "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp))
                                 }

@@ -40,9 +40,9 @@ def frame_size(aspect):
 
 
 def word_range(duration):
-    # Gemini anlatıcısı sakin konuşuyor: ölçüm 2026-11-26, 63 kelime 41,3 sn, 50 kelime 34,3 sn → ~1.5 kelime/sn.
+    # Gemini anlatıcısı, talimatsız: ölçüm 2026-11-27, 50 kelime 23,3 sn → ~2.1 kelime/sn.
     # Ses hiç hızlandırılmaz (sahibi istemedi); süre kelime sayısıyla tutturulur.
-    wps = 1.5 if (os.environ.get("GEMINI_API_KEY") and os.environ.get("VIDEO_TTS", "gemini") == "gemini") else WORDS_PER_SECOND
+    wps = 2.1 if (os.environ.get("GEMINI_API_KEY") and os.environ.get("VIDEO_TTS", "gemini") == "gemini") else WORDS_PER_SECOND
     target = round(duration * wps)
     return max(25, round(target * 0.85)), max(30, round(target * 1.05))
 
@@ -329,7 +329,8 @@ def build_ass(groups, title, w, h, hook_seconds=2.6):
                      % (ass_time(0), ass_time(hook_seconds), HIGHLIGHT, ass_text(ai.tr_upper(title))))
         # Kanca ekrandayken altyazıyı gizle: üst üste iki yazı olmasın.
         groups = [(max(gs, hook_seconds), ge, [x for x in ws if x[1] > hook_seconds] or ws) for gs, ge, ws in groups if ge > hook_seconds]
-    return head + "\n".join(lines + karaoke_lines(groups)) + "\n"
+    captions = karaoke_lines(groups) if os.environ.get("VIDEO_CAPTIONS", "off") == "on" else []  # sahibi istemedi (2026-11-27)
+    return head + "\n".join(lines + captions) + "\n"
 
 
 def pick_file(hit, vertical):

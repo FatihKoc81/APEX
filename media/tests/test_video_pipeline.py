@@ -107,7 +107,12 @@ class SettingsTest(unittest.TestCase):
 
     def test_ass_uses_frame_size_hook_and_escapes(self):
         g = [(0.0, 1.5, [(0.0, 1.5, "kancada")]), (2.0, 4.0, [(2.0, 2.8, "sonra"), (2.9, 4.0, "{x}")])]
-        a = vp.build_ass(g, "Başlık", 1080, 1920)
+        os.environ["VIDEO_CAPTIONS"] = "on"
+        try:
+            a = vp.build_ass(g, "Başlık", 1080, 1920)
+        finally:
+            del os.environ["VIDEO_CAPTIONS"]
+        self.assertNotIn("Cap,,0,0,0", vp.build_ass(g, "Başlık", 1080, 1920))  # varsayılan: altyazı yok
         self.assertIn("PlayResX: 1080\nPlayResY: 1920", a)
         self.assertIn("Hook,,0,0,0,,{\\fad(120,250)", a)
         self.assertIn("BAŞLIK", a)

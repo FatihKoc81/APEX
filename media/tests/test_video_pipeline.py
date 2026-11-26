@@ -17,7 +17,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(vp.frame_size("9:16"), (1080, 1920))
         self.assertEqual(vp.frame_size("16:9"), (1920, 1080))
         lo, hi = vp.word_range(60)
-        self.assertTrue(100 <= lo < hi <= 135)
+        self.assertTrue(120 <= lo < hi <= 160)
         self.assertIn("Konu / talimat: uzay", vp.story_prompt(vp.settings({"VIDEO_PROMPT": "uzay"})))
 
     def test_parse_story(self):

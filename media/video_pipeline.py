@@ -16,7 +16,7 @@ import requests
 
 OUT = Path("output")
 VOICES = {"erkek": "tr-TR-AhmetNeural", "kadın": "tr-TR-EmelNeural", "kadin": "tr-TR-EmelNeural"}
-WORDS_PER_SECOND = 2.1
+WORDS_PER_SECOND = 2.5  # +12% hızlı edge-tts Türkçe ses ~2.5 kelime/sn
 
 
 def settings(env=os.environ):
@@ -80,7 +80,7 @@ def story_prompt(cfg, hour=None):
         "5. Doğrulanmamış iddia, politik propaganda ve yalan clickbait yok.\n"
         "Yalnızca JSON döndür: "
         '{"title":"ekrana büyük yazılacak 3-6 kelimelik merak uyandıran kanca (soru veya şaşırtıcı iddia)",'
-        '"script":"seslendirme metni","caption":"merak uyandıran kısa açıklama ve 3-5 hashtag",'
+        '"script":"seslendirme metni","caption":"merak uyandıran kısa açıklama ve konuyla doğrudan ilgili 3-5 hashtag",'
         '"pixabay_query":"3-5 English search words","scenes":["anlatım sırasıyla 8-12 sahne için 2-4 kelimelik '
         'somut İngilizce stok video araması; gerçek çekim, hareketli, sinematik (kişi adı, logo, çizgi film yok)"]}'
     )

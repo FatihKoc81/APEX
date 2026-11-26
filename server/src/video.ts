@@ -1,5 +1,5 @@
 // Video generation (formerly the separate NEXORA app): the app's Video panel asks for a short
-// video, the server dispatches VIDEO-OTOMASYON `generate-video.yml` and reads its state back from
+// video, the server dispatches APEX `generate-video.yml` (media/video_pipeline.py) and reads its state back from
 // GitHub. Stateless like dubbing: the job id lives in the run name "Video <id>", the result in the
 // artifact "video-<id>".
 import { randomBytes } from "node:crypto";

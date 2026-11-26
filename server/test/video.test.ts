@@ -68,7 +68,7 @@ test("POST /video dispatches generate-video.yml with a job id", async () => {
   assert.equal(r.status, 202);
   const { id } = await r.json();
   assert.match(id, /^[a-f0-9]{12}$/);
-  assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/VIDEO-OTOMASYON/actions/workflows/generate-video.yml/dispatches");
+  assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/APEX/actions/workflows/generate-video.yml/dispatches");
   assert.equal(calls[0].auth, "Bearer ghp_test");
   assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, prompt: good.prompt, aspect: "16:9", duration: "90", voice: "kadın" } });
   r = await api("/video", { method: "POST", body: "{}" });

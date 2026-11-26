@@ -79,6 +79,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   (not verified from here: the session proxy hides the token's scope). Dubbing is separate: `dubbing.ts`
   uses `DUB_GITHUB_TOKEN` (Actions on VIDEO-OTOMASYON only) to dispatch `dub-kaggle.yml`; the Kaggle
   keys live in VIDEO-OTOMASYON's Actions secrets.
+- `media/` — dubbing/video Python scripts, moved from VIDEO-OTOMASYON on 2026-11-26 (owner request);
+  workflows `dub-kaggle.yml`, `generate-video.yml`, `dub-video.yml` (all `working-directory: media`) and
+  `media-tests.yml` (unittest). The Kaggle kernel clones APEX (`DUB_REPO_URL`) and runs in `media/`.
+  `DUB_GITHUB_REPOSITORY` now defaults to `FatihKoc81/APEX`; set it to `FatihKoc81/VIDEO-OTOMASYON` in Render
+  to roll back. Secrets needed in APEX's Actions: `KAGGLE_USERNAME`, `KAGGLE_KEY`, `DUB_LLM_API_KEY`,
+  `PIXABAY_API_KEY`. Keep VIDEO-OTOMASYON until a real dub + video job has run from APEX (its TikTok
+  verification file and privacy/terms pages may still be in use).
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
 - `cloudflare/worker.js` — separate optional OpenAI-compatible gateway for Custom GPT Actions.
@@ -304,8 +311,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    every 5 min while a task is queued/running; `GET /tasks/:id` 404 is `task_not_found`; the app restarts a
    lost order once from the beginning (`pollTask(…, instruction)`, attachments not resent). A deploy still kills
    a running task; real fix = persistent store (Render Postgres / external DB).
-11. Dubbing go-live: merge VIDEO-OTOMASYON branch to `main`, add its secrets `KAGGLE_USERNAME`/`KAGGLE_KEY`,
-   give Render `DUB_GITHUB_TOKEN` (fine-grained, VIDEO-OTOMASYON, Actions read/write), run one real job.
+11. Dubbing/video go-live (after the media/ move): add `KAGGLE_USERNAME`/`KAGGLE_KEY`/`DUB_LLM_API_KEY`/`PIXABAY_API_KEY`
+   to APEX's Actions secrets, give Render's `DUB_GITHUB_TOKEN` Actions read/write on APEX (or unset it so `GITHUB_TOKEN`
+   is used), run one real dub and one video job, then archive VIDEO-OTOMASYON.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

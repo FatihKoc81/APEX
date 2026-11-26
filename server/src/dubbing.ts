@@ -1,12 +1,13 @@
-// Dubbing jobs: the app asks for a dub, the server dispatches the VIDEO-OTOMASYON workflow
-// `dub-kaggle.yml` (which runs on the owner's free Kaggle GPU) and later reads its state back
+// Dubbing jobs: the app asks for a dub, the server dispatches APEX's own workflow
+// `dub-kaggle.yml` (scripts in media/, moved from VIDEO-OTOMASYON on 2026-11-26;
+// DUB_GITHUB_REPOSITORY still overrides the repo; the workflow runs on the owner's free Kaggle GPU) and later reads its state back
 // from GitHub. Nothing is stored here: Render's disk is ephemeral, so the job id is carried in
 // the workflow run name ("Dublaj <id>") and every lookup asks GitHub.
 import { randomBytes } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 
 export const DUB_ID_RE = /^[a-f0-9]{12}$/;
-const repo = () => (process.env.DUB_GITHUB_REPOSITORY || "FatihKoc81/VIDEO-OTOMASYON").trim();
+const repo = () => (process.env.DUB_GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
 const workflow = () => process.env.DUB_WORKFLOW || "dub-kaggle.yml";
 const ref = () => process.env.DUB_GITHUB_REF || "main";
 const token = () => (process.env.DUB_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
@@ -25,7 +26,7 @@ export async function gh(path: string, init: RequestInit = {}, missing = "Dublaj
     ...init,
     headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "apex-server", ...(init.headers || {}) },
   });
-  if (res.status === 401 || res.status === 403) throw new DubError(502, "dub_github_denied", "GitHub erişimi reddedildi: token'ın VIDEO-OTOMASYON deposunda Actions izni olmalı.");
+  if (res.status === 401 || res.status === 403) throw new DubError(502, "dub_github_denied", "GitHub erişimi reddedildi: token'ın APEX deposunda Actions okuma/yazma izni olmalı.");
   if (res.status === 404 && init.method === "POST") throw new DubError(502, "dub_workflow_missing", missing);
   return res;
 }

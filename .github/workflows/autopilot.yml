@@ -1,10 +1,10 @@
 name: Saatlik otomatik video
-run-name: "${{ vars.AUTOPILOT_ON == 'true' && 'Otomatik video' || 'Otomatik video (kapalı)' }}"
+run-name: "${{ vars.AUTOPILOT_ON != 'false' && 'Otomatik video' || 'Otomatik video (kapalı)' }}"
 
 # Her saat yeni bir video üretir ve sahibin TikTok, Instagram Reels ve YouTube Shorts hesaplarına
-# yükler (secret'ı olan platformlar; varsayılan gizlilik "yalnızca ben").
-# KAPALI BAŞLAR: yalnızca repository variable AUTOPILOT_ON=true iken video üretir. APEX'in Video
-# panelindeki "Saatlik otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır.
+# yükler (secret'ı olan platformlar; herkese açık, sahip kararı 2026-11-26).
+# AÇIK BAŞLAR: platform secret'ı varsa her saat yayınlar; repository variable AUTOPILOT_ON=false ise durur.
+# APEX'in Video panelindeki "Saatlik otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır.
 # Konu: repository variable AUTOPILOT_TOPIC (boşsa her saat başka bir alan).
 on:
   schedule:
@@ -31,8 +31,8 @@ jobs:
           I: ${{ secrets.IG_ACCESS_TOKEN }}
           Y: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
-          if [ "$ON" != "true" ]; then
-            echo "::notice::Saatlik otomatik video kapalı (AUTOPILOT_ON=true değil); video üretilmedi."
+          if [ "$ON" = "false" ]; then
+            echo "::notice::Saatlik otomatik video kapalı (AUTOPILOT_ON=false); video üretilmedi."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           elif [ -z "$T$I$Y" ]; then
             echo "::warning::Hiçbir platform secret'ı yok (TIKTOK_*, IG_*, YT_*); video üretilmedi."

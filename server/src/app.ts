@@ -51,7 +51,7 @@ const videoSchema = z.object({
   aspect: z.enum(["9:16", "16:9"]).default("9:16"),
   durationSeconds: z.number().int().min(15).max(180).default(60),
   voice: z.enum(["erkek", "kadın"]).default("erkek"),
-  // Upload the finished video to the owner's TikTok, Reels and Shorts (media/scripts/publish.py, private by default).
+  // Upload the finished video to the owner's TikTok, Reels and Shorts (media/scripts/publish.py, public by default).
   publish: z.boolean().default(false),
 });
 const autopilotSchema = z.object({ enabled: z.boolean() });

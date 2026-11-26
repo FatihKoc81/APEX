@@ -88,9 +88,9 @@ export async function videoFile(id: string): Promise<Buffer> {
 }
 
 // Hourly autopilot (APEX autopilot.yml): it makes a video every hour and uploads it to the owner's
-// TikTok, Reels and Shorts (private by default). It starts OFF: it only works while the repository
-// variable AUTOPILOT_ON is "true". The app's switch sets that variable and enables/disables the
-// workflow (token needs Actions + Variables read/write on the repo).
+// TikTok, Reels and Shorts (public, owner decision 2026-11-26). It is ON by default once platform secrets
+// exist; the repository variable AUTOPILOT_ON="false" stops it. The app's switch sets that variable and
+// enables/disables the workflow (token needs Actions + Variables read/write on the repo).
 const autopilotWorkflow = () => process.env.VIDEO_AUTOPILOT_WORKFLOW || "autopilot.yml";
 const AUTOPILOT_VAR = "AUTOPILOT_ON";
 const AUTOPILOT_ON_TITLE = "Otomatik video";
@@ -105,9 +105,9 @@ const variablesDenied = () => new DubError(502, "autopilot_denied", "GitHub redd
 
 async function autopilotVar(): Promise<boolean> {
   const res = await gh(`actions/variables/${AUTOPILOT_VAR}`).catch(e => { if (e instanceof DubError && e.code === "dub_github_denied") throw variablesDenied(); throw e; });
-  if (res.status === 404) return false;
+  if (res.status === 404) return true;
   if (!res.ok) throw new DubError(502, "video_github_error", `GitHub API HTTP ${res.status}`);
-  return String((await res.json()).value).trim() === "true";
+  return String((await res.json()).value).trim() !== "false";
 }
 
 export async function autopilotStatus(): Promise<AutopilotStatus> {

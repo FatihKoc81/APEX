@@ -4,7 +4,7 @@ run-name: "${{ inputs.job_id != '' && format('Video {0}', inputs.job_id) || 'Tü
 # APEX uygulamasının Video paneli bu iş akışını başlatır ve run-name ile işi bulur.
 # Elle de çalışır (tüm girişler boş bırakılabilir). publish=true ise video sahibin kendi TikTok,
 # Instagram Reels ve YouTube Shorts hesaplarına yüklenir (media/scripts/publish.py, secret'ı olanlar;
-# varsayılan gizlilik "yalnızca ben"). Saatlik otomatik yayın `autopilot.yml`, bunu workflow_call ile çağırır.
+# varsayılan herkese açık). Saatlik otomatik yayın `autopilot.yml`, bunu workflow_call ile çağırır.
 on:
   workflow_dispatch:
     inputs:

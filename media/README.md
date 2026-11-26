@@ -17,12 +17,12 @@ XTTS-v2 ticari olmayan lisanslıdır.
 ## Hesaplara yükleme (TikTok, Instagram Reels, YouTube Shorts)
 - `scripts/publish.py` yalnızca aynı çalışmada üretilen `output/video.mp4`'yi yükler; sessiz veya 5 sn'den kısa
   videoyu reddeder. Videolar "yapay zekâ ile üretildi" etiketiyle gider (TikTok `is_aigc`, YouTube `containsSyntheticMedia`).
-- **Varsayılan gizlilik "yalnızca ben"** (TikTok `SELF_ONLY`, YouTube `private`). Herkese açık için repository
-  variable `TIKTOK_PRIVACY=PUBLIC_TO_EVERYONE` / `YT_PRIVACY=public`. Denetimden geçmemiş TikTok uygulaması zaten
-  yalnızca `SELF_ONLY` yayınlayabilir.
+- **Varsayılan herkese açık** (sahip kararı 2026-11-26). Gizli için `TIKTOK_PRIVACY=SELF_ONLY` / `YT_PRIVACY=private`.
+  Denetimden geçmemiş TikTok uygulaması yalnızca `SELF_ONLY` sunar (o zaman o seçilir); doğrulanmamış YouTube
+  projesinin yüklemeleri Google tarafından gizliye kilitlenir.
 - `generate-video.yml` girişi `publish=true` ise yükler (APEX Video panelindeki **Yayınla** karosu).
-- `.github/workflows/autopilot.yml` **Saatlik otomatik video** (her saat :17 UTC, 45 sn). **Kapalı başlar**: yalnızca
-  repository variable `AUTOPILOT_ON=true` iken ve en az bir platform secret'ı varken video üretir. APEX'teki
+- `.github/workflows/autopilot.yml` **Saatlik otomatik video** (her saat :17 UTC, 45 sn). **Açık başlar**: en az bir platform
+  secret'ı varsa her saat yayınlar; repository variable `AUTOPILOT_ON=false` durdurur. APEX'teki
   "Saatlik otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır (token: Actions + Variables okuma/yazma).
   İsteğe bağlı variables: `AUTOPILOT_TOPIC`, `AUTOPILOT_SECONDS`, `AUTOPILOT_VOICE`, `PUBLISH_TARGETS` (ör. `tiktok`).
 

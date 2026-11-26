@@ -182,7 +182,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     // "Yayınla": the extra video also goes to the owner's TikTok, Reels and Shorts.
     var publish by remember { mutableStateOf(prefs.getBoolean("video_publish", false)) }
     val publishFailed = remember { mutableStateMapOf<String, Boolean>() }
-    // Hourly autopilot (APEX autopilot.yml, off until switched on); null = not loaded yet.
+    // Hourly autopilot (APEX autopilot.yml, on by default); null = not loaded yet.
     var autopilot by remember { mutableStateOf<JSONObject?>(null) }
     var autopilotBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -301,7 +301,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             }
             DubTile(if (publish) Icons.Outlined.CloudUpload else Icons.Outlined.CloudOff, if (publish) "Yayınla" else "Yayınlama", Modifier.weight(1f), active = publish) {
                 publish = !publish; save("video_publish", publish)
-                toast(if (publish) "TikTok, Reels ve Shorts'a yüklenecek (yalnızca sen görürsün)" else "Yalnızca video hazırlanacak")
+                toast(if (publish) "TikTok, Reels ve Shorts'a herkese açık yüklenecek" else "Yalnızca video hazırlanacak")
             }
             DubTile(Icons.Outlined.VideoLibrary, if (jobs.isEmpty()) "İşlerim" else "İşlerim (${jobs.size})", Modifier.weight(1f), active = expanded) { onExpand() }
         }
@@ -369,7 +369,7 @@ private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -
     val sub = when {
         info == null -> "Yükleniyor…"
         !available -> "Henüz kurulmadı"
-        last == null -> if (enabled) "Her saat TikTok, Reels, Shorts (gizli)" else "Kapalı"
+        last == null -> if (enabled) "Her saat TikTok, Reels, Shorts" else "Kapalı"
         else -> "Son: " + autopilotWhen(last.optString("at")) + " • " + when (last.optString("status")) {
             "done" -> "yüklendi"; "failed" -> "başarısız"; "running" -> "hazırlanıyor"; else -> "sırada"
         }

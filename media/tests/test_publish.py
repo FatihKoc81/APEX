@@ -63,9 +63,8 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(n, 10)
         self.assertLessEqual(size - chunk * (n - 1), 128 * 1024 * 1024)
         self.assertEqual(pb.pick_privacy(["SELF_ONLY"], "PUBLIC_TO_EVERYONE"), "SELF_ONLY")
-        self.assertEqual(pb.pick_privacy(["SELF_ONLY", "PUBLIC_TO_EVERYONE"], ""), "SELF_ONLY")
-        self.assertEqual(pb.pick_privacy(["PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR"], ""), "FOLLOWER_OF_CREATOR")
-        self.assertEqual(pb.pick_privacy(["SELF_ONLY", "PUBLIC_TO_EVERYONE"], "PUBLIC_TO_EVERYONE"), "PUBLIC_TO_EVERYONE")
+        self.assertEqual(pb.pick_privacy(["SELF_ONLY", "PUBLIC_TO_EVERYONE"], ""), "PUBLIC_TO_EVERYONE")
+        self.assertEqual(pb.pick_privacy(["SELF_ONLY", "PUBLIC_TO_EVERYONE"], "SELF_ONLY"), "SELF_ONLY")
 
     def test_safe_hides_tokens(self):
         self.assertNotIn("abc123secret", pb.safe("bad access_token=abc123secret&x=1"))
@@ -114,7 +113,7 @@ class PublishTest(unittest.TestCase):
         })
         env = {"YT_CLIENT_ID": "a", "YT_CLIENT_SECRET": "b", "YT_REFRESH_TOKEN": "c"}
         out = pb.youtube_publish(self.video, pb.texts({"title": "T", "caption": "C"}), env, http)
-        self.assertEqual(out, {"ok": True, "id": "yt1", "privacy": "private"})
+        self.assertEqual(out, {"ok": True, "id": "yt1", "privacy": "public"})
 
     def test_auto_topic_rotates(self):
         self.assertNotEqual(vp.auto_topic(1), vp.auto_topic(2))

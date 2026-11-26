@@ -3,11 +3,12 @@
 Yalnızca bu iş akışının aynı çalışmada ürettiği videoyu yükler (başka dosya kabul etmez) ve
 sessiz videoyu reddeder. Her platform kendi secret'ları varsa denenir, yoksa atlanır:
 
-  TikTok   TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET, TIKTOK_REFRESH_TOKEN  (TIKTOK_PRIVACY, varsayılan SELF_ONLY)
-  YouTube  YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN               (YT_PRIVACY, varsayılan private)
+  TikTok   TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET, TIKTOK_REFRESH_TOKEN  (TIKTOK_PRIVACY, varsayılan PUBLIC_TO_EVERYONE)
+  YouTube  YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN               (YT_PRIVACY, varsayılan public)
 
-Varsayılan gizlilik "yalnızca ben"dir (sahip kararı 2026-11-26): herkese açık yayın için
-repository variable TIKTOK_PRIVACY=PUBLIC_TO_EVERYONE / YT_PRIVACY=public açıkça verilmelidir.
+Varsayılan herkese açıktır (sahip kararı 2026-11-26). Platform izin vermezse (denetlenmemiş TikTok
+uygulaması yalnızca SELF_ONLY sunar) mevcut en açık seviye seçilir; gizli yayın için
+TIKTOK_PRIVACY=SELF_ONLY / YT_PRIVACY=private.
   Reels    IG_ACCESS_TOKEN (IG_USER_ID isteğe bağlı; IG_GRAPH_BASE varsayılan graph.instagram.com)
 
 Hiçbir anahtar loglanmaz. Sonuç output/publish.json'a yazılır. Yapılandırılmış bir platform
@@ -121,10 +122,10 @@ def tiktok_chunks(size: int) -> tuple[int, int]:
 
 
 def pick_privacy(options: list[str], want: str) -> str:
-    """İstenen seviye varsa o; yoksa en kapalı olan (SELF_ONLY önce). Asla kendiliğinden herkese açık değil."""
+    """İstenen seviye varsa o; yoksa platformun sunduğu en açık seviye."""
     if want and want in options:
         return want
-    for p in ("SELF_ONLY", "FOLLOWER_OF_CREATOR", "MUTUAL_FOLLOW_FRIENDS", "PUBLIC_TO_EVERYONE"):
+    for p in ("PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"):
         if p in options:
             return p
     raise PublishError("TikTok gizlilik seçeneği yok")
@@ -142,7 +143,7 @@ def tiktok_publish(path: Path, caption: str, env=os.environ, http=requests) -> d
     if (info.get("error") or {}).get("code") not in (None, "ok"):
         raise PublishError("TikTok hesap bilgisi: " + safe(info["error"].get("message") or info["error"]["code"]))
     data = info.get("data") or {}
-    privacy = pick_privacy(data.get("privacy_level_options") or [], (env.get("TIKTOK_PRIVACY") or "SELF_ONLY").strip())
+    privacy = pick_privacy(data.get("privacy_level_options") or [], (env.get("TIKTOK_PRIVACY") or "PUBLIC_TO_EVERYONE").strip())
     size = path.stat().st_size
     chunk, count = tiktok_chunks(size)
     init = http.post(TIKTOK + "/v2/post/publish/video/init/", headers=auth, json={
@@ -223,7 +224,7 @@ def youtube_publish(path: Path, t: dict, env=os.environ, http=requests) -> dict:
     if not access:
         raise PublishError("YouTube token yenilenemedi: " + safe(tok.get("error_description") or tok.get("error") or "?"))
     size = path.stat().st_size
-    privacy = (env.get("YT_PRIVACY") or "private").strip()
+    privacy = (env.get("YT_PRIVACY") or "public").strip()
     meta = {"snippet": {"title": t["yt_title"], "description": t["yt_description"], "tags": t["yt_tags"],
                         "categoryId": "22", "defaultLanguage": "tr", "defaultAudioLanguage": "tr"},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}

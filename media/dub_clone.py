@@ -289,17 +289,18 @@ def main(argv=None):
         raise RuntimeError("Videoda konuşma algılanmadı.")
     segments = dp.merge_short(segments)
 
-    print("3/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
-    voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
-    n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
-    print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
-
-    print("4/6 Türkçeye çevriliyor…", flush=True)
+    # Çeviri konuşmacı ayrımından önce: yerel dil modeli GPU'yu boşaltsın, sonra ses klonu yüklensin.
+    print("3/6 Türkçeye çevriliyor…", flush=True)
     if lang == "tr":
         for s in segments:
             s.tr = s.text
     else:
         dp.translate_any(segments, lang)
+
+    print("4/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
+    voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
+    n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
+    print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
 
     print("5/6 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
     track, places, durs = dp.voice_track(
@@ -322,7 +323,8 @@ def main(argv=None):
     final = dp.mix(picture, track, srt, out / "video_dublaj.mp4", burn=a.burn_subtitles,
                    background=background, label=dp.AI_LABEL)
     (out / "dublaj.json").write_text(json.dumps({
-        "ai_generated": True, "voice_clone": voices.name, "lipsync": synced,
+        "ai_generated": True, "voice_clone": voices.name,
+        "translator": "kaynak Türkçe" if lang == "tr" else dp.TRANSLATOR_NAMES.get(dp.TRANSLATOR_USED, dp.TRANSLATOR_USED), "lipsync": synced,
         "source_language": lang, "speakers": n_speakers, "seconds": round(total, 1),
         "lines": [{"start": round(p, 2), "speaker": s.speaker, "src": s.text, "tr": s.tr}
                   for s, p in zip(segments, places)],

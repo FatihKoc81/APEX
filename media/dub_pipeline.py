@@ -187,16 +187,94 @@ def translate_local(segments, source_lang, batch=16):
     return segments
 
 
+# Yerel çeviri dil modeli: Qwen3-4B-Instruct-2507, Apache-2.0 (ticari kullanım serbest). NLLB-200
+# CC-BY-NC'dir (yalnızca ticari olmayan); Qwen açılamazsa uyarıyla ona düşülür ve dublaj.json bunu yazar.
+LOCAL_LLM = os.environ.get("DUB_LOCAL_LLM", "Qwen/Qwen3-4B-Instruct-2507")
+TRANSLATOR_NAMES = {"llm": "api", "qwen": "qwen3-4b-instruct (Apache-2.0)",
+                    "nllb": "nllb-200 (CC-BY-NC, ticari değil)"}
+TRANSLATOR_USED = None
+
+
+class LocalChat:
+    """Aynı JSON dublaj istemini (build_translate_messages) yerel bir sohbet modeliyle çalıştırır."""
+
+    def __init__(self, model_id=LOCAL_LLM):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        self.torch = torch
+        cuda = torch.cuda.is_available()
+        dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if cuda else torch.float32
+        self.tok = AutoTokenizer.from_pretrained(model_id)
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_id, dtype=dtype, device_map="auto" if cuda else None).eval()
+
+    def __call__(self, messages):
+        enc = self.tok.apply_chat_template(messages, add_generation_prompt=True, return_dict=True,
+                                           return_tensors="pt")
+        ids = enc["input_ids"].to(self.model.device)
+        with self.torch.inference_mode():
+            out = self.model.generate(ids, max_new_tokens=3000, do_sample=False,
+                                      repetition_penalty=1.05)
+        return self.tok.decode(out[0][ids.shape[-1]:], skip_special_tokens=True)
+
+    def close(self):
+        del self.model
+        if self.torch.cuda.is_available():
+            self.torch.cuda.empty_cache()
+
+
+def translate_qwen(segments, source_lang, chat_factory=LocalChat):
+    chat_fn = chat_factory()
+    try:
+        return translate(segments, source_lang, chat_fn=chat_fn)
+    finally:
+        if hasattr(chat_fn, "close"):
+            chat_fn.close()
+
+
+def local_translator(env=None):
+    env = os.environ if env is None else env
+    v = (env.get("DUB_LOCAL_TRANSLATOR") or "qwen").strip().lower()
+    if v not in ("qwen", "nllb"):
+        raise ValueError("DUB_LOCAL_TRANSLATOR qwen veya nllb olmalı.")
+    return v
+
+
+def translate_offline(segments, source_lang, qwen_fn=None, nllb_fn=None):
+    """Anahtarsız çeviri: önce ticari kullanıma açık Qwen, olmazsa NLLB (uyarıyla)."""
+    global TRANSLATOR_USED
+    qwen_fn = qwen_fn or translate_qwen
+    nllb_fn = nllb_fn or translate_local
+    if local_translator() == "qwen":
+        try:
+            qwen_fn(segments, source_lang)
+            TRANSLATOR_USED = "qwen"
+            return segments
+        except Exception as e:  # bellek, indirme, bozuk JSON: NLLB ile devam
+            print("UYARI: yerel Qwen çevirisi olmadı (%s); NLLB-200'e geçiliyor "
+                  "(ticari olmayan lisans)." % redact(e), flush=True)
+    nllb_fn(segments, source_lang)
+    TRANSLATOR_USED = "nllb"
+    return segments
+
+
 def translate_any(segments, source_lang, llm_fn=None, local_fn=None):
+    global TRANSLATOR_USED
     llm_fn = llm_fn or translate
-    local_fn = local_fn or translate_local
+    local_fn = local_fn or translate_offline
     if choose_translator() == "llm":
         try:
-            return llm_fn(segments, source_lang)
+            llm_fn(segments, source_lang)
+            TRANSLATOR_USED = "llm"
+            return segments
         except (RuntimeError, ValueError, KeyError) as e:
             print("UYARI: API ile çeviri olmadı (%s); yerel çeviriye geçiliyor." % redact(e),
                   flush=True)
-    return local_fn(segments, source_lang)
+    result = local_fn(segments, source_lang)
+    if local_fn is not translate_offline:
+        TRANSLATOR_USED = "local"
+    return result
 
 
 def build_translate_messages(items, source_lang):

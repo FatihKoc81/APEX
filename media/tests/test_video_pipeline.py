@@ -33,11 +33,46 @@ class SettingsTest(unittest.TestCase):
         lanes = vp.llm_lanes({"DUB_LLM_API_KEY": "g", "OPENAI_API_KEY": "o"})
         self.assertEqual([l[0] for l in lanes], ["https://api.groq.com/openai/v1", "https://api.openai.com/v1"])
 
-    def test_captions(self):
-        srt = vp.captions_srt("bir iki üç dört beş altı", 6.0)
-        self.assertIn("00:00:00,000 --> 00:00:05,000", srt)
-        self.assertIn("00:00:05,000 --> 00:00:06,000", srt)
+    def test_scenes_are_optional(self):
+        s = vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q","scenes":["moon surface"," ",3]}')
+        self.assertEqual(s["scenes"], ["moon surface", "3"])
+        self.assertEqual(vp.parse_story('{"title":"T","script":"S","caption":"C","pixabay_query":"Q"}')["scenes"], [])
 
+    def test_group_words_follow_speech(self):
+        words = [(0.0, 0.3, "Ay"), (0.4, 0.8, "nasıl"), (0.9, 1.4, "oluştu?"), (1.6, 2.0, "Dev"), (2.1, 2.6, "bir"),
+                 (2.7, 3.2, "çarpışmayla"), (3.3, 3.9, "başladı.")]
+        g = vp.group_words(words)
+        self.assertEqual([x[2] for x in g], ["Ay nasıl oluştu?", "Dev bir çarpışmayla", "başladı."])
+        self.assertEqual(g[0][:2], (0.0, 1.6))  # bir sonraki parçaya kadar ekranda
+        self.assertEqual(g[-1][1], 3.9)
+        self.assertTrue(all(len(t) <= 20 or " " not in t for _, _, t in g))
+
+    def test_ass_uses_frame_size_and_escapes(self):
+        a = vp.build_ass([(0.0, 1.5, "merhaba {x}")], "Başlık", 1080, 1920)
+        self.assertIn("PlayResX: 1080\nPlayResY: 1920", a)
+        self.assertIn("Dialogue: 0,0:00:00.00,0:00:01.50,Cap,,0,0,0,,merhaba (x)", a)
+        self.assertIn("Dialogue: 1,0:00:00.00,0:00:03.00,Title,,0,0,0,,Başlık", a)
+        self.assertEqual(vp.ass_time(65.432), "0:01:05.43")
+        g = vp.even_groups("bir iki üç dört", 4.0)
+        self.assertEqual(g, [(0.0, 2.0, "bir iki üç"), (2.0, 4.0, "dört")])
+
+    def test_pixabay_film_only_portrait_first(self):
+        class R:
+            def __init__(s, d): s.d = d
+            def raise_for_status(s): pass
+            def json(s): return s.d
+        seen = {}
+        def get(url, params=None, timeout=None):
+            seen.update(params)
+            return R({"hits": [
+                {"downloads": 9, "videos": {"medium": {"url": "wide", "width": 1280, "height": 720}, "large": {"url": "wideL", "width": 1920, "height": 1080}}},
+                {"downloads": 1, "videos": {"medium": {"url": "tall", "width": 720, "height": 1280}}},
+                {"downloads": 5, "videos": {"small": {"url": "tiny", "width": 480, "height": 270}}}]})
+        class H: pass
+        h = H(); h.get = get
+        self.assertEqual(vp.search_clips("moon", "9:16", "k", h), ["tall", "wideL"])
+        self.assertEqual(seen["video_type"], "film")
+        self.assertEqual(vp.search_clips("moon", "16:9", "k", h), ["wideL", "tall"])
 
 if __name__ == "__main__":
     unittest.main()

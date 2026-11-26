@@ -10,7 +10,7 @@ Ortam değişkenleri (hepsi isteğe bağlı):
   VIDEO_VOICE     "erkek" (varsayılan) veya "kadın"
   DUB_LLM_API_KEY / GROQ_API_KEY, OPENAI_API_KEY, PIXABAY_API_KEY
 """
-import asyncio, json, os, random, re, subprocess, textwrap
+import asyncio, json, os, re, subprocess
 from pathlib import Path
 import requests
 
@@ -74,7 +74,8 @@ def story_prompt(cfg, hour=None):
         "her 1-2 cümlede görüntülenebilecek somut bir sahne olsun; sonda yorum yazdıracak tek soru sor. "
         "Doğrulanmamış iddia, politik propaganda ve yalan clickbait kullanma. Yalnızca JSON döndür: "
         '{"title":"5-8 kelimelik başlık","script":"seslendirme metni","caption":"kısa açıklama ve 3-5 hashtag",'
-        '"pixabay_query":"3-5 English search words"}'
+        '"pixabay_query":"3-5 English search words","scenes":["anlatım sırasıyla 4-8 sahne için 2-4 kelimelik '
+        'somut İngilizce stok video araması (gerçek çekim; kişi adı, logo, çizgi film yok)"]}'
     )
 
 
@@ -87,7 +88,10 @@ def parse_story(raw):
     for k in ("title", "script", "caption", "pixabay_query"):
         if not str(obj.get(k) or "").strip():
             raise ValueError("Eksik alan: " + k)
-    return {k: str(obj[k]).strip() for k in ("title", "script", "caption", "pixabay_query")}
+    story = {k: str(obj[k]).strip() for k in ("title", "script", "caption", "pixabay_query")}
+    scenes = obj.get("scenes") if isinstance(obj.get("scenes"), list) else []
+    story["scenes"] = [str(x).strip()[:60] for x in scenes if str(x).strip()][:8]
+    return story
 
 
 def llm_lanes(env=os.environ):
@@ -121,33 +125,120 @@ def make_story(cfg):
 
 
 def get_audio(script, voice):
+    """Seslendirir ve kelime zamanlarını döndürür: (mp3 yolu, [(başlangıç sn, bitiş sn, kelime)])."""
     import edge_tts
     p = OUT / "voice.mp3"
-    asyncio.run(edge_tts.Communicate(script, voice, rate="+4%").save(str(p)))
-    return p
+    words = []
+
+    async def go():
+        com = edge_tts.Communicate(script, voice, rate="+4%", boundary="WordBoundary")
+        with open(p, "wb") as f:
+            async for m in com.stream():
+                if m["type"] == "audio":
+                    f.write(m["data"])
+                elif m["type"] == "WordBoundary":  # offset/duration 100 ns birimi
+                    start = m["offset"] / 1e7
+                    words.append((start, start + m["duration"] / 1e7, m["text"]))
+    asyncio.run(go())
+    return p, words
 
 
-def find_clips(q, aspect):
+def group_words(words, max_words=3, max_chars=20):
+    """Kelime zamanlarını ekranda okunur kısa parçalara böler (sesle senkron)."""
+    out, cur = [], []
+    for w in words:
+        text = " ".join(x[2] for x in cur + [w])
+        if cur and (len(cur) >= max_words or len(text) > max_chars):
+            out.append((cur[0][0], cur[-1][1], " ".join(x[2] for x in cur)))
+            cur = []
+        cur.append(w)
+        if re.search(r"[.!?…]$", w[2]):  # cümle sonunda parçayı kapat
+            out.append((cur[0][0], cur[-1][1], " ".join(x[2] for x in cur)))
+            cur = []
+    if cur:
+        out.append((cur[0][0], cur[-1][1], " ".join(x[2] for x in cur)))
+    # Boşlukları doldur: her parça bir sonrakinin başına kadar ekranda kalsın.
+    return [(s, (out[i + 1][0] if i + 1 < len(out) else e), t) for i, (s, e, t) in enumerate(out)]
+
+
+def even_groups(script, total, max_words=3):
+    """Kelime zamanı gelmezse yedek: metni süreye eşit böler."""
+    words = script.split()
+    chunks = [" ".join(words[i:i + max_words]) for i in range(0, len(words), max_words)] or [""]
+    step = total / len(chunks)
+    return [(i * step, (i + 1) * step, c) for i, c in enumerate(chunks)]
+
+
+def ass_time(t):
+    cs = int(round(max(0.0, t) * 100)); h = cs // 360000; cs %= 360000; m = cs // 6000; cs %= 6000
+    return "%d:%02d:%02d.%02d" % (h, m, cs // 100, cs % 100)
+
+
+def ass_text(t):
+    return t.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def build_ass(groups, title, w, h):
+    """Kare boyutunda (PlayRes = video) ASS altyazı: yazılar kadrajdan taşmaz, libass satırı kendisi böler."""
+    vertical = h > w
+    cap, tit = (84, 96) if vertical else (64, 72)
+    side = 70 if vertical else 120
+    cap_v, tit_v = (int(h * 0.24), int(h * 0.11)) if vertical else (int(h * 0.10), int(h * 0.08))
+    head = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Cap,DejaVu Sans,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,%d,%d,%d,1\n"
+        "Style: Title,DejaVu Sans,%d,&H0000D7FF,&H0000D7FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,8,%d,%d,%d,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    ) % (w, h, cap, side, side, cap_v, tit, side, side, tit_v)
+    lines = ["Dialogue: 1,%s,%s,Title,,0,0,0,,%s" % (ass_time(0), ass_time(3.0), ass_text(title))] if title else []
+    lines += ["Dialogue: 0,%s,%s,Cap,,0,0,0,,%s" % (ass_time(s), ass_time(e), ass_text(t)) for s, e, t in groups if t.strip()]
+    return head + "\n".join(lines) + "\n"
+
+
+def pick_file(hit, vertical):
+    """Pixabay kaydından en uygun dosya: büyükten küçüğe, en az 720 px kısa kenar."""
+    for size in ("large", "medium", "small"):
+        v = (hit.get("videos") or {}).get(size) or {}
+        if v.get("url") and min(v.get("width") or 0, v.get("height") or 0) >= 540:
+            return v["url"]
+    return None
+
+
+def search_clips(q, aspect, key, http=requests):
+    vertical = aspect == "9:16"
+    params = {"key": key, "q": q, "per_page": 30, "safesearch": "true", "video_type": "film"}  # çizgi film/animasyon yok
+    try:
+        r = http.get("https://pixabay.com/api/videos/", params=params, timeout=60)
+        r.raise_for_status()
+        hits = r.json().get("hits", [])
+    except Exception:
+        return []
+    def portrait(h):
+        v = (h.get("videos") or {}).get("medium") or {}
+        return (v.get("height") or 0) > (v.get("width") or 0)
+    hits.sort(key=lambda h: (portrait(h) != vertical, -(h.get("downloads") or 0)))  # dikeyde dikey klipler önce
+    return [u for u in (pick_file(h, vertical) for h in hits) if u]
+
+
+def find_clips(story, aspect):
+    """Her sahne için ayrı arama; anlatım sırasıyla, tekrarsız klip listesi."""
     key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
     if not key:
         return []
-    params = {"key": key, "q": q, "per_page": 20, "safesearch": "true"}
-    try:
-        r = requests.get("https://pixabay.com/api/videos/", params=params, timeout=60)
-        r.raise_for_status()
-        hits = r.json().get("hits", [])
-        if not hits and " " in q:  # broader search with the first two words
-            params["q"] = " ".join(q.split()[:2])
-            hits = requests.get("https://pixabay.com/api/videos/", params=params, timeout=60).json().get("hits", [])
-    except Exception:
-        return []
-    random.shuffle(hits)
-    urls = []
-    for h in hits:
-        v = h.get("videos", {}).get("medium") or h.get("videos", {}).get("small")
-        if v and v.get("url"):
-            urls.append(v["url"])
-    return urls[:8]
+    queries = story.get("scenes") or []
+    main = story.get("pixabay_query") or ""
+    urls, seen = [], set()
+    for q in queries + [main, " ".join(main.split()[:2])]:
+        for u in search_clips(q, aspect, key)[:3 if q in queries else 8]:
+            if u not in seen:
+                seen.add(u); urls.append(u)
+                if q in queries:
+                    break  # sahne başına bir klip, sıra korunur
+        if len(urls) >= 12:
+            break
+    return urls
 
 
 def media_duration(p):
@@ -158,19 +249,6 @@ def media_duration(p):
 def stamp(t):
     n = int(t * 1000); h = n // 3600000; n %= 3600000; m = n // 60000; n %= 60000; s = n // 1000; n %= 1000
     return "%02d:%02d:%02d,%03d" % (h, m, s, n)
-
-
-def captions_srt(script, total, words_per_line=5, wrap=25):
-    words = script.split()
-    chunks = [" ".join(words[i:i + words_per_line]) for i in range(0, len(words), words_per_line)]
-    weights = [len(c.split()) for c in chunks]
-    denom = sum(weights) or 1
-    pos, out = 0.0, []
-    for i, c in enumerate(chunks, 1):
-        end = total * sum(weights[:i]) / denom
-        out += [str(i), stamp(pos) + " --> " + stamp(end), textwrap.fill(c, wrap), ""]
-        pos = end
-    return "\n".join(out)
 
 
 def scale_filter(w, h):
@@ -187,12 +265,12 @@ def main():
     w, h = frame_size(cfg["aspect"])
     story = make_story(cfg)
     (OUT / "metadata.json").write_text(json.dumps({**story, "aspect": cfg["aspect"]}, ensure_ascii=False, indent=2), encoding="utf-8")
-    audio = get_audio(story["script"], cfg["voice"])
+    audio, words = get_audio(story["script"], cfg["voice"])
     total = media_duration(audio)
-    urls = find_clips(story["pixabay_query"], cfg["aspect"])
+    urls = find_clips(story, cfg["aspect"])
     silent = OUT / "silent.mp4"
     if urls:
-        segments, seglen = [], 6.0
+        segments, seglen = [], max(3.0, min(6.0, total / max(1, len(urls))))
         for i in range(max(1, int(total // seglen) + 1)):
             raw, seg = OUT / ("raw_%02d.mp4" % i), OUT / ("seg_%02d.mp4" % i)
             if not raw.exists():
@@ -209,13 +287,9 @@ def main():
     else:  # no Pixabay key or no hits: dark background, captions carry the video
         run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x0d1020:s={w}x{h}:r=30", "-t", str(total),
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(silent)])
-    vertical = cfg["aspect"] == "9:16"
-    srt = OUT / "captions.srt"; srt.write_text(captions_srt(story["script"], total, 5 if vertical else 8, 25 if vertical else 45), encoding="utf-8")
-    title_srt = OUT / "title.srt"
-    title_srt.write_text("1\n00:00:00,000 --> 00:00:03,000\n" + textwrap.fill(story["title"], 22 if vertical else 40) + "\n", encoding="utf-8")
-    size, tsize, margin, tmargin = (38, 54, 190, 300) if vertical else (24, 36, 60, 80)
-    vf = ("subtitles=" + str(srt.resolve()) + f":force_style='FontName=DejaVu Sans,FontSize={size},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=4,Shadow=1,Alignment=2,MarginV={margin}',"
-          "subtitles=" + str(title_srt.resolve()) + f":force_style='FontName=DejaVu Sans,FontSize={tsize},Bold=1,PrimaryColour=&H0000D7FF,OutlineColour=&H00000000,BorderStyle=1,Outline=5,Shadow=2,Alignment=8,MarginV={tmargin}'")
+    groups = group_words(words) if words else even_groups(story["script"], total)
+    ass = OUT / "captions.ass"; ass.write_text(build_ass(groups, story["title"], w, h), encoding="utf-8")
+    vf = "subtitles=" + str(ass.resolve())
     subprocess.run(["ffmpeg", "-y", "-i", str(silent), "-i", str(audio), "-vf", vf, "-map", "0:v:0", "-map", "1:a:0", "-t", str(total),
                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
                     str(OUT / "video.mp4")], check=True)

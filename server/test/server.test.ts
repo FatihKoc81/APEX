@@ -225,6 +225,35 @@ test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free perio
   assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T21:00:00Z")), false); // 1 Dec 00:00 Türkiye
 });
 
+test("Venice uses the OpenRouter key, stays out of auto fallback and only picks free uncensored models", () => {
+  process.env.OPENROUTER_API_KEY = "or_test";
+  process.env.APEX_PROVIDER_ORDER = "venice,groq";
+  const cfg = llm.providerConfigs().find(c => c.id === "venice")!;
+  assert.equal(cfg.configured, true);
+  assert.equal(cfg.baseUrl, "https://openrouter.ai/api/v1");
+  assert.equal(cfg.model, "cognitivecomputations/dolphin-mistral-24b-venice-edition:free");
+  assert.equal(llm.providerOrder().includes("venice"), false);
+  assert.equal(llm.providerOrder()[0], "groq");
+  assert.equal(llm.pickModel("venice", ["openai/gpt-5", "cognitivecomputations/dolphin-mistral-24b-venice-edition", "openrouter/free"]), undefined);
+  assert.equal(llm.pickModel("venice", ["openai/gpt-5", "cognitivecomputations/dolphin3.0-mistral-24b:free"]), "cognitivecomputations/dolphin3.0-mistral-24b:free");
+  delete process.env.APEX_PROVIDER_ORDER; delete process.env.OPENROUTER_API_KEY;
+});
+
+test("auto chat never falls through to Venice; choosing it sends the Venice model", async () => {
+  process.env.OPENROUTER_API_KEY = "or_test";
+  const realFetch = globalThis.fetch;
+  const models: string[] = [];
+  try {
+    globalThis.fetch = (async (_url: any, init: any) => {
+      const model = JSON.parse(init.body).model; models.push(model);
+      return new Response(JSON.stringify({ choices: [{ message: { content: "merhaba" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "venice", strict: true });
+    assert.equal(r.provider, "venice");
+    assert.equal(models.at(-1), "cognitivecomputations/dolphin-mistral-24b-venice-edition:free");
+  } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
+});
+
 test("an overloaded Gemini model (503) is swapped for another one", async () => {
   process.env.GEMINI_API_KEY = "k";
   const realFetch = globalThis.fetch;

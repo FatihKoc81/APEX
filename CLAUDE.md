@@ -277,7 +277,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    account: `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_AI_TOKEN` (API token with Workers AI read/edit); Pollinations is the
    fallback when it is missing or fails. Free daily Workers AI allowance; no automatic paid usage.
    Verified in production 2026-11-26 (merge 5bf4837, token added by the owner): same order → Cloudflare Flux,
-   1024² red car on-prompt, 9.6 s, 623 KB JPEG. "Open yapsın" (OpenAI) not yet run for real. App image preview
+   1024² red car on-prompt, 9.6 s, 623 KB JPEG. Owner's phone sent "basit bir araba görseli olmuştur" (autocorrect)
+   → no verb matched → ASCII art from FreeLLMAPI; `VERB` now also takes such slips (olmuştur, olustur, at, gönder…). "Open yapsın" (OpenAI) not yet run for real. App image preview
    not yet seen on a device.
 10b. Lost tasks (2026-11-25, Render logs): a task polled 200 until 23:55:58, then 404 — the PR #34 deploy went live
    and the new instance started with an empty SQLite file. Free-tier spin-down (15 min without inbound HTTP,

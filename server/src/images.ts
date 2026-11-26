@@ -14,7 +14,8 @@ export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai"; la
 export const IMAGE_REPLY_MARK = "Görsel hazır";
 
 const NOUN = /(görsel|resim|resm|fotoğraf|foto($|\s)|çizim|illüstrasyon|logo|afiş|poster|duvar kağıdı|wallpaper|ikon|simge|karikatür|image|picture)/;
-const VERB = /(oluştur|yap|üret|hazırla|tasarla|çiz|ver|getir|göster|create|draw|generate|make)/;
+// Includes keyboard autocorrect / dictation slips seen on the owner's phone ("görseli olmuştur", 2026-11-26).
+const VERB = /(ol[uü]?[sş]?t[uü]r|olmu[sş]tur|olu[sş]ur|yap|üret|uret|hazırla|hazirla|tasarla|çiz|ciz|ver|getir|göster|goster|gönder|gonder|istiyorum|lazım|(^|\s)at($|\s)|create|draw|generate|make)/;
 const OPENAI_WORD = /\b(open ?ai|open|chatgpt|gpt|dall-?e)\b/;
 
 const lower = (t: string) => t.toLocaleLowerCase("tr").trim();

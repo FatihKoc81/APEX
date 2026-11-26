@@ -94,10 +94,17 @@ def duration_of(path: Path) -> float:
 
 # --- metinler -------------------------------------------------------------------------------
 
-def texts(meta: dict) -> dict:
+def ai_label(env=os.environ) -> bool:
+    """"Yapay zekâ ile üretildi" etiketi yalnızca AI_LABEL=true iken (sahip kararı 2026-11-26: etiketsiz).
+    Stok görüntü + metin okuma (TTS) gerçek kişi/olay taklidi değildir; gerçekçi yapay insan, ses klonu
+    veya sahte olay içeren videolarda platform kuralları gereği AI_LABEL=true yapılmalı."""
+    return (env.get("AI_LABEL") or "").strip().lower() == "true"
+
+
+def texts(meta: dict, env=os.environ) -> dict:
     title = " ".join(str(meta.get("title") or "").split()) or "Kısa video"
     caption = str(meta.get("caption") or title).strip()
-    note = "\n\nBu video yapay zekâ ile üretildi; görüntüler stok."
+    note = "\n\nBu video yapay zekâ ile üretildi; görüntüler stok." if ai_label(env) else ""
     yt_title = re.sub(r"[<>]", "", title)[:90].strip()
     if "#shorts" not in yt_title.lower():
         yt_title = (yt_title + " #Shorts")[:100]
@@ -148,7 +155,7 @@ def tiktok_publish(path: Path, caption: str, env=os.environ, http=requests) -> d
     chunk, count = tiktok_chunks(size)
     init = http.post(TIKTOK + "/v2/post/publish/video/init/", headers=auth, json={
         "post_info": {"title": caption, "privacy_level": privacy, "disable_duet": False, "disable_comment": False,
-                      "disable_stitch": False, "video_cover_timestamp_ms": 1000, "is_aigc": True},
+                      "disable_stitch": False, "video_cover_timestamp_ms": 1000, "is_aigc": ai_label(env)},
         "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": count},
     }, timeout=30).json()
     if (init.get("error") or {}).get("code") not in (None, "ok"):
@@ -227,7 +234,7 @@ def youtube_publish(path: Path, t: dict, env=os.environ, http=requests) -> dict:
     privacy = (env.get("YT_PRIVACY") or "public").strip()
     meta = {"snippet": {"title": t["yt_title"], "description": t["yt_description"], "tags": t["yt_tags"],
                         "categoryId": "22", "defaultLanguage": "tr", "defaultAudioLanguage": "tr"},
-            "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}
+            "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": ai_label(env)}}
     start = http.post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
                       headers={"Authorization": "Bearer " + access, "Content-Type": "application/json; charset=UTF-8",
                                "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size)},

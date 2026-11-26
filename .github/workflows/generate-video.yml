@@ -77,6 +77,7 @@ jobs:
         if: ${{ inputs.publish }}
         env:
           PUBLISH_TARGETS: ${{ vars.PUBLISH_TARGETS }}
+          AI_LABEL: ${{ vars.AI_LABEL }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}

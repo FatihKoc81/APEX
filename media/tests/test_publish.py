@@ -56,7 +56,8 @@ class PublishTest(unittest.TestCase):
         self.assertTrue(t["yt_title"].endswith("#Shorts"))
         self.assertNotIn("<", t["yt_title"])
         self.assertEqual(t["yt_tags"], ["uzay", "bilim"])
-        self.assertIn("yapay zekâ", t["tiktok"])
+        self.assertNotIn("yapay zekâ", t["tiktok"])  # etiketsiz varsayılan
+        self.assertIn("yapay zekâ", pb.texts({"title": "T", "caption": "C"}, {"AI_LABEL": "true"})["tiktok"])
         self.assertEqual(pb.tiktok_chunks(1000), (1000, 1))
         size = 100 * 1024 * 1024
         chunk, n = pb.tiktok_chunks(size)
@@ -82,7 +83,7 @@ class PublishTest(unittest.TestCase):
         out = pb.tiktok_publish(self.video, "metin", env, http)
         self.assertEqual(out, {"ok": True, "id": "p1", "privacy": "SELF_ONLY", "status": "PUBLISH_COMPLETE"})
         init = [c for c in http.calls if "video/init" in c[1]][0][2]["json"]
-        self.assertTrue(init["post_info"]["is_aigc"])
+        self.assertFalse(init["post_info"]["is_aigc"])
         self.assertEqual(init["source_info"]["video_size"], 1000)
         put = [c for c in http.calls if c[0] == "PUT"][0][2]
         self.assertEqual(put["headers"]["Content-Range"], "bytes 0-999/1000")
@@ -114,6 +115,8 @@ class PublishTest(unittest.TestCase):
         env = {"YT_CLIENT_ID": "a", "YT_CLIENT_SECRET": "b", "YT_REFRESH_TOKEN": "c"}
         out = pb.youtube_publish(self.video, pb.texts({"title": "T", "caption": "C"}), env, http)
         self.assertEqual(out, {"ok": True, "id": "yt1", "privacy": "public"})
+        meta = __import__("json").loads(http.calls[1][2]["data"])
+        self.assertIs(meta["status"]["containsSyntheticMedia"], False)
 
     def test_auto_topic_rotates(self):
         self.assertNotEqual(vp.auto_topic(1), vp.auto_topic(2))

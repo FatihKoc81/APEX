@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "phone";
+  | "freellmapi" | "omniroute" | "9router" | "evren";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -31,10 +31,6 @@ type Def = {
   id: ProviderId; label: string; kind: "openai" | "anthropic";
   keyEnvs: string[]; baseUrl?: string; baseUrlEnv?: string;
   modelEnv: string; defaultModel: string;
-  /** Never part of automatic fallback; used only when the owner picks it in the app. */
-  explicitOnly?: boolean;
-  /** Per-attempt timeout for slow lanes (a phone answers at a few words per second). */
-  timeoutEnv?: string; defaultTimeoutMs?: number;
 };
 
 const DEFS: Def[] = [
@@ -46,18 +42,12 @@ const DEFS: Def[] = [
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
   { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
-  // Uncensored model on the owner's own phone (Ollama in Termux behind an auth proxy + Cloudflare Tunnel),
-  // owner request 2026-11-26. No safety filter and no data leaves the owner's devices except via the tunnel;
-  // it only answers when picked in the app's model menu, never in auto fallback or agent lanes.
-  { id: "phone", label: "Telefon (sansürsüz)", kind: "openai", keyEnvs: ["PHONE_LLM_API_KEY"], baseUrlEnv: "PHONE_LLM_BASE_URL", modelEnv: "PHONE_LLM_MODEL", defaultModel: "huihui_ai/gemma3-abliterated:4b", explicitOnly: true, timeoutEnv: "PHONE_LLM_TIMEOUT_MS", defaultTimeoutMs: 140_000 },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
 ];
 
 export const PROVIDER_IDS = DEFS.map(d => d.id);
-export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
-const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id));
 
 function env(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -93,8 +83,8 @@ export function providerConfigs(): ProviderConfig[] {
 /** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
 export function providerOrder(): ProviderId[] {
   const raw = env("APEX_PROVIDER_ORDER");
-  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => AUTO_PROVIDER_IDS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...AUTO_PROVIDER_IDS])];
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...PROVIDER_IDS])];
 }
 
 // ---- health / cooldown -----------------------------------------------------
@@ -363,12 +353,7 @@ export type ChatOptions = {
 export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const started = Date.now();
   const perAttempt = opts.timeoutMs ?? Number(env("APEX_PROVIDER_TIMEOUT_MS") ?? 45_000);
-  let budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
-  const laneTimeout = (id: ProviderId): number => {
-    const def = DEFS.find(d => d.id === id);
-    if (opts.timeoutMs || !def?.defaultTimeoutMs) return perAttempt;
-    return Number((def.timeoutEnv && env(def.timeoutEnv)) ?? def.defaultTimeoutMs);
-  };
+  const budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
   const configs = new Map(providerConfigs().map(c => [c.id, c]));
   const order = providerOrder().filter(id => configs.get(id)!.configured);
   if (!order.length) throw new AllProvidersFailedError([], "Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok. Render ortamına en az bir API anahtarı ekleyin.");
@@ -388,15 +373,13 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
     queue = [...order.filter(p => providerHealth(p).healthy), ...order.filter(p => !providerHealth(p).healthy)];
   }
 
-  // A slow lane the owner picked (the phone) gets its own longer time limit.
-  if (requested && !opts.budgetMs) budget = Math.max(budget, laneTimeout(requested) + 5_000);
   const attempts: Attempt[] = [];
   for (const id of queue) {
     const remaining = budget - (Date.now() - started);
     if (remaining < 2_000) { attempts.push({ provider: id, ok: false, latencyMs: 0, skipped: true, error: "Toplam süre bütçesi doldu", errorKind: "timeout" }); break; }
     const cfg = configs.get(id)!;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(laneTimeout(id), remaining));
+    const timer = setTimeout(() => controller.abort(), Math.min(perAttempt, remaining));
     const t0 = Date.now();
     try {
       const out = await transport.call(cfg, {

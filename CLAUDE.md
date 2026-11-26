@@ -223,6 +223,22 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
 
+- Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
+  OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
+  Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI
+  Chatterbox Multilingual (`chatterbox-tts==0.1.7`, MIT code + weights per the model card, Turkish included, Perth
+  watermark in the output) through `chatterbox_worker.py` (own virtualenv in the kernel, because the package pins
+  torch 2.6 / transformers 5.2; JSON lines over stdin, replies prefixed `@@`). `DUB_VOICE_ENGINE` (repository
+  variable, default chatterbox; `xtts` = old XTTS-v2) → `kaggle_job.py build` → `--voice-engine`.
+  Unit tests + the real worker run end to end with stub chatterbox/librosa/torch modules; the real model has not run
+  (Hugging Face is blocked from this sandbox, no GPU here).
+- Dubbing translation (2026-11-26): no API key goes into the Kaggle kernel, so it used to translate with NLLB-200
+  (CC-BY-NC). Now `translate_offline` runs the same JSON dubbing prompt (`build_translate_messages`, line lengths
+  fit the timing) on a local Qwen3-4B-Instruct-2507 (`DUB_LOCAL_LLM`, Apache-2.0, `LocalChat`), freed before the voice
+  clone loads (translation is now step 3, speakers step 4); NLLB only as a warned fallback
+  (`DUB_LOCAL_TRANSLATOR=nllb` forces it). `dublaj.json` records `translator` and `voice_clone`. Kernel installs
+  `transformers>=4.56` + `accelerate`. Unit tests with a fake chat model; the real model has not run here.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

@@ -42,6 +42,21 @@ class KaggleJobTests(unittest.TestCase):
             compile(src, "run.py", "exec")
             self.assertNotIn("API_KEY", src.replace('env.pop("DUB_LLM_API_KEY", None)', ""))
 
+    def test_build_voice_engine(self):
+        def params(d):
+            src = (Path(d) / "run.py").read_text()
+            return src, json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', src).group(1)))
+        with tempfile.TemporaryDirectory() as d:
+            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true")
+            src, p = params(d)
+            self.assertEqual(p["voice_engine"], "chatterbox")  # MIT engine by default
+            self.assertIn('"chatterbox-tts==0.1.7"', src)
+            self.assertIn('"--voice-engine", P["voice_engine"]', src)
+            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="XTTS")
+            self.assertEqual(params(d)[1]["voice_engine"], "xtts")
+            with self.assertRaises(ValueError):
+                kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="bark")
+
     def test_build_rejects_bad_username(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             kj.build(d, "", OK["job_id"], OK["source_url"], "", "false", "true")

@@ -109,6 +109,52 @@ class PureTests(unittest.TestCase):
             else:
                 os.environ["DUB_LLM_API_KEY"] = old
 
+    def test_offline_translation_prefers_qwen_then_nllb(self):
+        def ok(ss, _):
+            ss[0].tr = "merhaba"
+
+        def boom(*_):
+            raise RuntimeError("CUDA out of memory")
+        old = os.environ.pop("DUB_LOCAL_TRANSLATOR", None)
+        try:
+            segs = [dp.Segment(0, 1, "hi")]
+            dp.translate_offline(segs, "en", qwen_fn=ok, nllb_fn=boom)
+            self.assertEqual((segs[0].tr, dp.TRANSLATOR_USED), ("merhaba", "qwen"))
+            segs = [dp.Segment(0, 1, "hi")]
+            dp.translate_offline(segs, "en", qwen_fn=boom, nllb_fn=ok)
+            self.assertEqual((segs[0].tr, dp.TRANSLATOR_USED), ("merhaba", "nllb"))
+            self.assertIn("ticari değil", dp.TRANSLATOR_NAMES["nllb"])
+            os.environ["DUB_LOCAL_TRANSLATOR"] = "nllb"
+            segs = [dp.Segment(0, 1, "hi")]
+            dp.translate_offline(segs, "en", qwen_fn=boom, nllb_fn=ok)
+            self.assertEqual(dp.TRANSLATOR_USED, "nllb")
+            os.environ["DUB_LOCAL_TRANSLATOR"] = "bark"
+            with self.assertRaises(ValueError):
+                dp.local_translator()
+        finally:
+            os.environ.pop("DUB_LOCAL_TRANSLATOR", None)
+            if old is not None:
+                os.environ["DUB_LOCAL_TRANSLATOR"] = old
+
+    def test_translate_qwen_uses_dubbing_prompt_and_frees_model(self):
+        seen = []
+
+        class FakeChat:
+            closed = False
+
+            def __call__(self, messages):
+                seen.append(messages)
+                return '<think></think>{"items":[{"i":0,"tr":"merhaba"},{"i":1,"tr":"dünya"}]}'
+
+            def close(self):
+                FakeChat.closed = True
+        segs = [dp.Segment(0, 1, "hello"), dp.Segment(1, 2.5, "world")]
+        dp.translate_qwen(segs, "en", chat_factory=FakeChat)
+        self.assertEqual([s.tr for s in segs], ["merhaba", "dünya"])
+        self.assertTrue(FakeChat.closed)
+        self.assertIn("dublaj", seen[0][0]["content"])
+        self.assertIn('"sn": 1.5', seen[0][1]["content"])
+
     def test_stamp(self):
         self.assertEqual(dp.stamp(3725.5), "01:02:05,500")
 

@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dub_clone as dc  # noqa: E402
 import dub_pipeline as dp  # noqa: E402
+import chatterbox_worker as cw  # noqa: E402
 
 HAS_FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
 
@@ -84,3 +85,129 @@ class MixWithBackgroundTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeTensor:
+    def __init__(self, data):
+        self.data = data
+
+    def squeeze(self, _):
+        return self
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        import numpy as np
+        return np.asarray(self.data, dtype=np.float32)
+
+
+class FakeModel:
+    sr = 100
+
+    def __init__(self):
+        self.conds, self.prepared, self.spoken = None, [], []
+        model = self
+
+        class VE:
+            def embeds_from_wavs(self, wavs, sample_rate):
+                model.sig_rate = sample_rate
+                return [[float(len(wavs[0])), 1.0]]
+        self.ve = VE()
+
+    def prepare_conditionals(self, path):
+        import wave as _w
+        with _w.open(path) as w:
+            self.prepared.append((path, w.getnframes(), w.getframerate()))
+        self.conds = "conds:%s" % path
+
+    def generate(self, text, language_id):
+        self.spoken.append((text, language_id, self.conds))
+        return FakeTensor([0.5] * 50)
+
+
+def fake_load(path, rate):
+    import numpy as np
+    return np.full(int(rate * float(Path(path).stem.split("_")[-1])), 0.1, dtype=np.float32)
+
+
+class ChatterboxWorkerTests(unittest.TestCase):
+    def test_join_refs_caps_ten_seconds(self):
+        x = cw.join_refs(["a_4", "b_4", "c_4", "d_4"], 100, fake_load)
+        self.assertEqual(len(x), 1000)
+        with self.assertRaises(ValueError):
+            cw.join_refs([], 100, fake_load)
+
+    def test_handle_sig_ref_speak(self):
+        import io
+        import wave as _w
+        with tempfile.TemporaryDirectory() as d:
+            m = FakeModel()
+            w = cw.Worker(m, fake_load, lambda t: dc.split_text(t, 25), d)
+            self.assertEqual(w.handle({"op": "sig", "wav": "x_2"})["vec"], [32000.0, 1.0])
+            self.assertEqual(m.sig_rate, 16000)
+            w.handle({"op": "ref", "id": "0", "wavs": ["a_3", "b_3"]})
+            w.handle({"op": "ref", "id": "1", "wavs": ["c_1"]})
+            self.assertEqual([(n, r) for _, n, r in m.prepared], [(600, 100), (100, 100)])
+            dst = str(Path(d) / "line.wav")
+            r = w.handle({"op": "speak", "id": "0", "text": "Merhaba dünya. Bugün hava çok güzel.", "dst": dst})
+            self.assertTrue(all(lang == "tr" and c.endswith("ref_0.wav") for _, lang, c in m.spoken))
+            self.assertEqual(len(m.spoken), 2)  # split into two chunks
+            with _w.open(dst) as f:
+                self.assertEqual((f.getframerate(), f.getnframes()), (100, 2 * (50 + 12)))
+            self.assertAlmostEqual(r["seconds"], 1.24)
+            out = io.StringIO()
+            cw.serve(w, ['{"op":"nope"}', "", '{"op":"sig","wav":"x_1"}'], out)
+            lines = out.getvalue().splitlines()
+            self.assertTrue(lines[0].startswith('@@{"ok": false') and "Bilinmeyen" in lines[0])
+            self.assertTrue(lines[1].startswith('@@{"ok": true'))
+
+
+FAKE_WORKER = r"""
+import json, sys
+print("model loading noise")
+print("@@" + json.dumps({"ok": True, "ready": True}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    print("library chatter", flush=True)
+    if m["op"] == "sig":
+        r = {"ok": True, "vec": [0.5, len(m["wav"])]}
+    elif m["op"] == "ref":
+        r = {"ok": True}
+    elif m["op"] == "speak":
+        open(m["dst"], "w").write(m["id"] + ":" + m["text"])
+        r = {"ok": True, "seconds": 1.0}
+    else:
+        r = {"ok": False, "error": "bad"}
+    print("@@" + json.dumps(r), flush=True)
+"""
+
+
+class ChatterboxVoicesTests(unittest.TestCase):
+    def test_protocol_over_a_real_subprocess(self):
+        with tempfile.TemporaryDirectory() as d:
+            worker = Path(d) / "fake_worker.py"
+            worker.write_text(FAKE_WORKER)
+            v = dc.ChatterboxVoices(sys.executable, Path(d) / "w", worker=str(worker))
+            self.assertEqual(list(v.signature("abc")), [0.5, 3.0])
+            v.latents[0] = v.embed(["r1.wav"])
+            v.latents[1] = v.embed(["r2.wav"])
+            self.assertEqual(v.latents, {0: "0", 1: "1"})
+            v.speak("Merhaba", Path(d) / "o.wav", 1)
+            self.assertEqual((Path(d) / "o.wav").read_text(), "1:Merhaba")
+            with self.assertRaises(RuntimeError):
+                v.ask(op="boom")
+            v.close()
+
+    def test_worker_that_dies_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            worker = Path(d) / "dead.py"
+            worker.write_text("import sys; sys.exit(3)")
+            with self.assertRaises(RuntimeError):
+                dc.ChatterboxVoices(sys.executable, Path(d) / "w", worker=str(worker))
+
+    def test_voice_engine(self):
+        self.assertEqual(dc.voice_engine("", {}), "chatterbox")
+        self.assertEqual(dc.voice_engine("", {"DUB_VOICE_ENGINE": "XTTS"}), "xtts")
+        with self.assertRaises(ValueError):
+            dc.voice_engine("bark", {})

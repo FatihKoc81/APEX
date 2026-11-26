@@ -31,6 +31,10 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
+      - key: PHONE_LLM_BASE_URL
+        sync: false
+      - key: PHONE_LLM_API_KEY
+        sync: false
       - key: FREELLMAPI_BASE_URL
         sync: false
       - key: FREELLMAPI_API_KEY

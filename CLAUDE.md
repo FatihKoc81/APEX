@@ -260,14 +260,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
    Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
-10a. Venice wired 2026-11-26 as provider `venice` (owner request: "güvenli ve sansürsüz"; Experiential Labs
-   rejected — new 2-person company, unclear data use, needs a signup): OpenRouter key and base URL, model
-   `cognitivecomputations/dolphin-mistral-24b-venice-edition:free` (`VENICE_MODEL`). No safety filter, so
-   `explicitOnly`: never in `providerOrder()`/auto fallback (even if listed in `APEX_PROVIDER_ORDER`) nor in agent
-   lanes; it answers only when picked in the app's model menu. `/models` discovery only picks free venice/dolphin ids.
-   Deployed 2026-11-26 (merge 74bbe24); `/admin/providers/test`: "This model is unavailable for free. The paid
-   version is available now" — OpenRouter ended the free variant. Venice stays failing (no paid switch) until the
-   owner approves the paid slug `cognitivecomputations/dolphin-mistral-24b-venice-edition` via `VENICE_MODEL`.
+10a. Uncensored lane = the owner's phone (2026-11-26). Venice (OpenRouter) was wired and removed the same day:
+   OpenRouter ended its free variant; Experiential Labs was rejected (new 2-person company, unclear data use,
+   signup). Provider `phone` ("Telefon (sansürsüz)"): `PHONE_LLM_BASE_URL` (e.g. `https://llm.apexai.com.tr/v1`),
+   `PHONE_LLM_API_KEY`, model `PHONE_LLM_MODEL` default `huihui_ai/gemma3-abliterated:4b`, per-attempt limit
+   `PHONE_LLM_TIMEOUT_MS` default 140 s (app read timeout is 150 s). `explicitOnly`: never in `providerOrder()`/auto
+   fallback or agent lanes; only when picked in the model menu. Phone side (`phone/`): `kurulum.sh` installs Ollama +
+   Node in Termux, writes the key to `~/.apex-llm-key` (mode 600, never printed), pulls the model and adds
+   `~/.termux/boot/30-apex-llm.sh`; `apex-llm-proxy.mjs` listens on 127.0.0.1:8088, checks the Bearer key and forwards
+   only `GET /v1/models` and `POST /v1/chat/completions` to Ollama (11434). The tunnel `APEX-A52S` needs a public
+   hostname `llm.apexai.com.tr` → `http://localhost:8088` (Cloudflare dashboard). Proxy smoke-tested locally against a
+   fake Ollama; not yet run on the phone. Image generation stays on Pollinations (an A52s cannot run an image model).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

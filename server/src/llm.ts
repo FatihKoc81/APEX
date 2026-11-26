@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "venice";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "phone";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -33,6 +33,8 @@ type Def = {
   modelEnv: string; defaultModel: string;
   /** Never part of automatic fallback; used only when the owner picks it in the app. */
   explicitOnly?: boolean;
+  /** Per-attempt timeout for slow lanes (a phone answers at a few words per second). */
+  timeoutEnv?: string; defaultTimeoutMs?: number;
 };
 
 const DEFS: Def[] = [
@@ -44,9 +46,10 @@ const DEFS: Def[] = [
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
   { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
-  // Venice uncensored model through the existing OpenRouter key (owner request 2026-11-26).
-  // No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
-  { id: "venice", label: "Venice (sansürsüz)", kind: "openai", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", modelEnv: "VENICE_MODEL", defaultModel: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free", explicitOnly: true },
+  // Uncensored model on the owner's own phone (Ollama in Termux behind an auth proxy + Cloudflare Tunnel),
+  // owner request 2026-11-26. No safety filter and no data leaves the owner's devices except via the tunnel;
+  // it only answers when picked in the app's model menu, never in auto fallback or agent lanes.
+  { id: "phone", label: "Telefon (sansürsüz)", kind: "openai", keyEnvs: ["PHONE_LLM_API_KEY"], baseUrlEnv: "PHONE_LLM_BASE_URL", modelEnv: "PHONE_LLM_MODEL", defaultModel: "huihui_ai/gemma3-abliterated:4b", explicitOnly: true, timeoutEnv: "PHONE_LLM_TIMEOUT_MS", defaultTimeoutMs: 140_000 },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -164,7 +167,6 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
-  venice: [/venice.*:free$/, /dolphin.*:free$/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
@@ -172,9 +174,7 @@ const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
 const NON_CHAT_RE = /whisper|tts|embed|guard|image|vision-only|audio|transcribe|moderation|aqa|imagen|veo|live|native-audio/i;
 
 export function pickModel(provider: ProviderId, ids: string[]): string | undefined {
-  let clean = ids.map(i => i.replace(/^models\//, "")).filter(i => !NON_CHAT_RE.test(i));
-  // Venice runs on the OpenRouter key: only its free uncensored variants, never a paid or filtered model.
-  if (provider === "venice") clean = clean.filter(i => i.endsWith(":free") && /venice|dolphin/i.test(i));
+  const clean = ids.map(i => i.replace(/^models\//, "")).filter(i => !NON_CHAT_RE.test(i));
   // Newest version first within each preference (e.g. gemini-3.0-flash before gemini-2.5-flash).
   const byVersion = [...clean].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   for (const re of MODEL_PREFERENCES[provider] ?? []) {
@@ -363,7 +363,12 @@ export type ChatOptions = {
 export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const started = Date.now();
   const perAttempt = opts.timeoutMs ?? Number(env("APEX_PROVIDER_TIMEOUT_MS") ?? 45_000);
-  const budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
+  let budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
+  const laneTimeout = (id: ProviderId): number => {
+    const def = DEFS.find(d => d.id === id);
+    if (opts.timeoutMs || !def?.defaultTimeoutMs) return perAttempt;
+    return Number((def.timeoutEnv && env(def.timeoutEnv)) ?? def.defaultTimeoutMs);
+  };
   const configs = new Map(providerConfigs().map(c => [c.id, c]));
   const order = providerOrder().filter(id => configs.get(id)!.configured);
   if (!order.length) throw new AllProvidersFailedError([], "Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok. Render ortamına en az bir API anahtarı ekleyin.");
@@ -383,13 +388,15 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
     queue = [...order.filter(p => providerHealth(p).healthy), ...order.filter(p => !providerHealth(p).healthy)];
   }
 
+  // A slow lane the owner picked (the phone) gets its own longer time limit.
+  if (requested && !opts.budgetMs) budget = Math.max(budget, laneTimeout(requested) + 5_000);
   const attempts: Attempt[] = [];
   for (const id of queue) {
     const remaining = budget - (Date.now() - started);
     if (remaining < 2_000) { attempts.push({ provider: id, ok: false, latencyMs: 0, skipped: true, error: "Toplam süre bütçesi doldu", errorKind: "timeout" }); break; }
     const cfg = configs.get(id)!;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(perAttempt, remaining));
+    const timer = setTimeout(() => controller.abort(), Math.min(laneTimeout(id), remaining));
     const t0 = Date.now();
     try {
       const out = await transport.call(cfg, {

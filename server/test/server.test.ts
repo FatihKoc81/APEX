@@ -403,9 +403,9 @@ test("POST /chat returns files and tells the model how to write them", async () 
 
 test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
   const { isTaskOrder } = await import("../src/app.js");
-  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur"])
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur", "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir.", "Menüdeki Dublaj satırını kaldır", "F-SPEED'e yeni bir pist ekle"])
     assert.equal(isTaskOrder(t), true, t);
-  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey"])
+  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey", "Bu metni düzelt", "Cümleyi değiştir", "Ana sayfa nasıl değiştirilir?", "Ekran görüntüsünü açıkla", "APEX için bir şiir yaz"])
     assert.equal(isTaskOrder(t), false, t);
 });
 

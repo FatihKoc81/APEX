@@ -221,7 +221,7 @@ test("Heretic (Modal) stays out of auto fallback and answers only when chosen", 
     assert.equal(cfg.configured, true);
     assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
     assert.equal(llm.providerOrder().includes("heretic"), false);
-    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic"]);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel"]);
     globalThis.fetch = (async (url: any, init: any) => {
       seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
       return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });
@@ -235,6 +235,25 @@ test("Heretic (Modal) stays out of auto fallback and answers only when chosen", 
     globalThis.fetch = realFetch;
     delete process.env.HERETIC_API_KEY; delete process.env.HERETIC_BASE_URL; delete process.env.APEX_PROVIDER_ORDER;
   }
+});
+
+test("Lebrel is explicit-only and sends its uncensored model", async () => {
+  process.env.LEBREL_API_KEY = "leb_test";
+  const realFetch = globalThis.fetch;
+  const seen: { url: string; model: string }[] = [];
+  try {
+    const cfg = llm.providerConfigs().find(c => c.id === "lebrel")!;
+    assert.equal(cfg.configured, true);
+    assert.equal(llm.providerOrder().includes("lebrel"), false);
+    globalThis.fetch = (async (url: any, init: any) => {
+      seen.push({ url: String(url), model: JSON.parse(init.body).model });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "selam" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "lebrel", strict: true });
+    assert.equal(r.provider, "lebrel");
+    assert.equal(seen.at(-1)!.url, "https://attested.lebrel.ai/v1/chat/completions");
+    assert.equal(seen.at(-1)!.model, "lebrel/deepseek-v4.1-flash-uncensored");
+  } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
 });
 
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {

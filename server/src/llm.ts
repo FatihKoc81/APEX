@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -48,6 +48,9 @@ const DEFS: Def[] = [
   // spend limit $0). No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
   // Deployed by .github/workflows/heretic-modal.yml; scales to zero, so the first answer waits for a cold start.
   { id: "heretic", label: "Heretic (sansürsüz)", kind: "openai", keyEnvs: ["HERETIC_API_KEY"], baseUrlEnv: "HERETIC_BASE_URL", modelEnv: "HERETIC_MODEL", defaultModel: "heretic", explicitOnly: true },
+  // Lebrel (owner request 2026-11-27): OpenAI-compatible gateway, uncensored DeepSeek V4.1 Flash. Balance $0 → only its
+  // free daily window (18:00-22:00 Türkiye) answers. Explicit-only like Heretic: never in auto fallback or agent lanes.
+  { id: "lebrel", label: "Lebrel (sansürsüz)", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },

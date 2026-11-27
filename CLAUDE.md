@@ -430,6 +430,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    deploy URLs carry a region (`.us-east.`), and the model's transformers-5 `tokenizer_class: TokenizersBackend`
    is rewritten to `PreTrainedTokenizerFast` in the image (vLLM 0.11 ships transformers 4.57). A new `rotate` run needs a
    new sealed-key hand-off to Render (the private key was not kept after this session).
+   Lebrel (owner request 2026-11-27, screenshot of lebrel.ai): provider `lebrel` ("Lebrel (sansürsüz)", explicit-only),
+   `https://attested.lebrel.ai/v1`, model `lebrel/deepseek-v4.1-flash-uncensored` (`LEBREL_MODEL`), key `LEBREL_API_KEY`
+   (owner adds it in Render; balance $0, so only Lebrel's free daily window 18:00-22:00 TRT answers). Unit test only.
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

@@ -15,6 +15,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
+import { CLAUDE_ID_RE, claudeReply, claudeStatus, describeClaudeStatus, parseClaudeOrder, parseClaudeStatusQuery, startClaude } from "./claudeCode.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -176,6 +177,18 @@ export function createApp() {
       const screen = Boolean(body.voice && body.screen && images.length);
       // An order to build an app or to update APEX itself becomes an agent task ("emir vermek yeterli").
       const order = body.messages[body.messages.length - 1].content;
+      // "Claude, ARENA deposunda X yap" → Claude Code runs on that repo (claude-task.yml) and opens a PR.
+      const claudeQuery = !body.voice ? parseClaudeStatusQuery(order) : null;
+      const claudeOrder = !body.voice && !claudeQuery ? parseClaudeOrder(order) : null;
+      if (claudeQuery || claudeOrder) {
+        const meta = { provider: "claude-code", providerLabel: "Claude Code", model: "", latencyMs: 0, fallbackUsed: false, attempts: [], files: [] };
+        try {
+          if (claudeQuery) return res.json({ ...meta, reply: describeClaudeStatus(await claudeStatus(claudeQuery)) });
+          const job = await startClaude(claudeOrder!);
+          log.info("claude.started", { requestId: (req as any).requestId, jobId: job.id, repo: job.repo });
+          return res.json({ ...meta, reply: claudeReply(job.id, job.repo), claudeJobId: job.id });
+        } catch (e) { return claudeFail(res, e, (req as any).requestId); }
+      }
       // "bir araba çiz" → a real picture (Pollinations, free); "Open yapsın" → OpenAI's paid image model.
       const plan = !body.voice && !images.length && !isTaskOrder(order) ? imagePlan(body.messages) : null;
       if (plan) {
@@ -334,6 +347,14 @@ export function createApp() {
   });
 
   // Video generation (formerly NEXORA): APEX generate-video.yml (media/), stateless like dubbing.
+  const claudeFail = (res: Response, e: any, requestId: string) => {
+    if (e instanceof DubError) {
+      const msg = e.code === "dub_not_configured" ? "Claude için sunucuda GITHUB_TOKEN (veya DUB_GITHUB_TOKEN) tanımlı değil." : e.message;
+      return res.status(e.status).json({ error: msg, code: e.code === "dub_not_configured" ? "claude_not_configured" : e.code });
+    }
+    log.error("claude.unexpected", { requestId, error: sanitizeError(e?.message) });
+    return res.status(502).json({ error: "Claude servisine ulaşılamadı", code: "claude_unavailable" });
+  };
   const videoFail = (res: Response, e: any, requestId: string) => {
     if (e instanceof DubError) return res.status(e.status).json({ error: e.message, code: e.code });
     log.error("video.unexpected", { requestId, error: sanitizeError(e?.message) });
@@ -376,6 +397,23 @@ export function createApp() {
       res.setHeader("content-length", String(video.length));
       return res.end(video);
     } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+
+  // Claude Code jobs on any of the owner's repositories (also reachable from /chat).
+  const claudeSchema = z.object({ repo: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).default("APEX"), prompt: z.string().trim().min(3).max(6000) });
+  app.post("/claude", requireDevice, rateLimit({ name: "claude", windowMs: 60 * 60_000, max: Number(process.env.APEX_CLAUDE_RATE_PER_HOUR || 10), key: deviceKey }), async (req, res) => {
+    const parsed = claudeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz Claude isteği (repo ve en az 3 karakterlik görev)", code: "invalid_request" });
+    try {
+      const job = await startClaude(parsed.data);
+      log.info("claude.started", { requestId: (req as any).requestId, jobId: job.id, repo: job.repo });
+      return res.status(202).json({ id: job.id, repo: job.repo, status: "pending" });
+    } catch (e) { return claudeFail(res, e, (req as any).requestId); }
+  });
+  app.get("/claude/:id", requireDevice, rateLimit({ name: "claude-status", windowMs: 60_000, max: 60, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!CLAUDE_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try { return res.json(await claudeStatus(id)); } catch (e) { return claudeFail(res, e, (req as any).requestId); }
   });
 
   app.get("/admin/devices", requireAdmin, (_req, res) => res.json(listDevices()));

@@ -59,6 +59,14 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Daily free quotas run out (2026-11-24 23:41: OpenRouter `free-models-per-day` 429 on every free model,
   Gemini 429, Groq answer cut off mid-JSON); `parseFindings` now salvages the complete findings of a
   truncated reply. OpenRouter's limit rises to 1000 free requests/day after a one-time 10-credit top-up.
+- `.github/workflows/claude-task.yml` + `server/src/claudeCode.ts` — Claude Code on demand (owner request 2026-11-27):
+  a chat message that starts by addressing Claude ("Claude, ARENA deposunda giriş ekranını düzelt", "/claude F-SPEED: …",
+  no repo → APEX; `parseClaudeOrder`) dispatches `claude-task.yml {job_id, repo, prompt}` (same token as dubbing). It checks
+  out `FatihKoc81/<repo>`, runs `anthropics/claude-code-action@v1` (40 turns, Bash/Edit/Write…), commits to `claude/<id>`
+  and opens a PR there; never merges. "claude durum <id>" / `GET /claude/:id` reads the run + PR back (run name
+  `Claude <id> <repo>`). Secrets in APEX Actions: `CLAUDE_CODE_OAUTH_TOKEN` (subscription) or `ANTHROPIC_API_KEY` (billed per
+  token — the owner's explicit "Claude" order is the approval), and `APEX_REPO_TOKEN` (fine-grained PAT, All repositories,
+  Contents + Pull requests + Workflows write) for repos other than APEX. Unit tests only; no real run yet.
 - `server/src/github.ts` — executor GitHub tools (owner decision 2026-11-24): every ordered app gets its
   OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main —
   only for repos created in that task, `ctx.createdRepos`; every EXISTING project such as VIDEO-OTOMASYON
@@ -121,6 +129,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
 | GET | `/video/:id`, `/video/:id/file` | device | same states as dubbing; MP4 from artifact `video-<id>` |
+| POST | `/claude` | device | `{repo, prompt}` → 202 `{id, repo}`; dispatches `claude-task.yml`; 10 / h / device (also via `/chat` "Claude, …") |
+| GET | `/claude/:id` | device | `{status, repo, step?, runUrl, pullRequest?}` |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
 ## Commands

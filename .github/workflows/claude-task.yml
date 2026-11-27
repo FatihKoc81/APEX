@@ -1,0 +1,124 @@
+# Claude Code on any of the owner's repositories, ordered from the APEX app
+# ("Claude, ARENA deposunda giriş ekranını düzelt"). The server dispatches this workflow with
+# {job_id, repo, prompt}; it checks out that repository, runs Claude Code, commits the result to
+# branch claude/<job_id> and opens a PR there. Nothing reaches main without the owner merging it.
+# Secrets (APEX → Settings → Secrets → Actions):
+#   CLAUDE_CODE_OAUTH_TOKEN (Claude aboneliği, `claude setup-token`) or ANTHROPIC_API_KEY (API, token başına ücret)
+#   APEX_REPO_TOKEN — fine-grained PAT, All repositories: Contents, Pull requests, Workflows read/write
+#                     (only needed for repositories other than APEX).
+name: Claude Code Task
+run-name: Claude ${{ inputs.job_id }} ${{ inputs.repo }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "APEX iş kimliği (12 hex)"
+        required: true
+        type: string
+      repo:
+        description: "Depo adı (FatihKoc81 altında), ör. ARENA"
+        required: true
+        default: "APEX"
+        type: string
+      prompt:
+        description: "Görev (Türkçe olabilir)"
+        required: true
+        type: string
+      base:
+        description: "Temel dal (boşsa deponun varsayılan dalı)"
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: claude-task-${{ inputs.repo }}
+  cancel-in-progress: false
+jobs:
+  claude:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      REPO: ${{ inputs.repo }}
+      PROMPT: ${{ inputs.prompt }}
+      BASE: ${{ inputs.base }}
+    steps:
+      - name: Check inputs and secrets
+        env:
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_PAT: ${{ secrets.APEX_REPO_TOKEN != '' }}
+        run: |
+          [[ "$JOB_ID" =~ ^[a-f0-9]{12}$ ]] || { echo "::error::Geçersiz iş kimliği."; exit 1; }
+          [[ "$REPO" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::Geçersiz depo adı: $REPO"; exit 1; }
+          if [ "$HAS_OAUTH" != "true" ] && [ "$HAS_KEY" != "true" ]; then
+            echo "::error::Claude anahtarı yok: APEX Actions secrets içine CLAUDE_CODE_OAUTH_TOKEN veya ANTHROPIC_API_KEY ekle."; exit 1
+          fi
+          if [ "${REPO,,}" != "apex" ] && [ "$HAS_PAT" != "true" ]; then
+            echo "::error::$REPO deposuna erişim için APEX Actions secrets içine APEX_REPO_TOKEN (tüm depolar, Contents + Pull requests + Workflows yazma) ekle."; exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.base }}
+          token: ${{ secrets.APEX_REPO_TOKEN || github.token }}
+          fetch-depth: 0
+      - name: Remember base
+        id: base
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=${BASE:-$(git rev-parse --abbrev-ref HEAD)}" >> "$GITHUB_OUTPUT"
+      - name: Run Claude Code
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.APEX_REPO_TOKEN || github.token }}
+          show_full_output: true
+          prompt: |
+            Sen APEX'in Claude Code kodlama ajanısın ve ${{ github.repository_owner }}/${{ inputs.repo }} deposundasın.
+            Depoda CLAUDE.md veya AGENTS.md varsa önce onu oku ve kurallarına uy.
+            Sır, şifre, API anahtarı, .env veya keystore dosyası asla yazma.
+            Değişiklikten sonra deponun derleme/test komutlarını çalıştır ve hataları düzelt.
+            git commit, git push yapma ve PR açma; değişiklikleri çalışma ağacında bırak, iş akışı commit'leyip PR açacak.
+            Bittiğinde ne yaptığını kısa bir Türkçe özetle yaz.
+
+            GÖREV:
+            ${{ inputs.prompt }}
+          claude_args: |
+            --max-turns 40
+            --allowedTools "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch"
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ secrets.APEX_REPO_TOKEN || github.token }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          BASE_BRANCH: ${{ steps.base.outputs.branch }}
+          FULL: ${{ github.repository_owner }}/${{ inputs.repo }}
+        run: |
+          branch="claude/${JOB_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -B "$branch"
+          git add -A
+          git reset -q -- .env '*.env' '*.keystore' '*.jks' '*.pem' 2>/dev/null || true
+          git diff --cached --quiet || git commit -q -m "Claude: ${PROMPT:0:60}"
+          if [ "$(git rev-parse HEAD)" = "$BASE_SHA" ]; then
+            echo "Claude değişiklik yapmadı." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git push -q -f origin "$branch"
+          {
+            echo "## Claude Code görevi"
+            echo "APEX iş: \`$JOB_ID\`"
+            echo
+            echo "### Görev"
+            printf '%s\n' "$PROMPT"
+            echo
+            echo "Bu PR APEX'ten verilen emirle otomatik açıldı; birleştirme kararı sahibindir."
+          } > /tmp/pr-body.md
+          url=$(gh pr create --repo "$FULL" --base "$BASE_BRANCH" --head "$branch" --title "Claude: ${PROMPT:0:60}" --body-file /tmp/pr-body.md) \
+            || { echo "::error::PR açılamadı (APEX için: Ayarlar → Actions → 'Allow GitHub Actions to create pull requests'). Dal: $branch"; exit 1; }
+          echo "PR: $url" | tee -a "$GITHUB_STEP_SUMMARY"

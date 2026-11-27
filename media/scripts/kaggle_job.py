@@ -57,7 +57,9 @@ try:
         sh([sys.executable, "-m", "pip", "install", "-q", "virtualenv"] + base)
         cb = W + "/cb-venv"
         sh([sys.executable, "-m", "virtualenv", "-q", cb])
-        sh([cb + "/bin/pip", "install", "-q", "chatterbox-tts==0.1.7", "requests"])
+        # perth (Chatterbox filigranı) pkg_resources ister; setuptools 81 onu kaldırdı, yoksa
+        # PerthImplicitWatermarker None olur (Kaggle 2026-11-27).
+        sh([cb + "/bin/pip", "install", "-q", "chatterbox-tts==0.1.7", "requests", "setuptools<81"])
         cmd += ["--chatterbox-python", cb + "/bin/python"]
     else:
         sh([sys.executable, "-m", "pip", "install", "-q", "coqui-tts"] + base)

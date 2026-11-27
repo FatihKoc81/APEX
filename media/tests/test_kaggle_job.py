@@ -51,6 +51,7 @@ class KaggleJobTests(unittest.TestCase):
             src, p = params(d)
             self.assertEqual(p["voice_engine"], "chatterbox")  # MIT engine by default
             self.assertIn('"chatterbox-tts==0.1.7"', src)
+            self.assertIn('"setuptools<81"', src)  # perth needs pkg_resources
             self.assertIn('"--voice-engine", P["voice_engine"]', src)
             kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="XTTS")
             self.assertEqual(params(d)[1]["voice_engine"], "xtts")

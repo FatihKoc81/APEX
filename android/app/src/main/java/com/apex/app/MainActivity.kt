@@ -432,6 +432,14 @@ fun ApexHome() {
         archive = (listOf(SavedChat(java.util.UUID.randomUUID().toString(), title, System.currentTimeMillis(), msgs)) + archive).take(50)
         saveArchive(prefs, archive)
     }
+    // Owner request (2026-11-27): reopening APEX starts a new chat; the last one stays in the drawer history.
+    // rememberSaveable keeps the flag across rotation / process restore, so only a real launch resets the screen.
+    var launchHandled by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (launchHandled) return@LaunchedEffect
+        launchHandled = true
+        if (chatMessages.isNotEmpty()) { archiveCurrent(); chatMessages.clear(); persist() }
+    }
     fun openSavedChat(chat: SavedChat) {
         if (sending) return
         archiveCurrent()

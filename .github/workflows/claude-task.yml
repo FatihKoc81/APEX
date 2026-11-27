@@ -2,15 +2,10 @@
 # ("Claude, ARENA deposunda giriş ekranını düzelt"). The server dispatches this workflow with
 # {job_id, repo, prompt}; it checks out that repository, runs Claude Code, commits the result to
 # branch claude/<job_id> and opens a PR there. Nothing reaches main without the owner merging it.
-# Claude Code is the CEO of the APEX command structure here: it plans and reviews, hands the work to the
-# FREE APEX managers / OpenCode through .github/claude/apex-agents.mjs (`apex`), uses OpenAI only when the free
-# lanes fail, and writes code itself only as the last resort (owner decision 2026-11-27).
 # Secrets (APEX → Settings → Secrets → Actions):
 #   CLAUDE_CODE_OAUTH_TOKEN (Claude aboneliği, `claude setup-token`) or ANTHROPIC_API_KEY (API, token başına ücret)
 #   APEX_REPO_TOKEN — fine-grained PAT, All repositories: Contents, Pull requests, Workflows read/write
 #                     (only needed for repositories other than APEX).
-#   GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, EVREN_API_KEY (free lanes), OPENAI_API_KEY (paid fallback)
-# Variable CLAUDE_TASK_MODEL (default sonnet) picks the CEO model.
 name: Claude Code Task
 run-name: Claude ${{ inputs.job_id }} ${{ inputs.repo }}
 on:
@@ -70,25 +65,6 @@ jobs:
           ref: ${{ inputs.base }}
           token: ${{ secrets.APEX_REPO_TOKEN || github.token }}
           fetch-depth: 0
-      - name: APEX tools (command structure)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: .apex-tools-tmp
-          sparse-checkout: |
-            .github/claude
-            server/src/hierarchy.ts
-          sparse-checkout-cone-mode: false
-      - name: Install APEX agents and OpenCode
-        run: |
-          mv .apex-tools-tmp "$RUNNER_TEMP/apex-tools"
-          mkdir -p "$RUNNER_TEMP/bin"
-          printf '#!/bin/sh\nexec node "%s/apex-tools/.github/claude/apex-agents.mjs" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/apex"
-          chmod +x "$RUNNER_TEMP/bin/apex"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "APEX_LEDGER=$RUNNER_TEMP/apex-ledger.jsonl" >> "$GITHUB_ENV"
-          npm install -g opencode-ai@1.19.6 >/dev/null 2>&1 || echo "::warning::OpenCode kurulamadı; 'apex code' çalışmaz."
-          "$RUNNER_TEMP/bin/apex" roles
       - name: Remember base
         id: base
         run: |
@@ -97,40 +73,22 @@ jobs:
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
-        env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          EVREN_API_KEY: ${{ secrets.EVREN_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ secrets.APEX_REPO_TOKEN || github.token }}
           show_full_output: true
           prompt: |
-            Sen APEX emir-komuta yapısının CEO'su Claude Code'sun ve ${{ github.repository_owner }}/${{ inputs.repo }} deposundasın.
-            Senin token'ların ücretli. İşi önce APEX'in ücretsiz ekibine yaptır; `apex` komutu bu ekibe emir verir:
-              apex roles                                  → ekip (yöneticiler, uzmanlar, çalışanlar)
-              apex code "<ayrıntılı görev>"               → OpenCode (ücretsiz model) bu depoda dosyaları kendisi düzenler
-              apex ask --role <id> [-f dosya] "<istek>"   → ücretsiz yönetici yanıtlar (Groq → Gemini → OpenRouter → EVREN)
-              apex ask --lane openai [-f dosya] "<istek>" → OpenAI (ücretli; yalnızca ücretsiz hatlar başaramazsa)
-              apex ledger                                 → kim ne yaptı
-            ÇALIŞMA DÜZENİ:
-            1. Depoyu kısaca incele (CLAUDE.md / AGENTS.md varsa oku ve kurallarına uy) ve işi küçük, net alt görevlere böl.
-            2. Her alt görevi önce ücretsiz ekibe ver: kod değişikliği → `apex code`, kod parçası/analiz/araştırma → `apex ask --role yazilim|sistem|gemini|...`.
-               Görev metnine dosya yollarını, kabul ölçütlerini ve test komutunu yaz.
-            3. Sonucu `git diff` ve deponun derleme/test komutlarıyla denetle. Hatalıysa hatayı ekleyerek ekibe bir kez daha ver.
-            4. Ücretsiz ekip iki denemede başaramazsa `apex ask --lane openai` kullan; o da başaramazsa veya iş çok küçükse (birkaç satır) kendin yaz.
-            5. Bitince diff'i `apex ask --role kalite -f <diff dosyası>` ve gerekirse `--role guvenlik` ile inceletip geçerli bulguları düzelt.
-            Sır, şifre, API anahtarı, .env veya keystore dosyası asla yazma. git commit, git push yapma ve PR açma; iş akışı commit'leyip PR açacak.
-            Sonunda `apex ledger` çıktısını ve ne yapıldığını (hangi işi kimin yaptığı dahil) kısa bir Türkçe özetle yaz.
+            Sen APEX'in Claude Code kodlama ajanısın ve ${{ github.repository_owner }}/${{ inputs.repo }} deposundasın.
+            Depoda CLAUDE.md veya AGENTS.md varsa önce onu oku ve kurallarına uy.
+            Sır, şifre, API anahtarı, .env veya keystore dosyası asla yazma.
+            Değişiklikten sonra deponun derleme/test komutlarını çalıştır ve hataları düzelt.
+            git commit, git push yapma ve PR açma; değişiklikleri çalışma ağacında bırak, iş akışı commit'leyip PR açacak.
+            Bittiğinde ne yaptığını kısa bir Türkçe özetle yaz.
 
             GÖREV:
             ${{ inputs.prompt }}
           claude_args: |
-            --model ${{ vars.CLAUDE_TASK_MODEL || 'sonnet' }}
             --max-turns 40
             --allowedTools "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch"
       - name: Open pull request
@@ -143,7 +101,6 @@ jobs:
           branch="claude/${JOB_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rm -f opencode.json
           git checkout -q -B "$branch"
           git add -A
           git reset -q -- .env '*.env' '*.keystore' '*.jks' '*.pem' 2>/dev/null || true
@@ -159,9 +116,6 @@ jobs:
             echo
             echo "### Görev"
             printf '%s\n' "$PROMPT"
-            echo
-            echo "### Ekip"
-            apex ledger || true
             echo
             echo "Bu PR APEX'ten verilen emirle otomatik açıldı; birleştirme kararı sahibindir."
           } > /tmp/pr-body.md

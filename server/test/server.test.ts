@@ -403,9 +403,9 @@ test("POST /chat returns files and tells the model how to write them", async () 
 
 test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
   const { isTaskOrder } = await import("../src/app.js");
-  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur"])
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur", "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir.", "Menüdeki Dublaj satırını kaldır", "F-SPEED'e yeni bir pist ekle"])
     assert.equal(isTaskOrder(t), true, t);
-  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey"])
+  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey", "Bu metni düzelt", "Cümleyi değiştir", "Ana sayfa nasıl değiştirilir?", "Ekran görüntüsünü açıkla", "APEX için bir şiir yaz"])
     assert.equal(isTaskOrder(t), false, t);
 });
 
@@ -513,6 +513,69 @@ test("APEX merges its own PRs only when checks are green, and only on the owner'
   worker.setTaskControl(id, "cancel");
   assert.equal((await post(`/tasks/${id}/merge`, token, {})).status, 400);
   assert.equal((await post(`/tasks/${id}/merge`, token, { confirm: true })).status, 409);
+});
+
+test("a completed task merges its PRs itself only after green checks, the Ship label and Claude's ONAY", async () => {
+  const worker = await import("../src/worker.js");
+  const { db } = await import("../src/db.js");
+  process.env.GITHUB_TOKEN = "t"; process.env.ANTHROPIC_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  const merged: string[] = [];
+  const reviewed: string[] = [];
+  const id = worker.createTask("Apex ana sayfa, V ile D'nin yerini değiştir");
+  worker.setTaskControl(id, "cancel");
+  const branch = `apex/${id.slice(0, 8)}`;
+  const ship = [{ name: worker.SHIP_LABEL }];
+  const prs: Record<number, any> = {
+    1: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "good", labels: ship },
+    2: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "r" }, title: "red", labels: ship },
+    3: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "noship", labels: [] },
+    4: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "bad", labels: ship },
+    5: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "w" }, title: "slow", labels: ship },
+  };
+  const runs: Record<string, any[]> = {
+    g: [{ name: "build", status: "completed", conclusion: "success" }],
+    r: [{ name: "build", status: "completed", conclusion: "failure" }],
+    w: [{ name: "build", status: "in_progress", conclusion: null }],
+  };
+  const list = [1, 2, 3, 4, 5].map(n => ({ repo: "FatihKoc81/APEX", number: n, url: `u${n}`, branch }));
+  db.prepare("UPDATE tasks SET result=? WHERE id=?").run(JSON.stringify({ notes: "", transcript: ["bitti"], prs: list }), id);
+  llm.transport.call = async (cfg, input) => {
+    assert.equal(cfg.id, "anthropic", "only Claude reviews");
+    const n = /PR: FatihKoc81\/APEX #(\d+)/.exec(input.messages[0].content)![1];
+    reviewed.push(n);
+    assert.match(input.messages[0].content, /V ile D'nin yerini/);
+    assert.match(input.messages[0].content, new RegExp(`diff-${n}`));
+    return { text: n === "4" ? "Dosya yarım kalmış.\nKARAR: RET" : "Emir yerine getirilmiş.\nKARAR: ONAY", model: "claude" };
+  };
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      let m = u.match(/pulls\/(\d+)\/merge$/); if (m && init.method === "PUT") { merged.push(m[1]); prs[Number(m[1])].merged = true; return ok({ merged: true }); }
+      m = u.match(/pulls\/(\d+)$/);
+      if (m && String(init.headers?.accept).includes("diff")) return new Response(`diff-${m[1]}`, { status: 200 });
+      if (m) return ok(prs[Number(m[1])]);
+      m = u.match(/commits\/(\w+)\/check-runs/); if (m) return ok({ check_runs: runs[m[1]] ?? [] });
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const r = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 30, pollMs: 10 });
+    assert.deepEqual(r.map(x => x.merged), [true, false, false, false, false]);
+    assert.match(r[1].reason!, /başarısız/);
+    assert.match(r[2].reason!, /Ship onayı yok/);
+    assert.match(r[3].reason!, /Claude onaylamadı: Dosya yarım kalmış/);
+    assert.match(r[4].reason!, /hâlâ çalışıyor/, "no forced merge after the wait any more");
+    assert.deepEqual(merged, ["1"]);
+    assert.deepEqual([...new Set(reviewed)].sort(), ["1", "4"], "Claude only sees PRs that passed checks and Ship");
+    assert.deepEqual(worker.getTask(id).merges.map((x: any) => x.merged), [true, false, false, false, false]);
+    // Claude unreachable → nothing merges.
+    prs[1].merged = false; merged.length = 0;
+    llm.transport.call = async () => { throw new llm.ProviderError("anthropic", "quota", "no credits", 400); };
+    const down = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 0 });
+    assert.equal(down[0].merged, false); assert.match(down[0].reason!, /Claude incelemesi yapılamadı/);
+    assert.deepEqual(merged, []);
+    process.env.APEX_AUTO_MERGE = "false";
+    assert.deepEqual(await worker.autoMergeTask(id, { firstDelayMs: 0 }), []);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; delete process.env.APEX_AUTO_MERGE; }
 });
 
 // ---- auth ------------------------------------------------------------------

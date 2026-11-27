@@ -621,9 +621,20 @@ fun ApexHome() {
                         activity.runOnUiThread {
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
-                            // PRs this task opened: ask the owner, like Claude Code does.
+                            // PRs this task opened. Owner decision 2026-11-27: the server merges them itself
+                            // (`merges`); only a PR it could not merge waits for "birleştir"/"yap".
                             val prs = task.optJSONArray("pullRequests")
-                            if (prs != null && prs.length() > 0) {
+                            val merges = task.optJSONArray("merges")
+                            if (merges != null && merges.length() > 0) {
+                                val rows = (0 until merges.length()).map { i -> merges.getJSONObject(i) }
+                                val text = rows.joinToString("\n") { r ->
+                                    val head = "${r.optString("repo")} #${r.optInt("number")}"
+                                    if (r.optBoolean("merged")) "✅ $head birleştirildi: ${r.optString("url")}" else "⚠️ $head birleştirilmedi: ${r.optString("reason")}"
+                                }
+                                val open = rows.any { !it.optBoolean("merged") }
+                                chatMessages.add(ChatMsg("assistant", text + if (open) "\n\nYine de birleştirmemi istersen “yap” yaz." else "", "görev"))
+                                if (open) { pendingMergeTask = id; prefs.edit().putString("pending_merge_task", id).apply() }
+                            } else if (prs != null && prs.length() > 0) {
                                 val links = (0 until prs.length()).joinToString("\n") { i -> prs.getJSONObject(i).let { p -> "• ${p.optString("repo")} #${p.optInt("number")}: ${p.optString("url")}" } }
                                 chatMessages.add(ChatMsg("assistant", "Açtığım PR'lar:\n$links\n\nAPEX Ship incelemesi ve testler PR sayfasında. Birleştireyim mi? Onaylıyorsan “birleştir” yaz.", "görev"))
                                 pendingMergeTask = id; prefs.edit().putString("pending_merge_task", id).apply()

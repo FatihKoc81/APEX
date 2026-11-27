@@ -67,15 +67,21 @@ export const VOICE_SYSTEM_PROMPT =
   "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma.";
 /**
  * True for orders that need the agent and GitHub: build an app/site/repo, push to GitHub,
- * or "kendini güncelle" (update APEX itself). Questions ("GitHub nedir?") stay chat.
+ * "kendini güncelle" (update APEX itself), or a change to APEX's own screens or one of the
+ * owner's projects ("Apex ana sayfa, sağ üstteki V ile D'nin yerini değiştir").
+ * Questions ("GitHub nedir?") and plain text requests ("Bu metni düzelt") stay chat.
  */
 export function isTaskOrder(text: string): boolean {
   const t = text.toLocaleLowerCase("tr").trim();
   if (!t || /\?\s*$/.test(t) || /^(\/görev)/.test(t)) return false;
   if (/\bkendi(ni|n)?\s+(güncelle|geliştir|düzelt|iyileştir)|\bapex'?[iı]?\s+(güncelle|geliştir|düzelt)/.test(t)) return true;
-  const verb = /(yap|oluştur|geliştir|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla)/;
+  const verb = /(yap|oluştur|geliştir|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla|değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|yenile|çevir|koy|getir|gizle|göster)/;
   const target = /(github|\bdepo(su|ya|da|yu)?\b|\brepo|uygulama|\bapp\b|\bapk\b|web ?site)/;
-  return target.test(t) && verb.test(t);
+  // APEX's own UI and the owner's other projects: an imperative about them is a code change.
+  // A narrower, word-initial verb list here, so "Ekran görüntüsünü açıkla" or "APEX'e şiir yaz" stay chat.
+  const own = /(\bapex|ana ?sayfa|arayüz|buton|düğme|menü|başlık|header|logo|simge|ikon|\btema\b|çekmece|video-otomasyon|reset[ -]?night|\barena\b|f-?speed|f-?trade|\bnova\b|\bkatip\b|omniroute)/;
+  const ownVerb = /(^|[\s,.;:'’])(değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|ekle|düzelt|güncelle|geliştir|yap|oluştur|gizle)/;
+  return (target.test(t) && verb.test(t)) || (own.test(t) && ownVerb.test(t));
 }
 
 export const SCREEN_VOICE_PROMPT = VOICE_SYSTEM_PROMPT +

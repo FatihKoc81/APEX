@@ -40,6 +40,11 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
 - Android header (owner request 2026-11-27): D (dubbing, left) and V (video, right) share one outlined frame, `MediaPill`.
+- Orders, not advice (owner complaint 2026-11-27: "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir" went to chat
+  and FreeLLMAPI told the owner how to edit HTML): `isTaskOrder` also takes APEX's own UI words (ana sayfa, buton, menü,
+  başlık, logo, …) and the owner's project names with a word-initial change verb (değiştir, kaldır, taşı, ekle, …); the
+  executor prompt sends such orders to repo APEX (`android/app/src/main/java/com/apex/app/`) and tells it to do the change
+  itself; `SYSTEM_PROMPT` forbids "şunu yapın" instructions.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `openrouter/openrouter/free`; Groq free tier (8K TPM) is too small for OpenCode requests (~10K), verified 2026-11-24; hard 20-minute limit; `small_model` pinned to the free router because OpenCode otherwise picks a paid model (gemini-3.8-flash) for titles, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
@@ -73,7 +78,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Owner decision (2026-11-24, "güvenlik falan boş ver"): APEX may change ANY path of any of the owner's
   repos (no `SELF_ROOTS` list; secret files are still never written) and dispatch workflows in any of them;
   after red/running checks the owner's "yap"/"yine de birleştir" (`isForceMergeCommand`) sends `force:true`.
-  The owner's final word stays the only gate: nothing merges without it.
+  Owner decisions 2026-11-27 ("Direkt birleştirsin." + "Kod yazmayı onlar yapsa da, ship kontrol etsin. Claude tamam
+  derse birleştirsin Apex."): a COMPLETED task merges its PRs itself (`autoMergeTask` in `worker.ts`) only when (1) checks
+  are green, (2) APEX Ship put the `apex-onaylı` label on it and (3) Claude (`anthropic`, strict, `shipAndClaudeGate`)
+  answers `KARAR: ONAY` on the order + diff (≤120k chars). Waits up to `APEX_AUTO_MERGE_WAIT_MIN` (30) for running checks
+  and Ship; never forces. Otherwise nothing merges and the app shows why (Claude's reason too); the owner's
+  "birleştir"/"yap" still merges by hand. Results are `merges` in `GET /tasks/:id`. `APEX_AUTO_MERGE=false` brings back
+  the "Birleştireyim mi?" question. Needs ANTHROPIC_API_KEY with credit; without it nothing auto-merges.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write

@@ -394,6 +394,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    RSA-OAEP-sealed with `modal/apex-heretic.pub.pem` (APEX is a public repo; the private key stayed in the session that
    set Render up), deploys and wakes it for one test question. Render: `HERETIC_BASE_URL` (`…modal.run/v1`),
    `HERETIC_API_KEY`; cold start ~1-2 min, so heretic gets 150 s per attempt (`HERETIC_TIMEOUT_MS`).
+   Live 2026-11-27: model `lenalibon/Meta-Llama-3-8B-Instruct-heretic-mlabonne` (picked automatically), URL
+   `https://fatihkoc7--apex-heretic-serve.us-east.modal.run/v1`, Render env set via the Render API + redeploy;
+   production `/admin/providers/test` → heretic ok, 2.2 s warm. Fixes on the way: the token secret had ` --profile=…`
+   pasted after it ("Token validation failed"; the owner then rotated the token because it was pasted in chat),
+   deploy URLs carry a region (`.us-east.`), and the model's transformers-5 `tokenizer_class: TokenizersBackend`
+   is rewritten to `PreTrainedTokenizerFast` in the image (vLLM 0.11 ships transformers 4.57). A new `rotate` run needs a
+   new sealed-key hand-off to Render (the private key was not kept after this session).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

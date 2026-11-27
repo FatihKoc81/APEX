@@ -215,7 +215,18 @@ export type MergeResult = { repo: string; number: number; url: string; merged: b
  * Refuses a PR that is not open, not on this task's branch or has conflicts; failing or still-running
  * checks block it unless the owner forces the merge. APEX never calls this on its own; it is not one of the executor's tools.
  */
-export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false): Promise<MergeResult[]> {
+export type MergeGate = (pr: { repo: string; number: number; title: string; body: string; labels: string[]; sha: string }) => Promise<{ ok: boolean; reason?: string }>;
+
+/** Unified diff of a pull request (for Claude's review before an automatic merge). */
+export async function pullRequestDiff(repo: string, number: number): Promise<string> {
+  const response = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}`, {
+    headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github.diff", "x-github-api-version": "2022-11-28" },
+  });
+  if (!response.ok) throw new Error(`PR farkı okunamadı (HTTP ${response.status})`);
+  return response.text();
+}
+
+export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false, gate?: MergeGate): Promise<MergeResult[]> {
   const out: MergeResult[] = [];
   const branch = `apex/${taskId.slice(0, 8)}`;
   for (const p of prs) {
@@ -233,6 +244,11 @@ export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest
       // force: the owner said "yap"/"yine de birleştir" after seeing the failing or running checks.
       if (!force && failed.length) { out.push({ ...base, merged: false, reason: `kontroller başarısız: ${[...new Set(failed)].join(", ")}` }); continue; }
       if (!force && running.length) { out.push({ ...base, merged: false, reason: `kontroller hâlâ çalışıyor: ${[...new Set(running)].join(", ")}` }); continue; }
+      if (!force && gate) {
+        const verdict = await gate({ repo: p.repo, number: p.number, title: String(pr.title || ""), body: String(pr.body || ""),
+          labels: (pr.labels ?? []).map((l: any) => String(l?.name ?? l)), sha: pr.head.sha });
+        if (!verdict.ok) { out.push({ ...base, merged: false, reason: verdict.reason || "onay alınamadı" }); continue; }
+      }
       await gh(`repos/${p.repo}/pulls/${p.number}/merge`, { method: "PUT", body: JSON.stringify({
         merge_method: "merge", sha: pr.head.sha, commit_title: `Merge PR #${p.number}: ${String(pr.title || "").slice(0, 120)}`,
       }) });
@@ -250,6 +266,6 @@ export const githubToolDefs = [
   { type: "function", function: { name: "read_file", description: "Read a text file from a repository.", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" } }, required: ["repo", "path"], additionalProperties: false } } },
   { type: "function", function: { name: "write_files", description: "Create or update several files in ONE commit. A repo you created with create_repo in this task: written to main. APEX itself and any EXISTING repo (e.g. VIDEO-OTOMASYON): written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
   { type: "function", function: { name: "upload_files", description: "Commit the files the user attached to this order (a ZIP is unpacked, its single top folder removed) into a repository, optionally under a folder prefix.", parameters: { type: "object", properties: { repo: { type: "string" }, prefix: { type: "string" }, message: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
-  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. APEX merges it automatically when the task completes.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
+  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. When the task completes, APEX merges it after APEX Ship and Claude approve it.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
   { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow in any of the owner's repositories (default APEX), e.g. opencode-task.yml with inputs {prompt, task_id} on APEX, or a workflow of another owner repo.", parameters: { type: "object", properties: { repo: { type: "string" }, workflow: { type: "string" }, ref: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
 ] as const;

@@ -73,11 +73,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Owner decision (2026-11-24, "güvenlik falan boş ver"): APEX may change ANY path of any of the owner's
   repos (no `SELF_ROOTS` list; secret files are still never written) and dispatch workflows in any of them;
   after red/running checks the owner's "yap"/"yine de birleştir" (`isForceMergeCommand`) sends `force:true`.
-  Owner decision 2026-11-27 ("Direkt birleştirsin. Uygulasın bundan sonra tüm emirlerimi."): a COMPLETED task merges its
-  PRs itself (`autoMergeTask` in `worker.ts`, before the status turns completed): waits 60 s for CI to register, then for
-  running checks up to `APEX_AUTO_MERGE_WAIT_MIN` (15) and merges anyway after that; a PR with FAILED checks or a conflict
-  is not merged (the app shows why; "yap" forces it). Results are `merges` in `GET /tasks/:id`; the app no longer asks
-  "Birleştireyim mi?". `APEX_AUTO_MERGE=false` brings the question back.
+  Owner decisions 2026-11-27 ("Direkt birleştirsin." + "Kod yazmayı onlar yapsa da, ship kontrol etsin. Claude tamam
+  derse birleştirsin Apex."): a COMPLETED task merges its PRs itself (`autoMergeTask` in `worker.ts`) only when (1) checks
+  are green, (2) APEX Ship put the `apex-onaylı` label on it and (3) Claude (`anthropic`, strict, `shipAndClaudeGate`)
+  answers `KARAR: ONAY` on the order + diff (≤120k chars). Waits up to `APEX_AUTO_MERGE_WAIT_MIN` (30) for running checks
+  and Ship; never forces. Otherwise nothing merges and the app shows why (Claude's reason too); the owner's
+  "birleştir"/"yap" still merges by hand. Results are `merges` in `GET /tasks/:id`. `APEX_AUTO_MERGE=false` brings back
+  the "Birleştireyim mi?" question. Needs ANTHROPIC_API_KEY with credit; without it nothing auto-merges.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write

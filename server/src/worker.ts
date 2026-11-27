@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
-import { mergeTaskPullRequests, type MergeResult, type TaskPullRequest } from "./github.js";
+import { mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
+import { chat } from "./llm.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 
@@ -53,29 +54,55 @@ export async function mergeTask(id:string,force=false):Promise<MergeResult[]|nul
   for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR birleştirildi (sahip onayı${force?", kontrollere rağmen":""}): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
   return results;
 }
+export const SHIP_LABEL = "apex-onaylı";
+const CLAUDE_REVIEW_PROMPT =
+  "Sen Claude Code'sun ve APEX'in son kod denetçisisin. Ücretsiz modellerin yazdığı bir pull request'i, sahibin emrine göre " +
+  "inceliyorsun. Onay verirsen PR hemen main'e birleştirilir ve canlıya çıkar. Şunlara bak: emir gerçekten yerine getirilmiş mi, " +
+  "kod derlenir ve çalışır görünüyor mu (sözdizimi, eksik import, yarım dosya, silinmiş kod), emirle ilgisiz veya bozucu değişiklik, " +
+  "sır/anahtar sızıntısı. Kısa Türkçe gerekçe yaz; son satır tam olarak \"KARAR: ONAY\" ya da \"KARAR: RET\" olsun.";
+const MAX_REVIEW_DIFF = 120_000;
+
+/** Ship must have approved (label) and Claude must say ONAY before APEX merges on its own. */
+export function shipAndClaudeGate(order:string):MergeGate {
+  return async pr => {
+    if (!pr.labels.includes(SHIP_LABEL)) return { ok:false, reason:`APEX Ship onayı yok (“${SHIP_LABEL}” etiketi eksik)` };
+    let diff:string;
+    try { diff=await pullRequestDiff(pr.repo,pr.number); } catch(e) { return { ok:false, reason:errText(e) }; }
+    const cut=diff.length>MAX_REVIEW_DIFF;
+    try {
+      const r=await chat({ provider:"anthropic", strict:true, system:CLAUDE_REVIEW_PROMPT, maxTokens:900, timeoutMs:90_000, budgetMs:100_000,
+        messages:[{ role:"user", content:`SAHİBİN EMRİ:\n${order}\n\nPR: ${pr.repo} #${pr.number} • ${pr.title}\n${pr.body.slice(0,2000)}\n\nFARK${cut?` (çok büyük, ilk ${MAX_REVIEW_DIFF} karakter)`:""}:\n${diff.slice(0,MAX_REVIEW_DIFF)}` }] });
+      const verdict=/KARAR:\s*(ONAY|RET)/i.exec(r.reply)?.[1]?.toUpperCase();
+      const why=r.reply.replace(/KARAR:\s*(ONAY|RET)\s*$/i,"").trim().slice(0,400);
+      if (verdict==="ONAY") return { ok:true };
+      return { ok:false, reason:`Claude onaylamadı: ${why||"karar yok"}` };
+    } catch(e) {
+      return { ok:false, reason:`Claude incelemesi yapılamadı: ${errText(e).slice(0,200)}` };
+    }
+  };
+}
+
 /**
- * Owner decision 2026-11-27 ("Direkt birleştirsin. Uygulasın bundan sonra tüm emirlerimi."): when a task
- * completes, its PRs are merged without asking. Waits for running checks (APEX_AUTO_MERGE_WAIT_MIN, default 15)
- * and merges anyway once that time is up; a PR whose checks FAILED is not merged (the owner can still say "yap").
- * APEX_AUTO_MERGE=false brings back the "Birleştireyim mi?" question.
+ * Owner decisions 2026-11-27: "Direkt birleştirsin" + "Kod yazmayı onlar yapsa da, ship kontrol etsin. Claude tamam derse
+ * birleştirsin Apex." When a task completes, each PR it opened is merged without asking once (1) its checks are green,
+ * (2) APEX Ship labelled it apex-onaylı and (3) Claude (anthropic, strict) answers KARAR: ONAY on the diff. Waits for
+ * running checks up to APEX_AUTO_MERGE_WAIT_MIN (30); anything else is not merged and the app shows why — the owner's
+ * "birleştir"/"yap" still merges it by hand. APEX_AUTO_MERGE=false brings back the "Birleştireyim mi?" question.
  */
-export async function autoMergeTask(id:string,opts:{firstDelayMs?:number;waitMs?:number;pollMs?:number}={}):Promise<MergeResult[]> {
-  const row=db.prepare("SELECT result FROM tasks WHERE id=?").get(id) as any;
+export async function autoMergeTask(id:string,opts:{firstDelayMs?:number;waitMs?:number;pollMs?:number;gate?:MergeGate}={}):Promise<MergeResult[]> {
+  const row=db.prepare("SELECT instruction,result FROM tasks WHERE id=?").get(id) as any;
   const cp=readCheckpoint(row?.result??null);
   const prs=cp.prs??[];
   if(!prs.length || process.env.APEX_AUTO_MERGE==="false") return [];
-  const firstDelay=opts.firstDelayMs??60_000, wait=opts.waitMs??Number(process.env.APEX_AUTO_MERGE_WAIT_MIN||15)*60_000, poll=opts.pollMs??20_000;
-  event(id,"merge","running","Görev bitti; PR'lar otomatik birleştiriliyor (kontroller bekleniyor)");
-  await sleep(firstDelay); // let CI register its check runs before the first look
+  const gate=opts.gate??shipAndClaudeGate(unpackInstruction(row.instruction).instruction);
+  const firstDelay=opts.firstDelayMs??60_000, wait=opts.waitMs??Number(process.env.APEX_AUTO_MERGE_WAIT_MIN||30)*60_000, poll=opts.pollMs??20_000;
+  event(id,"merge","running","Görev bitti; testler, APEX Ship ve Claude onayı bekleniyor");
+  await sleep(firstDelay); // let CI and Ship register before the first look
   const deadline=Date.now()+wait;
-  let results=await mergeTaskPullRequests(id,prs);
-  const isRunning=(r:MergeResult)=>!r.merged && /çalışıyor/.test(r.reason||"");
-  while(results.some(isRunning) && Date.now()<deadline) { await sleep(poll); results=await mergeTaskPullRequests(id,prs); }
-  if(results.some(isRunning)) {
-    const late=await mergeTaskPullRequests(id,prs.filter(p=>results.some(r=>isRunning(r)&&r.repo===p.repo&&r.number===p.number)),true);
-    results=results.map(r=>late.find(l=>l.repo===r.repo&&l.number===r.number)??r);
-  }
-  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR otomatik birleştirildi: ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
+  const isWaiting=(r:MergeResult)=>!r.merged && /çalışıyor|Ship onayı yok/.test(r.reason||"");
+  let results=await mergeTaskPullRequests(id,prs,false,gate);
+  while(results.some(isWaiting) && Date.now()<deadline) { await sleep(poll); results=await mergeTaskPullRequests(id,prs,false,gate); }
+  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR otomatik birleştirildi (Ship + Claude onayı): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
   cp.merges=results;
   db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
   return results;
@@ -151,7 +178,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 3. Execution with GitHub tools (Software manager, tier 3 workers)
   const execPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÖNETİCİ VE UZMAN RAPORLARI:\n${briefs.join("\n\n")}\n\nPlanı ve raporları kullanarak gerçek uygulamayı yap; sadece rapor yazıp bırakma. Görev bitmediyse sonraki tur için açık not bırak. Harici erişim veya ücretli işlem gerekiyorsa yapma, açıkça belirt.`;
   const uploadNote=uploads.length?` Kullanıcı bu emre dosya ekledi (${uploads.map(u=>u.name).join(", ")}); depoya koymak için upload_files aracını kullan.`:"";
-  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç; görev tamamlanınca APEX PR'ı kendisi birleştirir (sahip kararı), o yüzden yalnızca çalışan, eksiksiz kod yaz. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
+  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, write_files, upload_files, open_pull_request, dispatch_workflow. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse depo "APEX" olur. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç; görev tamamlanınca APEX Ship ve Claude incelemesinden geçerse PR otomatik birleştirilir, o yüzden yalnızca çalışan, eksiksiz kod yaz. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
   // Remembered across executor providers in this turn, so a repo created here keeps direct writes.
   const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>(),
     // PRs the task opens are kept with the task so the owner can say "birleştir" in the app.

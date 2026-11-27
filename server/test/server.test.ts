@@ -256,6 +256,17 @@ test("Lebrel is explicit-only and sends its uncensored model", async () => {
   } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
 });
 
+test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {
+  process.env.NVIDIA_API_KEY = "nvapi-test";
+  try {
+    const cfg = llm.providerConfigs().find(c => c.id === "nvidia")!;
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.baseUrl, "https://integrate.api.nvidia.com/v1");
+    assert.equal(llm.providerOrder().includes("nvidia"), true);
+    assert.equal(llm.pickModel("nvidia", ["nvidia/nv-embed-v1", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-v3.1"]), "deepseek-ai/deepseek-v3.1");
+  } finally { delete process.env.NVIDIA_API_KEY; }
+});
+
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;

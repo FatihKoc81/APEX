@@ -211,3 +211,26 @@ class ChatterboxVoicesTests(unittest.TestCase):
         self.assertEqual(dc.voice_engine("", {"DUB_VOICE_ENGINE": "XTTS"}), "xtts")
         with self.assertRaises(ValueError):
             dc.voice_engine("bark", {})
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg yok")
+class AssignSpeakersDirTests(unittest.TestCase):
+    def test_creates_missing_refs_dir(self):
+        class FakeVoices:
+            latents = {}
+
+            def signature(self, wav):
+                return [1.0, 0.0]
+
+            def embed(self, refs):
+                assert all(Path(r).exists() for r in refs)
+                return "lat"
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "v.wav"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                            "sine=frequency=220:duration=6", str(src)], check=True)
+            segs = [dp.Segment(0.0, 5.0, "hello there")]
+            refs = Path(d) / "work" / "refs"  # does not exist yet
+            n = dc.assign_speakers(segs, src, FakeVoices(), refs)
+            self.assertEqual(n, 1)
+            self.assertTrue(any(refs.glob("sig_*.wav")))

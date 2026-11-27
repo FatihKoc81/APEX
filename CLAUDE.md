@@ -116,7 +116,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
-| POST | `/dub/upload` | device | raw `video/*` body → 201 `{sourceUrl, bytes}`; GET `/dub/source/<name>.mp4` serves it (no auth) |
+| POST | `/dub/upload` | device | raw `video/*` part (≤64 MB; later parts with `x-apex-upload`/`x-apex-offset`, 409 `{stored}`) → 201/200 `{name, sourceUrl, bytes}`, 2 GB total; GET `/dub/source/<name>.mp4` serves it (no auth) |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
@@ -280,6 +280,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (140 MB AAR), so only single-file formats (`b[ext=mp4][height<=720]/b`, usually 360p). APK: abiFilters arm64-v8a +
   armeabi-v7a, `extractNativeLibs` + legacy jniLibs packaging (the library runs libpython.so as an executable),
   about +30 MB. CI build only; not yet run on the device.
+  No 300 MB cap any more (owner: "parça parça indirsin, birleştirsin"): yt-dlp fetches in 10 MB HTTP chunks with
+  retries (`--http-chunk-size 10M`), the app uploads in 16 MB parts (`x-apex-upload` + `x-apex-offset`; 409 returns
+  `stored` so a part whose answer was lost is skipped, IO errors retry 5×), the server appends them
+  (`DUB_UPLOAD_PART_MB` 64 per request, `DUB_UPLOAD_MAX_MB` 2048 total, ENOSPC → 507). Pipeline download limits are
+  2 GB. Long videos still face the workflow's 270-minute Kaggle wait and the weekly GPU quota.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

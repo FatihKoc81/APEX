@@ -49,7 +49,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
-import okio.source
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -132,29 +131,64 @@ internal fun uploadDubFile(token: String, file: java.io.File, onProgress: (Int) 
     return uploadDubStream(token, file.length(), type, { file.inputStream() }, onProgress)
 }
 
+/** One request carries one part (server limit 64 MB); the server joins them, so videos of any length fit. */
+private const val UPLOAD_PART_BYTES = 16 * 1024 * 1024
+
+/**
+ * Sends the video in 16 MB parts (`x-apex-upload` + `x-apex-offset` after the first). A part that fails on a
+ * weak connection is sent again; a 409 tells how much the server already has (a part whose answer was lost).
+ */
 private fun uploadDubStream(token: String, size: Long, mime: String, open: () -> java.io.InputStream, onProgress: (Int) -> Unit): String {
     val type = mime.toMediaType()
-    val body = object : RequestBody() {
-        override fun contentType(): MediaType = type
-        override fun contentLength(): Long = size
-        override fun writeTo(sink: BufferedSink) {
-            open().source().use { src ->
-                var sent = 0L
-                while (true) {
-                    val n = src.read(sink.buffer, 256 * 1024)
-                    if (n == -1L) break
-                    sink.emit(); sent += n
-                    if (size > 0) onProgress((sent * 100 / size).toInt().coerceIn(0, 100))
+    val client = downloadHttp.newBuilder().writeTimeout(5, TimeUnit.MINUTES).build()
+    val buf = ByteArray(UPLOAD_PART_BYTES)
+    var name: String? = null
+    var sourceUrl: String? = null
+    var offset = 0L
+    open().use { input ->
+        while (true) {
+            var n = 0
+            while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+            if (n == 0) break
+            val partStart = offset
+            val body = object : RequestBody() {
+                override fun contentType(): MediaType = type
+                override fun contentLength(): Long = n.toLong()
+                override fun writeTo(sink: BufferedSink) {
+                    var sent = 0
+                    while (sent < n) {
+                        val len = minOf(256 * 1024, n - sent)
+                        sink.write(buf, sent, len); sink.emit(); sent += len
+                        if (size > 0) onProgress(((partStart + sent) * 100 / size).toInt().coerceIn(0, 100))
+                    }
                 }
             }
+            var attempt = 0
+            while (true) {
+                val rb = Request.Builder().url(apiUrl("/dub/upload")).header("Authorization", "Bearer $token").post(body)
+                name?.let { rb.header("x-apex-upload", it).header("x-apex-offset", offset.toString()) }
+                val (code, raw) = try {
+                    client.newCall(rb.build()).execute().use { r -> r.code to (r.body?.string() ?: "{}") }
+                } catch (e: java.io.IOException) {
+                    if (++attempt >= 5) throw IllegalStateException("Yükleme kesildi; bağlantını kontrol edip tekrar dene.")
+                    Thread.sleep(3000L * attempt); continue
+                }
+                if (code in 200..299) {
+                    val o = JSONObject(raw); name = o.getString("name"); sourceUrl = o.getString("sourceUrl"); break
+                }
+                if (code == 409) {
+                    val stored = try { JSONObject(raw).optLong("stored", -1L) } catch (_: Exception) { -1L }
+                    if (stored == offset + n) break               // the server got it, only the answer was lost
+                    if (stored == offset && ++attempt < 5) continue
+                }
+                if (code >= 500 && code != 507 && ++attempt < 5) { Thread.sleep(3000L * attempt); continue }
+                throw readError(code, raw)
+            }
+            offset += n
+            if (n < buf.size) break
         }
     }
-    val req = Request.Builder().url(apiUrl("/dub/upload")).header("Authorization", "Bearer $token").post(body).build()
-    return downloadHttp.newBuilder().writeTimeout(5, TimeUnit.MINUTES).build().newCall(req).execute().use { r ->
-        val raw = r.body?.string() ?: "{}"
-        if (!r.isSuccessful) throw readError(r.code, raw)
-        JSONObject(raw).getString("sourceUrl")
-    }
+    return sourceUrl ?: throw IllegalStateException("Video dosyası boş.")
 }
 
 /** Display name of a picked file (for the link pill and the jobs list). */

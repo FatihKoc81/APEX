@@ -148,7 +148,7 @@ def is_upload_url(url):
     return u.scheme in ("https", "http") and bool(UPLOAD_PATH_RE.match(u.path or ""))
 
 
-def download_file(url, dst, limit=500 * 1024 * 1024):
+def download_file(url, dst, limit=2048 * 1024 * 1024):
     import requests
     size = 0
     with requests.get(url, stream=True, timeout=(30, 300)) as r:
@@ -159,7 +159,7 @@ def download_file(url, dst, limit=500 * 1024 * 1024):
             for chunk in r.iter_content(1 << 20):
                 size += len(chunk)
                 if size > limit:
-                    raise RuntimeError("Kaynak video 500 MB sınırını aşıyor.")
+                    raise RuntimeError("Kaynak video 2 GB sınırını aşıyor.")
                 f.write(chunk)
     if size < 1024:
         raise RuntimeError("Yüklenen video boş.")

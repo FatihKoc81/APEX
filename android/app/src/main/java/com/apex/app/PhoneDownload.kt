@@ -54,7 +54,12 @@ internal object PhoneDownload {
         val req = YoutubeDLRequest(url.trim())
             .addOption("--no-playlist")
             .addOption("-f", "b[ext=mp4][height<=720]/b[height<=720]/b")
-            .addOption("--max-filesize", "300M")
+            .addOption("--max-filesize", "2G")
+            // Big videos come in 10 MB pieces; a dropped piece is fetched again instead of failing the job.
+            .addOption("--http-chunk-size", "10M")
+            .addOption("--retries", "10")
+            .addOption("--fragment-retries", "10")
+            .addOption("--continue")
             .addOption("-o", dir.absolutePath + "/source.%(ext)s")
         try {
             YoutubeDL.getInstance().execute(req, PROCESS_ID) { progress, _, _ -> onProgress(progress.toInt().coerceIn(0, 100)) }

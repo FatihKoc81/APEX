@@ -11,6 +11,7 @@ process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
 process.env.APEX_DUB_RATE_PER_HOUR = "1000";
 process.env.DUB_UPLOAD_DIR = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "apex-up-"));
 process.env.DUB_UPLOAD_MAX_MB = "1";
+process.env.DUB_UPLOAD_PART_MB = "0.5";
 delete process.env.RENDER_EXTERNAL_URL;
 delete process.env.GITHUB_TOKEN;
 delete process.env.DUB_GITHUB_TOKEN;
@@ -178,8 +179,30 @@ test("POST /dub/upload stores the phone's video and serves it back for the workf
 test("POST /dub/upload refuses empty and too large videos", async () => {
   let r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(10) });
   assert.equal(r.status, 400); assert.equal((await r.json()).code, "upload_empty");
-  r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(2 * 1024 * 1024, 1) });
-  assert.equal(r.status, 413); assert.equal((await r.json()).code, "upload_too_large");
+  r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(600 * 1024, 1) });
+  assert.equal(r.status, 413); assert.equal((await r.json()).code, "part_too_large");
   const { readdirSync } = await import("node:fs");
   assert.equal(readdirSync(process.env.DUB_UPLOAD_DIR!).length, 1); // only the earlier good upload stays
+});
+
+test("POST /dub/upload joins a big video sent in parts and resumes a repeated part", async () => {
+  const part = (n: number) => Buffer.alloc(400 * 1024, n);
+  const send = (body: Buffer, name?: string, offset?: number) => realFetch(`${base}/dub/upload`, {
+    method: "POST", body,
+    headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4", ...(name ? { "x-apex-upload": name, "x-apex-offset": String(offset) } : {}) },
+  });
+  let r = await send(part(1));
+  assert.equal(r.status, 201);
+  const first = await r.json();
+  r = await send(part(2), first.name, 400 * 1024);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).bytes, 800 * 1024);
+  r = await send(part(2), first.name, 400 * 1024);           // the same part again (lost answer)
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).stored, 800 * 1024);
+  r = await send(part(3), first.name, 800 * 1024);           // would pass the 1 MB total
+  assert.equal(r.status, 413); assert.equal((await r.json()).code, "upload_too_large");
+  assert.equal((await send(part(3), "f".repeat(32) + ".mp4", 0)).status, 404);
+  const got = Buffer.from(await (await realFetch(first.sourceUrl)).arrayBuffer());
+  assert.deepEqual(got, Buffer.concat([part(1), part(2)]));
 });

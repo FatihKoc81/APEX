@@ -270,20 +270,23 @@ export function createApp() {
     return res.status(502).json({ error: "Dublaj servisine ulaşılamadı", code: "dub_unavailable" });
   };
   // The app can send the video file itself (YouTube blocks GitHub/Kaggle IPs): raw body, streamed to disk.
-  app.post("/dub/upload", requireDevice, rateLimit({ name: "dub-upload", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_RATE_PER_HOUR || 6), key: deviceKey }), async (req, res) => {
+  app.post("/dub/upload", requireDevice, rateLimit({ name: "dub-upload", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_UPLOAD_PARTS_PER_HOUR || 200), key: deviceKey }), async (req, res) => {
     const type = String(req.header("content-type") || "").toLowerCase();
     if (!type.startsWith("video/") && !type.startsWith("application/octet-stream")) {
       return res.status(415).json({ error: "Video dosyası gönderin (video/mp4)", code: "invalid_request" });
     }
     try {
-      const { name, bytes } = await saveUpload(req, Number(req.header("content-length")) || undefined);
+      const part = req.header("x-apex-upload") || undefined;   // later parts of the same video
+      const offset = Number(req.header("x-apex-offset") || 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) return res.status(400).json({ error: "Geçersiz parça", code: "invalid_request" });
+      const { name, bytes } = await saveUpload(req, Number(req.header("content-length")) || undefined, part, offset);
       const base = (process.env.RENDER_EXTERNAL_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0].trim()}://${req.get("host")}`).replace(/\/+$/, "");
       log.info("dub.uploaded", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, bytes });
-      return res.status(201).json({ sourceUrl: `${base}/dub/source/${name}`, bytes });
+      return res.status(part ? 200 : 201).json({ name, sourceUrl: `${base}/dub/source/${name}`, bytes });
     } catch (e: any) {
       if (e instanceof UploadError) {
         if (!req.complete) res.setHeader("connection", "close");
-        return res.status(e.status).json({ error: e.message, code: e.code });
+        return res.status(e.status).json({ error: e.message, code: e.code, ...((e as any).stored !== undefined ? { stored: (e as any).stored } : {}) });
       }
       log.error("dub.upload_failed", { requestId: (req as any).requestId, error: sanitizeError(e?.message) });
       return res.status(500).json({ error: "Video yüklenemedi", code: "upload_failed" });

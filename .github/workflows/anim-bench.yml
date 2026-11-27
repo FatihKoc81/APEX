@@ -1,0 +1,91 @@
+name: Hareketli video denemesi (Kaggle GPU)
+run-name: "Animasyon denemesi ${{ inputs.job_id || github.sha }}"
+
+# Deneme: Kaggle'ın ücretsiz GPU'sunda açık kaynak video modelleri (Wan2.1 1.3B, LTX-Video) ile kısa hareketli
+# klip üretilebiliyor mu ve ne kadar sürüyor? Sonuç: artifact anim-<job_id> (mp4'ler + bench.json).
+on:
+  push:  # deneme: workflow main'de olmadığı için elle başlatılamıyor; bu dosyalar değişince çalışır
+    branches-ignore: [main]
+    paths: [media/scripts/anim_bench.py, .github/workflows/anim-bench.yml]
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "12 haneli onaltılık kimlik"
+        required: true
+      prompt:
+        description: "İngilizce sahne tarifi (boş = Pixar tarzı örnek)"
+        required: false
+        default: ""
+      models:
+        description: "wan,ltx"
+        required: false
+        default: "wan,ltx"
+      steps:
+        description: "Adım sayısı"
+        required: false
+        default: "25"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaggle-gpu   # dublajla aynı anda tek GPU işi
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Kaggle aracını kur
+        run: python -m pip install -q kaggle==1.6.17
+      - name: Kaggle işini hazırla
+        id: build
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          IN_JOB: ${{ inputs.job_id }}
+          ANIM_PROMPT: ${{ inputs.prompt }}
+          ANIM_MODELS: ${{ inputs.models || 'wan,ltx' }}
+          ANIM_STEPS: ${{ inputs.steps || '25' }}
+        run: |
+          export JOB_ID="${IN_JOB:-${GITHUB_SHA:0:12}}"
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          python scripts/anim_bench.py build --out kernel
+      - name: Kaggle GPU'ya gönder
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: kaggle kernels push -p kernel
+      - name: Kaggle GPU'da üretim
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: python scripts/kaggle_job.py wait "${{ steps.build.outputs.kernel_id }}"
+      - name: Sonucu indir
+        if: always() && steps.build.outputs.kernel_id != ''
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          mkdir -p kout
+          kaggle kernels output "${{ steps.build.outputs.kernel_id }}" -p kout || true
+          ls -la kout kout/output || true
+          cat kout/output/bench.json || true
+          tail -c 4000 kout/*.log || true
+      - name: Sakla
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anim-${{ steps.build.outputs.job_id }}
+          path: |
+            media/kout/output/*.mp4
+            media/kout/output/bench.json
+          if-no-files-found: warn
+          retention-days: 7

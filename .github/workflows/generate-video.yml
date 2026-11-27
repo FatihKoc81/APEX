@@ -59,7 +59,7 @@ jobs:
       - name: Install system tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
           python -m pip install -r requirements.txt
       - name: Generate video
         id: gen
@@ -72,6 +72,14 @@ jobs:
           DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_AI_TOKEN: ${{ secrets.CLOUDFLARE_AI_TOKEN }}
+          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
+          VIDEO_VISUALS: ${{ vars.VIDEO_VISUALS || 'ai' }}
+          VIDEO_TTS: ${{ vars.VIDEO_TTS || 'gemini' }}
+          VIDEO_STYLE: ${{ vars.VIDEO_STYLE || 'story' }}
+          MUSIC_URL: ${{ vars.MUSIC_URL }}
         run: python video_pipeline.py
       - name: Yayınla (TikTok, Reels, Shorts)
         if: ${{ inputs.publish }}

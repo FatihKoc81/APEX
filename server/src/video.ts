@@ -128,7 +128,7 @@ export async function autopilotStatus(): Promise<AutopilotStatus> {
 export async function setAutopilot(enabled: boolean): Promise<AutopilotStatus> {
   const wfPath = `actions/workflows/${encodeURIComponent(autopilotWorkflow())}`;
   const wf = await gh(wfPath);
-  if (wf.status === 404) throw new DubError(409, "autopilot_missing", "Saatlik otomatik video iş akışı (autopilot.yml) henüz APEX main dalında yok.");
+  if (wf.status === 404) throw new DubError(409, "autopilot_missing", "Otomatik video iş akışı (autopilot.yml) henüz APEX main dalında yok.");
   const value = enabled ? "true" : "false";
   const send = (path: string, method: string) => gh(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ name: AUTOPILOT_VAR, value }) })
     .catch(e => { if (e instanceof DubError && e.code === "dub_github_denied") throw variablesDenied(); throw e; });

@@ -228,7 +228,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                         JSONObject(raw)
                     }
                 }
-                toast(if (on) "Saatlik otomatik video açık" else "Saatlik otomatik video kapalı")
+                toast(if (on) "Otomatik video açık (4 saatte bir)" else "Otomatik video kapalı")
             } catch (e: Exception) { fail(e) } finally { autopilotBusy = false }
         }
     }
@@ -360,7 +360,7 @@ internal fun publishNote(asked: Boolean, s: DubJobStatus?, failed: Boolean): Str
     else -> " • yüklenecek"
 }
 
-// "Saatlik otomatik": every hour a new video goes to TikTok, Reels and Shorts (autopilot.yml).
+// "Otomatik video": every 4 hours a new video goes to TikTok, Reels and Shorts (autopilot.yml).
 @Composable
 private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -> Unit) {
     val available = info?.optBoolean("available", false) == true
@@ -369,7 +369,7 @@ private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -
     val sub = when {
         info == null -> "Yükleniyor…"
         !available -> "Henüz kurulmadı"
-        last == null -> if (enabled) "Her saat TikTok, Reels, Shorts" else "Kapalı"
+        last == null -> if (enabled) "4 saatte bir TikTok, Reels, Shorts" else "Kapalı"
         else -> "Son: " + autopilotWhen(last.optString("at")) + " • " + when (last.optString("status")) {
             "done" -> "yüklendi"; "failed" -> "başarısız"; "running" -> "hazırlanıyor"; else -> "sırada"
         }
@@ -379,7 +379,7 @@ private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -
         Icon(Icons.Outlined.Schedule, contentDescription = null, tint = if (enabled) AccentBlue else TextMuted, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Saatlik otomatik video", fontSize = 15.sp, color = TextMain)
+            Text("Otomatik video", fontSize = 15.sp, color = TextMain)
             Text(sub, fontSize = 12.sp, color = if (last?.optString("status") == "failed") ErrorRed else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentBlue, strokeWidth = 2.dp)

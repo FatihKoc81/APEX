@@ -146,15 +146,21 @@ export const SCRIPT_SYSTEM_PROMPT =
   '[{"i":1,"sp":"Karakter","g":"m","t":"Türkçe metin"}]';
 
 /** Builds the dub script batch by batch. */
-export async function buildScript(film: { title: string; year?: number }, cues: Cue[], sourceLanguage: string, opts: { provider?: ProviderId; batch?: number; onProgress?: (done: number) => void; requestId?: string } = {}): Promise<FilmScript> {
+export async function buildScript(film: { title: string; year?: number }, cues: Cue[], sourceLanguage: string, opts: { provider?: ProviderId; batch?: number; concurrency?: number; onProgress?: (done: number) => void; requestId?: string } = {}): Promise<FilmScript> {
   const size = opts.batch ?? Number(process.env.FILMSCRIPT_BATCH || 60);
-  const lines: ScriptLine[] = [];
-  let lastSpeakers: string[] = [];
-  for (let k = 0; k < cues.length; k += size) {
-    const part = cues.slice(k, k + size);
+  // A whole film is ~25 batches; one at a time took ~20 min (2026-11-27, Inception) and a deploy killed it. The first
+  // batch runs alone so the others get its character names, then up to 4 run at once.
+  const parallel = Math.max(1, opts.concurrency ?? Number(process.env.FILMSCRIPT_CONCURRENCY || 4));
+  const parts: Cue[][] = [];
+  for (let k = 0; k < cues.length; k += size) parts.push(cues.slice(k, k + size));
+  const results: ScriptLine[][] = new Array(parts.length);
+  let cast: string[] = [];
+  let done = 0;
+  const run = async (n: number) => {
+    const part = parts[n];
     const listing = part.map((c, j) => `${j + 1}. ${c.t}`).join("\n");
     const content = `Film: ${film.title}${film.year ? ` (${film.year})` : ""}\nAltyazı dili: ${sourceLanguage}\n` +
-      (lastSpeakers.length ? `Önceki bölümde konuşan karakterler: ${lastSpeakers.join(", ")}\n` : "") + `\n${listing}`;
+      (cast.length ? `Filmde konuşan karakterler (aynı adları kullan): ${cast.join(", ")}\n` : "") + `\n${listing}`;
     let parsed: any[] = [];
     for (let attempt = 0; attempt < 2 && !parsed.length; attempt++) {
       try {
@@ -162,15 +168,26 @@ export async function buildScript(film: { title: string; year?: number }, cues: 
         parsed = parseJsonArray(r.reply);
       } catch (e: any) { log.warn("film.batch_failed", { attempt, error: sanitizeError(e?.message) }); }
     }
+    const out: ScriptLine[] = [];
     part.forEach((c, j) => {
       const p = parsed.find(x => Number(x?.i) === j + 1) ?? parsed[j];
       const g = String(p?.g ?? "?").toLowerCase();
       const t = String(p?.t ?? "").trim() || (sourceLanguage === "tr" ? c.t : "");
-      if (t) lines.push({ ...c, t, sp: String(p?.sp ?? "?").slice(0, 40) || "?", g: g === "m" || g === "f" ? g : "?" });
+      if (t) out.push({ ...c, t, sp: String(p?.sp ?? "?").slice(0, 40) || "?", g: g === "m" || g === "f" ? g : "?" });
     });
-    lastSpeakers = [...new Set(lines.slice(-40).map(l => l.sp).filter(s => s !== "?"))].slice(0, 12);
-    opts.onProgress?.(Math.min(cues.length, k + size));
+    results[n] = out;
+    done += part.length;
+    opts.onProgress?.(Math.min(cues.length, done));
+  };
+  if (parts.length) {
+    await run(0);
+    cast = [...new Set(results[0].map(l => l.sp).filter(s => s !== "?"))].slice(0, 16);
+    let next = 1;
+    await Promise.all(Array.from({ length: Math.min(parallel, parts.length - 1) }, async () => {
+      while (next < parts.length) await run(next++);
+    }));
   }
+  const lines = results.flat();
   const counts = new Map<string, { g: string; lines: number }>();
   for (const l of lines) { const c = counts.get(l.sp) ?? { g: l.g, lines: 0 }; c.lines++; if (c.g === "?") c.g = l.g; counts.set(l.sp, c); }
   const speakers = [...counts].map(([name, c]) => ({ name, g: c.g, lines: c.lines })).sort((a, b) => b.lines - a.lines);

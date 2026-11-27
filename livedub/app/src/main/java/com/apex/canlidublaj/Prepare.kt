@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
 import java.nio.charset.Charset
 
 /** Follows film preparations on the server, saves finished scripts and says so with a notification. */
@@ -32,6 +34,7 @@ object Prepare {
         scope.launch {
             runCatching { FilmApi.prepare(prefs.token, linkOrTitle, subtitle, subtitleName) }
                 .onSuccess { id ->
+                    saveInput(app, id, JSONObject().put("input", linkOrTitle).put("subtitle", subtitle ?: "").put("name", subtitleName ?: "").put("retried", false))
                     prefs.pendingJobs = prefs.pendingJobs + id
                     jobs.update { it + (id to PrepareState(id, "running", "Başladı…", 0.0, linkOrTitle, "", null)) }
                     follow(app)
@@ -49,19 +52,40 @@ object Prepare {
             while (isActive && prefs.pendingJobs.isNotEmpty()) {
                 for (id in prefs.pendingJobs) {
                     val st = runCatching { FilmApi.status(prefs.token, id) }.getOrElse { e ->
-                        if (e is ApiError && e.status == 404) PrepareState(id, "failed", "Başarısız", 0.0, jobs.value[id]?.title ?: "", e.message ?: "", null) else null
+                        if (e is ApiError && e.status == 404) {
+                            // The server restarted (deploy / spin-down) and forgot the job: start it again once.
+                            if (restart(app, prefs, id)) null
+                            else PrepareState(id, "failed", "Başarısız", 0.0, jobs.value[id]?.title ?: "", e.message ?: "", null)
+                        } else null
                     } ?: continue
                     jobs.update { it + (id to st.copy(script = null)) }
                     if (st.state == "done" && st.script != null) {
                         FilmStore.save(app, id, st.script)
                         prefs.pendingJobs = prefs.pendingJobs - id
+                        inputFile(app, id).delete()
                         refresh(app)
                         notifyReady(app, st.title)
-                    } else if (st.state == "failed") prefs.pendingJobs = prefs.pendingJobs - id
+                    } else if (st.state == "failed") { prefs.pendingJobs = prefs.pendingJobs - id; inputFile(app, id).delete() }
                 }
                 delay(3000)
             }
         }
+    }
+
+    private fun inputFile(ctx: Context, id: String) = File(File(ctx.filesDir, "pending").apply { mkdirs() }, "$id.json")
+    private fun saveInput(ctx: Context, id: String, j: JSONObject) = runCatching { inputFile(ctx, id).writeText(j.toString()) }
+
+    private fun restart(ctx: Context, prefs: Prefs, oldId: String): Boolean {
+        val j = runCatching { JSONObject(inputFile(ctx, oldId).readText()) }.getOrNull() ?: return false
+        if (j.optBoolean("retried")) return false
+        val sub = j.optString("subtitle").ifEmpty { null }
+        val newId = runCatching { FilmApi.prepare(prefs.token, j.optString("input"), sub, j.optString("name").ifEmpty { null }) }.getOrNull() ?: return false
+        saveInput(ctx, newId, j.put("retried", true))
+        inputFile(ctx, oldId).delete()
+        prefs.pendingJobs = prefs.pendingJobs - oldId + newId
+        val title = jobs.value[oldId]?.title ?: ""
+        jobs.update { it - oldId + (newId to PrepareState(newId, "running", "Sunucu yeniden başladı, tekrar hazırlanıyor…", 0.0, title, "", null)) }
+        return true
     }
 
     private fun notifyReady(ctx: Context, title: String) {

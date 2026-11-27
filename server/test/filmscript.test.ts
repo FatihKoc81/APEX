@@ -149,3 +149,21 @@ test("a running preparation keeps the server awake; truncated model JSON is salv
   fs.startPrepare({ title: "x" }, "dev-1");
   assert.equal(hasActiveTasks(), true);
 });
+
+test("batches run in parallel after the first, keep their order and share the first batch's cast", async () => {
+  const cues = Array.from({ length: 10 }, (_, i) => ({ s: i * 1000, e: i * 1000 + 800, t: `line ${i}` }));
+  let active = 0, peak = 0; const prompts: string[] = [];
+  llm.transport.call = async (_cfg, input: any) => {
+    active++; peak = Math.max(peak, active);
+    const text = String(input.messages.at(-1).content); prompts.push(text);
+    await new Promise(r => setTimeout(r, 30));
+    active--;
+    const nums = [...text.matchAll(/^(\d+)\. line (\d+)$/gm)];
+    return { text: JSON.stringify(nums.map(m => ({ i: +m[1], sp: "Cobb", g: "m", t: `satır ${m[2]}` }))), model: "m" };
+  };
+  process.env.GROQ_API_KEY = "gk";
+  const out = await fs.buildScript({ title: "Inception" }, cues, "en", { batch: 2, concurrency: 3 });
+  assert.deepEqual(out.lines.map(l => l.t), cues.map((_, i) => `satır ${i}`));
+  assert.equal(peak, 3);
+  assert.match(prompts.at(-1)!, /karakterler \(aynı adları kullan\): Cobb/);
+});

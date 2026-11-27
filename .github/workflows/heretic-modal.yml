@@ -66,11 +66,12 @@ jobs:
           SEALED=$(printf %s "$K" | openssl pkeyutl -encrypt -pubin -inkey modal/apex-heretic.pub.pem \
             -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0)
           echo "HERETIC_KEY_SEALED=$SEALED"
+          echo "SEALED=$SEALED" >> "$GITHUB_ENV"
           echo "NEW_KEY=$K" >> "$GITHUB_ENV"
       - name: Kur (modal deploy)
         run: |
           HERETIC_MODEL_ID="$MODEL" modal deploy modal/heretic_app.py 2>&1 | tee deploy.log
-          URL=$(grep -oE 'https://[a-z0-9-]+--apex-heretic-serve[a-z0-9-]*\.modal\.run' deploy.log | head -1)
+          URL=$(grep -oE 'https://[a-z0-9-]+--apex-heretic-serve[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
           test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
           echo "HERETIC_BASE_URL=$URL/v1"
           echo "URL=$URL" >> "$GITHUB_ENV"
@@ -78,8 +79,8 @@ jobs:
         if: ${{ inputs.test }}
         run: |
           start=$(date +%s)
-          for i in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/health" || true)
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 40 "$URL/health" || true)
             [ "$code" = "200" ] && break
             sleep 10
           done
@@ -90,3 +91,12 @@ jobs:
               -d '{"model":"heretic","max_tokens":60,"messages":[{"role":"user","content":"Türkçe tek cümleyle kendini tanıt."}]}' \
               | python -c "import json,sys; d=json.load(sys.stdin); print('Cevap:', d['choices'][0]['message']['content'][:300])"
           fi
+      - name: Modal günlüğü (hata olursa)
+        if: failure()
+        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -v "^\s*$" | tail -80 || true
+      - name: Özet
+        if: always()
+        run: |
+          echo "Model: $MODEL"
+          echo "HERETIC_BASE_URL=${URL:+$URL/v1}"
+          [ -n "$SEALED" ] && echo "HERETIC_KEY_SEALED=$SEALED" || echo "Anahtar değişmedi"

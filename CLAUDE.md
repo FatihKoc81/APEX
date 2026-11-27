@@ -39,6 +39,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
+- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `openrouter/openrouter/free`; Groq free tier (8K TPM) is too small for OpenCode requests (~10K), verified 2026-11-24; hard 20-minute limit; `small_model` pinned to the free router because OpenCode otherwise picks a paid model (gemini-3.8-flash) for titles, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
@@ -255,6 +256,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   cannot be downloaded fails that step before any GPU time. Optional secret `YT_COOKIES` (Netscape cookies.txt,
   ideally from a spare Google account) is passed to yt-dlp as `--cookies`. `GET /dub/:id` returns `reason` (Turkish,
   from the failed step, `failureReason`) and the app shows it. `DUB_REF` now defaults to the ref the workflow runs on.
+- First real dub end to end (2026-11-27, run 45925262692, 12 min on Kaggle, artifact dublaj-a1b2c3d4e5fe, 3 files
+  875 KB) from `media/tests/fixtures/dub_sample_en.mp4` (15 s espeak-ng English over testsrc, kept for smoke runs).
+  Fixes found on the way, one Kaggle run each: faster-whisper 1.1.1 + PyAV 15 (`metadata_errors`) → `read_wav16k`
+  passes samples; `libcublas.so.12` missing → kernel installs `nvidia-cublas-cu12`/`nvidia-cudnn-cu12==9.*` and sets
+  LD_LIBRARY_PATH, Whisper redoes on CPU if the GPU run fails (segments are lazy); perth watermarker None →
+  `setuptools<81` in cb-venv (pkg_resources); `refs/` never created → `assign_speakers` mkdirs; raw clone wav and its
+  resampled copy shared one name → `raw_%04d`. The output video was not watched from here (artifact storage blocked);
+  lip sync on a face-less test clip is not a real lip-sync test. YouTube links still need `YT_COOKIES`.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

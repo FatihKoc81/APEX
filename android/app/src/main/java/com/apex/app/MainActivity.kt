@@ -620,7 +620,7 @@ fun ApexHome() {
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
                             // PRs this task opened. Owner decision 2026-11-27: the server merges them itself
-                            // (`merges`); only a PR it could not merge waits for "birleştir"/"yap".
+                            // (`merges`); only a PR it could not merge waits for "birleştir" ("yap").
                             val prs = task.optJSONArray("pullRequests")
                             val merges = task.optJSONArray("merges")
                             if (merges != null && merges.length() > 0) {
@@ -654,153 +654,6 @@ fun ApexHome() {
                     }
                     val reason = if (lost) "Sunucu yeniden başladığı için görev kaydı silindi. Emri tekrar gönderin." else e.message
                     chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: $reason", error = true)); taskEvents = emptyList(); persist()
-                }
-            } finally {
-                activity.runOnUiThread { sending = false }
-            }
-        }.start()
-    }
-
-    /** The owner said "birleştir": merge the task's PRs on the server (green checks only). */
-    fun mergeTask(id: String, force: Boolean = false) {
-        val token = deviceToken
-        sending = true
-        taskEvents = listOf("PR'lar birleştiriliyor")
-        Thread {
-            try {
-                val req = Request.Builder().url(apiUrl("/tasks/$id/merge")).header("Authorization", "Bearer $token")
-                    .post(JSONObject().put("confirm", true).put("force", force).toString().toRequestBody(JSON_TYPE)).build()
-                val results = http.newCall(req).execute().use { r ->
-                    val raw = r.body?.string() ?: "{}"
-                    if (!r.isSuccessful) throw readError(r.code, raw)
-                    JSONObject(raw).optJSONArray("results") ?: JSONArray()
-                }
-                val lines = (0 until results.length()).map { i -> results.getJSONObject(i) }
-                // Red or still-running checks: the owner can force it with "yap".
-                val waiting = lines.any { !it.optBoolean("merged") && Regex("başarısız|çalışıyor").containsMatchIn(it.optString("reason")) }
-                val text = lines.joinToString("\n") { r ->
-                    val head = "${r.optString("repo")} #${r.optInt("number")}" 
-                    if (r.optBoolean("merged")) "✅ $head birleştirildi." else "⚠️ $head birleştirilmedi: ${r.optString("reason")}" 
-                }
-                activity.runOnUiThread {
-                    chatMessages.add(ChatMsg("assistant", text + if (waiting) "\n\nKontroller bitince tekrar “birleştir” yaz; beklemeden yine de birleştirmemi istersen “yap” yaz." else "", "görev"))
-                    if (!waiting) { pendingMergeTask = null; prefs.edit().remove("pending_merge_task").apply() }
-                    taskEvents = emptyList(); persist()
-                }
-            } catch (e: Exception) {
-                activity.runOnUiThread {
-                    if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Birleştirme yapılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
-                }
-            } finally {
-                activity.runOnUiThread { sending = false }
-            }
-        }
-    }
-
-    /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
-    fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList(), restarted: Boolean = false) {
-        val token = deviceToken
-        sending = true
-        taskEvents = listOf("Görev sunucuya gönderiliyor")
-        Thread {
-            try {
-                val json = JSONObject().put("instruction", instruction).put("attachments", encodeAttachment(file, extras)).toString()
-                val req = Request.Builder().url(apiUrl("/tasks")).header("Authorization", "Bearer $token").post(json.toRequestBody(JSON_TYPE)).build()
-                val client = if (json.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
-                val id = client.newCall(req).execute().use { r ->
-                    val raw = r.body?.string() ?: "{}"
-                    if (!r.isSuccessful) throw readError(r.code, raw)
-                    JSONObject(raw).getString("id")
-                }
-                activity.runOnUiThread { sending = false; pollTask(id, instruction, restarted) }
-            } catch (e: Exception) {
-                activity.runOnUiThread {
-                    if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
-                    sending = false
-                }
-            }
-        }.start()
-    }
-    restartTask = { instruction -> startTask(instruction, restarted = true) }
-
-    /**
-     * Send a chat message. Guarded by [sending] so a double tap cannot create a
-     * duplicate request. On retry the user bubble already exists and is reused.
-     */
-    fun sendChat(rawText: String, isRetry: Boolean = false) {
-        if (sending) return
-        val text = rawText.trim()
-        val fileToSend = if (isRetry) null else attachmentUri
-        val extrasToSend = if (isRetry) emptyList() else extraUris
-        if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
-        if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
-        val message = text.ifBlank { "Eklediğim dosyayı incele." }
-        if (!isRetry) {
-            chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
-            command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
-        }
-        persist()
-        val mergeFor = pendingMergeTask
-        if (mergeFor != null && fileToSend == null && isForceMergeCommand(message)) { mergeTask(mergeFor, force = true); return }
-        if (mergeFor != null && fileToSend == null && isMergeCommand(message)) { mergeTask(mergeFor); return }
-        if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
-
-        // Conversation context: successful turns only, most recent last.
-        val history = chatMessages.filter { !it.error }.takeLast(30)
-        val token = deviceToken
-        val provider = selectedProvider
-        val voiceTurn = liveVoice
-        sending = true
-        stoppedByUser[0] = false
-        Thread {
-            try {
-                val messages = JSONArray()
-                history.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.text)) }
-                // Screen sharing: a voice turn carries the current screen frame.
-                val frame = if (voiceTurn && ScreenShare.active.value) ScreenShare.captureJpegBase64() else null
-                val attachments = if (frame != null) JSONArray().put(JSONObject().put("name", "ekran.jpg").put("mimeType", "image/jpeg").put("data", frame))
-                    else encodeAttachment(fileToSend, extrasToSend)
-                val body = JSONObject().put("messages", messages).put("provider", provider).put("attachments", attachments)
-                    .apply { if (voiceTurn) put("voice", true); if (frame != null) put("screen", true) }.toString()
-                var lastError: Exception? = null
-                var reply: JSONObject? = null
-                // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
-                for (attempt in 0..1) {
-                    try {
-                        val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
-                        // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
-                        val client = if (body.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
-                        if (stoppedByUser[0]) throw IOException("Canceled")
-                        val call = client.newCall(req)
-                        chatCall[0] = call
-                        reply = call.execute().use { r ->
-                            val raw = r.body?.string() ?: "{}"
-                            if (!r.isSuccessful) throw readError(r.code, raw)
-                            JSONObject(raw)
-                        }
-                        break
-                    } catch (e: SocketTimeoutException) { lastError = e; break }
-                    catch (e: IOException) { lastError = e; if (stoppedByUser[0]) break; if (attempt == 0) Thread.sleep(3000) }
-                }
-                chatCall[0] = null
-                if (stoppedByUser[0]) throw IOException("Canceled")
-                val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
-                val answer = result.optString("reply").trim()
-                val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
-                // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
-                val outFiles = materializeFiles(activity, result.optJSONArray("files"))
-                activity.runOnUiThread {
-                    chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
-                    // The server turned the order into an agent task: follow it in this chat.
-                    val taskId = result.optString("taskId")
-                    if (taskId.isNotBlank()) pollTask(taskId, rawText)
-                }
-            } catch (e: Exception) {
-                activity.runOnUiThread {
-                    if (e is ApiException && e.status == 401) handleAuthLoss()
-                    chatMessages.add(ChatMsg("assistant", "Hata: ${e.message}", error = true))
                 }
             } finally {
                 activity.runOnUiThread { sending = false }
@@ -849,30 +702,19 @@ fun ApexHome() {
                             onValueChange = { command = it },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp, max = 120.dp)
-                                .background(Color(0xFF1A1A1A), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .semantics { contentDescription = "Komut girişi" },
-                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp),
-                            maxLines = 5
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Button(onClick = { sendChat(command) }, enabled = command.isNotBlank()) {
-                                Text("Gönder")
+                                .background(ApexCanvas, RoundedCornerShape(18.dp))
+                                .border(1.dp, AccentBlue, RoundedCornerShape(18.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .semantics { contentDescription = "Emret" },
+                            textStyle = androidx.compose.ui.text.TextStyle(color = TextMuted, fontSize = 16.sp),
+                            singleLine = true,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(AccentBlue),
+                            decorationBox = { inner ->
+                                if (command.isEmpty()) Text("Emret", color = TextMuted, fontSize = 16.sp)
+                                inner()
                             }
-                        }
+                        )
                     }
-                }
-                // The bottom bar
-                Row(Modifier.fillMaxWidth().height(48.dp).background(Color(0xFF2F2F2F)), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Emret",
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
                 }
             }
         }

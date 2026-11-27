@@ -74,7 +74,7 @@ export async function claudeStatus(id: string): Promise<ClaudeStatus> {
 
 export function claudeReply(id: string, repo: string): string {
   return `Claude Code'a ilettim (iş ${id}, depo ${repo}). Claude CEO olarak işi önce APEX'in ücretsiz ekibine ` +
-    `(OpenCode, Groq, Gemini, OpenRouter) dağıtacak; onların yapamadığını OpenAI ya da kendisi yapacak. Bitince` claude/${id} dalında bir PR açacak; ` +
+    `(OpenCode, Groq, Gemini, OpenRouter) dağıtacak; onların yapamadığını OpenAI ya da kendisi yapacak. Bitince claude/${id} dalında bir PR açacak; ` +
     `birleştirme kararı sende. Durumu sormak için “claude durum ${id}” yaz.`;
 }
 

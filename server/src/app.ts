@@ -11,6 +11,7 @@ import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
+import { FilmError, getJob, startPrepare } from "./filmscript.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -262,6 +263,32 @@ export function createApp() {
       if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
     }
+  });
+
+  // Prepared film dub: link/name (or an .srt) → Turkish dub script with speakers; the app plays it in sync on the TV.
+  const prepareSchema = z.object({
+    link: z.string().trim().max(2000).optional(),
+    title: z.string().trim().max(200).optional(),
+    year: z.number().int().min(1900).max(2100).optional(),
+    subtitle: z.string().max(3_000_000).optional(),
+    subtitleName: z.string().max(200).optional(),
+  }).refine(b => b.link || b.title || b.subtitle, "link, title veya subtitle gerekli");
+  app.post("/livedub/prepare", requireDevice, rateLimit({ name: "film-prepare", windowMs: 3600_000, max: Number(process.env.FILMSCRIPT_RATE_PER_HOUR || 10), key: deviceKey }), (req, res) => {
+    const parsed = prepareSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Film linki, adı veya altyazı dosyası gerekli", code: "invalid_request" });
+    try {
+      const job = startPrepare(parsed.data, deviceKey(req), liveDubProvider(), (req as any).requestId);
+      return res.status(202).json({ id: job.id, state: job.state, step: job.step });
+    } catch (e: any) {
+      if (e instanceof FilmError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+  app.get("/livedub/prepare/:id", requireDevice, (req, res) => {
+    const job = getJob(String(req.params.id), deviceKey(req));
+    if (!job) return res.status(404).json({ error: "Hazırlık bulunamadı (sunucu yeniden başlamış olabilir). Tekrar hazırlayın.", code: "job_not_found" });
+    const { device: _d, created: _c, ...rest } = job;
+    return res.json(rest);
   });
 
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));

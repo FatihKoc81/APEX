@@ -92,10 +92,10 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   decision 2026-11-26: "herkese açık olarak otomatik"; private via `TIKTOK_PRIVACY=SELF_ONLY`/`YT_PRIVACY=private`;
   an unaudited TikTok app only offers SELF_ONLY, an unverified YouTube project locks uploads private).
   `generate-video.yml` input `publish` (sent by `/video` only when `publish: true`); a run where only the "Yayınla" step
-  failed is done with `publishFailed`. `autopilot.yml` (hourly :17) **is on by default** once a platform secret exists;
+  failed is done with `publishFailed`. `autopilot.yml` (every 4 hours, :17 UTC 0/4/8/12/16/20, owner decision 2026-11-27) **is on by default** once a platform secret exists;
   repository variable `AUTOPILOT_ON=false` stops it; `GET/POST /video/autopilot {enabled}` sets that variable and enables/disables the
-  workflow (token needs Variables read/write too). App: tile "Yayınla" (pref `video_publish`) and the "Saatlik
-  otomatik video" switch. Unit tests only; no platform keys yet, nothing uploaded by this path. The 4 TikTok videos the
+  workflow (token needs Variables read/write too). App: tile "Yayınla" (pref `video_publish`) and the "Otomatik
+  video" switch. Unit tests only; no platform keys yet, nothing uploaded by this path. The 4 TikTok videos the
   owner saw on 2026-11-26 did not come from any APEX/VIDEO-OTOMASYON/X-VIDEO/NEXORA run (none posted that day).
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
@@ -343,7 +343,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    is used), run one real dub and one video job, then archive VIDEO-OTOMASYON (after TikTok's app review: its
    Terms/Privacy URLs point at VIDEO-OTOMASYON's GitHub Pages).
 12. Publishing go-live: add the TikTok (and optionally IG/YT) secrets to APEX, give `DUB_GITHUB_TOKEN` Variables
-   read/write, try one video with "Yayınla"; the autopilot then posts hourly (switch in the app stops it).
+   read/write, try one video with "Yayınla"; the autopilot then posts every 4 hours (switch in the app stops it).
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

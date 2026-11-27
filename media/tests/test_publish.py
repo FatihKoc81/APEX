@@ -119,7 +119,10 @@ class PublishTest(unittest.TestCase):
         self.assertIs(meta["status"]["containsSyntheticMedia"], True)
 
     def test_auto_topic_rotates(self):
-        self.assertNotEqual(vp.auto_topic(1), vp.auto_topic(2))
+        self.assertNotEqual(vp.auto_topic(0), vp.auto_topic(4))  # 4 saatlik yuvalar farklı konu
+        day = {vp.auto_topic(h, 1) for h in (0, 4, 8, 12, 16, 20)}
+        self.assertEqual(len(day), 6)
+        self.assertNotEqual([vp.auto_topic(h, 1) for h in (0, 4)], [vp.auto_topic(h, 2) for h in (0, 4)])
         os.environ["VIDEO_MODE"] = "auto"
         try:
             self.assertIn(vp.auto_topic(3), vp.story_prompt(vp.settings({}), hour=3))

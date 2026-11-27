@@ -1482,7 +1482,7 @@ fun ApexHome() {
                         Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
                             Spacer(Modifier.height(22.dp))
-                            Text(if (userName.isNotBlank()) "$greeting. Nasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
+                            Text(if (userName.isNotBlank()) "$greeting.\nNasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
                                 color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             if (isErrorStatus(status)) {
                                 Spacer(Modifier.height(16.dp))
@@ -1571,7 +1571,7 @@ fun ApexHome() {
                                 ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir ve gönder", tint = Color.Black, modifier = Modifier.size(21.dp)) }
                             } else {
                             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)
+                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Emret", color = TextMuted, fontSize = 16.sp)
                                 BasicTextField(
                                     value = command,
                                     onValueChange = { command = it },
@@ -1759,21 +1759,27 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
                 .semantics { contentDescription = "Dublaj" },
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                "D",
-                style = androidx.compose.ui.text.TextStyle(
-                    brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
-                )
-            )
+            MediaLetter("D", brush)
         }
         Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
         Box(
             Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
                 .semantics { contentDescription = "Video" },
             contentAlignment = Alignment.Center
-        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
+        ) { MediaLetter("V", brush) }
     }
+}
+
+/** D and V in the media pill: same steel gradient, size and italic weight (owner request 2026-11-27). */
+@Composable
+private fun MediaLetter(letter: String, brush: androidx.compose.ui.graphics.Brush) {
+    Text(
+        letter,
+        style = androidx.compose.ui.text.TextStyle(
+            brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+        )
+    )
 }
 
 /** Gemini's menu glyph: two thin lines, the lower one shorter. */

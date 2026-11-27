@@ -39,7 +39,12 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
-- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`.
+- Android header (owner request 2026-11-27): D (dubbing, left) and V (video, right) share one outlined frame, `MediaPill`.
+- Orders, not advice (owner complaint 2026-11-27: "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir" went to chat
+  and FreeLLMAPI told the owner how to edit HTML): `isTaskOrder` also takes APEX's own UI words (ana sayfa, buton, menü,
+  başlık, logo, …) and the owner's project names with a word-initial change verb (değiştir, kaldır, taşı, ekle, …); the
+  executor prompt sends such orders to repo APEX (`android/app/src/main/java/com/apex/app/`) and tells it to do the change
+  itself; `SYSTEM_PROMPT` forbids "şunu yapın" instructions.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `openrouter/openrouter/free`; Groq free tier (8K TPM) is too small for OpenCode requests (~10K), verified 2026-11-24; hard 20-minute limit; `small_model` pinned to the free router because OpenCode otherwise picks a paid model (gemini-3.8-flash) for titles, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
@@ -73,7 +78,18 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Owner decision (2026-11-24, "güvenlik falan boş ver"): APEX may change ANY path of any of the owner's
   repos (no `SELF_ROOTS` list; secret files are still never written) and dispatch workflows in any of them;
   after red/running checks the owner's "yap"/"yine de birleştir" (`isForceMergeCommand`) sends `force:true`.
-  The owner's final word stays the only gate: nothing merges without it.
+  Owner decisions 2026-11-27 ("Direkt birleştirsin." + "Kod yazmayı onlar yapsa da, ship kontrol etsin. Claude tamam
+  derse birleştirsin Apex."): a COMPLETED task merges its PRs itself (`autoMergeTask` in `worker.ts`) only when (1) checks
+  are green, (2) APEX Ship put the `apex-onaylı` label on it and (3) Claude (`anthropic`, strict, `shipAndClaudeGate`)
+  answers `KARAR: ONAY` on the order + diff (≤120k chars). Waits up to `APEX_AUTO_MERGE_WAIT_MIN` (30) for running checks
+  and Ship; never forces. Otherwise nothing merges and the app shows why (Claude's reason too); the owner's
+  "birleştir"/"yap" still merges by hand. Results are `merges` in `GET /tasks/:id`. `APEX_AUTO_MERGE=false` brings back
+  the "Birleştireyim mi?" question. Needs ANTHROPIC_API_KEY with credit; without it nothing auto-merges.
+  Executor file safety (2026-11-27, APEX #64 closed: the executor rewrote MainActivity.kt from a 50 KB cut-off
+  `read_file` and deleted ~1400 lines, plus invented HomeScreen.kt/test): `read_file` returns line windows
+  (`total_lines`, `start_line`/`end_line`, 40k chars), new tool `edit_file` (exact search/replace, each `old` must occur
+  once), and `write_files` refuses to shrink an existing >150-line file below 80 % of its lines. Task events and every
+  executor tool call (`task.event`, `executor.tool`: name, ok, bytes) are in the Render log.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write
@@ -173,8 +189,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   real providers in production).
 - Android logo (2026-11-25, owner's image "APEX YAPAY ZEKA ÜSSÜ", steel frame + red X): `apex_mark.png`, launcher
   mipmaps and the adaptive foreground (logo fills the 72 dp visible area on black).
+  2026-11-27: new owner image (galaxy + Earth, steel ring, "YAPAY ZEKA ÜSSÜ" + wave) in the same files.
 - Android update prompt (2026-11-25, like the owner's F-TRADE card): `showUpdateCard` — navy card, 24 dp corners,
   blue outline, outlined "İNDİR VE KUR" (blue) and "ŞİMDİ DEĞİL" (grey) buttons.
+  2026-11-27 (owner: "güncelleme butonu Arena ile aynı olsun"): same colours/sizes as ARENA's `guncelleme.js`; the card
+  stays open and downloads inside it ("İNDİRİLİYOR %N" + progress bar, DownloadManager polled), then opens the installer
+  and the button turns "KUR"; without install permission it opens that setting and continues when allowed.
+  Opening the drawer (menu button or swipe) now hides the keyboard (`drawerKeyboard`).
 - Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,
   light icons); composer is one pill with `+` inside on the left.
 - Live voice: `/chat` takes `voice: true` → `VOICE_SYSTEM_PROMPT` (short, spoken, no markdown), 400 tokens,
@@ -228,6 +249,24 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
 
+- Video style "explainer" (2026-11-27, owner's reference: @makineleşelim "İstinat duvarını nasıl kurarsın?" 3D shorts):
+  `video_pipeline.video_style` picks it when the prompt says "… nasıl çalışır / kurulur / yapılır / inşa edilir / üretilir"
+  (`EXPLAINER_RE`), `VIDEO_STYLE=explainer`, or workflow input / `POST /video` field `style`. The script is a step-by-step
+  engineering explanation (`explainer_prompt`, scenes 3.6 s with a `key` word); every scene is a Flux still in a 3D-render
+  style (`video_ai.RENDER3D_STYLE`, same object in every scene) with Ken Burns motion, full screen; captions are the spoken
+  1–2 words in big Poppins ExtraBold caps at the lower middle, key words teal (`EXPLAINER_TEAL`), topic title + "NASIL
+  ÇALIŞIR?" for the first 3 s (`build_explainer_ass`). Stills, not real 3D animation (the Kaggle Wan/LTX bench is not wired in).
+  Real runs on the branch: 45975177694 (Flux refused 1/13 scenes as NSFW → old code dropped every image → stock clips; now
+  a refused scene tries the fallback model, then borrows its neighbour's picture) and 45976158886 (Cloudflare's daily free
+  10,000 neurons were used up → HTTP 429 on all 13, and SDXL Lightning is retired, HTTP 410; now a 429 stops Cloudflare
+  for the run and a 410 drops the fallback). One 13-scene video uses most of the free daily allowance. Video file not
+  watched from here (artifact storage blocked). `server/src/images.ts` still names the retired SDXL Lightning fallback.
+- Video style "kinetic" (2026-11-27, owner's reference: a "Heretic" short): `media/kinetic.py`. Picked by `VIDEO_STYLE=kinetic`,
+  workflow input / `POST /video` `style: "kinetic"`, the app's new "Üslup" tile (Oto/Kinetik/3D/Hikâye, pref `video_style`) or
+  words like "kinetik / tipografi / yazı animasyonu" in the prompt. Dark brown background, cream Poppins headlines appearing word by
+  word with one salmon `mark` word + bar, grey mono `label`, `number` scenes count up (ease-out), `scramble` scenes resolve random
+  characters into the word, `image` scenes are 3D character stills (Flux) with the headline lower left. Scene fields
+  `type/show/mark/label/sub` come from the LLM. Rendered locally with a test story (frames checked); not yet run in Actions.
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI
@@ -373,7 +412,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 
 10a. Uncensored lane (2026-11-26): Venice (OpenRouter) was wired (PR #42) and removed in PR #43 — OpenRouter ended its
    free variant. Experiential Labs was rejected (new 2-person company, unclear data use, signup). A phone lane (Ollama
-   in Termux) was built and dropped at the owner's request before merge. No uncensored lane is wired now.
+   in Termux) was built and dropped at the owner's request before merge.
+   2026-11-27 (owner, after a "Heretic" short): provider `heretic` ("Heretic (sansürsüz)", explicit-only: `explicitOnly`,
+   never in `providerOrder`/auto fallback/agent lanes; picked in the app's model list) on the owner's Modal account
+   (Starter, $30/month free credits, spend limit set to $0 by the owner, virtual card). `modal/heretic_app.py`: vLLM 0.11
+   on one L4, weights baked into the image (no Volume = no storage charges), `scaledown_window` 240 s, `max_containers` 1,
+   served name `heretic`, key from Modal secret `apex-heretic-key`. `.github/workflows/heretic-modal.yml` (needs Actions
+   secrets `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`) picks the most downloaded ungated 7-9B full-weight "heretic" model on
+   Hugging Face (`modal/pick_model.py`, input `model` overrides), creates the key once (`rotate` renews it), prints it only
+   RSA-OAEP-sealed with `modal/apex-heretic.pub.pem` (APEX is a public repo; the private key stayed in the session that
+   set Render up), deploys and wakes it for one test question. Render: `HERETIC_BASE_URL` (`…modal.run/v1`),
+   `HERETIC_API_KEY`; cold start ~1-2 min, so heretic gets 150 s per attempt (`HERETIC_TIMEOUT_MS`).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;
@@ -426,3 +475,34 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Server-side conversation storage on a persistent database (Render Postgres) for multi-device sync.
 - Release signing key in GitHub Secrets; Play Store-ready build.
 - Cost/latency dashboard from the structured logs.
+
+## CLAUDE – KOTA KORUMA VE VERİMLİ ÇALIŞMA PROTOKOLÜ (sahip kararı 2026-11-27)
+
+Bundan sonra aşağıdaki kurallara kesinlikle uy:
+
+1. Gereksiz açıklama yapma.
+2. Ne yaptığını uzun uzun anlatma.
+3. İşlem öncesinde uzun planlar yazma.
+4. Her küçük işlem için kullanıcıdan onay isteme.
+5. Uygun olduğunda birden fazla işi tek işlemde tamamla.
+6. Dosyaları gereksiz yere tekrar tekrar okuma.
+7. Daha önce analiz edilmiş kodları yeniden analiz etme.
+8. Mevcut çalışan kodu sebepsiz yere değiştirme.
+9. Sadece gerekli dosyalarda değişiklik yap.
+10. Gereksiz araştırma, alternatif üretme ve tekrarlı kontrol yapma.
+11. Kullanıcı istemedikçe uzun rapor hazırlama.
+12. Hataları doğrudan düzelt ve devam et.
+13. Görev tamamlanmadan konuşmayı bitirme.
+14. İşlem sırasında açıklama yerine uygulamaya öncelik ver.
+15. Token ve kullanım kotasını korumak için mümkün olan en az çıktı ve en az gereksiz işlemle çalış.
+
+RAPOR FORMATI:
+
+- Yapılan işlem: Tek cümle.
+- Değiştirilen dosyalar: Kısa liste.
+- Hata: Varsa belirt.
+- Sonuç: Tamamlandı veya devam ediyor.
+
+Kullanıcı özellikle istemediği sürece başka açıklama yapma.
+
+ÖNCELİK: Gereksiz konuşma değil, çalışan ve tamamlanmış ürün teslim etmek.

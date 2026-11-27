@@ -33,6 +33,10 @@ on:
         type: boolean
         required: false
         default: false
+      style:
+        description: "Üslup: boş = repository variable VIDEO_STYLE (story); explainer = 3D 'nasıl çalışır' anlatımı; kinetic = kinetik yazı (somon yazılar, sayaç, 3D karakter)"
+        required: false
+        default: ""
   workflow_call:
     inputs:
       job_id: { type: string, required: false, default: "" }
@@ -42,6 +46,7 @@ on:
       voice: { type: string, required: false, default: "erkek" }
       publish: { type: boolean, required: false, default: false }
       mode: { type: string, required: false, default: "" }
+      style: { type: string, required: false, default: "" }
 
 permissions:
   contents: read
@@ -78,7 +83,7 @@ jobs:
           POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
           VIDEO_VISUALS: ${{ vars.VIDEO_VISUALS || 'ai' }}
           VIDEO_TTS: ${{ vars.VIDEO_TTS || 'gemini' }}
-          VIDEO_STYLE: ${{ vars.VIDEO_STYLE || 'story' }}
+          VIDEO_STYLE: ${{ inputs.style || vars.VIDEO_STYLE || 'story' }}
           MUSIC_URL: ${{ vars.MUSIC_URL }}
         run: python video_pipeline.py
       - name: Yayınla (TikTok, Reels, Shorts)

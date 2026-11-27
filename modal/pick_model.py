@@ -1,0 +1,50 @@
+"""Hugging Face'te Heretic ile işlenmiş, L4'e (24 GB) sığan bir sohbet modeli seçer: en çok indirilen, 7-9B,
+tam ağırlık (GGUF/AWQ/EXL değil), erişim izni istemeyen. Kullanım: python pick_model.py [zorla_model_id]"""
+import json
+import re
+import sys
+import urllib.request
+
+SIZE = re.compile(r"(?<![\d.])(7|8|9)(\.\d)?b(?![a-z])", re.I)
+SKIP = re.compile(r"gguf|awq|gptq|exl|mlx|int4|int8|fp8|4bit|8bit|bnb|lora|adapter|vl\b|vision|coder|base", re.I)
+PREFER = (re.compile(r"qwen3", re.I), re.compile(r"llama-?3\.?1", re.I), re.compile(r"gemma", re.I), re.compile(r".", re.I))
+
+
+def get(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "apex-heretic"}), timeout=60) as r:
+        return json.load(r)
+
+
+def candidates(rows):
+    out = []
+    for m in rows:
+        mid = m.get("id") or m.get("modelId") or ""
+        if "heretic" not in mid.lower() or not SIZE.search(mid) or SKIP.search(mid) or m.get("gated"):
+            continue
+        out.append(mid)
+    return out
+
+
+def ranked(ids):
+    seen = set()
+    for pref in PREFER:
+        for mid in ids:
+            if pref.search(mid) and mid not in seen:
+                seen.add(mid)
+                yield mid
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1].strip():
+        print(sys.argv[1].strip()); return
+    rows = get("https://huggingface.co/api/models?search=heretic&sort=downloads&direction=-1&limit=200")
+    for mid in ranked(candidates(rows)):
+        info = get("https://huggingface.co/api/models/" + mid)
+        files = [s.get("rfilename", "") for s in info.get("siblings") or []]
+        if not info.get("gated") and any(f.endswith(".safetensors") for f in files) and "config.json" in files:
+            print(mid); return
+    raise SystemExit("Uygun heretic modeli bulunamadı")
+
+
+if __name__ == "__main__":
+    main()

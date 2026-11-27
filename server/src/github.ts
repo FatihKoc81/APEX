@@ -96,6 +96,21 @@ async function commitFiles(repo: string, branch: string, files: { path: string; 
   return commit;
 }
 
+const READ_WINDOW = 40_000;
+/** File text on `ref` (falls back to main for a task branch that does not exist yet); null if missing. */
+async function readText(full: string, path: string, ref: string): Promise<string | null> {
+  const get = async (r: string) => {
+    try { return await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(r)}`); }
+    catch (e: any) { if (/Not Found/i.test(e.message)) return null; throw e; }
+  };
+  let data: any = await get(ref);
+  if (!data && ref !== BASE) data = await get(BASE);
+  if (!data) return null;
+  if (data.type !== "file") throw new Error("İstenen yol bir dosya değil.");
+  if (!data.content && data.download_url) { const r = await fetch(data.download_url, { headers: { authorization: `Bearer ${token()}` } }); return r.ok ? r.text() : null; }
+  return Buffer.from(data.content || "", "base64").toString("utf8");
+}
+
 export async function executeGithubTool(name: string, args: any, ctx: ToolContext = {}): Promise<string> {
   if (name === "create_repo") {
     const { full, self } = resolveRepo(args.name);
@@ -125,12 +140,38 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
   if (name === "read_file") {
     const { full, self } = resolveRepo(args.repo);
     const path = checkPath(args.path, self);
-    const ref = targetBranch(self, ctx, full);
-    let data: any;
-    try { data = await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(ref)}`); }
-    catch (e: any) { if (ref !== BASE && /Not Found/i.test(e.message)) data = await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(BASE)}`); else throw e; }
-    if (data.type !== "file") throw new Error("İstenen yol bir dosya değil.");
-    return JSON.stringify({ repo: full, path, content: Buffer.from(data.content || "", "base64").toString("utf8").slice(0, 50_000) });
+    const text = await readText(full, path, targetBranch(self, ctx, full));
+    if (text === null) throw new Error("Dosya bulunamadı.");
+    // Big files (MainActivity.kt is ~130 KB) come in line windows: a cut-off copy must never be written back whole.
+    const lines = text.split("\n");
+    const start = Math.max(1, Number(args.start_line) || 1);
+    let end = Math.min(lines.length, Number(args.end_line) || lines.length);
+    let out = lines.slice(start - 1, end).join("\n");
+    if (out.length > READ_WINDOW) { out = out.slice(0, READ_WINDOW); end = start - 1 + out.split("\n").length - 1; out = lines.slice(start - 1, end).join("\n"); }
+    const partial = start > 1 || end < lines.length;
+    return JSON.stringify({ repo: full, path, total_lines: lines.length, start_line: start, end_line: end, content: out,
+      ...(partial ? { note: `Dosyanın yalnızca ${start}-${end}. satırları. Devamı için start_line=${end + 1}. Bu dosyayı write_files ile BAŞTAN YAZMA; değişiklik için edit_file kullan.` } : {}) });
+  }
+
+  if (name === "edit_file") {
+    // Exact search/replace on an existing file: the safe way to change a few lines of a big file.
+    const { full, self } = resolveRepo(args.repo);
+    const path = checkPath(args.path, self);
+    const branch = targetBranch(self, ctx, full);
+    let text = await readText(full, path, branch);
+    if (text === null) throw new Error("Dosya bulunamadı; yeni dosya için write_files kullan.");
+    const edits = Array.isArray(args.edits) ? args.edits : [];
+    if (!edits.length) throw new Error("edits boş.");
+    for (const [i, e] of edits.entries()) {
+      const from = String(e?.old ?? ""), to = String(e?.new ?? "");
+      if (!from) throw new Error(`edits[${i}].old boş.`);
+      const count = text.split(from).length - 1;
+      if (count !== 1) throw new Error(`edits[${i}].old dosyada ${count} kez geçiyor; tam olarak 1 kez geçen, satırları birebir kopyalanmış bir parça ver.`);
+      text = text.replace(from, () => to);
+    }
+    const commit = await commitFiles(full, branch, [{ path, content: Buffer.from(text, "utf8") }], String(args.message || `APEX: ${path} düzenlendi`));
+    return JSON.stringify({ success: true, repo: full, branch, path, edits: edits.length, commit: commit.html_url,
+      note: branch !== BASE ? "Değişiklik görev dalında. Bitince open_pull_request ile PR aç." : undefined });
   }
 
   if (name === "write_file" || name === "write_files") {
@@ -142,6 +183,14 @@ export async function executeGithubTool(name: string, args: any, ctx: ToolContex
       return { path: checkPath(f?.path, self), content };
     });
     const branch = targetBranch(self, ctx, full);
+    // 2026-11-27 (APEX #64): the executor rewrote MainActivity.kt from a 50 KB cut-off read and deleted ~1400 lines.
+    for (const f of files) {
+      const before = await readText(full, f.path, branch);
+      if (before === null) continue;
+      const oldLines = before.split("\n").length, newLines = f.content.toString("utf8").split("\n").length;
+      if (oldLines > 150 && newLines < oldLines * 0.8)
+        throw new Error(`${f.path}: ${oldLines} satırlık dosya ${newLines} satıra iniyor; kod silinmesin diye reddedildi. Mevcut dosyada değişiklik için edit_file kullan.`);
+    }
     const commit = await commitFiles(full, branch, files, String(args.message || "APEX: güncelleme"));
     return JSON.stringify({ success: true, repo: full, branch, files: files.length, commit: commit.html_url,
       note: branch !== BASE ? "Mevcut depo: değişiklik görev dalında. Bitince open_pull_request ile PR aç; birleştirmeyi sahip yapar." : undefined });
@@ -215,7 +264,18 @@ export type MergeResult = { repo: string; number: number; url: string; merged: b
  * Refuses a PR that is not open, not on this task's branch or has conflicts; failing or still-running
  * checks block it unless the owner forces the merge. APEX never calls this on its own; it is not one of the executor's tools.
  */
-export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false): Promise<MergeResult[]> {
+export type MergeGate = (pr: { repo: string; number: number; title: string; body: string; labels: string[]; sha: string }) => Promise<{ ok: boolean; reason?: string }>;
+
+/** Unified diff of a pull request (for Claude's review before an automatic merge). */
+export async function pullRequestDiff(repo: string, number: number): Promise<string> {
+  const response = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}`, {
+    headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github.diff", "x-github-api-version": "2022-11-28" },
+  });
+  if (!response.ok) throw new Error(`PR farkı okunamadı (HTTP ${response.status})`);
+  return response.text();
+}
+
+export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false, gate?: MergeGate): Promise<MergeResult[]> {
   const out: MergeResult[] = [];
   const branch = `apex/${taskId.slice(0, 8)}`;
   for (const p of prs) {
@@ -233,6 +293,11 @@ export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest
       // force: the owner said "yap"/"yine de birleştir" after seeing the failing or running checks.
       if (!force && failed.length) { out.push({ ...base, merged: false, reason: `kontroller başarısız: ${[...new Set(failed)].join(", ")}` }); continue; }
       if (!force && running.length) { out.push({ ...base, merged: false, reason: `kontroller hâlâ çalışıyor: ${[...new Set(running)].join(", ")}` }); continue; }
+      if (!force && gate) {
+        const verdict = await gate({ repo: p.repo, number: p.number, title: String(pr.title || ""), body: String(pr.body || ""),
+          labels: (pr.labels ?? []).map((l: any) => String(l?.name ?? l)), sha: pr.head.sha });
+        if (!verdict.ok) { out.push({ ...base, merged: false, reason: verdict.reason || "onay alınamadı" }); continue; }
+      }
       await gh(`repos/${p.repo}/pulls/${p.number}/merge`, { method: "PUT", body: JSON.stringify({
         merge_method: "merge", sha: pr.head.sha, commit_title: `Merge PR #${p.number}: ${String(pr.title || "").slice(0, 120)}`,
       }) });
@@ -247,9 +312,10 @@ export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest
 export const githubToolDefs = [
   { type: "function", function: { name: "create_repo", description: "Create a NEW private GitHub repository for an app the user ordered (each app gets its own repo). Returns its name and URL; does nothing if it already exists.", parameters: { type: "object", properties: { name: { type: "string", description: "repo name, e.g. hava-durumu-app" }, description: { type: "string" }, private: { type: "boolean" } }, required: ["name"], additionalProperties: false } } },
   { type: "function", function: { name: "list_files", description: "List file paths in a repository (repo: app repo name, or 'APEX' for APEX itself).", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
-  { type: "function", function: { name: "read_file", description: "Read a text file from a repository.", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" } }, required: ["repo", "path"], additionalProperties: false } } },
-  { type: "function", function: { name: "write_files", description: "Create or update several files in ONE commit. A repo you created with create_repo in this task: written to main. APEX itself and any EXISTING repo (e.g. VIDEO-OTOMASYON): written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
+  { type: "function", function: { name: "read_file", description: "Read a text file. Big files come in line windows (total_lines, start_line, end_line); ask for more with start_line/end_line.", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" }, start_line: { type: "integer" }, end_line: { type: "integer" } }, required: ["repo", "path"], additionalProperties: false } } },
+  { type: "function", function: { name: "edit_file", description: "Change an EXISTING file by exact search/replace (one commit). Each edits[].old must appear exactly once in the file, copied character for character from read_file; edits[].new replaces it. Use this for every change to an existing file; write_files refuses to shrink a big file.", parameters: { type: "object", properties: { repo: { type: "string" }, path: { type: "string" }, message: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" } }, required: ["old", "new"], additionalProperties: false } } }, required: ["repo", "path", "edits"], additionalProperties: false } } },
+  { type: "function", function: { name: "write_files", description: "Create NEW files (or fully rewrite small ones) in ONE commit; for changes to existing files use edit_file. A repo you created with create_repo in this task: written to main. APEX itself and any EXISTING repo (e.g. VIDEO-OTOMASYON): written to the task branch, then call open_pull_request. Give complete file contents.", parameters: { type: "object", properties: { repo: { type: "string" }, message: { type: "string" }, files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"], additionalProperties: false } } }, required: ["repo", "message", "files"], additionalProperties: false } } },
   { type: "function", function: { name: "upload_files", description: "Commit the files the user attached to this order (a ZIP is unpacked, its single top folder removed) into a repository, optionally under a folder prefix.", parameters: { type: "object", properties: { repo: { type: "string" }, prefix: { type: "string" }, message: { type: "string" } }, required: ["repo"], additionalProperties: false } } },
-  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. The owner reviews and merges.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
+  { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. When the task completes, APEX merges it after APEX Ship and Claude approve it.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
   { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow in any of the owner's repositories (default APEX), e.g. opencode-task.yml with inputs {prompt, task_id} on APEX, or a workflow of another owner repo.", parameters: { type: "object", properties: { repo: { type: "string" }, workflow: { type: "string" }, ref: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
 ] as const;

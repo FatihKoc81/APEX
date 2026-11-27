@@ -10,7 +10,7 @@ const workflow = () => process.env.VIDEO_WORKFLOW || "generate-video.yml";
 const ref = () => process.env.VIDEO_GITHUB_REF || process.env.DUB_GITHUB_REF || "main";
 const maxVideoBytes = () => Number(process.env.VIDEO_MAX_MB || 150) * 1024 * 1024;
 
-export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean }
+export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" | "kinetic" }
 
 export async function startVideo(req: VideoRequest): Promise<{ id: string }> {
   const id = randomBytes(6).toString("hex");
@@ -19,8 +19,8 @@ export async function startVideo(req: VideoRequest): Promise<{ id: string }> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ref: ref(),
-      // `publish` is only sent when asked, so an older generate-video.yml without that input keeps working.
-      inputs: { job_id: id, prompt: req.prompt, aspect: req.aspect, duration: String(req.durationSeconds), voice: req.voice, ...(req.publish ? { publish: "true" } : {}) },
+      // `publish` and `style` are only sent when asked, so an older generate-video.yml without that input keeps working.
+      inputs: { job_id: id, prompt: req.prompt, aspect: req.aspect, duration: String(req.durationSeconds), voice: req.voice, ...(req.publish ? { publish: "true" } : {}), ...(req.style ? { style: req.style } : {}) },
     }),
   }, "Video iş akışı bulunamadı (generate-video.yml main dalında olmalı).");
   if (!res.ok) throw new DubError(502, "video_dispatch_failed", `Video başlatılamadı (GitHub HTTP ${res.status}).`);

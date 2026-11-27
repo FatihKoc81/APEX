@@ -126,17 +126,24 @@ IMAGE_STYLE = ("cinematic still, dramatic lighting, rich colors, ultra detailed,
                "vertical 9:16 composition with the main subject centered, no text, no letters, no watermark, no logo")
 
 
-def styled(prompt, vertical=True):
-    style = IMAGE_STYLE if vertical else IMAGE_STYLE.replace("vertical 9:16 composition with the main subject centered", "wide 16:9 composition")
-    return (prompt.strip().rstrip(".") + ", " + style)[:900]
+# 3D anlatım (explainer): fotoğraf değil, temiz bir 3D animasyon karesi.
+RENDER3D_STYLE = ("high quality 3D animation frame, rendered in Unreal Engine 5, clean geometry, physically based materials, "
+                  "global illumination, crisp details, educational engineering visualization, "
+                  "vertical 9:16 composition with the main subject centered, no text, no letters, no labels, no watermark, no logo")
 
 
-def cloudflare_image(prompt, path, http=requests):
+def styled(prompt, vertical=True, render3d=False):
+    base = RENDER3D_STYLE if render3d else IMAGE_STYLE
+    style = base if vertical else base.replace("vertical 9:16 composition with the main subject centered", "wide 16:9 composition")
+    return prompt.strip().rstrip(".")[:max(200, 900 - len(style) - 2)] + ", " + style  # üslup ("no text") hiç kesilmesin
+
+
+def cloudflare_image(prompt, path, http=requests, model=None):
     account = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     token = (os.environ.get("CLOUDFLARE_AI_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
     if not account or not token:
         raise AIError("Cloudflare anahtarı yok")
-    model = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
+    model = model or os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
     r = http.post(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
                   headers={"Authorization": "Bearer " + token}, json={"prompt": prompt, "steps": 8}, timeout=120)  # sunucudaki çalışan istekle aynı
     if "image/" in r.headers.get("content-type", ""):
@@ -161,20 +168,33 @@ def pollinations_image(prompt, path, w, h, http=requests):
     Path(path).write_bytes(r.content); return "pollinations"
 
 
-def make_images(prompts, out_dir, w, h, http=requests, wide=None):
-    """Her sahne için bir görsel; Cloudflare olmazsa Pollinations. Hiçbiri olmazsa boş liste (stok videoya düşülür)."""
-    paths, engines = [], []
+def make_images(prompts, out_dir, w, h, http=requests, wide=None, render3d=False):
+    """Her sahne için bir görsel, sahne sırasıyla. Cloudflare Flux → (ör. yanlış 'NSFW' reddinde) Cloudflare SDXL →
+    Pollinations. Tek tük olmayan sahne komşusunun görselini alır (sıra kaymaz, bütün görseller boşa gitmez,
+    2026-11-27: 13 sahneden 1'i reddedildi diye video stok klibe düşmüştü). Çoğu olmazsa boş liste (stok videoya düşülür)."""
+    slots, engines = [], []
     use_cf, use_poll = True, True
+    # SDXL Lightning, 2026-11-27'de kaldırıldı (HTTP 410); bir model kaldırılırsa o çalışmada bir daha denenmez.
+    fallback_model = os.environ.get("CLOUDFLARE_IMAGE_FALLBACK_MODEL", "@cf/stabilityai/stable-diffusion-xl-base-1.0")
     for i, p in enumerate(prompts):
         path = Path(out_dir) / ("img_%02d.jpg" % i)
-        prompt = styled(p, (h > w) if wide is None else not wide)
+        prompt = styled(p, (h > w) if wide is None else not wide, render3d)
         engine = None
         if use_cf:
-            try:
-                engine = cloudflare_image(prompt, path, http)
-            except Exception as e:
-                print("Görsel %d: Cloudflare olmadı: %s" % (i + 1, str(e)[:120]))
-                use_cf = not isinstance(e, AIError) or "yok" not in str(e)  # anahtar yoksa bir daha deneme
+            for model in (None, fallback_model):
+                if model == "":
+                    continue
+                try:
+                    engine = cloudflare_image(prompt, path, http, model)
+                    break
+                except Exception as e:
+                    msg = str(e)
+                    print("Görsel %d: Cloudflare%s olmadı: %s" % (i + 1, "" if model is None else " (yedek)", msg[:120]))
+                    if isinstance(e, AIError) and ("yok" in msg or "HTTP 429" in msg):  # anahtar yok / günlük ücretsiz kota bitti
+                        use_cf = False
+                        break
+                    if model and "HTTP 410" in msg:  # yedek model kaldırılmış
+                        fallback_model = ""
         if not engine and use_poll:
             try:
                 engine = pollinations_image(prompt, path, w if w <= 1080 else 1080, h if h <= 1920 else 1920, http)
@@ -182,12 +202,25 @@ def make_images(prompts, out_dir, w, h, http=requests, wide=None):
                 print("Görsel %d: Pollinations olmadı: %s" % (i + 1, str(e)[:120]))
                 use_poll = "yok" not in str(e)
                 engine = None
-        if engine and path.exists() and path.stat().st_size > 5000:
-            paths.append(path); engines.append(engine)
-    print("Görseller: %d/%d hazır %s" % (len(paths), len(prompts), sorted(set(engines))))
-    if len(paths) < max(2, len(prompts) // 2):  # çoğu başarısızsa görsel yolunu bırak
+        ok = bool(engine) and path.exists() and path.stat().st_size > 5000
+        slots.append(path if ok else None)
+        if ok:
+            engines.append(engine)
+    done = [x for x in slots if x]
+    print("Görseller: %d/%d hazır %s" % (len(done), len(prompts), sorted(set(engines))))
+    if len(done) < max(2, len(prompts) // 2):  # çoğu başarısızsa görsel yolunu bırak
         return [], []
-    return paths, engines
+    return fill_gaps(slots), engines
+
+
+def fill_gaps(slots):
+    """Olmayan sahneye önceki (yoksa sonraki) sahnenin görseli."""
+    out, last = [], None
+    for x in slots:
+        last = x or last
+        out.append(last)
+    first = next(x for x in slots if x)
+    return [x or first for x in out]
 
 
 MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right")

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.*
@@ -59,6 +60,8 @@ import java.util.Date
 import java.util.Locale
 
 /** A video job this device started (formerly NEXORA). GitHub holds the run; the server keeps nothing. */
+val VIDEO_STYLES = listOf("" to "Oto", "kinetic" to "Kinetik", "explainer" to "3D", "story" to "Hikâye")
+
 data class VideoJob(val id: String, val prompt: String, val aspect: String, val createdAt: Long, val publish: Boolean = false)
 
 private const val VIDEO_JOBS_KEY = "video_jobs"
@@ -179,6 +182,8 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     var aspect by remember { mutableStateOf(prefs.getString("video_aspect", "9:16") ?: "9:16") }
     var duration by remember { mutableIntStateOf(prefs.getInt("video_duration", 60)) }
     var voice by remember { mutableStateOf(prefs.getString("video_voice", "erkek") ?: "erkek") }
+    // Üslup: "" = sunucu seçer; kinetic = kinetik yazı (sahibin "Heretic" örneği), explainer = 3D anlatım, story = hikâye.
+    var style by remember { mutableStateOf(prefs.getString("video_style", "") ?: "") }
     // "Yayınla": the extra video also goes to the owner's TikTok, Reels and Shorts.
     var publish by remember { mutableStateOf(prefs.getBoolean("video_publish", false)) }
     val publishFailed = remember { mutableStateMapOf<String, Boolean>() }
@@ -237,6 +242,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         busy = true
         val text = prompt.trim()
         val body = JSONObject().put("prompt", text).put("aspect", aspect).put("durationSeconds", duration).put("voice", voice).put("publish", publish)
+            .apply { if (style.isNotEmpty()) put("style", style) }
         scope.launch {
             try {
                 val id = withContext(Dispatchers.IO) {
@@ -298,6 +304,9 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             DubTile(Icons.Outlined.Timer, "$duration sn", Modifier.weight(1f)) { duration = nextVideoDuration(duration); save("video_duration", duration) }
             DubTile(Icons.Outlined.RecordVoiceOver, if (voice == "kadın") "Kadın" else "Erkek", Modifier.weight(1f)) {
                 voice = if (voice == "kadın") "erkek" else "kadın"; save("video_voice", voice)
+            }
+            DubTile(Icons.Outlined.TextFields, VIDEO_STYLES.firstOrNull { it.first == style }?.second ?: "Oto", Modifier.weight(1f), active = style.isNotEmpty()) {
+                style = VIDEO_STYLES[(VIDEO_STYLES.indexOfFirst { it.first == style } + 1) % VIDEO_STYLES.size].first; save("video_style", style)
             }
             DubTile(if (publish) Icons.Outlined.CloudUpload else Icons.Outlined.CloudOff, if (publish) "Yayınla" else "Yayınlama", Modifier.weight(1f), active = publish) {
                 publish = !publish; save("video_publish", publish)

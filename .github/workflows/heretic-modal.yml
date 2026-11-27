@@ -1,0 +1,92 @@
+name: Heretic (Modal) kur
+
+# Sansürsüz şerit: Heretic modelini sahibin Modal hesabına kurar (sahip kararı 2026-11-27; Modal ücretsiz kredisi,
+# harcama limiti 0 $). Secret'lar: MODAL_TOKEN_ID, MODAL_TOKEN_SECRET. APEX'in anahtarı ilk kurulumda üretilir,
+# yalnızca Modal secret'ında durur; günlüğe açık hâli değil, modal/apex-heretic.pub.pem ile şifrelenmiş hâli yazılır
+# (repo herkese açık). Render'a HERETIC_BASE_URL + HERETIC_API_KEY girilir.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Hugging Face model id (boş = en çok indirilen 7-9B heretic modeli)"
+        required: false
+        default: ""
+      rotate:
+        description: "APEX anahtarını yenile"
+        type: boolean
+        required: false
+        default: false
+      test:
+        description: "Kurulumdan sonra modeli uyandırıp gerçek bir soru sor (birkaç sent GPU)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heretic-modal
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Modal istemcisi
+        run: |
+          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" || { echo "::error::MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secret'ları yok"; exit 1; }
+          pip install -q "modal>=1.1,<2"
+          modal profile current || true
+      - name: Model seç
+        env:
+          FORCED: ${{ inputs.model }}
+        run: |
+          MODEL=$(python modal/pick_model.py "$FORCED")
+          echo "Model: $MODEL"
+          echo "MODEL=$MODEL" >> "$GITHUB_ENV"
+      - name: APEX anahtarı
+        env:
+          ROTATE: ${{ inputs.rotate }}
+        run: |
+          if [ "$ROTATE" != "true" ] && modal secret list 2>/dev/null | grep -q "apex-heretic-key"; then
+            echo "Anahtar zaten var; değişmedi."; exit 0
+          fi
+          K=$(openssl rand -hex 32)
+          echo "::add-mask::$K"
+          modal secret create apex-heretic-key "HERETIC_API_KEY=$K" --force > /dev/null
+          SEALED=$(printf %s "$K" | openssl pkeyutl -encrypt -pubin -inkey modal/apex-heretic.pub.pem \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0)
+          echo "HERETIC_KEY_SEALED=$SEALED"
+          echo "NEW_KEY=$K" >> "$GITHUB_ENV"
+      - name: Kur (modal deploy)
+        run: |
+          HERETIC_MODEL_ID="$MODEL" modal deploy modal/heretic_app.py 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9-]+--apex-heretic-serve[a-z0-9-]*\.modal\.run' deploy.log | head -1)
+          test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
+          echo "HERETIC_BASE_URL=$URL/v1"
+          echo "URL=$URL" >> "$GITHUB_ENV"
+      - name: Uyandır ve dene
+        if: ${{ inputs.test }}
+        run: |
+          start=$(date +%s)
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/health" || true)
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          echo "Soğuk başlangıç: $(( $(date +%s) - start )) sn (HTTP $code)"
+          [ "$code" = "200" ] || { echo "::error::Model açılmadı"; exit 1; }
+          if [ -n "$NEW_KEY" ]; then
+            curl -s --max-time 120 "$URL/v1/chat/completions" -H "Authorization: Bearer $NEW_KEY" -H "Content-Type: application/json" \
+              -d '{"model":"heretic","max_tokens":60,"messages":[{"role":"user","content":"Türkçe tek cümleyle kendini tanıt."}]}' \
+              | python -c "import json,sys; d=json.load(sys.stdin); print('Cevap:', d['choices'][0]['message']['content'][:300])"
+          fi

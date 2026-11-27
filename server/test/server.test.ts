@@ -211,6 +211,32 @@ test("reasoning models get room to answer and short thinking", () => {
   assert.equal(llm.openAIBody("gemini", "gemini-3.7-flash", [], 400).reasoning_effort, "low");
 });
 
+test("Heretic (Modal) stays out of auto fallback and answers only when chosen", async () => {
+  process.env.HERETIC_API_KEY = "hk_test"; process.env.HERETIC_BASE_URL = "https://x--apex-heretic-serve.modal.run/v1/";
+  process.env.APEX_PROVIDER_ORDER = "heretic,groq";
+  const realFetch = globalThis.fetch;
+  const seen: { url: string; model: string; auth: string }[] = [];
+  try {
+    const cfg = llm.providerConfigs().find(c => c.id === "heretic")!;
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
+    assert.equal(llm.providerOrder().includes("heretic"), false);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic"]);
+    globalThis.fetch = (async (url: any, init: any) => {
+      seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "heretic", strict: true });
+    assert.equal(r.provider, "heretic");
+    assert.equal(seen.at(-1)!.url, "https://x--apex-heretic-serve.modal.run/v1/chat/completions");
+    assert.equal(seen.at(-1)!.model, "heretic");
+    assert.equal(seen.at(-1)!.auth, "Bearer hk_test");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.HERETIC_API_KEY; delete process.env.HERETIC_BASE_URL; delete process.env.APEX_PROVIDER_ORDER;
+  }
+});
+
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;
@@ -403,9 +429,9 @@ test("POST /chat returns files and tells the model how to write them", async () 
 
 test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
   const { isTaskOrder } = await import("../src/app.js");
-  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur"])
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur", "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir.", "Menüdeki Dublaj satırını kaldır", "F-SPEED'e yeni bir pist ekle"])
     assert.equal(isTaskOrder(t), true, t);
-  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey"])
+  for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey", "Bu metni düzelt", "Cümleyi değiştir", "Ana sayfa nasıl değiştirilir?", "Ekran görüntüsünü açıkla", "APEX için bir şiir yaz"])
     assert.equal(isTaskOrder(t), false, t);
 });
 
@@ -513,6 +539,115 @@ test("APEX merges its own PRs only when checks are green, and only on the owner'
   worker.setTaskControl(id, "cancel");
   assert.equal((await post(`/tasks/${id}/merge`, token, {})).status, 400);
   assert.equal((await post(`/tasks/${id}/merge`, token, { confirm: true })).status, 409);
+});
+
+test("a completed task merges its PRs itself only after green checks, the Ship label and Claude's ONAY", async () => {
+  const worker = await import("../src/worker.js");
+  const { db } = await import("../src/db.js");
+  process.env.GITHUB_TOKEN = "t"; process.env.ANTHROPIC_API_KEY = "k";
+  const realFetch = globalThis.fetch;
+  const merged: string[] = [];
+  const reviewed: string[] = [];
+  const id = worker.createTask("Apex ana sayfa, V ile D'nin yerini değiştir");
+  worker.setTaskControl(id, "cancel");
+  const branch = `apex/${id.slice(0, 8)}`;
+  const ship = [{ name: worker.SHIP_LABEL }];
+  const prs: Record<number, any> = {
+    1: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "good", labels: ship },
+    2: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "r" }, title: "red", labels: ship },
+    3: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "noship", labels: [] },
+    4: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "bad", labels: ship },
+    5: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "w" }, title: "slow", labels: ship },
+  };
+  const runs: Record<string, any[]> = {
+    g: [{ name: "build", status: "completed", conclusion: "success" }],
+    r: [{ name: "build", status: "completed", conclusion: "failure" }],
+    w: [{ name: "build", status: "in_progress", conclusion: null }],
+  };
+  const list = [1, 2, 3, 4, 5].map(n => ({ repo: "FatihKoc81/APEX", number: n, url: `u${n}`, branch }));
+  db.prepare("UPDATE tasks SET result=? WHERE id=?").run(JSON.stringify({ notes: "", transcript: ["bitti"], prs: list }), id);
+  llm.transport.call = async (cfg, input) => {
+    assert.equal(cfg.id, "anthropic", "only Claude reviews");
+    const n = /PR: FatihKoc81\/APEX #(\d+)/.exec(input.messages[0].content)![1];
+    reviewed.push(n);
+    assert.match(input.messages[0].content, /V ile D'nin yerini/);
+    assert.match(input.messages[0].content, new RegExp(`diff-${n}`));
+    return { text: n === "4" ? "Dosya yarım kalmış.\nKARAR: RET" : "Emir yerine getirilmiş.\nKARAR: ONAY", model: "claude" };
+  };
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      let m = u.match(/pulls\/(\d+)\/merge$/); if (m && init.method === "PUT") { merged.push(m[1]); prs[Number(m[1])].merged = true; return ok({ merged: true }); }
+      m = u.match(/pulls\/(\d+)$/);
+      if (m && String(init.headers?.accept).includes("diff")) return new Response(`diff-${m[1]}`, { status: 200 });
+      if (m) return ok(prs[Number(m[1])]);
+      m = u.match(/commits\/(\w+)\/check-runs/); if (m) return ok({ check_runs: runs[m[1]] ?? [] });
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const r = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 30, pollMs: 10 });
+    assert.deepEqual(r.map(x => x.merged), [true, false, false, false, false]);
+    assert.match(r[1].reason!, /başarısız/);
+    assert.match(r[2].reason!, /Ship onayı yok/);
+    assert.match(r[3].reason!, /Claude onaylamadı: Dosya yarım kalmış/);
+    assert.match(r[4].reason!, /hâlâ çalışıyor/, "no forced merge after the wait any more");
+    assert.deepEqual(merged, ["1"]);
+    assert.deepEqual([...new Set(reviewed)].sort(), ["1", "4"], "Claude only sees PRs that passed checks and Ship");
+    assert.deepEqual(worker.getTask(id).merges.map((x: any) => x.merged), [true, false, false, false, false]);
+    // Claude unreachable → nothing merges.
+    prs[1].merged = false; merged.length = 0;
+    llm.transport.call = async () => { throw new llm.ProviderError("anthropic", "quota", "no credits", 400); };
+    const down = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 0 });
+    assert.equal(down[0].merged, false); assert.match(down[0].reason!, /Claude incelemesi yapılamadı/);
+    assert.deepEqual(merged, []);
+    process.env.APEX_AUTO_MERGE = "false";
+    assert.deepEqual(await worker.autoMergeTask(id, { firstDelayMs: 0 }), []);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; delete process.env.APEX_AUTO_MERGE; }
+});
+
+test("task events also go to the Render log, short and without secrets", async () => {
+  const { event } = await import("../src/db.js");
+  const lines: string[] = [];
+  const realLog = console.log; const level = process.env.LOG_LEVEL;
+  process.env.LOG_LEVEL = "info"; console.log = (l: string) => { lines.push(l); };
+  try { event("abcdef12-3456", "execution", "warning", "Yazılım Müdürü groq ile çalışamadı: key sk-abcdefghijklmnopqrstuvwxyz123456", "groq"); }
+  finally { console.log = realLog; if (level === undefined) delete process.env.LOG_LEVEL; else process.env.LOG_LEVEL = level; }
+  const row = JSON.parse(lines.find(l => l.includes("task.event"))!);
+  assert.equal(row.taskId, "abcdef12"); assert.equal(row.stage, "execution"); assert.equal(row.provider, "groq");
+  assert.doesNotMatch(row.detail, /sk-abcdefghijklmnop/);
+});
+
+test("executor edits big files by search/replace and may not shrink them with write_files", async () => {
+  const gh = await import("../src/github.js");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const big = Array.from({ length: 3000 }, (_, i) => `satir ${i} ${"x".repeat(40)}`).join("\n").replace("satir 2500 ", 'placeholder = "Herhangi bir şey sor" ');
+  const blobs: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      if (/contents\/big\.kt/.test(u)) return ok({ type: "file", content: Buffer.from(big).toString("base64") });
+      if (/contents\//.test(u)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      if (/git\/ref\/heads/.test(u)) return ok({ object: { sha: "h" } });
+      if (/git\/commits\/h$/.test(u)) return ok({ tree: { sha: "t" } });
+      if (/git\/blobs/.test(u)) { blobs.push(Buffer.from(JSON.parse(init.body).content, "base64").toString("utf8")); return ok({ sha: "b" }); }
+      if (/git\/trees/.test(u)) return ok({ sha: "t2" });
+      if (/git\/commits$/.test(u)) return ok({ sha: "c", html_url: "cu" });
+      if (/git\/refs\/heads/.test(u)) return ok({});
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const ctx = { taskId: "abcdef123456" };
+    const first = JSON.parse(await gh.executeGithubTool("read_file", { repo: "APEX", path: "big.kt" }, ctx));
+    assert.equal(first.total_lines, 3000); assert.ok(first.end_line < 3000); assert.match(first.note, /edit_file/);
+    const later = JSON.parse(await gh.executeGithubTool("read_file", { repo: "APEX", path: "big.kt", start_line: 2490, end_line: 2510 }, ctx));
+    assert.match(later.content, /Herhangi bir şey sor/);
+    await assert.rejects(gh.executeGithubTool("write_files", { repo: "APEX", message: "m", files: [{ path: "big.kt", content: big.slice(0, 50_000) }] }, ctx), /reddedildi/);
+    await assert.rejects(gh.executeGithubTool("edit_file", { repo: "APEX", path: "big.kt", edits: [{ old: "satir 1", new: "y" }] }, ctx), /kez geçiyor/);
+    const r = JSON.parse(await gh.executeGithubTool("edit_file", { repo: "APEX", path: "big.kt", edits: [{ old: '"Herhangi bir şey sor"', new: '"Emret"' }] }, ctx));
+    assert.equal(r.success, true); assert.equal(r.branch, "apex/abcdef12");
+    assert.equal(blobs.length, 1); assert.equal(blobs[0].split("\n").length, 3000); assert.match(blobs[0], /placeholder = "Emret"/);
+    // New files still go through write_files.
+    assert.equal(JSON.parse(await gh.executeGithubTool("write_files", { repo: "APEX", message: "m", files: [{ path: "yeni.kt", content: "a" }] }, ctx)).success, true);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
 });
 
 // ---- auth ------------------------------------------------------------------

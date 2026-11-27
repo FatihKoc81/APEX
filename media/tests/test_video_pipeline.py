@@ -168,5 +168,76 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(seen["video_type"], "film")
         self.assertEqual(vp.search_clips("moon", "16:9", "k", h), ["wideL", "tall"])
 
+
+class ExplainerStyleTest(unittest.TestCase):
+    def test_how_it_works_prompts_pick_the_3d_style(self):
+        for t in ("İstinat duvarını nasıl kurarsın?", "Asansör nasıl çalışır", "Köprü nasıl inşa edilir",
+                  "kola nasil uretilir", "Kombinin çalışma prensibi"):
+            self.assertEqual(vp.video_style("9:16", t), "explainer", t)
+        self.assertEqual(vp.video_style("16:9", "Klima nasıl çalışır?"), "explainer")
+        self.assertEqual(vp.video_style("9:16", "Ay'ın tarihi"), "story")
+        os.environ["VIDEO_STYLE"] = "explainer"
+        try:
+            self.assertEqual(vp.video_style("9:16", ""), "explainer")
+            p = vp.story_prompt(vp.settings({"VIDEO_DURATION": "45"}))
+            self.assertIn("nasıl çalışır", p)
+            self.assertIn('"key"', p)
+            self.assertIn("tam %d sahneye" % vp.scene_count(45, "explainer"), p)
+        finally:
+            del os.environ["VIDEO_STYLE"]
+        self.assertIn("3D animasyonlu", vp.story_prompt(vp.settings({"VIDEO_PROMPT": "Asansör nasıl çalışır?"})))
+
+    def test_keys_are_parsed_and_coloured_word_by_word(self):
+        raw = json.dumps({"title": "İstinat duvarı", "caption": "C", "scenes": [
+            {"say": "Toprak duvarı dışarı iter.", "key": "DIŞARI", "image": "wall"},
+            {"say": "Taban onu dengede tutar.", "key": "dengede", "image": "footing"}]})
+        story = vp.parse_story(raw)
+        keys = vp.explainer_keys(story["scenes"])
+        self.assertEqual(keys, {"disari", "dengede"})
+        timed = [(i * 0.4, i * 0.4 + 0.35, w) for i, w in enumerate(story["script"].split())]
+        a = vp.build_explainer_ass(vp.group_words(timed, 2, 15), keys, story["title"], 1080, 1920)
+        self.assertIn("İSTİNAT DUVARI\\N", a)
+        self.assertIn("NASIL ÇALIŞIR?", a)
+        self.assertIn("{\\c%s}DIŞARI{\\c&H00FFFFFF&}" % vp.EXPLAINER_TEAL, a)
+        self.assertIn("}TOPRAK DUVARI", a)       # vurgusuz kelimeler beyaz, noktalama yok
+        self.assertNotIn("ITER.", a.replace("İ", "I"))
+        self.assertIn(",2,70,70,576,1", a)       # alt-orta, ekranın %30'u kadar yukarıda
+
+
+class KineticStyleTest(unittest.TestCase):
+    def test_style_is_picked_by_word_or_variable(self):
+        import kinetic as kn
+        self.assertEqual(vp.video_style("9:16", "Heretic hakkında kinetik yazı videosu"), "kinetic")
+        self.assertEqual(vp.video_style("9:16", "Ay'ın tarihi"), "story")
+        os.environ["VIDEO_STYLE"] = "kinetic"
+        try:
+            p = vp.story_prompt(vp.settings({"VIDEO_DURATION": "30"}))
+            self.assertIn('"type"', p)
+            self.assertIn("tam %d sahneye" % vp.scene_count(30, "kinetic"), p)
+        finally:
+            del os.environ["VIDEO_STYLE"]
+
+    def test_scene_fields_and_animations(self):
+        import kinetic as kn
+        raw = json.dumps({"title": "Heretic", "caption": "C", "scenes": [
+            {"say": "Bunu otomatik yapan araç var.", "type": "text", "show": "Bunu otomatik yapan araç", "mark": "otomatik"},
+            {"say": "Adı Heretic.", "type": "scramble", "show": "HERETIC", "label": "Sansürü kaldıran araç"},
+            {"say": "Sekiz bin beş yüz model.", "type": "number", "show": "8500+", "sub": "88 milyon indirme"},
+            {"say": "Sayısız model.", "type": "number", "show": "çok"},
+            {"say": "Görselsiz.", "type": "image", "show": "Görselsiz"}]})
+        sc = vp.parse_story(raw)["scenes"]
+        self.assertEqual([kn.scene_type(x) for x in sc], ["text", "scramble", "number", "text", "text"])
+        a = kn.build_kinetic_ass([(i * 3.0, i * 3.0 + 3.0, x) for i, x in enumerate(sc)], 1080, 1920)
+        self.assertIn("\\c%s\\fscx70\\fscy70" % kn.SALMON, a)   # vurgu kelimesi somon
+        self.assertIn("}OTOMATİK", a)
+        self.assertIn("SANSÜRÜ KALDIRAN ARAÇ", a)
+        self.assertIn("}HERETIC", a)                             # karışık harfler sonunda kelimeye döner
+        self.assertIn("}8500+", a)                               # sayaç hedefte durur
+        self.assertIn("88 MİLYON İNDİRME", a)
+        self.assertEqual(kn.split_number("1.250.000"), ("", 1250000, "", True))
+        self.assertEqual(kn.fmt_number("", 1250000, "", True), "1.250.000")
+        self.assertEqual(kn.scrambled("HERETIC", 12, 12, __import__("random").Random(1)), "HERETIC")
+
+
 if __name__ == "__main__":
     unittest.main()

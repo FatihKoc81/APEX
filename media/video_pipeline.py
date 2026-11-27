@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 
 import video_ai as ai
+import kinetic as kn
 
 OUT = Path("output")
 VOICES = {"erkek": "tr-TR-AhmetNeural", "kadın": "tr-TR-EmelNeural", "kadin": "tr-TR-EmelNeural"}
@@ -68,15 +69,26 @@ def auto_topic(hour, yday=0):
     return AUTO_TOPICS[(yday * 6 + hour // 4) % len(AUTO_TOPICS)]
 
 
-def video_style(aspect="9:16"):
-    """story: sahibin örneği (Güngör Web) gibi ortada 16:9 görsel + altında cümle; shorts: tam ekran, kanca kartı."""
+# "X nasıl çalışır / nasıl kurulur" istekleri 3D anlatım üslubuna gider (sahibin örneği @makineleşelim, 2026-11-27).
+EXPLAINER_RE = re.compile(r"nas[ıi]l\s+(?:çal[ıi]ş|calis|yap[ıi]l|kurul|kurar|kuruyor|in[şs]a|üretil|uretil|i[şs]ler)"
+                          r"|(?:çal[ıi]şma|calisma)\s+prensib|3\s*d\s+anlat", re.I)
+
+
+def video_style(aspect="9:16", prompt=""):
+    """explainer: 3D 'nasıl çalışır' anlatımı, tam ekran, iri turkuaz/beyaz kelimeler;
+    story: sahibin örneği (Güngör Web) gibi ortada 16:9 görsel + altında cümle; shorts: tam ekran, kanca kartı."""
+    chosen = os.environ.get("VIDEO_STYLE", "story").strip() or "story"
+    if chosen == "kinetic" or kn.KINETIC_RE.search(prompt or ""):
+        return "kinetic"
+    if chosen == "explainer" or EXPLAINER_RE.search(prompt or ""):
+        return "explainer"
     if aspect == "16:9":
         return "shorts"
-    return "story" if os.environ.get("VIDEO_STYLE", "story") == "story" else "shorts"
+    return "story" if chosen == "story" else "shorts"
 
 
 def scene_count(duration, style="shorts"):
-    per = 4.5 if style == "story" else SCENE_SECONDS
+    per = 4.5 if style == "story" else 3.6 if style in ("explainer", "kinetic") else SCENE_SECONDS
     return max(4, min(24, math.ceil(duration / per)))
 
 
@@ -88,7 +100,12 @@ def story_prompt(cfg, hour=None):
         cfg = {**cfg, "prompt": auto_topic(now.tm_hour if hour is None else hour, now.tm_yday if hour is None else 0)}
     topic = cfg["prompt"] or "Tarih, teknoloji, bilim, uzay, otomobil veya ilginç bilgiler arasından özgün, doğrulanabilir bir konu seç."
     shape = "yatay (16:9) YouTube videosu" if cfg["aspect"] == "16:9" else "dikey (9:16) kısa video (TikTok, Reels, Shorts)"
-    if video_style(cfg["aspect"]) == "story":
+    style = video_style(cfg["aspect"], cfg["prompt"])
+    if style == "explainer":
+        return explainer_prompt(cfg, lo, hi, cfg["prompt"])
+    if style == "kinetic":
+        return kn.kinetic_prompt(cfg, lo, hi, cfg["prompt"], scene_count(cfg["duration"], "kinetic"))
+    if style == "story":
         return story_style_prompt(cfg, lo, hi, cfg["prompt"])
     return (
         f"Konu / talimat: {topic}\n\n"
@@ -147,6 +164,82 @@ def story_style_prompt(cfg, lo, hi, topic):
     )
 
 
+EXPLAINER_TOPICS = ("istinat duvarı", "asansör", "buzdolabı", "klima", "kule vinç", "ekskavatör", "çamaşır makinesi",
+                    "denizaltı", "düdüklü tencere", "kombi", "baraj", "köprü ayağı", "metro tüneli", "rüzgâr türbini",
+                    "fren sistemi", "yürüyen merdiven", "şifreli kasa", "su kulesi", "güneş paneli", "deprem izolatörü")
+EXPLAINER_LOOK = ("clean 3D animation render, Unreal Engine style, simple realistic materials, soft daylight, "
+                  "technical explainer, cutaway cross-section where it helps")
+
+
+def explainer_prompt(cfg, lo, hi, topic):
+    topic = topic or ("Şu konunun nasıl çalıştığını ya da nasıl yapıldığını anlat: " +
+                      EXPLAINER_TOPICS[int.from_bytes(os.urandom(1), "big") % len(EXPLAINER_TOPICS)])
+    n = scene_count(cfg["duration"], "explainer")
+    return (
+        f"Konu / talimat: {topic}\n\n"
+        f"{cfg['duration']} saniyelik Türkçe, 3D animasyonlu bir 'nasıl çalışır / nasıl yapılır' kısa videosu yaz. "
+        f"Anlatım {lo}-{hi} kelime.\n"
+        "Kurgu: 1) Kanca: yanlış yapılırsa ne olacağını ya da şaşırtıcı sonucu söyle "
+        "(yalnızca biçim örneği: 'Bu duvarı böyle inşa edersen, ilk yağmurda yıkılır.'). "
+        "2) Sorunun fiziksel nedeni (kuvvet, basınç, ısı, sürtünme… gerçek mühendislik). "
+        "3) Çözüm adım adım: her adımda tek bir parça ya da işlem, neden işe yaradığıyla. "
+        "4) Kapanış: sistemin bütün hâlde çalıştığını gösteren tek cümle.\n"
+        "Dil: sade, akıcı, 'sen' diye hitap eden usta anlatıcı; teknik terimleri bir kez basitçe açıkla. "
+        "Yalnızca doğru mühendislik bilgisi; emin olmadığın rakamı yazma.\n"
+        f"Anlatımı sırasıyla tam {n} sahneye böl; her sahne 1 cümle, 6-10 kelime. Toplam {hi} kelimeyi geçmesin. "
+        "'say': anlatımın o parçası. 'key': o cümleden ekranda turkuaz parlayacak 1-2 kelime (ör. 'DENGEDE', 'DIŞARI'). "
+        "'image': tam o adımı gösteren İngilizce 3D sahne tarifi — HEP AYNI nesne/yapı, aynı çevre ve kamera açısına yakın; "
+        "o adımda eklenen parça belirgin; gerekiyorsa kesit (cutaway) görünüm; kuvvet ya da su akışı varsa ok ve akış "
+        "olarak tarif et; yazı, etiket, logo, insan yüzü yok. 'look': tüm sahnelerin ortak İngilizce 3D üslubu "
+        f"(ör. '{EXPLAINER_LOOK}').\n"
+        "Yalnızca JSON döndür: "
+        '{"title":"KONU ADI, 1-3 kelime (ör. İSTİNAT DUVARI)","look":"ortak İngilizce 3D üslup",'
+        '"caption":"\'... nasıl çalışır?\' tarzı kısa açıklama ve 3-5 hashtag","pixabay_query":"2-3 English words",'
+        '"scenes":[{"say":"anlatım cümlesi","key":"VURGU","image":"english 3D render description","query":"english stock search"}]}'
+    )
+
+
+EXPLAINER_TEAL = "&H00C4D42D&"  # #2DD4C4 (ASS BGR) — örnekteki turkuaz
+
+
+def explainer_keys(scenes):
+    keys = set()
+    for sc in scenes:
+        keys.update(ai.norm(w) for w in str(sc.get("key") or "").split() if len(ai.norm(w)) > 1)
+    return keys
+
+
+def build_explainer_ass(groups, keys, title, w, h, title_seconds=3.0):
+    """Örnekteki gibi: söylenen 1-2 kelime ekranın alt-ortasında iri ve kalın; vurgu kelimesi turkuaz, diğerleri beyaz.
+    Başta konu adı üstte turkuaz, altında beyaz 'NASIL ÇALIŞIR?'."""
+    vertical = h > w
+    size = 124 if vertical else 96
+    font, bold = caption_font()
+    head = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Word,%s,%d,&H00FFFFFF,&H00FFFFFF,&H00201810,&H78000000,%d,0,0,0,100,100,2,0,1,6,5,2,70,70,%d,1\n"
+        "Style: Title,%s,%d,%s,&H00FFFFFF,&H00201810,&H78000000,%d,0,0,0,100,100,2,0,1,7,5,8,70,70,%d,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    ) % (w, h, font, size, bold, int(h * (0.30 if vertical else 0.14)), font, size + 8, EXPLAINER_TEAL.rstrip("&"), bold, int(h * 0.10))
+    lines = []
+    if title:
+        lines.append("Dialogue: 1,%s,%s,Title,,0,0,0,,{\\fad(150,250)}%s\\N{\\c&H00FFFFFF&\\fs%d}NASIL ÇALIŞIR?"
+                     % (ass_time(0), ass_time(title_seconds), ass_text(ai.tr_upper(title)), int(size * 0.55)))
+    for gs, ge, ws in groups:
+        parts = []
+        for x in ws:
+            word = ass_text(ai.tr_upper(x[2])).rstrip(".,;:!?…")
+            if word:
+                parts.append("{\\c%s}%s{\\c&H00FFFFFF&}" % (EXPLAINER_TEAL, word) if ai.norm(x[2]) in keys else word)
+        if not parts or ge - gs < 0.05:
+            continue
+        lines.append("Dialogue: 0,%s,%s,Word,,0,0,0,,{\\fscx80\\fscy80\\t(0,110,\\fscx100\\fscy100)}%s"
+                     % (ass_time(gs), ass_time(ge), " ".join(parts)))
+    return head + "\n".join(lines) + "\n"
+
+
 def story_cues(timed, max_chars=64):
     """Hikâye düzeni altyazısı: cümle cümle (en çok 2 satır, ~31 harf/satır), uzunsa son virgülden bölünür."""
     cues, cur = [], []
@@ -187,11 +280,12 @@ def parse_story(raw):
     for x in raw_scenes:
         if isinstance(x, dict) and str(x.get("say") or "").strip():
             scenes.append({"say": " ".join(str(x["say"]).split()), "query": str(x.get("query") or "").strip()[:60],
-                           "image": str(x.get("image") or "").strip()[:500]})
+                           "image": str(x.get("image") or "").strip()[:500], "key": str(x.get("key") or "").strip()[:40],
+                           **{k: " ".join(str(x.get(k) or "").split())[:60] for k in ("type", "show", "mark", "label", "sub")}})
     if scenes and not str(obj.get("script") or "").strip():
         obj["script"] = " ".join(sc["say"] for sc in scenes)
     if not str(obj.get("pixabay_query") or "").strip():
-        obj["pixabay_query"] = (scenes[0]["query"] if scenes else "")
+        obj["pixabay_query"] = (scenes[0]["query"] if scenes else "") or str(obj.get("title") or "")
     for k in ("title", "script", "caption", "pixabay_query"):
         if not str(obj.get(k) or "").strip():
             raise ValueError("Eksik alan: " + k)
@@ -505,6 +599,46 @@ def run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def finish_kinetic(story, cfg, audio, voice_engine, words, spans, total, w, h):
+    """Kinetik yazı: yazı sahneleri koyu kahve zemin, 'image' sahneleri 3D karakter görseli; yazılar ASS ile."""
+    want = [i for i, (_, _, sc) in enumerate(spans) if kn.scene_type(sc) == "image"]
+    pics, engines = {}, []
+    if want and os.environ.get("VIDEO_VISUALS", "ai") == "ai":
+        look = story.get("look") or kn.KINETIC_LOOK
+        imgs, engines = ai.make_images([spans[i][2]["image"] + ", " + look for i in want], OUT, w, h, render3d=True)
+        pics = dict(zip(want, imgs)) if len(imgs) == len(want) else {}
+    spans = [(s, e, sc if i in pics or kn.scene_type(sc) != "image" else {**sc, "type": "text"}) for i, (s, e, sc) in enumerate(spans)]
+    segments = []
+    for i, (start, end, sc) in enumerate(spans):
+        take, seg = end - start, OUT / ("seg_%02d.mp4" % i)
+        if i in pics:
+            src = ["-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(pics[i]),
+                   "-vf", kn.image_filter(w, h, take, ai.MOTIONS[i % len(ai.MOTIONS)])]
+        else:
+            src = ["-f", "lavfi", "-i", kn.background_filter(w, h, take)]
+        run(["ffmpeg", "-y"] + src + ["-t", "%.3f" % take, "-an", "-c:v", "libx264", "-preset", "veryfast",
+                                      "-pix_fmt", "yuv420p", str(seg)])
+        segments.append(seg)
+    silent, listing, ass = OUT / "silent.mp4", OUT / "concat.txt", OUT / "captions.ass"
+    listing.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in segments), encoding="utf-8")
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
+    font, bold = caption_font()
+    ass.write_text(kn.build_kinetic_ass(spans, w, h, font, bold), encoding="utf-8")
+    fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
+    music = pick_music()
+    mix = audio_mix(bool(music), total)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-y", "-i", str(silent), "-i", str(audio)]
+    if music:
+        cmd += ["-stream_loop", "-1", "-i", str(music)]
+    cmd += ["-filter_complex", "[0:v]subtitles=" + str(ass.resolve()) + fonts + "[vout]" + (";" + mix if mix else ""),
+            "-map", "[vout]", "-map", "[a]" if mix else "1:a:0", "-t", "%.3f" % total, "-c:v", "libx264", "-preset", "medium",
+            "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(OUT / "video.mp4")]
+    subprocess.run(cmd, check=True)
+    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1),
+                      "style": "kinetic", "scenes": len(spans), "clips": 0, "images": len(pics), "imageEngines": sorted(set(engines)),
+                      "voice": voice_engine, "timedWords": len(words), "music": bool(music)}, ensure_ascii=False))
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     cfg = settings()
@@ -514,14 +648,18 @@ def main():
     audio, words, voice_engine = make_voice(story, cfg)
     total = media_duration(audio)
     silent = OUT / "silent.mp4"
-    style = video_style(cfg["aspect"])
+    style = video_style(cfg["aspect"], cfg["prompt"])
     timed = ai.align_words(story["script"], words) if words else timed_by_chars(story["script"], total)
     spans = scene_spans(story["scenes"], timed, total)
     images, engines, plan = [], [], []
+    if style == "kinetic":
+        return finish_kinetic(story, cfg, audio, voice_engine, words, spans, total, w, h)
     if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
         look = story.get("look") or ""
+        if style == "explainer" and not look:
+            look = EXPLAINER_LOOK
         images, engines = ai.make_images([sc["image"] + (", " + look if look else "") for _, _, sc in spans], OUT, w, h,
-                                         wide=(style == "story"))
+                                         wide=(style == "story"), render3d=(style == "explainer"))
         if len(images) != len(spans):
             images = []  # sahne ile görsel sırası kaymasın
     if not images:
@@ -561,6 +699,10 @@ def main():
     fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
     if style == "story":  # örnekteki gibi: cümle görselin altında, ilerleme çubuğu yok (TikTok kendi çubuğunu gösterir)
         ass.write_text(build_story_ass(story_cues(timed), w, h), encoding="utf-8")
+        vf = "subtitles=" + str(ass.resolve()) + fonts
+    elif style == "explainer":  # örnek kanal gibi ilerleme çubuğu yok, kelimeler hep açık
+        ass.write_text(build_explainer_ass(group_words(timed, 2, 15), explainer_keys(story["scenes"]), story["title"], w, h),
+                       encoding="utf-8")
         vf = "subtitles=" + str(ass.resolve()) + fonts
     else:
         ass.write_text(build_ass(group_words(timed, 2, 14), story["title"], w, h), encoding="utf-8")

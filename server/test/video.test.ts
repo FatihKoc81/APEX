@@ -134,6 +134,17 @@ test("POST /video sends publish only when the owner asks for it", async () => {
   assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, publish: "evet" }) })).status, 400);
 });
 
+test("POST /video sends style only when given and checks it", async () => {
+  github = () => new Response(null, { status: 204 });
+  const r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, style: "explainer" }) });
+  assert.equal(r.status, 202);
+  assert.equal(calls[0].body.inputs.style, "explainer");
+  await api("/video", { method: "POST", body: JSON.stringify(good) });
+  assert.equal("style" in calls[1].body.inputs, false);
+  assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, style: "pixar" }) })).status, 400);
+  assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, style: "kinetic" }) })).status, 202);
+});
+
 test("a run where only the upload step failed still hands out the video", async () => {
   github = (c: Call) => {
     if (c.url.endsWith("/actions/runs/7/jobs")) return json({ jobs: [{ steps: [{ name: "Generate video", conclusion: "success" }, { name: "Yayınla (TikTok, Reels, Shorts)", conclusion: "failure" }] }] });

@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -31,6 +31,8 @@ type Def = {
   id: ProviderId; label: string; kind: "openai" | "anthropic";
   keyEnvs: string[]; baseUrl?: string; baseUrlEnv?: string;
   modelEnv: string; defaultModel: string;
+  /** Never part of automatic fallback; used only when the owner picks it in the app. */
+  explicitOnly?: boolean;
 };
 
 const DEFS: Def[] = [
@@ -42,12 +44,18 @@ const DEFS: Def[] = [
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
   { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
+  // Uncensored ("heretic") open model on the owner's Modal account (owner decision 2026-11-27, Modal free credits,
+  // spend limit $0). No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
+  // Deployed by .github/workflows/heretic-modal.yml; scales to zero, so the first answer waits for a cold start.
+  { id: "heretic", label: "Heretic (sansürsüz)", kind: "openai", keyEnvs: ["HERETIC_API_KEY"], baseUrlEnv: "HERETIC_BASE_URL", modelEnv: "HERETIC_MODEL", defaultModel: "heretic", explicitOnly: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
 ];
 
 export const PROVIDER_IDS = DEFS.map(d => d.id);
+export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
+const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id));
 
 function env(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -83,8 +91,8 @@ export function providerConfigs(): ProviderConfig[] {
 /** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
 export function providerOrder(): ProviderId[] {
   const raw = env("APEX_PROVIDER_ORDER");
-  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...PROVIDER_IDS])];
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => AUTO_PROVIDER_IDS.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...AUTO_PROVIDER_IDS])];
 }
 
 // ---- health / cooldown -----------------------------------------------------
@@ -143,7 +151,9 @@ export function kindFromStatus(status: number, message = ""): ErrorKind {
 export const SYSTEM_PROMPT =
   "Sen APEX'sin: çoklu yapay zekâ destekli bir komuta merkezi asistanı. Kullanıcıya varsayılan olarak Türkçe, " +
   "açık, doğrudan ve doğru yanıt ver. Basit sorulara kısa cevap ver; gerektiğinde madde ve kod blokları kullan. " +
-  "Bilmediğin bir şeyi uydurma, emin değilsen söyle. Yapmadığın bir dış işlemi yapılmış gibi anlatma.";
+  "Bilmediğin bir şeyi uydurma, emin değilsen söyle. Yapmadığın bir dış işlemi yapılmış gibi anlatma. " +
+  "Kullanıcı bir iş isterse ona 'şunu yapın' diye talimat verme; metin, kod veya dosya olarak işi doğrudan kendin yap. " +
+  "Bir uygulamada veya depoda kod değişikliği gerekiyorsa bunu görev olarak yapabileceğini söyle: 'Kendini güncelle: …' ya da depo adıyla emir versin.";
 
 type CallInput = { system: string; messages: ChatMessage[]; attachments: Attachment[]; maxTokens: number; signal: AbortSignal };
 
@@ -352,11 +362,14 @@ export type ChatOptions = {
 
 export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const started = Date.now();
-  const perAttempt = opts.timeoutMs ?? Number(env("APEX_PROVIDER_TIMEOUT_MS") ?? 45_000);
-  const budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
+  // Heretic runs on a GPU that scales to zero: a cold start takes 1-2 minutes (the app waits 180 s).
+  const cold = opts.provider === "heretic";
+  const perAttempt = opts.timeoutMs ?? Number(env(cold ? "HERETIC_TIMEOUT_MS" : "APEX_PROVIDER_TIMEOUT_MS") ?? (cold ? 150_000 : 45_000));
+  const budget = opts.budgetMs ?? (cold ? perAttempt + 10_000 : Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000));
   const configs = new Map(providerConfigs().map(c => [c.id, c]));
   const order = providerOrder().filter(id => configs.get(id)!.configured);
-  if (!order.length) throw new AllProvidersFailedError([], "Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok. Render ortamına en az bir API anahtarı ekleyin.");
+  const pickedExplicit = opts.provider && opts.provider !== "auto" && configs.get(opts.provider)?.configured;
+  if (!order.length && !pickedExplicit) throw new AllProvidersFailedError([], "Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok. Render ortamına en az bir API anahtarı ekleyin.");
 
   let queue: ProviderId[];
   const requested = opts.provider && opts.provider !== "auto" ? opts.provider : undefined;
@@ -411,7 +424,7 @@ export async function testProviders(timeoutMs = 20_000) {
   return Promise.all(configs.map(async cfg => {
     if (!cfg.configured) return { provider: cfg.id, label: cfg.label, configured: false, ok: false, missing: cfg.missing };
     try {
-      const r = await chat({ messages: [{ role: "user", content: "Sadece 'tamam' yaz." }], provider: cfg.id, strict: true, maxTokens: 16, timeoutMs, budgetMs: timeoutMs + 1000 });
+      const r = await chat({ messages: [{ role: "user", content: "Sadece 'tamam' yaz." }], provider: cfg.id, strict: true, maxTokens: 16, timeoutMs: cfg.id === "heretic" ? 150_000 : timeoutMs, budgetMs: (cfg.id === "heretic" ? 150_000 : timeoutMs) + 1000 });
       return { provider: cfg.id, label: cfg.label, configured: true, ok: true, model: r.model, latencyMs: r.latencyMs, sample: r.reply.slice(0, 40) };
     } catch (e: any) {
       const a: Attempt | undefined = e?.attempts?.[0];

@@ -183,6 +183,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   mipmaps and the adaptive foreground (logo fills the 72 dp visible area on black).
 - Android update prompt (2026-11-25, like the owner's F-TRADE card): `showUpdateCard` — navy card, 24 dp corners,
   blue outline, outlined "İNDİR VE KUR" (blue) and "ŞİMDİ DEĞİL" (grey) buttons.
+  2026-11-27 (owner: "güncelleme butonu Arena ile aynı olsun"): same colours/sizes as ARENA's `guncelleme.js`; the card
+  stays open and downloads inside it ("İNDİRİLİYOR %N" + progress bar, DownloadManager polled), then opens the installer
+  and the button turns "KUR"; without install permission it opens that setting and continues when allowed.
+  Opening the drawer (menu button or swipe) now hides the keyboard (`drawerKeyboard`).
 - Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,
   light icons); composer is one pill with `+` inside on the left.
 - Live voice: `/chat` takes `voice: true` → `VOICE_SYSTEM_PROMPT` (short, spoken, no markdown), 400 tokens,

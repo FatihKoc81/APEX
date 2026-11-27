@@ -109,51 +109,12 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
                 }
                 if (downloadUrl != null) break
             }
+            val apkUrl = downloadUrl
             activity.runOnUiThread {
-                if (downloadUrl.isNullOrBlank()) {
+                if (apkUrl.isNullOrBlank()) {
                     android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
                 } else {
-                    showUpdateCard(activity, "$appTitle güncellemesi", "$releaseName sürümü indirilsin ve kurulsun mu?") {
-                            try {
-                                if (android.os.Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
-                                    val settings = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        android.net.Uri.parse("package:" + activity.packageName))
-                                    activity.startActivity(settings)
-                                    android.widget.Toast.makeText(activity, "Bu uygulama için APK yükleme iznini açıp tekrar Güncelle'ye dokunun.", android.widget.Toast.LENGTH_LONG).show()
-                                } else {
-                                    val manager = activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-                                    val req = android.app.DownloadManager.Request(android.net.Uri.parse(downloadUrl))
-                                        .setTitle("$appTitle güncellemesi")
-                                        .setDescription("APK indiriliyor")
-                                        .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                        .setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, "$prefix-update.apk")
-                                    val downloadId = manager.enqueue(req)
-                                    val receiver = object : android.content.BroadcastReceiver() {
-                                        override fun onReceive(context: android.content.Context, intent: Intent) {
-                                            if (intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != downloadId) return
-                                            try {
-                                                val apkUri = manager.getUriForDownloadedFile(downloadId) ?: throw IllegalStateException("İndirilen APK bulunamadı")
-                                                val install = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(apkUri, "application/vnd.android.package-archive")
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                                activity.startActivity(install)
-                                            } catch (e: Exception) {
-                                                android.widget.Toast.makeText(activity, e.message ?: "Kurulum başlatılamadı", android.widget.Toast.LENGTH_LONG).show()
-                                            } finally {
-                                                try { activity.unregisterReceiver(this) } catch (_: Exception) {}
-                                            }
-                                        }
-                                    }
-                                    val filter = android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-                                    if (android.os.Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-                                    else @Suppress("DEPRECATION") activity.registerReceiver(receiver, filter)
-                                    android.widget.Toast.makeText(activity, "APK indiriliyor. Tamamlanınca kurulum açılacak.", android.widget.Toast.LENGTH_LONG).show()
-                                }
-                            } catch (e: Exception) {
-                                android.widget.Toast.makeText(activity, e.message ?: "Güncelleme başlatılamadı", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                    }
+                    showUpdateCard(activity, "$appTitle güncellemesi", "${if (releaseName.startsWith(appTitle, true)) releaseName else "$appTitle $releaseName"} sürümü indirilsin ve kurulsun mu?", apkUrl, "$prefix-update.apk")
                 }
             }
         } catch (e: Exception) {
@@ -164,53 +125,142 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
     }.start()
 }
 
-/** Update prompt styled like the owner's F-TRADE card: dark navy, rounded corners, blue outline, outlined buttons. */
-private fun showUpdateCard(activity: ComponentActivity, title: String, message: String, onInstall: () -> Unit) {
+/**
+ * Update card exactly like ARENA's (owner 2026-11-27, ARENA `guncelleme.js`): navy #0B1528 card, 2 dp #2F7BE5 outline,
+ * 24 dp corners; "İNDİR VE KUR" downloads inside the card (button "İNDİRİLİYOR %N" + progress bar), then opens the
+ * installer and the button becomes "KUR". If APK installs are not allowed, it opens that setting and continues by itself
+ * when the owner comes back. "ŞİMDİ DEĞİL" (or a tap outside) closes it.
+ */
+private fun showUpdateCard(activity: ComponentActivity, title: String, message: String, url: String, fileName: String) {
     val density = activity.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).toInt()
     fun outline(radiusDp: Int, fill: Int, stroke: Int) = android.graphics.drawable.GradientDrawable().apply {
-        cornerRadius = px(radiusDp).toFloat(); setColor(fill); setStroke(px(2), stroke)
+        cornerRadius = px(radiusDp).toFloat(); setColor(fill); if (stroke != 0) setStroke(px(2), stroke)
     }
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
     val dialog = android.app.Dialog(activity)
     val card = android.widget.LinearLayout(activity).apply {
         orientation = android.widget.LinearLayout.VERTICAL
-        setPadding(px(22), px(22), px(22), px(20))
-        background = outline(24, 0xFF0B1424.toInt(), 0xFF2A6FD6.toInt())
+        setPadding(px(22), px(26), px(22), px(22))
+        background = outline(24, 0xFF0B1528.toInt(), 0xFF2F7BE5.toInt())
     }
     card.addView(android.widget.TextView(activity).apply {
         text = title.uppercase(Locale("tr", "TR"))
         setTextColor(android.graphics.Color.WHITE)
-        textSize = 18f
-        letterSpacing = 0.04f
+        textSize = 21f
+        letterSpacing = 0.02f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
     })
-    card.addView(android.widget.TextView(activity).apply {
+    val body = android.widget.TextView(activity).apply {
         text = message
-        setTextColor(0xFFAEB9CC.toInt())
-        textSize = 15f
-        setLineSpacing(0f, 1.15f)
-        setPadding(0, px(10), 0, 0)
-    })
-    fun button(label: String, stroke: Int, textColor: Int, topDp: Int, onClick: () -> Unit) {
-        card.addView(android.widget.TextView(activity).apply {
-            text = label
-            gravity = android.view.Gravity.CENTER
-            setTextColor(textColor)
-            textSize = 15f
-            letterSpacing = 0.03f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = outline(16, android.graphics.Color.TRANSPARENT, stroke)
-            isClickable = true
-            setOnClickListener { dialog.dismiss(); onClick() }
-        }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(52)).apply { topMargin = px(topDp) })
+        setTextColor(0xFFC9D3E6.toInt())
+        textSize = 16f
+        setLineSpacing(0f, 1.2f)
+        setPadding(0, px(12), 0, 0)
     }
-    button("İNDİR VE KUR", 0xFF2F8BFF.toInt(), 0xFF4DA8FF.toInt(), 22, onInstall)
-    button("ŞİMDİ DEĞİL", 0xFF566275.toInt(), 0xFFC5CEDC.toInt(), 12) {}
+    card.addView(body)
+    // Progress bar (hidden until the download starts), like ARENA's .ar-gunc-cubuk.
+    val track = android.widget.FrameLayout(activity).apply { background = outline(99, 0xFF1B2A47.toInt(), 0); visibility = android.view.View.GONE }
+    val fill = android.view.View(activity).apply {
+        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(0xFF2F7BE5.toInt(), 0xFF4EA0FF.toInt())).apply { cornerRadius = px(99).toFloat() }
+    }
+    track.addView(fill, android.widget.FrameLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+    card.addView(track, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(8)).apply { topMargin = px(14) })
+    fun progress(pct: Int?) {
+        if (pct == null) { track.visibility = android.view.View.GONE; return }
+        track.visibility = android.view.View.VISIBLE
+        track.post { fill.layoutParams = fill.layoutParams.apply { width = track.width * pct.coerceIn(0, 100) / 100 }; fill.requestLayout() }
+    }
+    fun button(label: String, stroke: Int, textColor: Int, topDp: Int) = android.widget.TextView(activity).apply {
+        text = label
+        gravity = android.view.Gravity.CENTER
+        setTextColor(textColor)
+        textSize = 16f
+        letterSpacing = 0.03f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        background = outline(18, android.graphics.Color.TRANSPARENT, stroke)
+        isClickable = true
+        card.addView(this, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(54)).apply { topMargin = px(topDp) })
+    }
+    val install = button("İNDİR VE KUR", 0xFF2F7BE5.toInt(), 0xFF4EA0FF.toInt(), 22)
+    val later = button("ŞİMDİ DEĞİL", 0xFF4D5A70.toInt(), 0xFFC9D3E6.toInt(), 12)
+    val manager = activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+    var downloadId = -1L
+    var downloaded: android.net.Uri? = null
+    var open = true
+    fun canInstall() = android.os.Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()
+    fun launchInstaller() {
+        val apk = downloaded ?: return
+        if (!canInstall()) {
+            body.text = "İndirme tamam (%100). Açılan ekranda “Bu kaynaktan izin ver”i aç ve geri dön; kurulum kendiliğinden başlar."
+            activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + activity.packageName)))
+            fun waitForPermission() { main.postDelayed({ if (!open) return@postDelayed; if (canInstall()) launchInstaller() else waitForPermission() }, 1000) }
+            waitForPermission()
+            return
+        }
+        body.text = "İndirme tamam (%100). Kurulum ekranında “Güncelle”ye dokun."
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apk, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (e: Exception) { body.text = "Kurulum başlatılamadı: ${e.message ?: e}" }
+    }
+    fun failed(reason: String) {
+        install.isEnabled = true; install.text = "İNDİR VE KUR"; progress(null)
+        body.text = "Güncelleme başlatılamadı: $reason"
+    }
+    fun poll() {
+        main.postDelayed({
+            if (!open || downloadId < 0) return@postDelayed
+            try {
+                manager.query(android.app.DownloadManager.Query().setFilterById(downloadId)).use { c ->
+                    if (!c.moveToFirst()) { failed("indirme kayboldu"); return@postDelayed }
+                    val status = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                    val done = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    when (status) {
+                        android.app.DownloadManager.STATUS_SUCCESSFUL -> {
+                            progress(100); install.isEnabled = true; install.text = "KUR"
+                            downloaded = manager.getUriForDownloadedFile(downloadId)
+                            if (downloaded == null) failed("indirilen APK bulunamadı") else launchInstaller()
+                        }
+                        android.app.DownloadManager.STATUS_FAILED -> failed("indirme başarısız oldu")
+                        else -> {
+                            if (total > 0) { val pct = (done * 100 / total).toInt(); install.text = "İNDİRİLİYOR %$pct"; progress(pct) }
+                            else install.text = "İNDİRİLİYOR… ${done / 1_048_576} MB"
+                            poll()
+                        }
+                    }
+                }
+            } catch (e: Exception) { failed(e.message ?: "bilinmeyen hata") }
+        }, 400)
+    }
+    install.setOnClickListener {
+        if (downloaded != null) { launchInstaller(); return@setOnClickListener }
+        if (downloadId >= 0) return@setOnClickListener
+        try {
+            java.io.File(activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), fileName).delete()
+            val req = android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                .setTitle(title)
+                .setDescription("APK indiriliyor")
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
+            downloadId = manager.enqueue(req)
+            install.isEnabled = false; install.text = "İNDİRİLİYOR %0"; progress(0)
+            body.text = "${title.substringBefore(" ")} indiriliyor, uygulamadan çıkma."
+            poll()
+        } catch (e: Exception) { downloadId = -1L; failed(e.message ?: "bilinmeyen hata") }
+    }
+    later.setOnClickListener { dialog.dismiss() }
+    dialog.setOnDismissListener { open = false }
     dialog.setContentView(card)
     dialog.window?.apply {
         setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         setLayout(activity.resources.displayMetrics.widthPixels - px(40), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
+    dialog.setCanceledOnTouchOutside(true)
     dialog.show()
 }
 
@@ -1333,6 +1383,13 @@ fun ApexHome() {
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         fun closeDrawer() { scope.launch { drawerState.close() } }
+        // Owner 2026-11-27: opening the drawer (button or swipe) while typing must close the keyboard.
+        val drawerKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        val drawerFocus = androidx.compose.ui.platform.LocalFocusManager.current
+        androidx.compose.runtime.LaunchedEffect(drawerState) {
+            androidx.compose.runtime.snapshotFlow { drawerState.targetValue == DrawerValue.Open || drawerState.isAnimationRunning && drawerState.currentValue == DrawerValue.Closed }
+                .collect { opening -> if (opening) { drawerKeyboard?.hide(); drawerFocus.clearFocus(force = true) } }
+        }
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = !liveVoice,
@@ -1564,7 +1621,7 @@ fun ApexHome() {
                 ).padding(bottom = 18.dp)
             ) {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 4.dp).height(HeaderHeight), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }) {
+                    IconButton(onClick = { drawerKeyboard?.hide(); drawerFocus.clearFocus(force = true); scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }) {
                         TwoLineMenuIcon(TextMain)
                     }
                     Box(Modifier.weight(1f, fill = false)) {

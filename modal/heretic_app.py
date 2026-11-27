@@ -25,6 +25,8 @@ image = (
         # tanımıyor (2026-11-27 kurulumu bu yüzden açılmadı). Aynı tokenizer.json'u hızlı tokenizer olarak okut.
         "python -c \"import json; p='/model/tokenizer_config.json'; c=json.load(open(p)); "
         "c['tokenizer_class']='PreTrainedTokenizerFast' if c.get('tokenizer_class')=='TokenizersBackend' else c.get('tokenizer_class'); "
+        "x=c.get('extra_special_tokens'); "
+        "(isinstance(x, list) and (c.pop('extra_special_tokens'), c.setdefault('additional_special_tokens', x))); "
         "json.dump(c, open(p, 'w'))\"",
     )
 )

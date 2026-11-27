@@ -33,5 +33,5 @@ def serve():
     subprocess.Popen([
         "vllm", "serve", "/model", "--served-model-name", "heretic", "--host", "0.0.0.0", "--port", "8000",
         "--api-key", os.environ["HERETIC_API_KEY"], "--max-model-len", str(MAX_LEN),
-        "--gpu-memory-utilization", "0.92", "--enforce-eager", "--disable-log-requests",
+        "--gpu-memory-utilization", "0.92", "--enforce-eager",
     ])

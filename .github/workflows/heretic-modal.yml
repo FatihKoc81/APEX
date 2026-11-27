@@ -79,8 +79,8 @@ jobs:
         if: ${{ inputs.test }}
         run: |
           start=$(date +%s)
-          for i in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/health" || true)
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 40 "$URL/health" || true)
             [ "$code" = "200" ] && break
             sleep 10
           done
@@ -91,6 +91,9 @@ jobs:
               -d '{"model":"heretic","max_tokens":60,"messages":[{"role":"user","content":"Türkçe tek cümleyle kendini tanıt."}]}' \
               | python -c "import json,sys; d=json.load(sys.stdin); print('Cevap:', d['choices'][0]['message']['content'][:300])"
           fi
+      - name: Modal günlüğü (hata olursa)
+        if: failure()
+        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -v "^\s*$" | tail -80 || true
       - name: Özet
         if: always()
         run: |

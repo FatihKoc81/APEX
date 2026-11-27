@@ -261,3 +261,22 @@ class ReadWavTests(unittest.TestCase):
                 w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"\0" * 8)
             self.assertIsNone(dp.read_wav16k(p))
             self.assertIsNone(dp.read_wav16k(Path(d) / "yok.wav"))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg yok")
+class VoiceTrackWavTests(unittest.TestCase):
+    def test_wav_engine_does_not_overwrite_its_input(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def tts(text, dst, voice):
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                "sine=frequency=300:duration=1", "-ar", "24000", str(dst)], check=True)
+            segs = [dp.Segment(0.0, 1.5, "a"), dp.Segment(2.0, 3.0, "b")]
+            for s in segs:
+                s.tr = s.text
+            from unittest import mock
+            with mock.patch.object(dp, "OUT", Path(d)):
+                track, places, durs = dp.voice_track(segs, 4.0, tts, "v", Path(d) / "tts", ext="wav")
+            self.assertTrue(track.exists())
+            self.assertEqual(len(durs), 2)
+            self.assertTrue((Path(d) / "tts" / "raw_0000.wav").exists())

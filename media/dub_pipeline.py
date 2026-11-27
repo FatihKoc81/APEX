@@ -454,7 +454,7 @@ def voice_track(segments, total, tts_fn, voice, workdir, voice_of=None, ext="mp3
     workdir.mkdir(parents=True, exist_ok=True)
     clips, durs = [], []
     for i, s in enumerate(segments):
-        raw = workdir / ("tts_%04d.%s" % (i, ext))
+        raw = workdir / ("raw_%04d.%s" % (i, ext))  # ext=wav (ses klonu) olunca tts_*.wav ile çakışmasın
         tts_fn(s.tr, raw, voice_of(s) if voice_of else voice)
         slot_end = segments[i + 1].start if i + 1 < len(segments) else total
         speed = speed_for(media_duration(raw), slot_end - s.start)

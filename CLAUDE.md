@@ -73,7 +73,11 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Owner decision (2026-11-24, "güvenlik falan boş ver"): APEX may change ANY path of any of the owner's
   repos (no `SELF_ROOTS` list; secret files are still never written) and dispatch workflows in any of them;
   after red/running checks the owner's "yap"/"yine de birleştir" (`isForceMergeCommand`) sends `force:true`.
-  The owner's final word stays the only gate: nothing merges without it.
+  Owner decision 2026-11-27 ("Direkt birleştirsin. Uygulasın bundan sonra tüm emirlerimi."): a COMPLETED task merges its
+  PRs itself (`autoMergeTask` in `worker.ts`, before the status turns completed): waits 60 s for CI to register, then for
+  running checks up to `APEX_AUTO_MERGE_WAIT_MIN` (15) and merges anyway after that; a PR with FAILED checks or a conflict
+  is not merged (the app shows why; "yap" forces it). Results are `merges` in `GET /tasks/:id`; the app no longer asks
+  "Birleştireyim mi?". `APEX_AUTO_MERGE=false` brings the question back.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write

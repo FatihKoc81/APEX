@@ -515,6 +515,46 @@ test("APEX merges its own PRs only when checks are green, and only on the owner'
   assert.equal((await post(`/tasks/${id}/merge`, token, { confirm: true })).status, 409);
 });
 
+test("a completed task merges its own PRs without asking; running checks are waited for, red ones are not merged", async () => {
+  const worker = await import("../src/worker.js");
+  const { db } = await import("../src/db.js");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const merged: string[] = [];
+  const id = worker.createTask("Apex ana sayfa, V ile D'nin yerini değiştir");
+  worker.setTaskControl(id, "cancel");
+  const branch = `apex/${id.slice(0, 8)}`;
+  const prs: Record<number, any> = {
+    1: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "g" }, title: "green" },
+    2: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "r" }, title: "red" },
+    3: { state: "open", merged: false, mergeable: true, head: { ref: branch, sha: "w" }, title: "slow" },
+  };
+  const runs: Record<string, any[]> = {
+    g: [{ name: "build", status: "completed", conclusion: "success" }],
+    r: [{ name: "build", status: "completed", conclusion: "failure" }],
+    w: [{ name: "build", status: "in_progress", conclusion: null }],
+  };
+  const list = [1, 2, 3].map(n => ({ repo: "FatihKoc81/APEX", number: n, url: `u${n}`, branch }));
+  db.prepare("UPDATE tasks SET result=? WHERE id=?").run(JSON.stringify({ notes: "", transcript: ["bitti"], prs: list }), id);
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      let m = u.match(/pulls\/(\d+)\/merge$/); if (m && init.method === "PUT") { merged.push(m[1]); prs[Number(m[1])].merged = true; return ok({ merged: true }); }
+      m = u.match(/pulls\/(\d+)$/); if (m) return ok(prs[Number(m[1])]);
+      m = u.match(/commits\/(\w+)\/check-runs/); if (m) return ok({ check_runs: runs[m[1]] ?? [] });
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const r = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 30, pollMs: 10 });
+    assert.deepEqual(r.map(x => x.merged), [true, false, true]);
+    assert.match(r[1].reason!, /başarısız/);
+    assert.deepEqual(merged, ["1", "3"], "the slow one is merged once the wait is over, the red one never");
+    const task = worker.getTask(id);
+    assert.deepEqual(task.merges.map((x: any) => x.merged), [true, false, true]);
+    process.env.APEX_AUTO_MERGE = "false";
+    assert.deepEqual(await worker.autoMergeTask(id, { firstDelayMs: 0 }), []);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; delete process.env.APEX_AUTO_MERGE; }
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

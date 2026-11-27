@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js";
-import { sanitizeError } from "./logger.js";
+import { log, sanitizeError } from "./logger.js";
 import { chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
 
@@ -55,6 +55,9 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
      try { const args=JSON.parse(call.function.arguments||"{}"); result=await executeGithubTool(call.function.name,args,ctx); }
      catch(e:any) { result=JSON.stringify({success:false,error:e.message||String(e)}); }
      toolsExecuted=true;
+     // Which tool ran and whether it worked (no arguments or file contents).
+     let ok=true; try { ok=JSON.parse(result)?.success!==false; } catch {}
+     log.info("executor.tool",{provider,round,tool:call.function.name,ok,bytes:result.length,...(ok?{}:{error:sanitizeError(result,200)})});
      messages.push({role:"tool",tool_call_id:call.id,content:result});
    }
  }

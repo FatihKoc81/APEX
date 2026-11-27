@@ -99,6 +99,31 @@ class KaggleJobTests(unittest.TestCase):
             self.assertTrue((out / "video_dublaj.mp4").exists())
             self.assertFalse((out / "error.txt").exists())
 
+    def test_stage_page_url_makes_private_dataset(self):
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            ds = kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc?si=x",
+                          fetch=lambda url, dst: (got.append(url), Path(dst).write_bytes(b"v")))
+            self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
+            meta = json.loads((Path(d) / "dataset-metadata.json").read_text())
+            self.assertEqual(meta["id"], ds)
+            self.assertTrue((Path(d) / "source.mp4").exists())
+            self.assertEqual(kj.stage(d, "fatih", OK["job_id"], "https://example.com/v.mp4"), "")
+
+            def boom(url, dst):
+                raise RuntimeError("Sign in to confirm you're not a bot")
+            self.assertEqual(kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc", fetch=boom), "")
+            kid = kj.build(d, "fatih", OK["job_id"], "https://youtu.be/abc", "", "false", "true", source_dataset=ds)
+            meta = json.loads((Path(d) / "kernel-metadata.json").read_text())
+            self.assertEqual(meta["dataset_sources"], [ds])
+            self.assertIn('glob.glob("/kaggle/input/**/source.mp4", recursive=True)',
+                          (Path(d) / "run.py").read_text())
+
+    def test_wait_dataset(self):
+        seq = iter(["Dataset is pending", "ready"])
+        self.assertTrue(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: next(seq)))
+        self.assertFalse(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: "error"))
+
     def test_build_rejects_bad_username(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             kj.build(d, "", OK["job_id"], OK["source_url"], "", "false", "true")

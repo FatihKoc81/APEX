@@ -43,7 +43,14 @@ try:
     sh(["git", "clone", "-q", "--depth", "1", "-b", P["ref"], P["repo"], W + "/repo"])
     base = ["demucs==4.0.1", "faster-whisper==1.1.1", "edge-tts==7.3.1", "sentencepiece", "requests",
             "transformers>=4.56", "accelerate", "yt-dlp[default]", "deno"]  # Qwen3; yt-dlp YouTube için deno ister
-    cmd = [sys.executable, "dub_clone.py", P["source_url"], "--izinli", "--whisper-model", "medium",
+    src = P["source_url"]
+    if P.get("source_dataset"):  # GitHub'da indirilip özel Kaggle veri seti olarak bağlandı
+        import glob
+        found = sorted(glob.glob("/kaggle/input/**/source.mp4", recursive=True))
+        print("Hazır kaynak:", found[:1] or "bulunamadı, bağlantıdan indirilecek", flush=True)
+        if found:
+            src = found[0]
+    cmd = [sys.executable, "dub_clone.py", src, "--izinli", "--whisper-model", "medium",
            "--voice-engine", P["voice_engine"]]
     if P["voice_engine"] == "chatterbox":  # MIT; kendi torch/transformers sürümleri ayrı ortamda
         sh([sys.executable, "-m", "pip", "install", "-q", "virtualenv"] + base)
@@ -99,7 +106,8 @@ def validate(job_id, source_url, source_lang, consent):
         raise ValueError("Videonun hakları ve ses sahiplerinin izni onaylanmalı.")
 
 
-def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox"):
+def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox",
+          source_dataset=""):
     validate(job_id, source_url, source_lang, consent)
     voice_engine = (voice_engine or "chatterbox").strip().lower()
     if voice_engine not in ENGINES:
@@ -108,17 +116,56 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
         raise ValueError("KAGGLE_USERNAME eksik veya geçersiz.")
     slug = "dublaj-" + job_id
     params = {"repo": REPO, "subdir": SUBDIR, "ref": ref, "source_url": source_url, "source_lang": source_lang,
-              "lipsync": lipsync == "true", "voice_engine": voice_engine}
+              "lipsync": lipsync == "true", "voice_engine": voice_engine, "source_dataset": source_dataset or ""}
     encoded = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "run.py").write_text(KERNEL.replace("__PARAMS__", encoded), encoding="utf-8")
     meta = {"id": "%s/%s" % (username, slug), "title": slug, "code_file": "run.py",
             "language": "python", "kernel_type": "script", "is_private": True,
-            "enable_gpu": True, "enable_internet": True, "dataset_sources": [],
+            "enable_gpu": True, "enable_internet": True,
+            "dataset_sources": [source_dataset] if source_dataset else [],
             "competition_sources": [], "kernel_sources": []}
     (out / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return meta["id"]
+
+
+def stage(out, username, job_id, source_url, fetch=None):
+    """YouTube gibi sayfa bağlantılarını GitHub makinesinde indirir (YouTube Kaggle'ı bot sayıyor) ve
+    özel bir Kaggle veri seti klasörü hazırlar. Veri seti kimliğini, indirilemezse "" döndürür."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import dub_pipeline as dp
+    if not dp.is_page_url(source_url or ""):
+        return ""
+    if not JOB_RE.match(job_id or "") or not re.match(r"^[A-Za-z0-9_-]{1,64}$", username or ""):
+        raise ValueError("job_id veya KAGGLE_USERNAME geçersiz.")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        (fetch or dp.fetch_with_ytdlp)(source_url, out / "source.mp4")
+    except Exception as e:  # çekirdek bağlantıyı kendisi dener
+        print("UYARI: kaynak GitHub'da indirilemedi:", str(e)[:600], flush=True)
+        return ""
+    dataset = "%s/dublaj-kaynak-%s" % (username, job_id)
+    meta = {"title": "dublaj-kaynak-" + job_id, "id": dataset, "licenses": [{"name": "unknown"}]}
+    (out / "dataset-metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    return dataset
+
+
+def wait_dataset(dataset, interval=15, limit_minutes=20, sleep=time.sleep, status_fn=None):
+    def default_status():
+        r = subprocess.run(["kaggle", "datasets", "status", dataset], capture_output=True, text=True)
+        return r.stdout + r.stderr
+    status_fn = status_fn or default_status
+    for _ in range(int(limit_minutes * 60 / interval)):
+        t = status_fn().strip().lower()
+        print("Veri seti durumu:", t[-80:], flush=True)
+        if "ready" in t:
+            return True
+        if "error" in t or "fail" in t:
+            return False
+        sleep(interval)
+    return False
 
 
 def parse_status(text):
@@ -153,14 +200,30 @@ def main(argv=None):
     b.add_argument("--out", default="kernel")
     w = sub.add_parser("wait")
     w.add_argument("kernel_id")
+    st = sub.add_parser("stage")
+    st.add_argument("--out", default="srcdata")
+    wd = sub.add_parser("wait-dataset")
+    wd.add_argument("dataset")
     a = ap.parse_args(argv)
+    e = os.environ
+    gh = e.get("GITHUB_OUTPUT")
+    if a.cmd == "stage":
+        ds = stage(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""), e.get("SOURCE_URL", ""))
+        print("Veri seti:", ds or "yok")
+        if gh:
+            with open(gh, "a") as f:
+                f.write("dataset=%s\n" % ds)
+        return
+    if a.cmd == "wait-dataset":
+        if not wait_dataset(a.dataset):
+            print("UYARI: veri seti hazır olmadı; çekirdek bağlantıyı kendisi dener.", flush=True)
+        return
     if a.cmd == "build":
-        e = os.environ
         kid = build(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""),
                     e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""), e.get("LIPSYNC", "false"),
-                    e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"))
+                    e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"),
+                    e.get("SOURCE_DATASET", ""))
         print(kid)
-        gh = e.get("GITHUB_OUTPUT")
         if gh:
             with open(gh, "a") as f:
                 f.write("kernel_id=%s\n" % kid)

@@ -67,6 +67,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   `Claude <id> <repo>`). Secrets in APEX Actions: `CLAUDE_CODE_OAUTH_TOKEN` (subscription) or `ANTHROPIC_API_KEY` (billed per
   token — the owner's explicit "Claude" order is the approval), and `APEX_REPO_TOKEN` (fine-grained PAT, All repositories,
   Contents + Pull requests + Workflows write) for repos other than APEX. Unit tests only; no real run yet.
+  Owner decision (2026-11-27): Claude is the CEO there and delegates through the APEX command structure —
+  `.github/claude/apex-agents.mjs` (on PATH as `apex`): `apex code` (OpenCode, free model, edits the checkout),
+  `apex ask --role <id>` (roles parsed from `hierarchy.ts`, free lanes Groq → Gemini → OpenRouter → EVREN),
+  `apex ask --lane openai` (paid, only after the free lanes failed twice), Claude writes code itself last; `apex ledger`
+  (JSONL in `$APEX_LEDGER`, no keys) goes into the PR body. CEO model: repository variable `CLAUDE_TASK_MODEL`
+  (default `sonnet`). Lane keys from Actions secrets GROQ/GEMINI/OPENROUTER/EVREN/OPENAI_API_KEY. Not verified that
+  claude-code-action passes the step env through to Claude's Bash tool (first real run will show it).
 - `server/src/github.ts` — executor GitHub tools (owner decision 2026-11-24): every ordered app gets its
   OWN new private repo under the owner (`create_repo`, then `write_files`/`upload_files` to its main —
   only for repos created in that task, `ctx.createdRepos`; every EXISTING project such as VIDEO-OTOMASYON

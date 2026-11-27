@@ -20,7 +20,12 @@ image = (
     .run_commands(
         "python -c \"import os; from huggingface_hub import snapshot_download; "
         "snapshot_download(os.environ['HERETIC_MODEL_ID'], local_dir='/model', "
-        "allow_patterns=['*.json', '*.safetensors', '*.model', '*.txt', '*.jinja', 'tokenizer*'])\""
+        "allow_patterns=['*.json', '*.safetensors', '*.model', '*.txt', '*.jinja', 'tokenizer*'])\"",
+        # transformers 5 ile kaydedilmiş modeller "TokenizersBackend" yazıyor; vLLM 0.11'in transformers 4.57'si bunu
+        # tanımıyor (2026-11-27 kurulumu bu yüzden açılmadı). Aynı tokenizer.json'u hızlı tokenizer olarak okut.
+        "python -c \"import json; p='/model/tokenizer_config.json'; c=json.load(open(p)); "
+        "c['tokenizer_class']='PreTrainedTokenizerFast' if c.get('tokenizer_class')=='TokenizersBackend' else c.get('tokenizer_class'); "
+        "json.dump(c, open(p, 'w'))\"",
     )
 )
 

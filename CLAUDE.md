@@ -273,6 +273,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   random name is the key) → normal `POST /dub`. The workflow's stage step copies such URLs (`is_upload_url`) into the
   private Kaggle dataset right away, because Render's disk dies on spin-down/deploy. Unit tests only; not yet run
   from the device.
+  Owner follow-up (same day): "paste the link, press start, it should download it itself". YouTube/TikTok/… links
+  (`isPageUrl`, same hosts as `PAGE_HOSTS`) are now downloaded ON THE PHONE (`PhoneDownload.kt`, youtubedl-android
+  `io.github.junkfood02.youtubedl-android:library:0.18.1`: bundled Python + QuickJS, yt-dlp updated from GitHub at
+  most once a day), then uploaded the same way; the button shows "İndiriliyor %" then "Yükleniyor %". No ffmpeg module
+  (140 MB AAR), so only single-file formats (`b[ext=mp4][height<=720]/b`, usually 360p). APK: abiFilters arm64-v8a +
+  armeabi-v7a, `extractNativeLibs` + legacy jniLibs packaging (the library runs libpython.so as an executable),
+  about +30 MB. CI build only; not yet run on the device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

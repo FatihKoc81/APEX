@@ -116,6 +116,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
+| POST | `/dub/upload` | device | raw `video/*` part (≤64 MB; later parts with `x-apex-upload`/`x-apex-offset`, 409 `{stored}`) → 201/200 `{name, sourceUrl, bytes}`, 2 GB total; GET `/dub/source/<name>.mp4` serves it (no auth) |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
@@ -264,6 +265,26 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `setuptools<81` in cb-venv (pkg_resources); `refs/` never created → `assign_speakers` mkdirs; raw clone wav and its
   resampled copy shared one name → `raw_%04d`. The output video was not watched from here (artifact storage blocked);
   lip sync on a face-less test clip is not a real lip-sync test. YouTube links still need `YT_COOKIES`.
+- Dubbing from a phone file (2026-11-27): the owner's YouTube job (run 45957450001) failed again with "not a bot" and
+  the owner has NO computer (only the phone), so cookies cannot be exported. The dub panel's link pill has an upload
+  button (video picker, `uploadDubSource`, streamed, % on the button) → `POST /dub/upload` (raw `video/*` body,
+  `server/src/dubUploads.ts`, streamed to the temp disk, `DUB_UPLOAD_MAX_MB` default 300, deleted after
+  `DUB_UPLOAD_TTL_HOURS` 6) → `{sourceUrl: <RENDER_EXTERNAL_URL>/dub/source/<32 hex>.mp4}` (no device auth; the
+  random name is the key) → normal `POST /dub`. The workflow's stage step copies such URLs (`is_upload_url`) into the
+  private Kaggle dataset right away, because Render's disk dies on spin-down/deploy. Unit tests only; not yet run
+  from the device.
+  Owner follow-up (same day): "paste the link, press start, it should download it itself". YouTube/TikTok/… links
+  (`isPageUrl`, same hosts as `PAGE_HOSTS`) are now downloaded ON THE PHONE (`PhoneDownload.kt`, youtubedl-android
+  `io.github.junkfood02.youtubedl-android:library:0.18.1`: bundled Python + QuickJS, yt-dlp updated from GitHub at
+  most once a day), then uploaded the same way; the button shows "İndiriliyor %" then "Yükleniyor %". No ffmpeg module
+  (140 MB AAR), so only single-file formats (`b[ext=mp4][height<=720]/b`, usually 360p). APK: abiFilters arm64-v8a +
+  armeabi-v7a, `extractNativeLibs` + legacy jniLibs packaging (the library runs libpython.so as an executable),
+  about +30 MB. CI build only; not yet run on the device.
+  No 300 MB cap any more (owner: "parça parça indirsin, birleştirsin"): yt-dlp fetches in 10 MB HTTP chunks with
+  retries (`--http-chunk-size 10M`), the app uploads in 16 MB parts (`x-apex-upload` + `x-apex-offset`; 409 returns
+  `stored` so a part whose answer was lost is skipped, IO errors retry 5×), the server appends them
+  (`DUB_UPLOAD_PART_MB` 64 per request, `DUB_UPLOAD_MAX_MB` 2048 total, ENOSPC → 507). Pipeline download limits are
+  2 GB. Long videos still face the workflow's 270-minute Kaggle wait and the weekly GPU quota.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -43,7 +44,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -106,6 +111,92 @@ internal fun apiGet(path: String, token: String): JSONObject {
     }
 }
 
+/**
+ * Sends a video picked on the phone to `POST /dub/upload` (YouTube blocks GitHub/Kaggle, owner has no
+ * computer for cookies) and returns the server URL the workflow downloads. Streams from the content
+ * resolver, never loads the file into memory; [onProgress] gets 0..100.
+ */
+internal fun uploadDubSource(context: Context, token: String, uri: Uri, onProgress: (Int) -> Unit): String {
+    val resolver = context.contentResolver
+    val size = resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+    } ?: -1L
+    val type = resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+    return uploadDubStream(token, size, type, { resolver.openInputStream(uri) ?: throw IllegalStateException("Video açılamadı.") }, onProgress)
+}
+
+/** Same upload for a file the app downloaded itself (a YouTube link fetched on the phone). */
+internal fun uploadDubFile(token: String, file: java.io.File, onProgress: (Int) -> Unit): String {
+    val type = if (file.extension.equals("webm", true)) "video/webm" else "video/mp4"
+    return uploadDubStream(token, file.length(), type, { file.inputStream() }, onProgress)
+}
+
+/** One request carries one part (server limit 64 MB); the server joins them, so videos of any length fit. */
+private const val UPLOAD_PART_BYTES = 16 * 1024 * 1024
+
+/**
+ * Sends the video in 16 MB parts (`x-apex-upload` + `x-apex-offset` after the first). A part that fails on a
+ * weak connection is sent again; a 409 tells how much the server already has (a part whose answer was lost).
+ */
+private fun uploadDubStream(token: String, size: Long, mime: String, open: () -> java.io.InputStream, onProgress: (Int) -> Unit): String {
+    val type = mime.toMediaType()
+    val client = downloadHttp.newBuilder().writeTimeout(5, TimeUnit.MINUTES).build()
+    val buf = ByteArray(UPLOAD_PART_BYTES)
+    var name: String? = null
+    var sourceUrl: String? = null
+    var offset = 0L
+    open().use { input ->
+        while (true) {
+            var n = 0
+            while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+            if (n == 0) break
+            val partStart = offset
+            val body = object : RequestBody() {
+                override fun contentType(): MediaType = type
+                override fun contentLength(): Long = n.toLong()
+                override fun writeTo(sink: BufferedSink) {
+                    var sent = 0
+                    while (sent < n) {
+                        val len = minOf(256 * 1024, n - sent)
+                        sink.write(buf, sent, len); sink.emit(); sent += len
+                        if (size > 0) onProgress(((partStart + sent) * 100 / size).toInt().coerceIn(0, 100))
+                    }
+                }
+            }
+            var attempt = 0
+            while (true) {
+                val rb = Request.Builder().url(apiUrl("/dub/upload")).header("Authorization", "Bearer $token").post(body)
+                name?.let { rb.header("x-apex-upload", it).header("x-apex-offset", offset.toString()) }
+                val (code, raw) = try {
+                    client.newCall(rb.build()).execute().use { r -> r.code to (r.body?.string() ?: "{}") }
+                } catch (e: java.io.IOException) {
+                    if (++attempt >= 5) throw IllegalStateException("Yükleme kesildi; bağlantını kontrol edip tekrar dene.")
+                    Thread.sleep(3000L * attempt); continue
+                }
+                if (code in 200..299) {
+                    val o = JSONObject(raw); name = o.getString("name"); sourceUrl = o.getString("sourceUrl"); break
+                }
+                if (code == 409) {
+                    val stored = try { JSONObject(raw).optLong("stored", -1L) } catch (_: Exception) { -1L }
+                    if (stored == offset + n) break               // the server got it, only the answer was lost
+                    if (stored == offset && ++attempt < 5) continue
+                }
+                if (code >= 500 && code != 507 && ++attempt < 5) { Thread.sleep(3000L * attempt); continue }
+                throw readError(code, raw)
+            }
+            offset += n
+            if (n < buf.size) break
+        }
+    }
+    return sourceUrl ?: throw IllegalStateException("Video dosyası boş.")
+}
+
+/** Display name of a picked file (for the link pill and the jobs list). */
+internal fun pickedName(context: Context, uri: Uri): String =
+    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+    }?.replace('/', '_') ?: "video.mp4"
+
 /** Downloads the dubbed video into Movies/APEX and returns its content URI (Android 10+). */
 private fun downloadDub(context: Context, token: String, id: String): Uri = downloadToMovies(context, token, "/dub/$id/video", "APEX-dublaj-$id.mp4")
 
@@ -164,6 +255,13 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     var downloading by remember { mutableStateOf<String?>(null) }
     var showJobs by remember { mutableStateOf(false) }
     var askConsent by remember { mutableStateOf(false) }
+    // A video chosen on the phone instead of a link (sent with POST /dub/upload first).
+    var picked by remember { mutableStateOf<Uri?>(null) }
+    var pickedLabel by remember { mutableStateOf("") }
+    var phase by remember { mutableStateOf<String?>(null) }   // "İndiriliyor %40", "Yükleniyor %10"
+    val videoPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) { picked = uri; pickedLabel = pickedName(context, uri); url = "" }
+    }
 
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
 
@@ -179,6 +277,9 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         } catch (e: Exception) { fail(e) }
     }
 
+    // Closing the panel ends a phone-side download too (yt-dlp is a separate process).
+    DisposableEffect(Unit) { onDispose { PhoneDownload.cancel() } }
+
     LaunchedEffect(token) {
         while (true) {
             jobs.filter { !isFinalDubState(statuses[it.id]) }.forEach { refresh(it) }
@@ -189,10 +290,28 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     fun start() {
         if (!prefs.getBoolean(DUB_CONSENT_KEY, false)) { askConsent = true; return }
         busy = true
-        val body = JSONObject().put("sourceUrl", url.trim()).put("lipsync", lipsync).put("consent", true)
-        if (lang.isNotBlank()) body.put("sourceLang", lang)
+        val file = picked
         scope.launch {
             try {
+                val link = url.trim()
+                val source = withContext(Dispatchers.IO) {
+                    when {
+                        file != null -> { phase = "Yükleniyor %0"; uploadDubSource(context, token, file) { phase = "Yükleniyor %$it" } }
+                        // YouTube & co. block GitHub/Kaggle, not the phone: download here, then upload the file.
+                        isPageUrl(link) -> {
+                            phase = "İndiriliyor %0"
+                            val video = PhoneDownload.download(context, prefs, link) { phase = "İndiriliyor %$it" }
+                            try {
+                                phase = "Yükleniyor %0"
+                                uploadDubFile(token, video) { phase = "Yükleniyor %$it" }
+                            } finally { video.delete() }
+                        }
+                        else -> link
+                    }
+                }
+                phase = null
+                val body = JSONObject().put("sourceUrl", source).put("lipsync", lipsync).put("consent", true)
+                if (lang.isNotBlank()) body.put("sourceLang", lang)
                 val id = withContext(Dispatchers.IO) {
                     val req = Request.Builder().url(apiUrl("/dub")).header("Authorization", "Bearer $token")
                         .post(body.toString().toRequestBody(JSON_TYPE)).build()
@@ -202,11 +321,11 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                         JSONObject(raw).getString("id")
                     }
                 }
-                val job = DubJob(id, url.trim(), System.currentTimeMillis(), lipsync)
+                val job = DubJob(id, if (file == null) url.trim() else pickedLabel, System.currentTimeMillis(), lipsync)
                 jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
-                url = ""; showJobs = true; toast("Dublaj başladı")
-            } catch (e: Exception) { fail(e) } finally { busy = false }
+                url = ""; picked = null; pickedLabel = ""; showJobs = true; toast("Dublaj başladı")
+            } catch (e: Exception) { fail(e) } finally { busy = false; phase = null }
         }
     }
 
@@ -232,7 +351,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         dismissButton = { TextButton(onClick = { askConsent = false }) { Text("Vazgeç", color = TextMuted) } }
     )
 
-    val urlOk = isHttpsUrl(url)
+    val urlOk = isHttpsUrl(url) || picked != null
     // Opens as tall as the + sheet every time; a swipe up makes it full screen, a swipe down shrinks it
     // back (and a second swipe down closes the sheet as usual).
     var full by remember { mutableStateOf(false) }
@@ -269,18 +388,28 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                     .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Link, contentDescription = null, tint = TextMuted, modifier = Modifier.size(22.dp))
+                Icon(if (picked != null) Icons.Outlined.VideoLibrary else Icons.Outlined.Link, contentDescription = null, tint = TextMuted, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f)) {
-                    if (url.isEmpty()) Text("Video bağlantısı", color = TextMuted, fontSize = 16.sp)
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = url, onValueChange = { url = it.trim() }, singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(TextMain), modifier = Modifier.fillMaxWidth()
-                    )
+                    if (picked != null) Text(pickedLabel, color = TextMain, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else {
+                        if (url.isEmpty()) Text("Video bağlantısı", color = TextMuted, fontSize = 16.sp)
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = url, onValueChange = { url = it.trim() }, singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(TextMain), modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                if (url.isEmpty()) IconButton(onClick = { clipboard.getText()?.text?.trim()?.let { url = it } }) {
-                    Icon(Icons.Outlined.ContentPaste, contentDescription = "Yapıştır", tint = TextMain)
+                if (picked != null) IconButton(onClick = { picked = null; pickedLabel = "" }, enabled = !busy) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Temizle", tint = TextMuted)
+                } else if (url.isEmpty()) {
+                    IconButton(onClick = { videoPicker.launch("video/*") }) {
+                        Icon(Icons.Outlined.FileUpload, contentDescription = "Telefondan video seç", tint = TextMain)
+                    }
+                    IconButton(onClick = { clipboard.getText()?.text?.trim()?.let { url = it } }) {
+                        Icon(Icons.Outlined.ContentPaste, contentDescription = "Yapıştır", tint = TextMain)
+                    }
                 } else IconButton(onClick = { url = "" }) {
                     Icon(Icons.Outlined.Close, contentDescription = "Temizle", tint = TextMuted)
                 }
@@ -298,7 +427,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                 else Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(phase ?: if (busy) "Başlatılıyor…" else "Dublajı başlat", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (showJobs || full) {

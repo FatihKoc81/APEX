@@ -24,7 +24,7 @@ import requests
 OUT = Path(os.environ.get("DUB_OUTPUT_DIR", "output"))
 SAMPLE_RATE = 24000
 MAX_SPEEDUP = float(os.environ.get("DUB_MAX_SPEEDUP", "1.45"))
-MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 2048 * 1024 * 1024  # telefondan parça parça yüklenen uzun videolar (2 GB)
 MAX_SECONDS = float(os.environ.get("DUB_MAX_SECONDS", "900"))
 TRANSLATE_BATCH = 20  # Groq ücretsiz katmanının dakikalık token sınırına sığar
 
@@ -90,7 +90,7 @@ def fetch_source(source):
             for chunk in r.iter_content(1 << 20):
                 size += len(chunk)
                 if size > MAX_DOWNLOAD_BYTES:
-                    raise RuntimeError("Kaynak video 500 MB sınırını aşıyor.")
+                    raise RuntimeError("Kaynak video 2 GB sınırını aşıyor.")
                 f.write(chunk)
     return dst
 

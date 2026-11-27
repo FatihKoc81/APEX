@@ -590,6 +590,40 @@ test("task events also go to the Render log, short and without secrets", async (
   assert.doesNotMatch(row.detail, /sk-abcdefghijklmnop/);
 });
 
+test("executor edits big files by search/replace and may not shrink them with write_files", async () => {
+  const gh = await import("../src/github.js");
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const big = Array.from({ length: 3000 }, (_, i) => `satir ${i} ${"x".repeat(40)}`).join("\n").replace("satir 2500 ", 'placeholder = "Herhangi bir şey sor" ');
+  const blobs: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      if (/contents\/big\.kt/.test(u)) return ok({ type: "file", content: Buffer.from(big).toString("base64") });
+      if (/contents\//.test(u)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      if (/git\/ref\/heads/.test(u)) return ok({ object: { sha: "h" } });
+      if (/git\/commits\/h$/.test(u)) return ok({ tree: { sha: "t" } });
+      if (/git\/blobs/.test(u)) { blobs.push(Buffer.from(JSON.parse(init.body).content, "base64").toString("utf8")); return ok({ sha: "b" }); }
+      if (/git\/trees/.test(u)) return ok({ sha: "t2" });
+      if (/git\/commits$/.test(u)) return ok({ sha: "c", html_url: "cu" });
+      if (/git\/refs\/heads/.test(u)) return ok({});
+      return new Response("{}", { status: 404 });
+    }) as any;
+    const ctx = { taskId: "abcdef123456" };
+    const first = JSON.parse(await gh.executeGithubTool("read_file", { repo: "APEX", path: "big.kt" }, ctx));
+    assert.equal(first.total_lines, 3000); assert.ok(first.end_line < 3000); assert.match(first.note, /edit_file/);
+    const later = JSON.parse(await gh.executeGithubTool("read_file", { repo: "APEX", path: "big.kt", start_line: 2490, end_line: 2510 }, ctx));
+    assert.match(later.content, /Herhangi bir şey sor/);
+    await assert.rejects(gh.executeGithubTool("write_files", { repo: "APEX", message: "m", files: [{ path: "big.kt", content: big.slice(0, 50_000) }] }, ctx), /reddedildi/);
+    await assert.rejects(gh.executeGithubTool("edit_file", { repo: "APEX", path: "big.kt", edits: [{ old: "satir 1", new: "y" }] }, ctx), /kez geçiyor/);
+    const r = JSON.parse(await gh.executeGithubTool("edit_file", { repo: "APEX", path: "big.kt", edits: [{ old: '"Herhangi bir şey sor"', new: '"Emret"' }] }, ctx));
+    assert.equal(r.success, true); assert.equal(r.branch, "apex/abcdef12");
+    assert.equal(blobs.length, 1); assert.equal(blobs[0].split("\n").length, 3000); assert.match(blobs[0], /placeholder = "Emret"/);
+    // New files still go through write_files.
+    assert.equal(JSON.parse(await gh.executeGithubTool("write_files", { repo: "APEX", message: "m", files: [{ path: "yeni.kt", content: "a" }] }, ctx)).success, true);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+});
+
 // ---- auth ------------------------------------------------------------------
 
 test("signed device tokens survive a lost devices table", async () => {

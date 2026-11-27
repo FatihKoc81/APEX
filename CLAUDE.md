@@ -225,6 +225,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
 
+- Video style "explainer" (2026-11-27, owner's reference: @makineleşelim "İstinat duvarını nasıl kurarsın?" 3D shorts):
+  `video_pipeline.video_style` picks it when the prompt says "… nasıl çalışır / kurulur / yapılır / inşa edilir / üretilir"
+  (`EXPLAINER_RE`), `VIDEO_STYLE=explainer`, or workflow input / `POST /video` field `style`. The script is a step-by-step
+  engineering explanation (`explainer_prompt`, scenes 3.6 s with a `key` word); every scene is a Flux still in a 3D-render
+  style (`video_ai.RENDER3D_STYLE`, same object in every scene) with Ken Burns motion, full screen; captions are the spoken
+  1–2 words in big Poppins ExtraBold caps at the lower middle, key words teal (`EXPLAINER_TEAL`), topic title + "NASIL
+  ÇALIŞIR?" for the first 3 s (`build_explainer_ass`). Stills, not real 3D animation (the Kaggle Wan/LTX bench is not wired in).
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

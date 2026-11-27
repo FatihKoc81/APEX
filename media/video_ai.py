@@ -126,9 +126,16 @@ IMAGE_STYLE = ("cinematic still, dramatic lighting, rich colors, ultra detailed,
                "vertical 9:16 composition with the main subject centered, no text, no letters, no watermark, no logo")
 
 
-def styled(prompt, vertical=True):
-    style = IMAGE_STYLE if vertical else IMAGE_STYLE.replace("vertical 9:16 composition with the main subject centered", "wide 16:9 composition")
-    return (prompt.strip().rstrip(".") + ", " + style)[:900]
+# 3D anlatım (explainer): fotoğraf değil, temiz bir 3D animasyon karesi.
+RENDER3D_STYLE = ("high quality 3D animation frame, rendered in Unreal Engine 5, clean geometry, physically based materials, "
+                  "global illumination, crisp details, educational engineering visualization, "
+                  "vertical 9:16 composition with the main subject centered, no text, no letters, no labels, no watermark, no logo")
+
+
+def styled(prompt, vertical=True, render3d=False):
+    base = RENDER3D_STYLE if render3d else IMAGE_STYLE
+    style = base if vertical else base.replace("vertical 9:16 composition with the main subject centered", "wide 16:9 composition")
+    return prompt.strip().rstrip(".")[:max(200, 900 - len(style) - 2)] + ", " + style  # üslup ("no text") hiç kesilmesin
 
 
 def cloudflare_image(prompt, path, http=requests):
@@ -161,13 +168,13 @@ def pollinations_image(prompt, path, w, h, http=requests):
     Path(path).write_bytes(r.content); return "pollinations"
 
 
-def make_images(prompts, out_dir, w, h, http=requests, wide=None):
+def make_images(prompts, out_dir, w, h, http=requests, wide=None, render3d=False):
     """Her sahne için bir görsel; Cloudflare olmazsa Pollinations. Hiçbiri olmazsa boş liste (stok videoya düşülür)."""
     paths, engines = [], []
     use_cf, use_poll = True, True
     for i, p in enumerate(prompts):
         path = Path(out_dir) / ("img_%02d.jpg" % i)
-        prompt = styled(p, (h > w) if wide is None else not wide)
+        prompt = styled(p, (h > w) if wide is None else not wide, render3d)
         engine = None
         if use_cf:
             try:

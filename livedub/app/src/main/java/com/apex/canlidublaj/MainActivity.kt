@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,6 +57,17 @@ class MainActivity : ComponentActivity() {
         } else LiveState.warning("Ses yakalama izni verilmedi.")
     }
 
+    private var pickedSubtitle: ((String, String) -> Unit)? = null
+    private val subtitleLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            require(bytes.size <= 2_500_000) { "Dosya çok büyük" }
+            val name = contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null } ?: "film.srt"
+            pickedSubtitle?.invoke(Prepare.decodeSubtitle(bytes), name)
+        }.onFailure { LiveState.warning("Altyazı dosyası okunamadı: ${it.message}") }
+    }
+
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.RECORD_AUDIO] == true || has(Manifest.permission.RECORD_AUDIO)) askProjection()
         else LiveState.warning("Diğer uygulamaların sesini duyabilmek için ses kaydı izni gerekli (mikrofon kullanılmaz).")
@@ -65,6 +78,8 @@ class MainActivity : ComponentActivity() {
         prefs = Prefs(this)
         if (!LiveState.ui.value.running) DubService.restoreVolume(this)
         LiveState.ui.update { it.copy(needsEnroll = prefs.token.isBlank()) }
+        Prepare.refresh(this)
+        Prepare.follow(this)
         setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Blue, background = Color.Black, surface = Panel)) { Screen() } }
     }
 
@@ -97,7 +112,14 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text("Canlı Dublaj", color = Color.White, fontSize = if (tv) 34.sp else 28.sp, fontWeight = FontWeight.Bold)
                 Text("Her dildeki film sesini canlı olarak Türkçe seslendirir.", color = Muted, fontSize = 15.sp)
-                if (ui.needsEnroll) Enroll() else Controls(ui, tv)
+                if (ui.needsEnroll) Enroll() else {
+                    var tab by remember { mutableIntStateOf(0) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FocusButton("Film dublajı", color = if (tab == 0) Blue else Color(0xFF2A2A2A)) { tab = 0 }
+                        FocusButton("Anlık dublaj", color = if (tab == 1) Blue else Color(0xFF2A2A2A)) { tab = 1 }
+                    }
+                    if (tab == 0) FilmTab(tv) else Controls(ui, tv)
+                }
             }
         }
     }
@@ -131,11 +153,9 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Controls(ui: LiveUi, tv: Boolean) {
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         FocusButton(
-            if (ui.running) "Dublajı durdur" else "Dublajı başlat",
-            modifier = Modifier.fillMaxWidth().height(if (tv) 72.dp else 60.dp).focusRequester(focus),
+            if (ui.running) "Anlık dublajı durdur" else "Anlık dublajı başlat",
+            modifier = Modifier.fillMaxWidth().height(if (tv) 72.dp else 60.dp),
             color = if (ui.running) Color(0xFFC62828) else Blue,
         ) { if (ui.running) DubService.stop(this@MainActivity) else start() }
 
@@ -159,11 +179,102 @@ class MainActivity : ComponentActivity() {
         Settings()
 
         Text(
-            "Nasıl kullanılır: Dublajı başlatın, izni verin, sonra filmi YouTube'da veya bir tarayıcıda (Chrome, Yandex…) açın. " +
+            "Anlık dublaj: hazırlık gerektirmez. Dublajı başlatın, izni verin, sonra filmi YouTube'da veya bir tarayıcıda (Chrome, Yandex…) açın. " +
                 "Ses birkaç saniye geriden gelir. Her konuşmacıya ses tonuna göre ayrı bir Türkçe ses verilir.\n\n" +
                 "Netflix, HBO Max, Disney+ gibi uygulamalar başka uygulamaların seslerini almasını kendileri engelliyor; onlarda çalışmaz.",
             color = Muted, fontSize = 14.sp,
         )
+    }
+
+    private fun openAccessSettings() {
+        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, MediaListener::class.java).flattenToString())
+        val ok = runCatching { startActivity(detail) }.isSuccess || runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.isSuccess
+        if (!ok) PlayState.ui.update { it.copy(warning = "Bu cihaz bildirim erişimi ekranını açmıyor. Elle senkron kullanılacak: filmi baştan başlatıp aynı anda Başlat'a basın.") }
+    }
+
+    @Composable
+    private fun FilmTab(tv: Boolean) {
+        val jobs by Prepare.jobs.collectAsState()
+        val films by Prepare.films.collectAsState()
+        val play by PlayState.ui.collectAsState()
+        var input by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        var access by remember { mutableStateOf(PlayService.hasAccess(this)) }
+        var offset by remember { mutableIntStateOf(prefs.offsetMs) }
+        var filmPct by remember { mutableIntStateOf(prefs.filmPercent) }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); access = PlayService.hasAccess(this@MainActivity); offset = prefs.offsetMs } }
+        fun prepare(subtitle: String?, name: String?) {
+            error = ""
+            if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            Prepare.start(this, input, subtitle, name) { error = it }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("1. Filmi hazırla", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                OutlinedTextField(input, { input = it }, label = { Text("Film linki veya adı (Netflix, HBO Max, YouTube…)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FocusButton("Hazırla", enabled = input.isNotBlank()) { prepare(null, null) }
+                    FocusButton("Altyazı dosyası seç", color = Color(0xFF2A2A2A)) {
+                        pickedSubtitle = { text, name -> prepare(text, name) }
+                        runCatching { subtitleLauncher.launch(arrayOf("*/*")) }.onFailure { error = "Dosya seçici açılamadı" }
+                    }
+                }
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
+                jobs.values.filter { it.state != "done" }.forEach { j ->
+                    Text(if (j.state == "failed") "✗ ${j.title}: ${j.error}" else "… ${j.title.ifBlank { "Film" }}: ${j.step} ${if (j.progress > 0) "%${(j.progress * 100).toInt()}" else ""}",
+                        color = if (j.state == "failed") Color(0xFFFFB74D) else Muted, fontSize = 15.sp)
+                }
+                Text("Sunucu filmin altyazısını bulur, Türkçeye çevirir, hangi sözü hangi karakterin söylediğini belirler. Hazır olunca bildirim gelir.", color = Muted, fontSize = 13.sp)
+            }
+        }
+
+        if (!access) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Film senkronu için izin", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Dublajın filmle aynı saniyede konuşması için “Canlı Dublaj”a bildirim erişimi verin. Uygulama bununla yalnızca hangi filmin hangi saniyede oynadığını okur.", color = Muted, fontSize = 14.sp)
+                FocusButton("İzin ekranını aç", color = Color(0xFF2A2A2A)) { openAccessSettings() }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("2. Başlat, sonra filmi aç", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                if (films.isEmpty()) Text("Henüz hazır film yok.", color = Muted)
+                films.forEach { f ->
+                    val active = play.running && play.filmId == f.id
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(f.title, color = Color.White, fontSize = if (tv) 19.sp else 16.sp)
+                            Text("${f.lines} satır · ${f.speakers} karakter", color = Muted, fontSize = 12.sp)
+                        }
+                        FocusButton(if (active) "Durdur" else "Başlat", color = if (active) Color(0xFFC62828) else Blue) {
+                            if (active) PlayService.stop(this@MainActivity) else {
+                                PlayState.ui.update { it.copy(warning = "") }
+                                startForegroundService(Intent(this@MainActivity, PlayService::class.java).setAction(PlayService.ACTION_START).putExtra(PlayService.EXTRA_FILM, f.id))
+                            }
+                        }
+                        if (!active) FocusButton("Sil", color = Color(0xFF2A2A2A)) { FilmStore.delete(this@MainActivity, f.id); Prepare.refresh(this@MainActivity) }
+                    }
+                }
+                if (play.running) {
+                    Text("Takip edilen: ${play.source}", color = Muted, fontSize = 14.sp)
+                    if (play.position.isNotEmpty()) Text("Film: ${play.position}", color = Muted, fontSize = 14.sp)
+                    if (play.line.isNotEmpty()) Text(play.line, color = Color.White, fontSize = if (tv) 20.sp else 16.sp)
+                }
+                if (play.warning.isNotEmpty()) Text(play.warning, color = Color(0xFFFFB74D), fontSize = 14.sp)
+                Stepper("Dublaj kayması", "%+.1f sn".format(offset / 1000f),
+                    { if (play.running) PlayService.shift(this@MainActivity, -500) else prefs.offsetMs = prefs.offsetMs - 500; offset -= 500 },
+                    { if (play.running) PlayService.shift(this@MainActivity, 500) else prefs.offsetMs = prefs.offsetMs + 500; offset += 500 })
+                Stepper("Film sesi", "%$filmPct", { filmPct = (filmPct - 5).coerceAtLeast(10); prefs.filmPercent = filmPct }, { filmPct = (filmPct + 5).coerceAtMost(100); prefs.filmPercent = filmPct })
+                Text("Başlat'a basın, sonra filmi Netflix, HBO Max, YouTube veya tarayıcıda açın. Film sesi üçte bire iner, Türkçe ses aynı anda TV hoparlöründen gelir. " +
+                    "Ses erken/geç kalırsa kaymayı ayarlayın (telefonda bildirimden de olur).", color = Muted, fontSize = 13.sp)
+            }
+        }
     }
 
     @Composable

@@ -21,3 +21,15 @@ object LiveState {
     fun warning(s: String) = ui.update { it.copy(warning = s) }
     fun line(l: DubLine) = ui.update { it.copy(lines = (it.lines + l).takeLast(8)) }
 }
+
+data class PlayUi(
+    val filmId: String = "",
+    val title: String = "",
+    val running: Boolean = false,
+    val source: String = "",     // which film app is followed
+    val position: String = "",
+    val line: String = "",
+    val warning: String = "",
+)
+
+object PlayState { val ui = MutableStateFlow(PlayUi()) }

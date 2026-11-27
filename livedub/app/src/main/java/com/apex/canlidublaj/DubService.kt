@@ -23,14 +23,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
 import android.util.Log
 import kotlinx.coroutines.flow.update
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -83,8 +77,7 @@ class DubService : Service() {
     private val dub = PcmQueue()
     private val speakers = Speakers()
     private val context = ArrayList<String>()
-    private var tts: TextToSpeech? = null
-    private var trVoices: List<Voice> = emptyList()
+    private var tts: TurkishTts? = null
     private var volumeObserver: ContentObserver? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -252,58 +245,23 @@ class DubService : Service() {
     // ---- speech -------------------------------------------------------------------------------------------
 
     private fun startTts() {
-        val ready = CountDownLatch(1)
-        var ok = false
-        tts = TextToSpeech(this) { status -> ok = status == TextToSpeech.SUCCESS; ready.countDown() }
-        Thread {
-            ready.await(10, TimeUnit.SECONDS)
-            val t = tts ?: return@Thread
-            val tr = Locale("tr", "TR")
-            if (!ok || t.isLanguageAvailable(tr) < TextToSpeech.LANG_AVAILABLE) {
-                LiveState.warning("Türkçe ses paketi yok. Ayarlar › Metin okuma (TTS) › Google › Türkçe sesi indirin.")
-                return@Thread
-            }
-            t.language = tr
-            // Local Turkish voices first (network voices add delay), stable order so speakers keep their voice.
-            trVoices = runCatching {
-                t.voices.orEmpty().filter { it.locale.language == "tr" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
-                    .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired }, { it.name }))
-            }.getOrDefault(emptyList())
-        }.start()
+        val t = TurkishTts(this, "dub_line.wav")
+        tts = t
+        Thread { if (!t.start()) LiveState.warning(t.error) }.start()
     }
 
     private fun ttsLoop() {
-        val file = File(cacheDir, "dub_line.wav")
         while (running) {
             val s = try { toSpeak.pollFirst(500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null } ?: continue
             val t = tts ?: continue
-            if (System.currentTimeMillis() - s.endedAt > MAX_LAG_MS) continue
+            if (!t.ready || System.currentTimeMillis() - s.endedAt > MAX_LAG_MS) continue
             // Fit the line into the original duration (Turkish ≈ 14 characters a second at rate 1.0).
             val needed = s.text.length / 14.0 * 1000
             val backlog = if (toSpeak.isNotEmpty() || dub.pendingMs(RATE) > 1500) 1.15 else 1.0
             val rate = (needed / max(800.0, s.durationMs.toDouble()) * backlog).coerceIn(1.0, 1.5).toFloat()
-            val pcm = synthesize(t, s, rate, file) ?: continue
+            val pcm = t.render(s.text, s.voice, rate, RATE) ?: continue
             dub.add(pcm)
         }
-    }
-
-    private fun synthesize(t: TextToSpeech, s: Spoken, rate: Float, file: File): FloatArray? {
-        val done = CountDownLatch(1)
-        var ok = false
-        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { ok = true; done.countDown() }
-            @Deprecated("old API") override fun onError(id: String?) { done.countDown() }
-            override fun onError(id: String?, code: Int) { done.countDown() }
-        })
-        if (trVoices.isNotEmpty()) runCatching { t.voice = trVoices[(s.voice.voiceIndex * 2 + (if (s.voice.female) 0 else 1)) % trVoices.size] }
-        t.setPitch(s.voice.ttsPitch)
-        t.setSpeechRate(rate)
-        file.delete()
-        if (t.synthesizeToFile(s.text, null, file, "l${System.nanoTime()}") != TextToSpeech.SUCCESS) return null
-        if (!done.await(15, TimeUnit.SECONDS) || !ok) return null
-        val wav = runCatching { Audio.readWav(file.readBytes()) }.getOrNull() ?: return null
-        return Audio.resample(wav.samples, wav.sampleRate, RATE)
     }
 
     // ---- volume -------------------------------------------------------------------------------------------
@@ -360,7 +318,7 @@ class DubService : Service() {
         runCatching { record?.stop() }; runCatching { record?.release() }; record = null
         runCatching { track?.stop() }; runCatching { track?.release() }; track = null
         runCatching { projection?.stop() }; projection = null
-        runCatching { tts?.shutdown() }; tts = null
+        tts?.shutdown(); tts = null
         restoreVolume(this)
         LiveState.ui.update { it.copy(running = false, status = if (wasRunning) "Durdu" else it.status, level = 0f) }
         stopForeground(STOP_FOREGROUND_REMOVE)

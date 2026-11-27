@@ -41,3 +41,20 @@ class Speakers(private val max: Int = 6) {
         return Speaker(nextId++, p, 0, tick).also { list.add(it) }
     }
 }
+
+/**
+ * Voices for a prepared film: characters ranked by how much they speak, so the main ones get clearly different
+ * voices; men low, women high, unknown speakers a neutral narrator voice.
+ */
+fun castVoices(speakers: List<Pair<String, String>>): Map<String, Speakers.Voice> {
+    val out = HashMap<String, Speakers.Voice>()
+    var men = 0; var women = 0
+    speakers.forEachIndexed { id, (name, g) ->
+        out[name] = when (g) {
+            "f" -> { val r = women++; Speakers.Voice(id, true, r, 1.05f + 0.1f * (r % 3)) }
+            "m" -> { val r = men++; Speakers.Voice(id, false, r, 0.9f - 0.08f * (r % 3)) }
+            else -> Speakers.Voice(id, false, 0, 1.0f)
+        }
+    }
+    return out
+}

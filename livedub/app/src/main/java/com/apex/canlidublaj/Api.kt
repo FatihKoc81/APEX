@@ -44,6 +44,36 @@ object Api {
     }
 }
 
+data class PrepareState(val id: String, val state: String, val step: String, val progress: Double, val title: String, val error: String, val script: JSONObject?)
+
+object FilmApi {
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+
+    fun prepare(token: String, linkOrTitle: String, subtitle: String?, subtitleName: String?): String {
+        val b = JSONObject()
+        val v = linkOrTitle.trim()
+        if (v.startsWith("http")) b.put("link", v) else if (v.isNotEmpty()) b.put("title", v)
+        if (subtitle != null) { b.put("subtitle", subtitle); b.put("subtitleName", subtitleName ?: "film.srt") }
+        val req = Request.Builder().url(url("/livedub/prepare")).header("authorization", "Bearer $token").post(b.toString().toRequestBody(JSON)).build()
+        http.newCall(req).execute().use { r ->
+            val j = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrDefault(JSONObject())
+            if (!r.isSuccessful) throw ApiError(r.code, j.optString("error", "Sunucu hatası (HTTP ${r.code})"))
+            return j.getString("id")
+        }
+    }
+
+    fun status(token: String, id: String): PrepareState {
+        val req = Request.Builder().url(url("/livedub/prepare/$id")).header("authorization", "Bearer $token").build()
+        http.newCall(req).execute().use { r ->
+            val j = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrDefault(JSONObject())
+            if (!r.isSuccessful) throw ApiError(r.code, j.optString("error", "Sunucu hatası (HTTP ${r.code})"))
+            return PrepareState(id, j.optString("state"), j.optString("step"), j.optDouble("progress", 0.0), j.optString("title"), j.optString("error"), j.optJSONObject("script"))
+        }
+    }
+}
+
 class Prefs(ctx: Context) {
     private val p = ctx.getSharedPreferences("canli_dublaj", Context.MODE_PRIVATE)
     var token: String
@@ -72,6 +102,18 @@ class Prefs(ctx: Context) {
     var savedMusicVolume: Int
         get() = p.getInt("saved_music", -1)
         set(v) = p.edit().putInt("saved_music", v).apply()
+    /** Film app volume while the prepared dub plays, percent of what it was (owner: a third). */
+    var filmPercent: Int
+        get() = p.getInt("film_pct", 33)
+        set(v) = p.edit().putInt("film_pct", v.coerceIn(10, 100)).apply()
+    /** Shift of the dub against the film, ms (+ = later). */
+    var offsetMs: Int
+        get() = p.getInt("offset", 0)
+        set(v) = p.edit().putInt("offset", v.coerceIn(-30_000, 30_000)).apply()
+    /** Preparations still running on the server. */
+    var pendingJobs: Set<String>
+        get() = p.getStringSet("pending", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("pending", v).apply()
     var savedAlarmVolume: Int
         get() = p.getInt("saved_alarm", -1)
         set(v) = p.edit().putInt("saved_alarm", v).apply()

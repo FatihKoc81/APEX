@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- One APK for phones and Android TV / Google TV. -->
     <uses-feature android:name="android.software.leanback" android:required="false"/>
@@ -26,5 +27,12 @@
             </intent-filter>
         </activity>
         <service android:name=".DubService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+        <!-- Prepared film dub, synced to the film app's MediaSession. -->
+        <service android:name=".PlayService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
+        <!-- Notification access = permission to read which film app plays and its position. -->
+        <service android:name=".MediaListener" android:exported="true" android:label="Canlı Dublaj film senkronu"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
     </application>
 </manifest>

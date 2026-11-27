@@ -352,7 +352,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   character (`castVoices`), AudioTrack on ALARM; media volume → `filmPercent` (33 %) of itself, alarm at the film's old
   level, volume keys keep the ratio; offset ±0.5 s (app + phone notification). No notification access (some TVs hide
   the screen) → manual clock from Başlat, paused while `isMusicActive` is false. No voice clone, no film audio is read.
-  Unit tests only (server 81, JVM); not yet run on a device; OpenSubtitles key not yet set in Render.
+  Production check 2026-11-27 (merge 22eda7e, OpenSubtitles key + login in Render): Netflix link
+  `netflix.com/title/70131314` → "Inception", Turkish subtitle, 1663 lines, 381 s (batches 4 at a time,
+  `FILMSCRIPT_CONCURRENCY`; one at a time took ~20 min and two env-update redeploys killed it), speakers Cobb 547,
+  Arthur 373, Ariadne 207, Saito 136, Mal 113, 111 unknown ("?"). Groq was rate-limited, most batches ran on FreeLLMAPI.
+  The app restarts a preparation once when the server forgot it (404). Not yet run on a device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -10,6 +10,7 @@ import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
+import { liveDubSegment } from "./livedub.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -92,6 +93,14 @@ function voiceProvider(): ProviderId | undefined {
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
   const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   // Skip lanes in cooldown (empty balance, retired model, outage) so voice does not wait on them.
+  return usable.find(p => providerHealth(p).healthy) ?? usable[0];
+}
+
+/** Fastest healthy free lane for live dubbing translations (Groq first, like voice mode). */
+function liveDubProvider(): ProviderId | undefined {
+  const order = (process.env.LIVEDUB_PROVIDER_ORDER || process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openrouter,openai").split(",").map(s => s.trim().toLowerCase());
+  const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
+  const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   return usable.find(p => providerHealth(p).healthy) ?? usable[0];
 }
 
@@ -228,6 +237,26 @@ export function createApp() {
     if (!parsed.success) return res.status(400).json({ error: "Geçersiz ses kaydı", code: "invalid_request" });
     try {
       const out = await transcribe(parsed.data.audio, parsed.data.mimeType, (req as any).requestId);
+      return res.json(out);
+    } catch (e: any) {
+      if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
+  // Live dubbing (livedub/ app): one spoken piece of a film → Turkish line to speak. ~4–8 s pieces, so a movie
+  // sends roughly 10 a minute; Groq's free Whisper allows 20 requests a minute.
+  const liveDubSchema = z.object({
+    audio: z.string().min(100).max(3_000_000), // ≤ ~30 s of 16 kHz mono WAV
+    mimeType: z.string().max(60).default("audio/wav"),
+    context: z.array(z.string().max(400)).max(6).default([]),
+    sourceLang: z.string().regex(/^([a-z]{2,3})?$/).optional(),
+  });
+  app.post("/livedub/segment", requireDevice, rateLimit({ name: "livedub", windowMs: 60_000, max: Number(process.env.LIVEDUB_RATE_PER_MIN || 40), key: deviceKey }), async (req, res) => {
+    const parsed = liveDubSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz ses parçası", code: "invalid_request" });
+    try {
+      const out = await liveDubSegment({ ...parsed.data, provider: liveDubProvider(), requestId: (req as any).requestId });
       return res.json(out);
     } catch (e: any) {
       if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });

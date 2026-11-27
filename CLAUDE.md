@@ -113,6 +113,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST | `/providers/test` | device | real tiny prompt per provider; 5 / 10 min |
 | POST | `/chat` | device | `{messages:[{role,content}], provider?, strict?, attachments?, voice?, screen?}` → `{reply, provider, providerLabel, model, latencyMs, fallbackUsed, attempts}`; 502 all failed, 503 none configured; 30 / min / device |
 | POST | `/transcribe` | device | `{audio (base64), mimeType}` → `{text, model, ms}`; Groq Whisper, Turkish; 30 / min / device |
+| POST | `/livedub/segment` | device | `{audio (base64 16 kHz WAV ≤ ~30 s), mimeType?, context?: string[], sourceLang?}` → `{text, source, language, skipped?: silence\|turkish\|empty, sttMs, translateMs, provider}`; Whisper auto language + free translation (`LIVEDUB_PROVIDER_ORDER`); 40 / min / device |
 | GET | `/agents` | device | org chart: CEO, 6 managers, 8 specialists, 9 workers with active/fallback provider |
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
@@ -285,6 +286,19 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `stored` so a part whose answer was lost is skipped, IO errors retry 5×), the server appends them
   (`DUB_UPLOAD_PART_MB` 64 per request, `DUB_UPLOAD_MAX_MB` 2048 total, ENOSPC → 507). Pipeline download limits are
   2 GB. Long videos still face the workflow's 270-minute Kaggle wait and the weekly GPU quota.
+
+- Canlı Dublaj (2026-11-27, owner request: live Turkish dubbing of any film on Google TV and the phone): separate app
+  `livedub/` (`com.apex.canlidublaj`, one APK for phone + Android TV: leanback launcher, banner, D-pad focus rings;
+  workflow `livedub-build.yml`, release `canli-dublaj-v<run>` from main). `DubService` (foreground, mediaProjection)
+  captures other apps' media sound with AudioPlaybackCapture (48 kHz stereo), `Segmenter` cuts 16 kHz pieces at pauses
+  (2.5–7 s), `POST /livedub/segment` (`server/src/livedub.ts`: Groq Whisper verbose_json auto language, drops
+  no-speech > 0.6 and Turkish speech, translates with `LIVEDUB_SYSTEM_PROMPT`), on-device Turkish TTS
+  (`synthesizeToFile`) with one voice/pitch per speaker (`Speakers`, pitch clustering; NOT a voice clone), mixed with
+  the original at 15 % (ducked under the dub) into its own AudioTrack on the ALARM channel; media volume is muted while
+  it runs (volume keys are moved to the alarm channel, restored on stop). The app is excluded from capture
+  (`allowAudioPlaybackCapture=false`). Limits: Netflix/HBO Max/Disney+ opt out of playback capture (silence → warning);
+  HDMI sticks with fixed media volume cannot mute the original; Groq free Whisper ≈ 20 req/min, 2000/day (~1–2 films).
+  Unit tests (server + JVM tests for Audio/Segmenter/Speakers/PcmQueue); APK built by CI only; not yet run on a device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -42,7 +42,8 @@ try:
     sh(["bash", "-c", "apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core libgl1 > /dev/null"], check=False)
     sh(["git", "clone", "-q", "--depth", "1", "-b", P["ref"], P["repo"], W + "/repo"])
     base = ["demucs==4.0.1", "faster-whisper==1.1.1", "edge-tts==7.3.1", "sentencepiece", "requests",
-            "transformers>=4.56", "accelerate", "yt-dlp[default]", "deno"]  # Qwen3; yt-dlp YouTube için deno ister
+            "transformers>=4.56", "accelerate", "yt-dlp[default]", "deno",
+            "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]  # faster-whisper (CTranslate2) CUDA 12 ister
     src = P["source_url"]
     if P.get("source_dataset"):  # GitHub'da indirilip özel Kaggle veri seti olarak bağlandı
         import glob
@@ -83,6 +84,12 @@ try:
             print("UYARI: dudak senkronu kurulamadı, dublaj onsuz sürüyor:\n" + str(e)[:3000], flush=True)
             open(OUT + "/uyari.txt", "w").write(str(e)[:3000])
     env = dict(os.environ, COQUI_TOS_AGREED="1", DUB_OUTPUT_DIR=W + "/output")
+    try:  # pip'le gelen CUDA 12 kitaplıkları (Kaggle'ın kendi CUDA'sı daha yeni)
+        import glob, site
+        libs = [d for sp in site.getsitepackages() for d in glob.glob(sp + "/nvidia/*/lib")]
+        env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")]).strip(":")
+    except Exception as e:
+        print("UYARI: CUDA kitaplık yolu bulunamadı:", e, flush=True)
     env.pop("DUB_LLM_API_KEY", None)
     sh(cmd, cwd=W + "/repo/" + P["subdir"], env=env)
     for name in ("video_dublaj.mp4", "dublaj_tr.srt", "dublaj.json"):

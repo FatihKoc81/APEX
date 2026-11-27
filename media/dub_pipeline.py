@@ -134,21 +134,23 @@ def extract_wav(video, dst):
 def transcribe(wav, model_size="small", language=None):
     from faster_whisper import WhisperModel
 
-    model = None
+    # Diziyi doğrudan ver: faster-whisper 1.1.1, PyAV 15+ ile açılamıyor (metadata_errors, Kaggle 2026-11-27).
+    audio = read_wav16k(wav)
+    source = audio if audio is not None else str(wav)
+
+    def run(model):
+        segs, info = model.transcribe(source, language=language or None, vad_filter=True, beam_size=5)
+        # Segmentler tembel üretilir; GPU hatası (ör. libcublas.so.12 yok) burada çıkar.
+        return [Segment(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()], info.language
+
     try:
         import ctranslate2
 
         if ctranslate2.get_cuda_device_count() > 0:
-            model = WhisperModel(model_size, device="cuda", compute_type="float16")
-    except Exception as e:  # GPU kitaplıkları uyumsuzsa CPU ile devam et
-        print("UYARI: Whisper GPU açılamadı, CPU kullanılıyor: %s" % redact(e), flush=True)
-    model = model or WhisperModel(model_size, device="cpu", compute_type="int8")
-    # Diziyi doğrudan ver: faster-whisper 1.1.1, PyAV 15+ ile açılamıyor (metadata_errors, Kaggle 2026-11-27).
-    audio = read_wav16k(wav)
-    segs, info = model.transcribe(audio if audio is not None else str(wav), language=language or None,
-                                  vad_filter=True, beam_size=5)
-    out = [Segment(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()]
-    return out, info.language
+            return run(WhisperModel(model_size, device="cuda", compute_type="float16"))
+    except Exception as e:  # GPU kitaplıkları uyumsuzsa CPU ile baştan yap
+        print("UYARI: Whisper GPU'da çalışmadı, CPU kullanılıyor: %s" % redact(e), flush=True)
+    return run(WhisperModel(model_size, device="cpu", compute_type="int8"))
 
 
 def read_wav16k(path):

@@ -578,6 +578,18 @@ test("a completed task merges its PRs itself only after green checks, the Ship l
   } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; delete process.env.APEX_AUTO_MERGE; }
 });
 
+test("task events also go to the Render log, short and without secrets", async () => {
+  const { event } = await import("../src/db.js");
+  const lines: string[] = [];
+  const realLog = console.log; const level = process.env.LOG_LEVEL;
+  process.env.LOG_LEVEL = "info"; console.log = (l: string) => { lines.push(l); };
+  try { event("abcdef12-3456", "execution", "warning", "Yazılım Müdürü groq ile çalışamadı: key sk-abcdefghijklmnopqrstuvwxyz123456", "groq"); }
+  finally { console.log = realLog; if (level === undefined) delete process.env.LOG_LEVEL; else process.env.LOG_LEVEL = level; }
+  const row = JSON.parse(lines.find(l => l.includes("task.event"))!);
+  assert.equal(row.taskId, "abcdef12"); assert.equal(row.stage, "execution"); assert.equal(row.provider, "groq");
+  assert.doesNotMatch(row.detail, /sk-abcdefghijklmnop/);
+});
+
 test("executor edits big files by search/replace and may not shrink them with write_files", async () => {
   const gh = await import("../src/github.js");
   process.env.GITHUB_TOKEN = "t";

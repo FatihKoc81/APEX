@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 
 import video_ai as ai
+import kinetic as kn
 
 OUT = Path("output")
 VOICES = {"erkek": "tr-TR-AhmetNeural", "kadın": "tr-TR-EmelNeural", "kadin": "tr-TR-EmelNeural"}
@@ -77,6 +78,8 @@ def video_style(aspect="9:16", prompt=""):
     """explainer: 3D 'nasıl çalışır' anlatımı, tam ekran, iri turkuaz/beyaz kelimeler;
     story: sahibin örneği (Güngör Web) gibi ortada 16:9 görsel + altında cümle; shorts: tam ekran, kanca kartı."""
     chosen = os.environ.get("VIDEO_STYLE", "story").strip() or "story"
+    if chosen == "kinetic" or kn.KINETIC_RE.search(prompt or ""):
+        return "kinetic"
     if chosen == "explainer" or EXPLAINER_RE.search(prompt or ""):
         return "explainer"
     if aspect == "16:9":
@@ -85,7 +88,7 @@ def video_style(aspect="9:16", prompt=""):
 
 
 def scene_count(duration, style="shorts"):
-    per = 4.5 if style == "story" else 3.6 if style == "explainer" else SCENE_SECONDS
+    per = 4.5 if style == "story" else 3.6 if style in ("explainer", "kinetic") else SCENE_SECONDS
     return max(4, min(24, math.ceil(duration / per)))
 
 
@@ -100,6 +103,8 @@ def story_prompt(cfg, hour=None):
     style = video_style(cfg["aspect"], cfg["prompt"])
     if style == "explainer":
         return explainer_prompt(cfg, lo, hi, cfg["prompt"])
+    if style == "kinetic":
+        return kn.kinetic_prompt(cfg, lo, hi, cfg["prompt"], scene_count(cfg["duration"], "kinetic"))
     if style == "story":
         return story_style_prompt(cfg, lo, hi, cfg["prompt"])
     return (
@@ -275,7 +280,8 @@ def parse_story(raw):
     for x in raw_scenes:
         if isinstance(x, dict) and str(x.get("say") or "").strip():
             scenes.append({"say": " ".join(str(x["say"]).split()), "query": str(x.get("query") or "").strip()[:60],
-                           "image": str(x.get("image") or "").strip()[:500], "key": str(x.get("key") or "").strip()[:40]})
+                           "image": str(x.get("image") or "").strip()[:500], "key": str(x.get("key") or "").strip()[:40],
+                           **{k: " ".join(str(x.get(k) or "").split())[:60] for k in ("type", "show", "mark", "label", "sub")}})
     if scenes and not str(obj.get("script") or "").strip():
         obj["script"] = " ".join(sc["say"] for sc in scenes)
     if not str(obj.get("pixabay_query") or "").strip():
@@ -593,6 +599,46 @@ def run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def finish_kinetic(story, cfg, audio, voice_engine, words, spans, total, w, h):
+    """Kinetik yazı: yazı sahneleri koyu kahve zemin, 'image' sahneleri 3D karakter görseli; yazılar ASS ile."""
+    want = [i for i, (_, _, sc) in enumerate(spans) if kn.scene_type(sc) == "image"]
+    pics, engines = {}, []
+    if want and os.environ.get("VIDEO_VISUALS", "ai") == "ai":
+        look = story.get("look") or kn.KINETIC_LOOK
+        imgs, engines = ai.make_images([spans[i][2]["image"] + ", " + look for i in want], OUT, w, h, render3d=True)
+        pics = dict(zip(want, imgs)) if len(imgs) == len(want) else {}
+    spans = [(s, e, sc if i in pics or kn.scene_type(sc) != "image" else {**sc, "type": "text"}) for i, (s, e, sc) in enumerate(spans)]
+    segments = []
+    for i, (start, end, sc) in enumerate(spans):
+        take, seg = end - start, OUT / ("seg_%02d.mp4" % i)
+        if i in pics:
+            src = ["-loop", "1", "-framerate", "30", "-t", "%.3f" % take, "-i", str(pics[i]),
+                   "-vf", kn.image_filter(w, h, take, ai.MOTIONS[i % len(ai.MOTIONS)])]
+        else:
+            src = ["-f", "lavfi", "-i", kn.background_filter(w, h, take)]
+        run(["ffmpeg", "-y"] + src + ["-t", "%.3f" % take, "-an", "-c:v", "libx264", "-preset", "veryfast",
+                                      "-pix_fmt", "yuv420p", str(seg)])
+        segments.append(seg)
+    silent, listing, ass = OUT / "silent.mp4", OUT / "concat.txt", OUT / "captions.ass"
+    listing.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in segments), encoding="utf-8")
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
+    font, bold = caption_font()
+    ass.write_text(kn.build_kinetic_ass(spans, w, h, font, bold), encoding="utf-8")
+    fonts = (":fontsdir=" + str(FONTS)) if FONTS.exists() else ""
+    music = pick_music()
+    mix = audio_mix(bool(music), total)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-y", "-i", str(silent), "-i", str(audio)]
+    if music:
+        cmd += ["-stream_loop", "-1", "-i", str(music)]
+    cmd += ["-filter_complex", "[0:v]subtitles=" + str(ass.resolve()) + fonts + "[vout]" + (";" + mix if mix else ""),
+            "-map", "[vout]", "-map", "[a]" if mix else "1:a:0", "-t", "%.3f" % total, "-c:v", "libx264", "-preset", "medium",
+            "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(OUT / "video.mp4")]
+    subprocess.run(cmd, check=True)
+    print(json.dumps({"title": story["title"], "caption": story["caption"], "aspect": cfg["aspect"], "seconds": round(total, 1),
+                      "style": "kinetic", "scenes": len(spans), "clips": 0, "images": len(pics), "imageEngines": sorted(set(engines)),
+                      "voice": voice_engine, "timedWords": len(words), "music": bool(music)}, ensure_ascii=False))
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     cfg = settings()
@@ -606,6 +652,8 @@ def main():
     timed = ai.align_words(story["script"], words) if words else timed_by_chars(story["script"], total)
     spans = scene_spans(story["scenes"], timed, total)
     images, engines, plan = [], [], []
+    if style == "kinetic":
+        return finish_kinetic(story, cfg, audio, voice_engine, words, spans, total, w, h)
     if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
         look = story.get("look") or ""
         if style == "explainer" and not look:

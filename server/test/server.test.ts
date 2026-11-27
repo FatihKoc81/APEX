@@ -211,6 +211,32 @@ test("reasoning models get room to answer and short thinking", () => {
   assert.equal(llm.openAIBody("gemini", "gemini-3.7-flash", [], 400).reasoning_effort, "low");
 });
 
+test("Heretic (Modal) stays out of auto fallback and answers only when chosen", async () => {
+  process.env.HERETIC_API_KEY = "hk_test"; process.env.HERETIC_BASE_URL = "https://x--apex-heretic-serve.modal.run/v1/";
+  process.env.APEX_PROVIDER_ORDER = "heretic,groq";
+  const realFetch = globalThis.fetch;
+  const seen: { url: string; model: string; auth: string }[] = [];
+  try {
+    const cfg = llm.providerConfigs().find(c => c.id === "heretic")!;
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
+    assert.equal(llm.providerOrder().includes("heretic"), false);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic"]);
+    globalThis.fetch = (async (url: any, init: any) => {
+      seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "heretic", strict: true });
+    assert.equal(r.provider, "heretic");
+    assert.equal(seen.at(-1)!.url, "https://x--apex-heretic-serve.modal.run/v1/chat/completions");
+    assert.equal(seen.at(-1)!.model, "heretic");
+    assert.equal(seen.at(-1)!.auth, "Bearer hk_test");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.HERETIC_API_KEY; delete process.env.HERETIC_BASE_URL; delete process.env.APEX_PROVIDER_ORDER;
+  }
+});
+
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;

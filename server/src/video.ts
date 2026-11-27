@@ -10,7 +10,7 @@ const workflow = () => process.env.VIDEO_WORKFLOW || "generate-video.yml";
 const ref = () => process.env.VIDEO_GITHUB_REF || process.env.DUB_GITHUB_REF || "main";
 const maxVideoBytes = () => Number(process.env.VIDEO_MAX_MB || 150) * 1024 * 1024;
 
-export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" }
+export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" | "kinetic" }
 
 export async function startVideo(req: VideoRequest): Promise<{ id: string }> {
   const id = randomBytes(6).toString("hex");

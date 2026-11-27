@@ -102,8 +102,18 @@ class VideoAITest(unittest.TestCase):
         finally:
             del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"]
         models = [c[1].rsplit("/run/", 1)[1] for c in h.calls if "nsfw drain" in c[2]["json"]["prompt"]]
-        self.assertEqual(models, ["@cf/black-forest-labs/flux-1-schnell", "@cf/bytedance/stable-diffusion-xl-lightning"])
+        self.assertEqual(models, ["@cf/black-forest-labs/flux-1-schnell", "@cf/stabilityai/stable-diffusion-xl-base-1.0"])
         self.assertEqual([p and p.name for p in ai.fill_gaps([None, Path("b"), None])], ["b", "b", "b"])
+
+    def test_cloudflare_quota_stops_after_first_429(self):
+        os.environ.update(CLOUDFLARE_ACCOUNT_ID="a", CLOUDFLARE_AI_TOKEN="t")
+        h = H(post=lambda u, kw: R({"success": False, "errors": [{"message": "daily free allocation used up"}]}, 429))
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(ai.make_images(["a", "b", "c"], d, 1080, 1920, h), ([], []))
+        finally:
+            del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"]
+        self.assertEqual(len(h.calls), 1)
 
     def test_images_give_up_when_most_fail(self):
         h = H(get=lambda u, kw: R(None, 500), post=lambda u, kw: R({}, 500))

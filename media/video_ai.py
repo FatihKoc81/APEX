@@ -174,21 +174,27 @@ def make_images(prompts, out_dir, w, h, http=requests, wide=None, render3d=False
     2026-11-27: 13 sahneden 1'i reddedildi diye video stok klibe düşmüştü). Çoğu olmazsa boş liste (stok videoya düşülür)."""
     slots, engines = [], []
     use_cf, use_poll = True, True
-    fallback_model = os.environ.get("CLOUDFLARE_IMAGE_FALLBACK_MODEL", "@cf/bytedance/stable-diffusion-xl-lightning")
+    # SDXL Lightning, 2026-11-27'de kaldırıldı (HTTP 410); bir model kaldırılırsa o çalışmada bir daha denenmez.
+    fallback_model = os.environ.get("CLOUDFLARE_IMAGE_FALLBACK_MODEL", "@cf/stabilityai/stable-diffusion-xl-base-1.0")
     for i, p in enumerate(prompts):
         path = Path(out_dir) / ("img_%02d.jpg" % i)
         prompt = styled(p, (h > w) if wide is None else not wide, render3d)
         engine = None
         if use_cf:
             for model in (None, fallback_model):
+                if model == "":
+                    continue
                 try:
                     engine = cloudflare_image(prompt, path, http, model)
                     break
                 except Exception as e:
-                    print("Görsel %d: Cloudflare%s olmadı: %s" % (i + 1, "" if model is None else " (yedek)", str(e)[:120]))
-                    if isinstance(e, AIError) and "yok" in str(e):  # anahtar yoksa bir daha deneme
+                    msg = str(e)
+                    print("Görsel %d: Cloudflare%s olmadı: %s" % (i + 1, "" if model is None else " (yedek)", msg[:120]))
+                    if isinstance(e, AIError) and ("yok" in msg or "HTTP 429" in msg):  # anahtar yok / günlük ücretsiz kota bitti
                         use_cf = False
                         break
+                    if model and "HTTP 410" in msg:  # yedek model kaldırılmış
+                        fallback_model = ""
         if not engine and use_poll:
             try:
                 engine = pollinations_image(prompt, path, w if w <= 1080 else 1080, h if h <= 1920 else 1920, http)

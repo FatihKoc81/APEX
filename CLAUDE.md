@@ -232,6 +232,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   style (`video_ai.RENDER3D_STYLE`, same object in every scene) with Ken Burns motion, full screen; captions are the spoken
   1–2 words in big Poppins ExtraBold caps at the lower middle, key words teal (`EXPLAINER_TEAL`), topic title + "NASIL
   ÇALIŞIR?" for the first 3 s (`build_explainer_ass`). Stills, not real 3D animation (the Kaggle Wan/LTX bench is not wired in).
+  Real runs on the branch: 45975177694 (Flux refused 1/13 scenes as NSFW → old code dropped every image → stock clips; now
+  a refused scene tries the fallback model, then borrows its neighbour's picture) and 45976158886 (Cloudflare's daily free
+  10,000 neurons were used up → HTTP 429 on all 13, and SDXL Lightning is retired, HTTP 410; now a 429 stops Cloudflare
+  for the run and a 410 drops the fallback). One 13-scene video uses most of the free daily allowance. Video file not
+  watched from here (artifact storage blocked). `server/src/images.ts` still names the retired SDXL Lightning fallback.
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

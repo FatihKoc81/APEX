@@ -122,6 +122,18 @@ class KaggleJobTests(unittest.TestCase):
             self.assertIn('glob.glob("/kaggle/input/**/source.mp4", recursive=True)',
                           (Path(d) / "run.py").read_text())
 
+    def test_stage_uploaded_video_goes_to_dataset(self):
+        up = "https://apex-oknl.onrender.com/dub/source/" + "a" * 32 + ".mp4"
+        self.assertTrue(kj.is_upload_url(up))
+        self.assertFalse(kj.is_upload_url("https://example.com/dub/source/x.mp4"))
+        self.assertFalse(kj.is_upload_url("https://example.com/v.mp4"))
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            ds = kj.stage(d, "fatih", OK["job_id"], up, fetch=lambda url, dst: (got.append(url), Path(dst).write_bytes(b"v")))
+            self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
+            self.assertEqual(got, [up])
+            self.assertTrue((Path(d) / "source.mp4").exists())
+
     def test_wait_dataset(self):
         seq = iter(["Dataset is pending", "ready"])
         self.assertTrue(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: next(seq)))

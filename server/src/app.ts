@@ -13,6 +13,7 @@ import { transcribe, TranscribeError } from "./transcribe.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
+import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
@@ -268,6 +269,34 @@ export function createApp() {
     log.error("dub.unexpected", { requestId, error: sanitizeError(e?.message) });
     return res.status(502).json({ error: "Dublaj servisine ulaşılamadı", code: "dub_unavailable" });
   };
+  // The app can send the video file itself (YouTube blocks GitHub/Kaggle IPs): raw body, streamed to disk.
+  app.post("/dub/upload", requireDevice, rateLimit({ name: "dub-upload", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_RATE_PER_HOUR || 6), key: deviceKey }), async (req, res) => {
+    const type = String(req.header("content-type") || "").toLowerCase();
+    if (!type.startsWith("video/") && !type.startsWith("application/octet-stream")) {
+      return res.status(415).json({ error: "Video dosyası gönderin (video/mp4)", code: "invalid_request" });
+    }
+    try {
+      const { name, bytes } = await saveUpload(req, Number(req.header("content-length")) || undefined);
+      const base = (process.env.RENDER_EXTERNAL_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0].trim()}://${req.get("host")}`).replace(/\/+$/, "");
+      log.info("dub.uploaded", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, bytes });
+      return res.status(201).json({ sourceUrl: `${base}/dub/source/${name}`, bytes });
+    } catch (e: any) {
+      if (e instanceof UploadError) {
+        if (!req.complete) res.setHeader("connection", "close");
+        return res.status(e.status).json({ error: e.message, code: e.code });
+      }
+      log.error("dub.upload_failed", { requestId: (req as any).requestId, error: sanitizeError(e?.message) });
+      return res.status(500).json({ error: "Video yüklenemedi", code: "upload_failed" });
+    }
+  });
+  // Read by the workflow; the 128-bit random name is the credential (no device token on GitHub's runner).
+  app.get("/dub/source/:name", rateLimit({ name: "dub-source", windowMs: 60_000, max: 20, key: req => String(req.ip) }), (req, res) => {
+    const file = openUpload(String(req.params.name));
+    if (!file) return res.status(404).json({ error: "Dosya bulunamadı ya da süresi doldu", code: "not_found" });
+    res.setHeader("content-type", "video/mp4");
+    res.setHeader("content-length", String(file.bytes));
+    file.stream.pipe(res);
+  });
   app.get("/dub/status", requireDevice, (_req, res) => res.json({ configured: dubConfigured() }));
   app.post("/dub", requireDevice, rateLimit({ name: "dub", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_RATE_PER_HOUR || 6), key: deviceKey }), async (req, res) => {
     const parsed = dubSchema.safeParse(req.body);

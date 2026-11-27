@@ -58,7 +58,7 @@ export interface DubStatus { id: string; status: DubState; step?: string; conclu
 /** Turns the failed workflow step into a short Turkish reason for the app. */
 export function failureReason(stepName: string | undefined): string | undefined {
   if (!stepName) return undefined;
-  if (stepName.startsWith("Kaynak videoyu indir")) return "Video bağlantıdan indirilemedi (YouTube sunucuyu bot sanıp engelliyor; YT_COOKIES gerekli ya da doğrudan MP4 bağlantısı verin).";
+  if (stepName.startsWith("Kaynak videoyu indir")) return "Video bağlantıdan indirilemedi (YouTube sunucuyu bot sanıp engelliyor; videoyu telefondan seçip yükleyin ya da doğrudan MP4 bağlantısı verin).";
   if (stepName.startsWith("Kaggle GPU'da dublaj")) return "Kaggle'daki dublaj adımı hata verdi.";
   if (stepName.startsWith("Kaggle GPU'ya gönder")) return "Kaggle'a gönderilemedi (KAGGLE_USERNAME/KAGGLE_KEY?).";
   return `${stepName} adımı başarısız.`;

@@ -9,6 +9,9 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
 process.env.APEX_DUB_RATE_PER_HOUR = "1000";
+process.env.DUB_UPLOAD_DIR = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "apex-up-"));
+process.env.DUB_UPLOAD_MAX_MB = "1";
+delete process.env.RENDER_EXTERNAL_URL;
 delete process.env.GITHUB_TOKEN;
 delete process.env.DUB_GITHUB_TOKEN;
 
@@ -152,4 +155,31 @@ test("GET /dub/:id/video streams the mp4 out of the artifact", async () => {
   const busy = await api(`/dub/${ID}/video`);
   assert.equal(busy.status, 409);
   assert.equal((await busy.json()).code, "dub_not_ready");
+});
+
+test("POST /dub/upload stores the phone's video and serves it back for the workflow", async () => {
+  const video = Buffer.alloc(50_000, 7);
+  assert.equal((await realFetch(`${base}/dub/upload`, { method: "POST", headers: { "content-type": "video/mp4" }, body: video })).status, 401);
+  let r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "text/plain" }, body: "x" });
+  assert.equal(r.status, 415);
+  r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: video });
+  assert.equal(r.status, 201);
+  const { sourceUrl, bytes } = await r.json();
+  assert.equal(bytes, video.length);
+  assert.match(sourceUrl, /^http:\/\/127\.0\.0\.1:\d+\/dub\/source\/[a-f0-9]{32}\.mp4$/);
+  const got = await realFetch(sourceUrl);   // no device token: the random name is the key
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get("content-type"), "video/mp4");
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), video);
+  assert.equal((await realFetch(`${base}/dub/source/${"0".repeat(32)}.mp4`)).status, 404);
+  assert.equal((await realFetch(`${base}/dub/source/..%2F..%2Fetc%2Fpasswd`)).status, 404);
+});
+
+test("POST /dub/upload refuses empty and too large videos", async () => {
+  let r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(10) });
+  assert.equal(r.status, 400); assert.equal((await r.json()).code, "upload_empty");
+  r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(2 * 1024 * 1024, 1) });
+  assert.equal(r.status, 413); assert.equal((await r.json()).code, "upload_too_large");
+  const { readdirSync } = await import("node:fs");
+  assert.equal(readdirSync(process.env.DUB_UPLOAD_DIR!).length, 1); // only the earlier good upload stays
 });

@@ -139,19 +139,47 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
     return meta["id"]
 
 
+UPLOAD_PATH_RE = re.compile(r"^/dub/source/[a-f0-9]{32}\.mp4$")
+
+
+def is_upload_url(url):
+    """Telefondan APEX sunucusuna yüklenen video mu? Render diski geçici olduğu için hemen kopyalanır."""
+    u = urlparse(url)
+    return u.scheme in ("https", "http") and bool(UPLOAD_PATH_RE.match(u.path or ""))
+
+
+def download_file(url, dst, limit=500 * 1024 * 1024):
+    import requests
+    size = 0
+    with requests.get(url, stream=True, timeout=(30, 300)) as r:
+        if r.status_code == 404:
+            raise RuntimeError("Yüklenen video sunucuda bulunamadı (süresi dolmuş ya da sunucu yeniden başlamış); tekrar yükleyin.")
+        r.raise_for_status()
+        with Path(dst).open("wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                size += len(chunk)
+                if size > limit:
+                    raise RuntimeError("Kaynak video 500 MB sınırını aşıyor.")
+                f.write(chunk)
+    if size < 1024:
+        raise RuntimeError("Yüklenen video boş.")
+    return Path(dst)
+
+
 def stage(out, username, job_id, source_url, fetch=None):
-    """YouTube gibi sayfa bağlantılarını GitHub makinesinde indirir ve özel bir Kaggle veri seti klasörü
+    """YouTube gibi sayfa bağlantılarını ve telefondan yüklenen videoları GitHub makinesinde indirir ve özel bir Kaggle veri seti klasörü
     hazırlar. Doğrudan dosya bağlantısında "" döndürür; sayfa indirilemezse SystemExit."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import dub_pipeline as dp
-    if not dp.is_page_url(source_url or ""):
+    upload = is_upload_url(source_url or "")
+    if not upload and not dp.is_page_url(source_url or ""):
         return ""
     if not JOB_RE.match(job_id or "") or not re.match(r"^[A-Za-z0-9_-]{1,64}$", username or ""):
         raise ValueError("job_id veya KAGGLE_USERNAME geçersiz.")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     try:
-        (fetch or dp.fetch_with_ytdlp)(source_url, out / "source.mp4")
+        (fetch or (download_file if upload else dp.fetch_with_ytdlp))(source_url, out / "source.mp4")
     except Exception as e:
         # Kaggle da aynı engeli alıyor (iş 45917208349); GPU kotasını harcamadan dur.
         raise SystemExit("HATA: kaynak video indirilemedi: " + str(e)[:800])

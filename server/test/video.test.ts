@@ -142,6 +142,7 @@ test("POST /video sends style only when given and checks it", async () => {
   await api("/video", { method: "POST", body: JSON.stringify(good) });
   assert.equal("style" in calls[1].body.inputs, false);
   assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, style: "pixar" }) })).status, 400);
+  assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, style: "kinetic" }) })).status, 202);
 });
 
 test("a run where only the upload step failed still hands out the video", async () => {

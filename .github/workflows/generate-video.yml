@@ -34,7 +34,7 @@ on:
         required: false
         default: false
       style:
-        description: "Üslup: boş = repository variable VIDEO_STYLE (story); explainer = 3D 'nasıl çalışır' anlatımı"
+        description: "Üslup: boş = repository variable VIDEO_STYLE (story); explainer = 3D 'nasıl çalışır' anlatımı; kinetic = kinetik yazı (somon yazılar, sayaç, 3D karakter)"
         required: false
         default: ""
   workflow_call:

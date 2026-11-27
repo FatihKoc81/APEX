@@ -258,6 +258,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   10,000 neurons were used up → HTTP 429 on all 13, and SDXL Lightning is retired, HTTP 410; now a 429 stops Cloudflare
   for the run and a 410 drops the fallback). One 13-scene video uses most of the free daily allowance. Video file not
   watched from here (artifact storage blocked). `server/src/images.ts` still names the retired SDXL Lightning fallback.
+- Video style "kinetic" (2026-11-27, owner's reference: a "Heretic" short): `media/kinetic.py`. Picked by `VIDEO_STYLE=kinetic`,
+  workflow input / `POST /video` `style: "kinetic"`, the app's new "Üslup" tile (Oto/Kinetik/3D/Hikâye, pref `video_style`) or
+  words like "kinetik / tipografi / yazı animasyonu" in the prompt. Dark brown background, cream Poppins headlines appearing word by
+  word with one salmon `mark` word + bar, grey mono `label`, `number` scenes count up (ease-out), `scramble` scenes resolve random
+  characters into the word, `image` scenes are 3D character stills (Flux) with the headline lower left. Scene fields
+  `type/show/mark/label/sub` come from the LLM. Rendered locally with a test story (frames checked); not yet run in Actions.
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

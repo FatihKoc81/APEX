@@ -213,6 +213,7 @@ class XttsVoices:
 
 
 def assign_speakers(segments, vocals, voices, workdir):
+    Path(workdir).mkdir(parents=True, exist_ok=True)  # ffmpeg olmayan klasöre yazamaz (Kaggle, çıkış 254)
     sigs = []
     for i, s in enumerate(segments):
         if s.end - s.start < MIN_EMBED_SECONDS:

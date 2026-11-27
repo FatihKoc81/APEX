@@ -1575,10 +1575,12 @@ fun ApexHome() {
                     }
                     Spacer(Modifier.weight(1f))
                     // Video (formerly NEXORA); a new chat is the drawer's "Sohbet" pill.
-                    IconButton(onClick = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true }) {
-                        VeeIcon(TextMain, Modifier.semantics { contentDescription = "Video" })
-                    }
-                    IconButton(onClick = { historyOpen = true }) { LetterBadge("D", AccentBlue, "Dublaj") }
+                    // V (video) and D (dubbing) share one outlined frame (owner request 2026-11-27).
+                    MediaPill(
+                        onVideo = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true },
+                        onDub = { historyOpen = true }
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
             }
 
@@ -1661,6 +1663,40 @@ internal fun LetterBadge(letter: String, accent: Color, description: String?, si
                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, letterSpacing = 0.sp
             )
         )
+    }
+}
+
+/**
+ * Header media pill (owner request 2026-11-27): V (video) and D (dubbing) inside one rounded frame with
+ * LetterBadge's steel-to-accent outline and a thin divider; each half is its own 44 dp touch target.
+ */
+@Composable
+internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.height(36.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
+                .semantics { contentDescription = "Video" },
+            contentAlignment = Alignment.Center
+        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
+        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
+        Box(
+            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onDub)
+                .semantics { contentDescription = "Dublaj" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "D",
+                style = androidx.compose.ui.text.TextStyle(
+                    brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                )
+            )
+        }
     }
 }
 

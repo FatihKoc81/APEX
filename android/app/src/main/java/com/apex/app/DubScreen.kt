@@ -55,7 +55,7 @@ import java.util.concurrent.TimeUnit
 /** A dubbing job this device started. The server keeps no state; GitHub holds the run. */
 data class DubJob(val id: String, val url: String, val createdAt: Long, val lipsync: Boolean)
 
-data class DubJobStatus(val status: String, val step: String = "", val conclusion: String = "", val runUrl: String = "", val videoReady: Boolean = false)
+data class DubJobStatus(val status: String, val step: String = "", val conclusion: String = "", val runUrl: String = "", val videoReady: Boolean = false, val reason: String = "")
 
 private const val DUB_JOBS_KEY = "dub_jobs"
 private const val DUB_POLL_MS = 20_000L
@@ -81,7 +81,11 @@ internal fun dubStatusLabel(s: DubJobStatus?, ageMs: Long): String = when (s?.st
     "queued" -> "Sırada (Kaggle aynı anda tek iş çalıştırır)"
     "running" -> if (s.step.isBlank()) "Çalışıyor…" else "Çalışıyor: ${s.step}"
     "done" -> if (s.videoReady) "Hazır" else "Bitti ama video bulunamadı (süresi dolmuş olabilir)"
-    "failed" -> "Başarısız" + if (s.conclusion.isBlank()) "" else " (${s.conclusion})"
+    "failed" -> when {
+        s.reason.isNotBlank() -> "Başarısız: ${s.reason}"
+        s.conclusion == "cancelled" -> "İptal edildi"
+        else -> "Başarısız" + if (s.conclusion.isBlank()) "" else " (${s.conclusion})"
+    }
     else -> s.status
 }
 
@@ -171,7 +175,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     suspend fun refresh(job: DubJob) {
         try {
             val o = withContext(Dispatchers.IO) { apiGet("/dub/${job.id}", token) }
-            statuses[job.id] = DubJobStatus(o.optString("status"), o.optString("step"), o.optString("conclusion"), o.optString("runUrl"), o.optBoolean("videoReady"))
+            statuses[job.id] = DubJobStatus(o.optString("status"), o.optString("step"), o.optString("conclusion"), o.optString("runUrl"), o.optBoolean("videoReady"), o.optString("reason"))
         } catch (e: Exception) { fail(e) }
     }
 

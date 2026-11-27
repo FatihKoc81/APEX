@@ -39,6 +39,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
+- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `openrouter/openrouter/free`; Groq free tier (8K TPM) is too small for OpenCode requests (~10K), verified 2026-11-24; hard 20-minute limit; `small_model` pinned to the free router because OpenCode otherwise picks a paid model (gemini-3.8-flash) for titles, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the
@@ -238,6 +239,31 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   clone loads (translation is now step 3, speakers step 4); NLLB only as a warned fallback
   (`DUB_LOCAL_TRANSLATOR=nllb` forces it). `dublaj.json` records `translator` and `voice_clone`. Kernel installs
   `transformers>=4.56` + `accelerate`. Unit tests with a fake chat model; the real model has not run here.
+- Dubbing lip sync fix (2026-11-27, owner screenshot: all 3 jobs "Başarısız"): every real run (APEX Actions
+  45905063691, 45906675281, 45906759239) reached Kaggle and died installing LatentSync — its `requirements.txt` pins
+  `mediapipe==0.10.11`, which has no cp312 wheel, and Kaggle now runs Python 3.12 (upstream wants 3.10). The kernel now
+  builds `ls-venv` with `uv venv --python 3.10` (uv downloads its own 3.10), installs with uv, pins LatentSync to commit
+  a229c39, and if that setup still fails the dub finishes without lip sync (`uyari.txt`, `dublaj.json` lipsync false)
+  instead of failing. The workflow prints `uyari.txt` and the kernel log tail on errors. Checked here: deps resolve on
+  3.10, insightface/python-speech-features/mediapipe build/install in a 3.10 venv. Verified on Kaggle 2026-11-27
+  (run 45916174170): LatentSync installs (Kaggle is Python 3.13 now) and its checkpoints download.
+- Dubbing source links (2026-11-27): the app sends YouTube page links, which were saved as an HTML page
+  (`moov atom not found`). `dub_pipeline.fetch_source` now sends page hosts (`is_page_url`) and text/html answers
+  through yt-dlp (`fetch_with_ytdlp`, 720p MP4). YouTube answers BOTH Kaggle (run 45917208349) and the GitHub runner
+  (run 45918119109) with "Sign in to confirm you're not a bot" — datacenter IPs are blocked. So the workflow step
+  "Kaynak videoyu indir" downloads page links on the runner (`kaggle_job.py stage`), uploads them as a private Kaggle
+  dataset `dublaj-kaynak-<id>` (`wait-dataset`), the kernel reads `/kaggle/input/**/source.mp4`; a page link that
+  cannot be downloaded fails that step before any GPU time. Optional secret `YT_COOKIES` (Netscape cookies.txt,
+  ideally from a spare Google account) is passed to yt-dlp as `--cookies`. `GET /dub/:id` returns `reason` (Turkish,
+  from the failed step, `failureReason`) and the app shows it. `DUB_REF` now defaults to the ref the workflow runs on.
+- First real dub end to end (2026-11-27, run 45925262692, 12 min on Kaggle, artifact dublaj-a1b2c3d4e5fe, 3 files
+  875 KB) from `media/tests/fixtures/dub_sample_en.mp4` (15 s espeak-ng English over testsrc, kept for smoke runs).
+  Fixes found on the way, one Kaggle run each: faster-whisper 1.1.1 + PyAV 15 (`metadata_errors`) → `read_wav16k`
+  passes samples; `libcublas.so.12` missing → kernel installs `nvidia-cublas-cu12`/`nvidia-cudnn-cu12==9.*` and sets
+  LD_LIBRARY_PATH, Whisper redoes on CPU if the GPU run fails (segments are lazy); perth watermarker None →
+  `setuptools<81` in cb-venv (pkg_resources); `refs/` never created → `assign_speakers` mkdirs; raw clone wav and its
+  resampled copy shared one name → `raw_%04d`. The output video was not watched from here (artifact storage blocked);
+  lip sync on a face-less test clip is not a real lip-sync test. YouTube links still need `YT_COOKIES`.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

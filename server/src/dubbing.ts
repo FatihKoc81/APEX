@@ -53,7 +53,16 @@ export async function startDub(req: DubRequest): Promise<{ id: string }> {
 }
 
 export type DubState = "pending" | "queued" | "running" | "done" | "failed";
-export interface DubStatus { id: string; status: DubState; step?: string; conclusion?: string; runUrl?: string; videoReady?: boolean; startedAt?: string }
+export interface DubStatus { id: string; status: DubState; step?: string; conclusion?: string; reason?: string; runUrl?: string; videoReady?: boolean; startedAt?: string }
+
+/** Turns the failed workflow step into a short Turkish reason for the app. */
+export function failureReason(stepName: string | undefined): string | undefined {
+  if (!stepName) return undefined;
+  if (stepName.startsWith("Kaynak videoyu indir")) return "Video bağlantıdan indirilemedi (YouTube sunucuyu bot sanıp engelliyor; YT_COOKIES gerekli ya da doğrudan MP4 bağlantısı verin).";
+  if (stepName.startsWith("Kaggle GPU'da dublaj")) return "Kaggle'daki dublaj adımı hata verdi.";
+  if (stepName.startsWith("Kaggle GPU'ya gönder")) return "Kaggle'a gönderilemedi (KAGGLE_USERNAME/KAGGLE_KEY?).";
+  return `${stepName} adımı başarısız.`;
+}
 
 async function findRun(id: string): Promise<any | undefined> {
   const data = await ghJson(`actions/workflows/${encodeURIComponent(workflow())}/runs?event=workflow_dispatch&per_page=50`);
@@ -78,7 +87,14 @@ export async function dubStatus(id: string): Promise<DubStatus> {
     } catch { /* step is a nicety */ }
     return { ...base, status: "running", step };
   }
-  if (run.conclusion !== "success") return { ...base, status: "failed", conclusion: run.conclusion };
+  if (run.conclusion !== "success") {
+    let reason: string | undefined;
+    try {
+      const jobs = await ghJson(`actions/runs/${run.id}/jobs`);
+      reason = failureReason(jobs.jobs?.[0]?.steps?.find((s: any) => s.conclusion === "failure")?.name);
+    } catch { /* reason is a nicety */ }
+    return { ...base, status: "failed", conclusion: run.conclusion, reason };
+  }
   const artifact = await findArtifact(run.id, id);
   return { ...base, status: "done", videoReady: Boolean(artifact) };
 }

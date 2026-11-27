@@ -206,3 +206,77 @@ class FfmpegSmokeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchPageTests(unittest.TestCase):
+    def test_is_page_url(self):
+        import dub_pipeline as dp
+        for u in ("https://youtu.be/SWUKRViCHn4?si=x", "https://www.youtube.com/watch?v=a",
+                  "https://m.tiktok.com/@a/video/1", "https://www.instagram.com/reel/x/"):
+            self.assertTrue(dp.is_page_url(u), u)
+        for u in ("https://example.com/v.mp4", "https://notyoutube.com/x", "https://cdn.x.org/a.mp4"):
+            self.assertFalse(dp.is_page_url(u), u)
+
+    def test_ytdlp_command_and_errors(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        import dub_pipeline as dp
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "source.mp4"
+            seen = {}
+
+            def ok(cmd, **kw):
+                seen["cmd"] = cmd
+                dst.write_bytes(b"v")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            self.assertEqual(dp.fetch_with_ytdlp("https://youtu.be/a", dst, runner=ok), dst)
+            self.assertIn("yt_dlp", seen["cmd"])
+            self.assertIn("--no-playlist", seen["cmd"])
+            self.assertEqual(seen["cmd"][-1], "https://youtu.be/a")
+            self.assertEqual(seen["cmd"][seen["cmd"].index("-o") + 1], str(Path(d) / "source") + ".%(ext)s")
+            dst.unlink()
+
+            def bad(cmd, **kw):
+                return subprocess.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you're not a bot key=abc")
+            with self.assertRaises(RuntimeError) as e:
+                dp.fetch_with_ytdlp("https://youtu.be/a", dst, runner=bad)
+            self.assertIn("not a bot", str(e.exception))
+            self.assertNotIn("abc", str(e.exception))
+
+
+class ReadWavTests(unittest.TestCase):
+    def test_read_wav16k(self):
+        import tempfile, wave
+        import numpy as np
+        import dub_pipeline as dp
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.wav"
+            with wave.open(str(p), "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+                w.writeframes(np.array([0, 16384, -32768], dtype="<i2").tobytes())
+            a = dp.read_wav16k(p)
+            self.assertEqual(a.dtype, np.float32)
+            self.assertEqual(a.tolist(), [0.0, 0.5, -1.0])
+            with wave.open(str(p), "wb") as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"\0" * 8)
+            self.assertIsNone(dp.read_wav16k(p))
+            self.assertIsNone(dp.read_wav16k(Path(d) / "yok.wav"))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg yok")
+class VoiceTrackWavTests(unittest.TestCase):
+    def test_wav_engine_does_not_overwrite_its_input(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def tts(text, dst, voice):
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                "sine=frequency=300:duration=1", "-ar", "24000", str(dst)], check=True)
+            segs = [dp.Segment(0.0, 1.5, "a"), dp.Segment(2.0, 3.0, "b")]
+            for s in segs:
+                s.tr = s.text
+            from unittest import mock
+            with mock.patch.object(dp, "OUT", Path(d)):
+                track, places, durs = dp.voice_track(segs, 4.0, tts, "v", Path(d) / "tts", ext="wav")
+            self.assertTrue(track.exists())
+            self.assertEqual(len(durs), 2)
+            self.assertTrue((Path(d) / "tts" / "raw_0000.wav").exists())

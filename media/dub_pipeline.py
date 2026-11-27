@@ -14,8 +14,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -76,8 +78,13 @@ def fetch_source(source):
     if not re.match(r"^https?://", source):
         raise ValueError("Kaynak bir dosya yolu ya da doğrudan http(s) video bağlantısı olmalı.")
     dst = OUT / "source.mp4"
+    if is_page_url(source):
+        return fetch_with_ytdlp(source, dst)
     with requests.get(source, stream=True, timeout=120) as r:
         r.raise_for_status()
+        if "text/html" in (r.headers.get("content-type") or "").lower():
+            r.close()
+            return fetch_with_ytdlp(source, dst)  # bir video sayfası, doğrudan dosya değil
         size = 0
         with dst.open("wb") as f:
             for chunk in r.iter_content(1 << 20):
@@ -85,6 +92,35 @@ def fetch_source(source):
                 if size > MAX_DOWNLOAD_BYTES:
                     raise RuntimeError("Kaynak video 500 MB sınırını aşıyor.")
                 f.write(chunk)
+    return dst
+
+
+PAGE_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
+              "x.com", "twitter.com", "vimeo.com", "dailymotion.com", "twitch.tv", "reddit.com")
+
+
+def is_page_url(url):
+    """YouTube/TikTok gibi video sayfası mı (doğrudan dosya değil)?"""
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in PAGE_HOSTS)
+
+
+def fetch_with_ytdlp(url, dst, runner=subprocess.run):
+    """Sayfa bağlantısındaki videoyu yt-dlp ile en çok 720p MP4 olarak indirir."""
+    dst = Path(dst)
+    tmpl = str(dst.with_suffix("")) + ".%(ext)s"
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-progress", "-f",
+           "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4",
+           "--max-filesize", str(MAX_DOWNLOAD_BYTES), "-o", tmpl]
+    cookies = os.environ.get("YT_COOKIES_FILE")
+    if cookies and Path(cookies).is_file():
+        cmd += ["--cookies", cookies]
+    cmd.append(url)
+    print("Kaynak sayfadan indiriliyor (yt-dlp)…", flush=True)
+    r = runner(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not dst.exists():
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-6:])
+        raise RuntimeError("Video bağlantıdan indirilemedi (yt-dlp): " + redact(tail))
     return dst
 
 
@@ -98,19 +134,38 @@ def extract_wav(video, dst):
 def transcribe(wav, model_size="small", language=None):
     from faster_whisper import WhisperModel
 
-    model = None
+    # Diziyi doğrudan ver: faster-whisper 1.1.1, PyAV 15+ ile açılamıyor (metadata_errors, Kaggle 2026-11-27).
+    audio = read_wav16k(wav)
+    source = audio if audio is not None else str(wav)
+
+    def run(model):
+        segs, info = model.transcribe(source, language=language or None, vad_filter=True, beam_size=5)
+        # Segmentler tembel üretilir; GPU hatası (ör. libcublas.so.12 yok) burada çıkar.
+        return [Segment(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()], info.language
+
     try:
         import ctranslate2
 
         if ctranslate2.get_cuda_device_count() > 0:
-            model = WhisperModel(model_size, device="cuda", compute_type="float16")
-    except Exception as e:  # GPU kitaplıkları uyumsuzsa CPU ile devam et
-        print("UYARI: Whisper GPU açılamadı, CPU kullanılıyor: %s" % redact(e), flush=True)
-    model = model or WhisperModel(model_size, device="cpu", compute_type="int8")
-    segs, info = model.transcribe(str(wav), language=language or None, vad_filter=True,
-                                  beam_size=5)
-    out = [Segment(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()]
-    return out, info.language
+            return run(WhisperModel(model_size, device="cuda", compute_type="float16"))
+    except Exception as e:  # GPU kitaplıkları uyumsuzsa CPU ile baştan yap
+        print("UYARI: Whisper GPU'da çalışmadı, CPU kullanılıyor: %s" % redact(e), flush=True)
+    return run(WhisperModel(model_size, device="cpu", compute_type="int8"))
+
+
+def read_wav16k(path):
+    """16 kHz mono 16-bit WAV'ı float32 diziye çevirir; başka biçimdeyse None."""
+    import wave
+
+    import numpy as np
+    try:
+        with wave.open(str(path), "rb") as w:
+            if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2:
+                return None
+            data = w.readframes(w.getnframes())
+    except (wave.Error, OSError, EOFError):
+        return None
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def merge_short(segments, min_len=1.2, max_gap=0.35, max_len=12.0):
@@ -399,7 +454,7 @@ def voice_track(segments, total, tts_fn, voice, workdir, voice_of=None, ext="mp3
     workdir.mkdir(parents=True, exist_ok=True)
     clips, durs = [], []
     for i, s in enumerate(segments):
-        raw = workdir / ("tts_%04d.%s" % (i, ext))
+        raw = workdir / ("raw_%04d.%s" % (i, ext))  # ext=wav (ses klonu) olunca tts_*.wav ile çakışmasın
         tts_fn(s.tr, raw, voice_of(s) if voice_of else voice)
         slot_end = segments[i + 1].start if i + 1 < len(segments) else total
         speed = speed_for(media_duration(raw), slot_end - s.start)

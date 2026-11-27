@@ -51,11 +51,81 @@ class KaggleJobTests(unittest.TestCase):
             src, p = params(d)
             self.assertEqual(p["voice_engine"], "chatterbox")  # MIT engine by default
             self.assertIn('"chatterbox-tts==0.1.7"', src)
+            self.assertIn('"setuptools<81"', src)  # perth needs pkg_resources
             self.assertIn('"--voice-engine", P["voice_engine"]', src)
             kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="XTTS")
             self.assertEqual(params(d)[1]["voice_engine"], "xtts")
             with self.assertRaises(ValueError):
                 kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="bark")
+
+    def _run_kernel(self, d, uv_fails):
+        """Çekirdeği sahte subprocess ile çalıştırır; dublaj komutunu döndürür."""
+        import subprocess
+        from unittest import mock
+        kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true", "true")
+        work, out = Path(d) / "w", Path(d) / "o"
+        src = (Path(d) / "run.py").read_text().replace("/tmp/dub", str(work)).replace(
+            "/kaggle/working/output", str(out))
+        calls = []
+
+        def fake_run(cmd, check=True, **kw):
+            calls.append(cmd)
+            if cmd[:3] == ["uv", "pip", "install"] and uv_fails:
+                return subprocess.CompletedProcess(cmd, 1, "", "x\nNo solution found: mediapipe")
+            if "dub_clone.py" in cmd:
+                (work / "output").mkdir(parents=True, exist_ok=True)
+                for n in ("video_dublaj.mp4", "dublaj_tr.srt", "dublaj.json"):
+                    (work / "output" / n).write_text("x")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch("subprocess.run", fake_run):
+            exec(compile(src, "run.py", "exec"), {"__name__": "__main__"})
+        return calls, out
+
+    def test_kernel_lipsync_uses_python310(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = self._run_kernel(d, uv_fails=False)
+            self.assertIn(["uv", "venv", "-q", "--python", "3.10", str(Path(d) / "w" / "ls-venv")], calls)
+            self.assertIn(["git", "checkout", "-q", "a229c3948406bc2cf6eaf4873e662e70c6a04746"], calls)
+            dub = next(c for c in calls if "dub_clone.py" in c)
+            self.assertIn("--lipsync", dub)
+            self.assertTrue((out / "video_dublaj.mp4").exists())
+            self.assertFalse((out / "uyari.txt").exists())
+
+    def test_kernel_lipsync_install_failure_still_dubs(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = self._run_kernel(d, uv_fails=True)
+            dub = next(c for c in calls if "dub_clone.py" in c)
+            self.assertNotIn("--lipsync", dub)
+            self.assertIn("mediapipe", (out / "uyari.txt").read_text())
+            self.assertTrue((out / "video_dublaj.mp4").exists())
+            self.assertFalse((out / "error.txt").exists())
+
+    def test_stage_page_url_makes_private_dataset(self):
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            ds = kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc?si=x",
+                          fetch=lambda url, dst: (got.append(url), Path(dst).write_bytes(b"v")))
+            self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
+            meta = json.loads((Path(d) / "dataset-metadata.json").read_text())
+            self.assertEqual(meta["id"], ds)
+            self.assertTrue((Path(d) / "source.mp4").exists())
+            self.assertEqual(kj.stage(d, "fatih", OK["job_id"], "https://example.com/v.mp4"), "")
+
+            def boom(url, dst):
+                raise RuntimeError("Sign in to confirm you're not a bot")
+            with self.assertRaises(SystemExit) as e:
+                kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc", fetch=boom)
+            self.assertIn("not a bot", str(e.exception))
+            kid = kj.build(d, "fatih", OK["job_id"], "https://youtu.be/abc", "", "false", "true", source_dataset=ds)
+            meta = json.loads((Path(d) / "kernel-metadata.json").read_text())
+            self.assertEqual(meta["dataset_sources"], [ds])
+            self.assertIn('glob.glob("/kaggle/input/**/source.mp4", recursive=True)',
+                          (Path(d) / "run.py").read_text())
+
+    def test_wait_dataset(self):
+        seq = iter(["Dataset is pending", "ready"])
+        self.assertTrue(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: next(seq)))
+        self.assertFalse(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: "error"))
 
     def test_build_rejects_bad_username(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):

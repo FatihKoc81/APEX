@@ -54,6 +54,8 @@ const videoSchema = z.object({
   voice: z.enum(["erkek", "kadın"]).default("erkek"),
   // Upload the finished video to the owner's TikTok, Reels and Shorts (media/scripts/publish.py, public by default).
   publish: z.boolean().default(false),
+  // explainer = 3D "nasıl çalışır" anlatımı; prompt "… nasıl çalışır/kurulur" ise pipeline bunu kendisi de seçer.
+  style: z.enum(["story", "shorts", "explainer"]).optional(),
 });
 const autopilotSchema = z.object({ enabled: z.boolean() });
 

@@ -1686,7 +1686,7 @@ internal fun LetterBadge(letter: String, accent: Color, description: String?, si
 }
 
 /**
- * Header media pill (owner request 2026-11-27): V (video) and D (dubbing) inside one rounded frame with
+ * Header media pill (owner request 2026-11-27): D (dubbing) left, V (video) right (owner, same day) in one rounded frame with
  * LetterBadge's steel-to-accent outline and a thin divider; each half is its own 44 dp touch target.
  */
 @Composable
@@ -1697,12 +1697,6 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
         Modifier.height(36.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
-                .semantics { contentDescription = "Video" },
-            contentAlignment = Alignment.Center
-        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
-        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
         Box(
             Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onDub)
                 .semantics { contentDescription = "Dublaj" },
@@ -1716,6 +1710,12 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
                 )
             )
         }
+        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
+        Box(
+            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
+                .semantics { contentDescription = "Video" },
+            contentAlignment = Alignment.Center
+        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
     }
 }
 

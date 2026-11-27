@@ -168,5 +168,41 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(seen["video_type"], "film")
         self.assertEqual(vp.search_clips("moon", "16:9", "k", h), ["wideL", "tall"])
 
+
+class ExplainerStyleTest(unittest.TestCase):
+    def test_how_it_works_prompts_pick_the_3d_style(self):
+        for t in ("İstinat duvarını nasıl kurarsın?", "Asansör nasıl çalışır", "Köprü nasıl inşa edilir",
+                  "kola nasil uretilir", "Kombinin çalışma prensibi"):
+            self.assertEqual(vp.video_style("9:16", t), "explainer", t)
+        self.assertEqual(vp.video_style("16:9", "Klima nasıl çalışır?"), "explainer")
+        self.assertEqual(vp.video_style("9:16", "Ay'ın tarihi"), "story")
+        os.environ["VIDEO_STYLE"] = "explainer"
+        try:
+            self.assertEqual(vp.video_style("9:16", ""), "explainer")
+            p = vp.story_prompt(vp.settings({"VIDEO_DURATION": "45"}))
+            self.assertIn("nasıl çalışır", p)
+            self.assertIn('"key"', p)
+            self.assertIn("tam %d sahneye" % vp.scene_count(45, "explainer"), p)
+        finally:
+            del os.environ["VIDEO_STYLE"]
+        self.assertIn("3D animasyonlu", vp.story_prompt(vp.settings({"VIDEO_PROMPT": "Asansör nasıl çalışır?"})))
+
+    def test_keys_are_parsed_and_coloured_word_by_word(self):
+        raw = json.dumps({"title": "İstinat duvarı", "caption": "C", "scenes": [
+            {"say": "Toprak duvarı dışarı iter.", "key": "DIŞARI", "image": "wall"},
+            {"say": "Taban onu dengede tutar.", "key": "dengede", "image": "footing"}]})
+        story = vp.parse_story(raw)
+        keys = vp.explainer_keys(story["scenes"])
+        self.assertEqual(keys, {"disari", "dengede"})
+        timed = [(i * 0.4, i * 0.4 + 0.35, w) for i, w in enumerate(story["script"].split())]
+        a = vp.build_explainer_ass(vp.group_words(timed, 2, 15), keys, story["title"], 1080, 1920)
+        self.assertIn("İSTİNAT DUVARI\\N", a)
+        self.assertIn("NASIL ÇALIŞIR?", a)
+        self.assertIn("{\\c%s}DIŞARI{\\c&H00FFFFFF&}" % vp.EXPLAINER_TEAL, a)
+        self.assertIn("}TOPRAK DUVARI", a)       # vurgusuz kelimeler beyaz, noktalama yok
+        self.assertNotIn("ITER.", a.replace("İ", "I"))
+        self.assertIn(",2,70,70,576,1", a)       # alt-orta, ekranın %30'u kadar yukarıda
+
+
 if __name__ == "__main__":
     unittest.main()

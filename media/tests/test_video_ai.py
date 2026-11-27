@@ -70,7 +70,7 @@ class VideoAITest(unittest.TestCase):
         state = {"n": 0}
         def post(u, kw):
             state["n"] += 1
-            if state["n"] == 2:
+            if state["n"] in (2, 3):  # Flux ve yedek SDXL olmadı → Pollinations
                 return R({"success": False}, 500)
             return R({"success": True, "result": {"image": base64.b64encode(jpg).decode()}})
         h = H(get=lambda u, kw: R(None, 200, {"content-type": "image/jpeg"}, jpg), post=post)
@@ -84,6 +84,36 @@ class VideoAITest(unittest.TestCase):
         self.assertIn("no text", h.calls[0][2]["json"]["prompt"])
         poll = [c for c in h.calls if c[0] == "GET"][0][1]
         self.assertIn("width=1080&height=1920", poll)
+
+    def test_one_refused_scene_borrows_a_neighbour_instead_of_dropping_all(self):
+        jpg = b"\xff\xd8" + b"0" * 6000
+        os.environ.update(CLOUDFLARE_ACCOUNT_ID="a", CLOUDFLARE_AI_TOKEN="t")
+        state = {"n": 0}
+        def post(u, kw):
+            state["n"] += 1
+            if "nsfw" in kw["json"]["prompt"]:
+                return R({"success": False, "errors": [{"message": "Input prompt contains NSFW content."}]}, 400)
+            return R({"success": True, "result": {"image": base64.b64encode(jpg).decode()}})
+        h = H(post=post)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                paths, _ = ai.make_images(["wall", "nsfw drain", "footing", "nsfw end"], d, 1080, 1920, h)
+                self.assertEqual([p.name for p in paths], ["img_00.jpg", "img_00.jpg", "img_02.jpg", "img_02.jpg"])
+        finally:
+            del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"]
+        models = [c[1].rsplit("/run/", 1)[1] for c in h.calls if "nsfw drain" in c[2]["json"]["prompt"]]
+        self.assertEqual(models, ["@cf/black-forest-labs/flux-1-schnell", "@cf/stabilityai/stable-diffusion-xl-base-1.0"])
+        self.assertEqual([p and p.name for p in ai.fill_gaps([None, Path("b"), None])], ["b", "b", "b"])
+
+    def test_cloudflare_quota_stops_after_first_429(self):
+        os.environ.update(CLOUDFLARE_ACCOUNT_ID="a", CLOUDFLARE_AI_TOKEN="t")
+        h = H(post=lambda u, kw: R({"success": False, "errors": [{"message": "daily free allocation used up"}]}, 429))
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(ai.make_images(["a", "b", "c"], d, 1080, 1920, h), ([], []))
+        finally:
+            del os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_AI_TOKEN"]
+        self.assertEqual(len(h.calls), 1)
 
     def test_images_give_up_when_most_fail(self):
         h = H(get=lambda u, kw: R(None, 500), post=lambda u, kw: R({}, 500))

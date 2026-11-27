@@ -39,7 +39,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
-- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`.
+- Android header (owner request 2026-11-27): D (dubbing, left) and V (video, right) share one outlined frame, `MediaPill`.
 - Orders, not advice (owner complaint 2026-11-27: "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir" went to chat
   and FreeLLMAPI told the owner how to edit HTML): `isTaskOrder` also takes APEX's own UI words (ana sayfa, buton, menü,
   başlık, logo, …) and the owner's project names with a word-initial change verb (değiştir, kaldır, taşı, ekle, …); the
@@ -236,6 +236,18 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   background). No auto-publishing. Unit tests only; the workflow has not run from the app yet and the APK
   was not built locally (no Android SDK here; CI builds it).
 
+- Video style "explainer" (2026-11-27, owner's reference: @makineleşelim "İstinat duvarını nasıl kurarsın?" 3D shorts):
+  `video_pipeline.video_style` picks it when the prompt says "… nasıl çalışır / kurulur / yapılır / inşa edilir / üretilir"
+  (`EXPLAINER_RE`), `VIDEO_STYLE=explainer`, or workflow input / `POST /video` field `style`. The script is a step-by-step
+  engineering explanation (`explainer_prompt`, scenes 3.6 s with a `key` word); every scene is a Flux still in a 3D-render
+  style (`video_ai.RENDER3D_STYLE`, same object in every scene) with Ken Burns motion, full screen; captions are the spoken
+  1–2 words in big Poppins ExtraBold caps at the lower middle, key words teal (`EXPLAINER_TEAL`), topic title + "NASIL
+  ÇALIŞIR?" for the first 3 s (`build_explainer_ass`). Stills, not real 3D animation (the Kaggle Wan/LTX bench is not wired in).
+  Real runs on the branch: 45975177694 (Flux refused 1/13 scenes as NSFW → old code dropped every image → stock clips; now
+  a refused scene tries the fallback model, then borrows its neighbour's picture) and 45976158886 (Cloudflare's daily free
+  10,000 neurons were used up → HTTP 429 on all 13, and SDXL Lightning is retired, HTTP 410; now a 429 stops Cloudflare
+  for the run and a 410 drops the fallback). One 13-scene video uses most of the free daily allowance. Video file not
+  watched from here (artifact storage blocked). `server/src/images.ts` still names the retired SDXL Lightning fallback.
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

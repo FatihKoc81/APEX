@@ -6,7 +6,12 @@ import { log } from "./logger.js";
  * which kills a running agent task (and the ephemeral SQLite file with it). While a task is
  * queued or running, ping our own public URL so the instance stays awake.
  */
+const extraWork: Array<() => boolean> = [];
+/** Other in-memory work (e.g. film dub scripts being prepared) that must keep the instance awake. */
+export function registerActivity(fn: () => boolean) { extraWork.push(fn); }
+
 export function hasActiveTasks(): boolean {
+  if (extraWork.some(fn => { try { return fn(); } catch { return false; } })) return true;
   const row = db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')").get() as { n: number };
   return row.n > 0;
 }

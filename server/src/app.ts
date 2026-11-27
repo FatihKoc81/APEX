@@ -10,6 +10,8 @@ import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
+import { liveDubSegment } from "./livedub.js";
+import { FilmError, getJob, startPrepare } from "./filmscript.js";
 import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -100,6 +102,14 @@ function voiceProvider(): ProviderId | undefined {
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
   const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   // Skip lanes in cooldown (empty balance, retired model, outage) so voice does not wait on them.
+  return usable.find(p => providerHealth(p).healthy) ?? usable[0];
+}
+
+/** Fastest healthy free lane for live dubbing translations (Groq first, like voice mode). */
+function liveDubProvider(): ProviderId | undefined {
+  const order = (process.env.LIVEDUB_PROVIDER_ORDER || process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openrouter,openai").split(",").map(s => s.trim().toLowerCase());
+  const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
+  const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   return usable.find(p => providerHealth(p).healthy) ?? usable[0];
 }
 
@@ -241,6 +251,52 @@ export function createApp() {
       if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
     }
+  });
+
+  // Live dubbing (livedub/ app): one spoken piece of a film → Turkish line to speak. ~4–8 s pieces, so a movie
+  // sends roughly 10 a minute; Groq's free Whisper allows 20 requests a minute.
+  const liveDubSchema = z.object({
+    audio: z.string().min(100).max(3_000_000), // ≤ ~30 s of 16 kHz mono WAV
+    mimeType: z.string().max(60).default("audio/wav"),
+    context: z.array(z.string().max(400)).max(6).default([]),
+    sourceLang: z.string().regex(/^([a-z]{2,3})?$/).optional(),
+  });
+  app.post("/livedub/segment", requireDevice, rateLimit({ name: "livedub", windowMs: 60_000, max: Number(process.env.LIVEDUB_RATE_PER_MIN || 40), key: deviceKey }), async (req, res) => {
+    const parsed = liveDubSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz ses parçası", code: "invalid_request" });
+    try {
+      const out = await liveDubSegment({ ...parsed.data, provider: liveDubProvider(), requestId: (req as any).requestId });
+      return res.json(out);
+    } catch (e: any) {
+      if (e instanceof TranscribeError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
+  // Prepared film dub: link/name (or an .srt) → Turkish dub script with speakers; the app plays it in sync on the TV.
+  const prepareSchema = z.object({
+    link: z.string().trim().max(2000).optional(),
+    title: z.string().trim().max(200).optional(),
+    year: z.number().int().min(1900).max(2100).optional(),
+    subtitle: z.string().max(3_000_000).optional(),
+    subtitleName: z.string().max(200).optional(),
+  }).refine(b => b.link || b.title || b.subtitle, "link, title veya subtitle gerekli");
+  app.post("/livedub/prepare", requireDevice, rateLimit({ name: "film-prepare", windowMs: 3600_000, max: Number(process.env.FILMSCRIPT_RATE_PER_HOUR || 10), key: deviceKey }), (req, res) => {
+    const parsed = prepareSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Film linki, adı veya altyazı dosyası gerekli", code: "invalid_request" });
+    try {
+      const job = startPrepare(parsed.data, deviceKey(req), liveDubProvider(), (req as any).requestId);
+      return res.status(202).json({ id: job.id, state: job.state, step: job.step });
+    } catch (e: any) {
+      if (e instanceof FilmError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+  app.get("/livedub/prepare/:id", requireDevice, (req, res) => {
+    const job = getJob(String(req.params.id), deviceKey(req));
+    if (!job) return res.status(404).json({ error: "Hazırlık bulunamadı (sunucu yeniden başlamış olabilir). Tekrar hazırlayın.", code: "job_not_found" });
+    const { device: _d, created: _c, ...rest } = job;
+    return res.json(rest);
   });
 
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));

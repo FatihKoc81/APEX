@@ -13,3 +13,9 @@ media/kout/
 media/kernel/
 __pycache__/
 *.pyc
+livedub/.gradle/
+livedub/build/
+livedub/app/build/
+livedub/local.properties
+livedub/app/*.keystore
+livedub/*.apk

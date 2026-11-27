@@ -383,7 +383,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 
 10a. Uncensored lane (2026-11-26): Venice (OpenRouter) was wired (PR #42) and removed in PR #43 — OpenRouter ended its
    free variant. Experiential Labs was rejected (new 2-person company, unclear data use, signup). A phone lane (Ollama
-   in Termux) was built and dropped at the owner's request before merge. No uncensored lane is wired now.
+   in Termux) was built and dropped at the owner's request before merge.
+   2026-11-27 (owner, after a "Heretic" short): provider `heretic` ("Heretic (sansürsüz)", explicit-only: `explicitOnly`,
+   never in `providerOrder`/auto fallback/agent lanes; picked in the app's model list) on the owner's Modal account
+   (Starter, $30/month free credits, spend limit set to $0 by the owner, virtual card). `modal/heretic_app.py`: vLLM 0.11
+   on one L4, weights baked into the image (no Volume = no storage charges), `scaledown_window` 240 s, `max_containers` 1,
+   served name `heretic`, key from Modal secret `apex-heretic-key`. `.github/workflows/heretic-modal.yml` (needs Actions
+   secrets `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`) picks the most downloaded ungated 7-9B full-weight "heretic" model on
+   Hugging Face (`modal/pick_model.py`, input `model` overrides), creates the key once (`rotate` renews it), prints it only
+   RSA-OAEP-sealed with `modal/apex-heretic.pub.pem` (APEX is a public repo; the private key stayed in the session that
+   set Render up), deploys and wakes it for one test question. Render: `HERETIC_BASE_URL` (`…modal.run/v1`),
+   `HERETIC_API_KEY`; cold start ~1-2 min, so heretic gets 150 s per attempt (`HERETIC_TIMEOUT_MS`).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

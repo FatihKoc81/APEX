@@ -42,7 +42,7 @@ try:
     sh(["bash", "-c", "apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core libgl1 > /dev/null"], check=False)
     sh(["git", "clone", "-q", "--depth", "1", "-b", P["ref"], P["repo"], W + "/repo"])
     base = ["demucs==4.0.1", "faster-whisper==1.1.1", "edge-tts==7.3.1", "sentencepiece", "requests",
-            "transformers>=4.56", "accelerate"]  # Qwen3 ve dtype= için
+            "transformers>=4.56", "accelerate", "yt-dlp[default]", "deno"]  # Qwen3; yt-dlp YouTube için deno ister
     cmd = [sys.executable, "dub_clone.py", P["source_url"], "--izinli", "--whisper-model", "medium",
            "--voice-engine", P["voice_engine"]]
     if P["voice_engine"] == "chatterbox":  # MIT; kendi torch/transformers sürümleri ayrı ortamda

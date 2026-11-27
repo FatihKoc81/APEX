@@ -206,3 +206,39 @@ class FfmpegSmokeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchPageTests(unittest.TestCase):
+    def test_is_page_url(self):
+        import dub_pipeline as dp
+        for u in ("https://youtu.be/SWUKRViCHn4?si=x", "https://www.youtube.com/watch?v=a",
+                  "https://m.tiktok.com/@a/video/1", "https://www.instagram.com/reel/x/"):
+            self.assertTrue(dp.is_page_url(u), u)
+        for u in ("https://example.com/v.mp4", "https://notyoutube.com/x", "https://cdn.x.org/a.mp4"):
+            self.assertFalse(dp.is_page_url(u), u)
+
+    def test_ytdlp_command_and_errors(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        import dub_pipeline as dp
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "source.mp4"
+            seen = {}
+
+            def ok(cmd, **kw):
+                seen["cmd"] = cmd
+                dst.write_bytes(b"v")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            self.assertEqual(dp.fetch_with_ytdlp("https://youtu.be/a", dst, runner=ok), dst)
+            self.assertIn("yt_dlp", seen["cmd"])
+            self.assertIn("--no-playlist", seen["cmd"])
+            self.assertEqual(seen["cmd"][-1], "https://youtu.be/a")
+            self.assertEqual(seen["cmd"][seen["cmd"].index("-o") + 1], str(Path(d) / "source") + ".%(ext)s")
+            dst.unlink()
+
+            def bad(cmd, **kw):
+                return subprocess.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you're not a bot key=abc")
+            with self.assertRaises(RuntimeError) as e:
+                dp.fetch_with_ytdlp("https://youtu.be/a", dst, runner=bad)
+            self.assertIn("not a bot", str(e.exception))
+            self.assertNotIn("abc", str(e.exception))

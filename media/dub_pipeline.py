@@ -14,8 +14,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -76,8 +78,13 @@ def fetch_source(source):
     if not re.match(r"^https?://", source):
         raise ValueError("Kaynak bir dosya yolu ya da doğrudan http(s) video bağlantısı olmalı.")
     dst = OUT / "source.mp4"
+    if is_page_url(source):
+        return fetch_with_ytdlp(source, dst)
     with requests.get(source, stream=True, timeout=120) as r:
         r.raise_for_status()
+        if "text/html" in (r.headers.get("content-type") or "").lower():
+            r.close()
+            return fetch_with_ytdlp(source, dst)  # bir video sayfası, doğrudan dosya değil
         size = 0
         with dst.open("wb") as f:
             for chunk in r.iter_content(1 << 20):
@@ -85,6 +92,31 @@ def fetch_source(source):
                 if size > MAX_DOWNLOAD_BYTES:
                     raise RuntimeError("Kaynak video 500 MB sınırını aşıyor.")
                 f.write(chunk)
+    return dst
+
+
+PAGE_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
+              "x.com", "twitter.com", "vimeo.com", "dailymotion.com", "twitch.tv", "reddit.com")
+
+
+def is_page_url(url):
+    """YouTube/TikTok gibi video sayfası mı (doğrudan dosya değil)?"""
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in PAGE_HOSTS)
+
+
+def fetch_with_ytdlp(url, dst, runner=subprocess.run):
+    """Sayfa bağlantısındaki videoyu yt-dlp ile en çok 720p MP4 olarak indirir."""
+    dst = Path(dst)
+    tmpl = str(dst.with_suffix("")) + ".%(ext)s"
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-progress", "-f",
+           "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4",
+           "--max-filesize", str(MAX_DOWNLOAD_BYTES), "-o", tmpl, url]
+    print("Kaynak sayfadan indiriliyor (yt-dlp)…", flush=True)
+    r = runner(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not dst.exists():
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-6:])
+        raise RuntimeError("Video bağlantıdan indirilemedi (yt-dlp): " + redact(tail))
     return dst
 
 

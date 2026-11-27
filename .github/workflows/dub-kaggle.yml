@@ -53,7 +53,7 @@ jobs:
           SOURCE_LANG: ${{ inputs.source_lang }}
           LIPSYNC: ${{ inputs.lipsync }}
           CONSENT: ${{ inputs.consent }}
-          DUB_REF: ${{ vars.DUB_REF || 'main' }}
+          DUB_REF: ${{ vars.DUB_REF || github.ref_name }}
           DUB_VOICE_ENGINE: ${{ vars.DUB_VOICE_ENGINE || 'chatterbox' }}
           DUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: python scripts/kaggle_job.py build --out kernel

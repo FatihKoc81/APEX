@@ -242,3 +242,22 @@ class FetchPageTests(unittest.TestCase):
                 dp.fetch_with_ytdlp("https://youtu.be/a", dst, runner=bad)
             self.assertIn("not a bot", str(e.exception))
             self.assertNotIn("abc", str(e.exception))
+
+
+class ReadWavTests(unittest.TestCase):
+    def test_read_wav16k(self):
+        import tempfile, wave
+        import numpy as np
+        import dub_pipeline as dp
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.wav"
+            with wave.open(str(p), "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+                w.writeframes(np.array([0, 16384, -32768], dtype="<i2").tobytes())
+            a = dp.read_wav16k(p)
+            self.assertEqual(a.dtype, np.float32)
+            self.assertEqual(a.tolist(), [0.0, 0.5, -1.0])
+            with wave.open(str(p), "wb") as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"\0" * 8)
+            self.assertIsNone(dp.read_wav16k(p))
+            self.assertIsNone(dp.read_wav16k(Path(d) / "yok.wav"))

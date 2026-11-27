@@ -143,10 +143,27 @@ def transcribe(wav, model_size="small", language=None):
     except Exception as e:  # GPU kitaplıkları uyumsuzsa CPU ile devam et
         print("UYARI: Whisper GPU açılamadı, CPU kullanılıyor: %s" % redact(e), flush=True)
     model = model or WhisperModel(model_size, device="cpu", compute_type="int8")
-    segs, info = model.transcribe(str(wav), language=language or None, vad_filter=True,
-                                  beam_size=5)
+    # Diziyi doğrudan ver: faster-whisper 1.1.1, PyAV 15+ ile açılamıyor (metadata_errors, Kaggle 2026-11-27).
+    audio = read_wav16k(wav)
+    segs, info = model.transcribe(audio if audio is not None else str(wav), language=language or None,
+                                  vad_filter=True, beam_size=5)
     out = [Segment(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()]
     return out, info.language
+
+
+def read_wav16k(path):
+    """16 kHz mono 16-bit WAV'ı float32 diziye çevirir; başka biçimdeyse None."""
+    import wave
+
+    import numpy as np
+    try:
+        with wave.open(str(path), "rb") as w:
+            if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2:
+                return None
+            data = w.readframes(w.getnframes())
+    except (wave.Error, OSError, EOFError):
+        return None
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def merge_short(segments, min_len=1.2, max_gap=0.35, max_len=12.0):

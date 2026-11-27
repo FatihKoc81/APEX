@@ -112,7 +112,9 @@ class KaggleJobTests(unittest.TestCase):
 
             def boom(url, dst):
                 raise RuntimeError("Sign in to confirm you're not a bot")
-            self.assertEqual(kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc", fetch=boom), "")
+            with self.assertRaises(SystemExit) as e:
+                kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc", fetch=boom)
+            self.assertIn("not a bot", str(e.exception))
             kid = kj.build(d, "fatih", OK["job_id"], "https://youtu.be/abc", "", "false", "true", source_dataset=ds)
             meta = json.loads((Path(d) / "kernel-metadata.json").read_text())
             self.assertEqual(meta["dataset_sources"], [ds])

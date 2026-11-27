@@ -131,8 +131,8 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
 
 
 def stage(out, username, job_id, source_url, fetch=None):
-    """YouTube gibi sayfa bağlantılarını GitHub makinesinde indirir (YouTube Kaggle'ı bot sayıyor) ve
-    özel bir Kaggle veri seti klasörü hazırlar. Veri seti kimliğini, indirilemezse "" döndürür."""
+    """YouTube gibi sayfa bağlantılarını GitHub makinesinde indirir ve özel bir Kaggle veri seti klasörü
+    hazırlar. Doğrudan dosya bağlantısında "" döndürür; sayfa indirilemezse SystemExit."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import dub_pipeline as dp
     if not dp.is_page_url(source_url or ""):
@@ -143,9 +143,9 @@ def stage(out, username, job_id, source_url, fetch=None):
     out.mkdir(parents=True, exist_ok=True)
     try:
         (fetch or dp.fetch_with_ytdlp)(source_url, out / "source.mp4")
-    except Exception as e:  # çekirdek bağlantıyı kendisi dener
-        print("UYARI: kaynak GitHub'da indirilemedi:", str(e)[:600], flush=True)
-        return ""
+    except Exception as e:
+        # Kaggle da aynı engeli alıyor (iş 45917208349); GPU kotasını harcamadan dur.
+        raise SystemExit("HATA: kaynak video indirilemedi: " + str(e)[:800])
     dataset = "%s/dublaj-kaynak-%s" % (username, job_id)
     meta = {"title": "dublaj-kaynak-" + job_id, "id": dataset, "licenses": [{"name": "unknown"}]}
     (out / "dataset-metadata.json").write_text(json.dumps(meta), encoding="utf-8")

@@ -129,6 +129,19 @@ test("GET /dub/:id maps workflow runs to job states", async () => {
   assert.equal((await api("/dub/NOTANID")).status, 400);
 });
 
+test("GET /dub/:id names the failed step in Turkish", async () => {
+  const base = runs({ status: "completed", conclusion: "failure" });
+  github = (c: Call) => c.url.endsWith("/actions/runs/7/jobs")
+    ? json({ jobs: [{ steps: [{ name: "Kaggle aracını kur", conclusion: "success" }, { name: "Kaynak videoyu indir", conclusion: "failure" }, { name: "Kaggle GPU'ya gönder", conclusion: "skipped" }] }] })
+    : base(c);
+  const body = await (await api(`/dub/${ID}`)).json();
+  assert.equal(body.status, "failed");
+  assert.match(body.reason, /YouTube/);
+  const { failureReason } = await import("../src/dubbing.js");
+  assert.match(failureReason("Kaggle GPU'da dublaj (uzun sürer)")!, /Kaggle/);
+  assert.equal(failureReason(undefined), undefined);
+});
+
 test("GET /dub/:id/video streams the mp4 out of the artifact", async () => {
   github = runs({ status: "completed", conclusion: "success" });
   const r = await api(`/dub/${ID}/video`);

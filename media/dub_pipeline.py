@@ -111,7 +111,11 @@ def fetch_with_ytdlp(url, dst, runner=subprocess.run):
     tmpl = str(dst.with_suffix("")) + ".%(ext)s"
     cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-progress", "-f",
            "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4",
-           "--max-filesize", str(MAX_DOWNLOAD_BYTES), "-o", tmpl, url]
+           "--max-filesize", str(MAX_DOWNLOAD_BYTES), "-o", tmpl]
+    cookies = os.environ.get("YT_COOKIES_FILE")
+    if cookies and Path(cookies).is_file():
+        cmd += ["--cookies", cookies]
+    cmd.append(url)
     print("Kaynak sayfadan indiriliyor (yt-dlp)…", flush=True)
     r = runner(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not dst.exists():

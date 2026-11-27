@@ -244,7 +244,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   builds `ls-venv` with `uv venv --python 3.10` (uv downloads its own 3.10), installs with uv, pins LatentSync to commit
   a229c39, and if that setup still fails the dub finishes without lip sync (`uyari.txt`, `dublaj.json` lipsync false)
   instead of failing. The workflow prints `uyari.txt` and the kernel log tail on errors. Checked here: deps resolve on
-  3.10, insightface/python-speech-features/mediapipe build/install in a 3.10 venv; not yet run on Kaggle.
+  3.10, insightface/python-speech-features/mediapipe build/install in a 3.10 venv. Verified on Kaggle 2026-11-27
+  (run 45916174170): LatentSync installs (Kaggle is Python 3.13 now) and its checkpoints download.
+- Dubbing source links (2026-11-27): the app sends YouTube page links, which were saved as an HTML page
+  (`moov atom not found`). `dub_pipeline.fetch_source` now sends page hosts (`is_page_url`) and text/html answers
+  through yt-dlp (`fetch_with_ytdlp`, 720p MP4). YouTube answers BOTH Kaggle (run 45917208349) and the GitHub runner
+  (run 45918119109) with "Sign in to confirm you're not a bot" — datacenter IPs are blocked. So the workflow step
+  "Kaynak videoyu indir" downloads page links on the runner (`kaggle_job.py stage`), uploads them as a private Kaggle
+  dataset `dublaj-kaynak-<id>` (`wait-dataset`), the kernel reads `/kaggle/input/**/source.mp4`; a page link that
+  cannot be downloaded fails that step before any GPU time. Optional secret `YT_COOKIES` (Netscape cookies.txt,
+  ideally from a spare Google account) is passed to yt-dlp as `--cookies`. `GET /dub/:id` returns `reason` (Turkish,
+  from the failed step, `failureReason`) and the app shows it. `DUB_REF` now defaults to the ref the workflow runs on.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

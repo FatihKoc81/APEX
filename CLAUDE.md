@@ -85,6 +85,11 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   and Ship; never forces. Otherwise nothing merges and the app shows why (Claude's reason too); the owner's
   "birleştir"/"yap" still merges by hand. Results are `merges` in `GET /tasks/:id`. `APEX_AUTO_MERGE=false` brings back
   the "Birleştireyim mi?" question. Needs ANTHROPIC_API_KEY with credit; without it nothing auto-merges.
+  Executor file safety (2026-11-27, APEX #64 closed: the executor rewrote MainActivity.kt from a 50 KB cut-off
+  `read_file` and deleted ~1400 lines, plus invented HomeScreen.kt/test): `read_file` returns line windows
+  (`total_lines`, `start_line`/`end_line`, 40k chars), new tool `edit_file` (exact search/replace, each `old` must occur
+  once), and `write_files` refuses to shrink an existing >150-line file below 80 % of its lines. Task events and every
+  executor tool call (`task.event`, `executor.tool`: name, ok, bytes) are in the Render log.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).
   Needs a fine-grained `GITHUB_TOKEN` with All repositories + Administration and Contents read/write
@@ -181,6 +186,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   real providers in production).
 - Android logo (2026-11-25, owner's image "APEX YAPAY ZEKA ÜSSÜ", steel frame + red X): `apex_mark.png`, launcher
   mipmaps and the adaptive foreground (logo fills the 72 dp visible area on black).
+  2026-11-27: new owner image (galaxy + Earth, steel ring, "YAPAY ZEKA ÜSSÜ" + wave) in the same files.
 - Android update prompt (2026-11-25, like the owner's F-TRADE card): `showUpdateCard` — navy card, 24 dp corners,
   blue outline, outlined "İNDİR VE KUR" (blue) and "ŞİMDİ DEĞİL" (grey) buttons.
 - Android (2026-11-24): edge-to-edge canvas behind status/navigation bars (`enableEdgeToEdge`,

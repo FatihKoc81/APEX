@@ -1687,12 +1687,6 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
-                .semantics { contentDescription = "Video" },
-            contentAlignment = Alignment.Center
-        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
-        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
-        Box(
             Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onDub)
                 .semantics { contentDescription = "Dublaj" },
             contentAlignment = Alignment.Center
@@ -1705,6 +1699,12 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
                 )
             )
         }
+        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
+        Box(
+            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
+                .semantics { contentDescription = "Video" },
+            contentAlignment = Alignment.Center
+        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
     }
 }
 

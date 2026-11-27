@@ -39,7 +39,13 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
-- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`.
+- Android header (owner request 2026-11-27): V (video) and D (dubbing) share one outlined frame, `MediaPill`; order D | V
+  (owner swapped them the same day).
+- Orders, not advice (owner complaint 2026-11-27: "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir" went to chat
+  and FreeLLMAPI told the owner how to edit HTML): `isTaskOrder` also takes APEX's own UI words (ana sayfa, buton, menü,
+  başlık, logo, …) and the owner's project names with a word-initial change verb (değiştir, kaldır, taşı, ekle, …); the
+  executor prompt sends such orders to repo APEX (`android/app/src/main/java/com/apex/app/`) and tells it to do the change
+  itself; `SYSTEM_PROMPT` forbids "şunu yapın" instructions.
 - `.github/workflows/opencode-task.yml` — OpenCode coding agent (`opencode-ai@1.19.6`) on
   `workflow_dispatch` (inputs `prompt`, `model` default `openrouter/openrouter/free`; Groq free tier (8K TPM) is too small for OpenCode requests (~10K), verified 2026-11-24; hard 20-minute limit; `small_model` pinned to the free router because OpenCode otherwise picks a paid model (gemini-3.8-flash) for titles, `task_id`).
   Runs on a real checkout, runs the server tests, opens a PR `opencode/<run>`; merging is the

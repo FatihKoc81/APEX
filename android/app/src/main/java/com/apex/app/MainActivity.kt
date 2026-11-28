@@ -444,8 +444,6 @@ fun ApexHome() {
     var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
     var sending by remember { mutableStateOf(false) }
-    // Separates an in-flight reply from a newly opened conversation.
-    var chatSession by remember { mutableIntStateOf(0) }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     // Whisper dictation and the stop button (2026-11-26).
     var startWhisper: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -473,6 +471,22 @@ fun ApexHome() {
     val listState = rememberLazyListState()
 
     fun persist() = saveHistory(prefs, chatMessages.toList())
+    /**
+     * Chat generation (2026-11-28, owner: "yan menüdeki yeni sohbet hatası"): bumped when a new or saved chat is
+     * opened while a reply/task is pending. Background callbacks of the old request run only through [ui] with
+     * their own generation, so a late reply can never land in the new conversation.
+     */
+    val chatGen = remember { intArrayOf(0) }
+    fun ui(gen: Int, block: () -> Unit) = activity.runOnUiThread { if (chatGen[0] == gen) block() }
+    /** Leave a pending reply/task behind: cancel the chat call, ignore its callbacks, unlock the composer. */
+    fun detachPending() {
+        if (!sending) return
+        chatGen[0]++
+        chatCall[0]?.let { stoppedByUser[0] = true; it.cancel() }
+        chatCall[0] = null
+        sending = false; taskEvents = emptyList()
+    }
+
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
     var videoOpen by remember { mutableStateOf(false) }
@@ -494,7 +508,7 @@ fun ApexHome() {
         if (chatMessages.isNotEmpty()) { archiveCurrent(); chatMessages.clear(); persist() }
     }
     fun openSavedChat(chat: SavedChat) {
-        if (sending) return
+        detachPending()
         archiveCurrent()
         archive = archive.filter { it.id != chat.id }
         saveArchive(prefs, archive)
@@ -648,7 +662,7 @@ fun ApexHome() {
      * task_not_found). Then the order is started again once, from the beginning.
      */
     fun pollTask(id: String, instruction: String? = null, restarted: Boolean = false) {
-        val taskSession = chatSession
+        val gen = chatGen[0]
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev başladı")
@@ -656,6 +670,7 @@ fun ApexHome() {
             try {
                 while (true) {
                     Thread.sleep(2500)
+                    if (chatGen[0] != gen) break // a new chat was opened; stop following it here
                     val poll = Request.Builder().url(apiUrl("/tasks/$id")).header("Authorization", "Bearer $token").get().build()
                     val task = http.newCall(poll).execute().use { r ->
                         val raw = r.body?.string() ?: "{}"
@@ -669,11 +684,10 @@ fun ApexHome() {
                         listOf(ev.optString("stage").uppercase(), if (ev.isNull("provider")) "" else ev.optString("provider"), ev.optString("detail"))
                             .filter { it.isNotBlank() }.joinToString(" • ")
                     }
-                    activity.runOnUiThread { if (taskSession == chatSession) taskEvents = visible.takeLast(10) }
+                    ui(gen) { taskEvents = visible.takeLast(10) }
                     if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) {
                         val result = task.optString("result").trim()
-                        activity.runOnUiThread {
-                            if (taskSession != chatSession) return@runOnUiThread
+                        ui(gen) {
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
                             // PRs this task opened. Owner decision 2026-11-27: the server merges them itself
@@ -700,27 +714,27 @@ fun ApexHome() {
                     }
                 }
             } catch (e: Exception) {
-                activity.runOnUiThread {
-                    if (taskSession != chatSession) return@runOnUiThread
+                ui(gen) {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     val lost = e is ApiException && e.status == 404
                     if (lost && !instruction.isNullOrBlank() && !restarted) {
                         chatMessages.add(ChatMsg("assistant", "Sunucu yeniden başladığı için görev kaydı silindi. Görevi baştan başlatıyorum.", "görev"))
                         taskEvents = emptyList(); persist(); sending = false
-                        mainHandler.post { restartTask(instruction) }
-                        return@runOnUiThread
+                        mainHandler.post { if (chatGen[0] == gen) restartTask(instruction) }
+                        return@ui
                     }
                     val reason = if (lost) "Sunucu yeniden başladığı için görev kaydı silindi. Emri tekrar gönderin." else e.message
                     chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: $reason", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
-                activity.runOnUiThread { if (taskSession == chatSession) sending = false }
+                ui(gen) { sending = false }
             }
         }.start()
     }
 
     /** The owner said "birleştir": merge the task's PRs on the server (green checks only). */
     fun mergeTask(id: String, force: Boolean = false) {
+        val gen = chatGen[0]
         val token = deviceToken
         sending = true
         taskEvents = listOf("PR'lar birleştiriliyor")
@@ -740,25 +754,25 @@ fun ApexHome() {
                     val head = "${r.optString("repo")} #${r.optInt("number")}"
                     if (r.optBoolean("merged")) "✅ $head birleştirildi." else "⚠️ $head birleştirilmedi: ${r.optString("reason")}"
                 }
-                activity.runOnUiThread {
+                ui(gen) {
                     chatMessages.add(ChatMsg("assistant", text + if (waiting) "\n\nKontroller bitince tekrar “birleştir” yaz; beklemeden yine de birleştirmemi istersen “yap” yaz." else "", "görev"))
                     if (!waiting) { pendingMergeTask = null; prefs.edit().remove("pending_merge_task").apply() }
                     taskEvents = emptyList(); persist()
                 }
             } catch (e: Exception) {
-                activity.runOnUiThread {
+                ui(gen) {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", "Birleştirme yapılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
-                activity.runOnUiThread { sending = false }
+                ui(gen) { sending = false }
             }
         }.start()
     }
 
     /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
     fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList(), restarted: Boolean = false) {
-        val taskSession = chatSession
+        val gen = chatGen[0]
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev sunucuya gönderiliyor")
@@ -772,10 +786,9 @@ fun ApexHome() {
                     if (!r.isSuccessful) throw readError(r.code, raw)
                     JSONObject(raw).getString("id")
                 }
-                activity.runOnUiThread { if (taskSession == chatSession) { sending = false; pollTask(id, instruction, restarted) } }
+                ui(gen) { sending = false; pollTask(id, instruction, restarted) }
             } catch (e: Exception) {
-                activity.runOnUiThread {
-                    if (taskSession != chatSession) return@runOnUiThread
+                ui(gen) {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                     sending = false
@@ -807,12 +820,12 @@ fun ApexHome() {
         if (mergeFor != null && fileToSend == null && isMergeCommand(message)) { mergeTask(mergeFor); return }
         if (message.startsWith("/görev ", ignoreCase = true)) { startTask(message.removePrefix("/görev ").trim(), fileToSend, extrasToSend); return }
 
+        val gen = chatGen[0]
         // Conversation context: successful turns only, most recent last.
         val history = chatMessages.filter { !it.error }.takeLast(30)
         val token = deviceToken
         val provider = selectedProvider
         val voiceTurn = liveVoice
-        val requestSession = chatSession
         sending = true
         stoppedByUser[0] = false
         Thread {
@@ -829,12 +842,11 @@ fun ApexHome() {
                 var reply: JSONObject? = null
                 // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
                 for (attempt in 0..1) {
-                    if (requestSession != chatSession) throw IOException("Canceled")
                     try {
                         val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
                         // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
                         val client = if (body.length > 2_000_000) http.newBuilder().callTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build() else http
-                        if (stoppedByUser[0]) throw IOException("Canceled")
+                        if (stoppedByUser[0] || chatGen[0] != gen) throw IOException("Canceled")
                         val call = client.newCall(req)
                         chatCall[0] = call
                         reply = call.execute().use { r ->
@@ -844,21 +856,20 @@ fun ApexHome() {
                         }
                         break
                     } catch (e: SocketTimeoutException) { lastError = e; break }
-                    catch (e: IOException) { lastError = e; if (requestSession != chatSession || stoppedByUser[0]) break; if (attempt == 0) Thread.sleep(3000) }
+                    catch (e: IOException) { lastError = e; if (stoppedByUser[0] || chatGen[0] != gen) break; if (attempt == 0) Thread.sleep(3000) }
                 }
-                chatCall[0] = null
-                if (stoppedByUser[0] || requestSession != chatSession) throw IOException("Canceled")
+                if (chatGen[0] == gen) chatCall[0] = null
+                if (stoppedByUser[0] || chatGen[0] != gen) throw IOException("Canceled")
                 val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
                 val answer = result.optString("reply").trim()
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
                 // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
                 val outFiles = materializeFiles(activity, result.optJSONArray("files"))
-                activity.runOnUiThread {
-                    if (requestSession != chatSession) return@runOnUiThread
+                ui(gen) {
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
                     // The server turned the order into an agent task: follow it in this chat.
                     val taskId = result.optString("taskId")
-                    if (taskId.isNotBlank()) mainHandler.post { pollTask(taskId, message) }
+                    if (taskId.isNotBlank()) mainHandler.post { if (chatGen[0] == gen) pollTask(taskId, message) }
                     status = if (result.optBoolean("fallbackUsed")) "YANIT: $label • YEDEK SAĞLAYICIYA GEÇİLDİ" else "YANIT: $label • ${result.optLong("latencyMs")} ms"
                     persist()
                     if (liveVoice && answer.isNotBlank()) {
@@ -870,10 +881,10 @@ fun ApexHome() {
                     }
                 }
             } catch (e: Exception) {
-                chatCall[0] = null
+                if (chatGen[0] == gen) chatCall[0] = null
                 if (stoppedByUser[0]) {
                     // The user tapped ■: no error bubble, just a short note with a retry button.
-                    activity.runOnUiThread { if (requestSession == chatSession) { chatMessages.add(ChatMsg("assistant", "Durduruldu.", error = true)); status = "DURDURULDU"; persist() } }
+                    ui(gen) { chatMessages.add(ChatMsg("assistant", "Durduruldu.", error = true)); status = "DURDURULDU"; persist() }
                     return@Thread
                 }
                 val friendly = when (e) {
@@ -882,8 +893,7 @@ fun ApexHome() {
                     is IOException -> "Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin."
                     else -> e.message ?: "Beklenmeyen hata"
                 }
-                activity.runOnUiThread {
-                    if (requestSession != chatSession) return@runOnUiThread
+                ui(gen) {
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", friendly, error = true))
                     status = "YANIT ALINAMADI"
@@ -891,7 +901,7 @@ fun ApexHome() {
                     persist()
                 }
             } finally {
-                activity.runOnUiThread { if (requestSession == chatSession) sending = false }
+                ui(gen) { sending = false }
             }
         }.start()
     }
@@ -906,15 +916,7 @@ fun ApexHome() {
 
     /** New chat: the current conversation is kept in "Sohbet geçmişi", never thrown away. */
     fun newChat() {
-        // A new chat must remain available while an answer is pending. Detach the old
-        // request so its eventual callback cannot appear in the new conversation.
-        chatSession++
-        if (sending) {
-            stoppedByUser[0] = true
-            chatCall[0]?.cancel()
-            chatCall[0] = null
-            sending = false
-        }
+        detachPending()
         val hadMessages = chatMessages.isNotEmpty()
         archiveCurrent()
         command = ""; chatMessages.clear(); taskEvents = emptyList()

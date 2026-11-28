@@ -360,6 +360,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Arthur 373, Ariadne 207, Saito 136, Mal 113, 111 unknown ("?"). Groq was rate-limited, most batches ran on FreeLLMAPI.
   The app restarts a preparation once when the server forgot it (404). Not yet run on a device.
 
+- Drawer "Sohbet" while a reply is pending (2026-11-28, owner: "yan menüdeki yeni sohbet hatası"): the pill was disabled
+  (`enabled = !sending`) and `newChat`/`openSavedChat` returned while `sending`. Now `detachPending` cancels the chat call,
+  bumps `chatGen` and unlocks the composer; every background callback of chat/task/merge runs through `ui(gen)`, so a late
+  reply never lands in the new chat; task polling stops (the server task keeps running). Not compiled here (no Android SDK
+  in this sandbox); CI builds the APK. Replaces ChatGPT's unwanted PR #81/#82 on GitHub.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

@@ -951,6 +951,12 @@ fun ApexHome() {
         val count = chatMessages.size + (if (sending) 1 else 0)
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
+    // Sahip 2026-11-28: klavye açılınca sohbet yukarı kalksın, son mesaj klavyenin üstünde görünsün.
+    val klavyeYuk = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+    LaunchedEffect(klavyeYuk > 0) {
+        val count = chatMessages.size + (if (sending) 1 else 0)
+        if (klavyeYuk > 0 && count > 0) { kotlinx.coroutines.delay(120); listState.scrollToItem(count - 1, Int.MAX_VALUE / 2) }
+    }
 
     LaunchedEffect(deviceToken) {
         if (deviceToken.isNotBlank()) refreshProviders()

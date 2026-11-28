@@ -59,7 +59,11 @@ jobs:
           echo "CANDS=$(grep -m1 '^Adaylar' cands.txt | cut -c1-900)" >> "$GITHUB_ENV"
           echo "Model: $MODEL"
           echo "MODEL=$MODEL" >> "$GITHUB_ENV"
-          if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then echo "HERETIC_QUANT=fp8" >> "$GITHUB_ENV"; echo "fp8"; fi
+          # 12-14B: online fp8 first loads bf16 weights and runs out of L4 memory (2026-11-28, CUDA OOM at 21.96 GiB),
+          # so these go to a 48 GB L40S in bf16 and idle only 5 minutes (it costs about twice the L4).
+          if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then
+            echo "HERETIC_GPU=L40S" >> "$GITHUB_ENV"; echo "HERETIC_IDLE=300" >> "$GITHUB_ENV"; echo "L40S"
+          fi
           case "$(echo "$MODEL" | tr A-Z a-z)" in
             *gemma-3-12b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-12b-it" >> "$GITHUB_ENV";;
             *gemma-3-4b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-4b-it" >> "$GITHUB_ENV";;
@@ -109,7 +113,7 @@ jobs:
           FALLBACK: ${{ vars.HERETIC_FALLBACK_MODEL || 'lenalibon/Meta-Llama-3-8B-Instruct-heretic-mlabonne' }}
         run: |
           echo "::warning::$MODEL açılmadı; $FALLBACK geri kuruluyor"
-          HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= modal deploy modal/heretic_app.py
+          HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= HERETIC_GPU=L4 HERETIC_IDLE=600 HERETIC_BASE_REPO= modal deploy modal/heretic_app.py
       - name: Modal günlüğü (hata olursa)
         if: failure() || inputs.logs
         run: timeout 90 modal app logs apex-heretic 2>&1 | grep -iE "error|exception|memory|cuda|not supported|unsupported|raise " | grep -v "^\s*File " | tail -40 || true

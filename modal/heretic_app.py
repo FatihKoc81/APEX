@@ -21,7 +21,8 @@ image = (
     modal.Image.from_registry("nvidia/cuda:12.8.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
     .uv_pip_install("vllm==0.11.0", "huggingface_hub[hf_transfer]==0.35.3")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN), "HERETIC_QUANT": QUANT, "HERETIC_BASE_REPO": BASE_REPO})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN), "HERETIC_QUANT": QUANT, "HERETIC_BASE_REPO": BASE_REPO, "HERETIC_GPU": GPU,
+          "HERETIC_IDLE": os.environ.get("HERETIC_IDLE", "600")})
     .run_commands(
         "python -c \"import os; from huggingface_hub import snapshot_download; "
         "snapshot_download(os.environ['HERETIC_MODEL_ID'], local_dir='/model', "
@@ -42,7 +43,7 @@ image = (
 )
 
 
-@app.function(image=image, gpu=GPU, scaledown_window=600, timeout=900, max_containers=1,
+@app.function(image=image, gpu=GPU, scaledown_window=int(os.environ.get("HERETIC_IDLE", "600")), timeout=900, max_containers=1,
               secrets=[modal.Secret.from_name("apex-heretic-key")])
 @modal.concurrent(max_inputs=8)
 @modal.web_server(port=8000, startup_timeout=600)

@@ -373,6 +373,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Logo 2026-11-28 (owner image: spiral galaxy in a glowing blue/orange rounded frame) in `apex_mark.png`, launcher mipmaps
   and the adaptive foreground (72 dp on black).
 
+- ZIP hand-off (2026-11-28, GitHub account flagged: no app can be authorized, Claude cannot push): Claude works on a
+  local copy and gives the owner a ZIP of changed files (same paths; `_silinecek.txt` lists deletions). The owner uploads
+  it to the repo root on github.com; `.github/workflows/zip-uygula.yml` unpacks it, deletes the ZIP, commits to main and
+  dispatches the builds (android/server/livedub/media). Workflow files cannot travel this way. Back to normal PRs once
+  the flag is lifted.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

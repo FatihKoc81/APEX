@@ -50,8 +50,19 @@ class TurkishTts(private val ctx: Context, private val fileName: String) {
             @Deprecated("old API") override fun onError(id: String?) { done.countDown() }
             override fun onError(id: String?, code: Int) { done.countDown() }
         })
-        if (voices.isNotEmpty()) runCatching { t.voice = voices[(v.voiceIndex * 2 + (if (v.female) 0 else 1)) % voices.size] }
-        t.setPitch(v.ttsPitch)
+        // Sahip 2026-11-29: "bir kadın iki adamı seslendiriyor". Eskiden sesler adlarına göre sıralanıp tek/çift diye
+        // kadın/erkek sayılıyordu; Google'ın Türkçe seslerinin çoğu kadın olduğu için erkeklere kadın sesi düşüyordu.
+        // Artık bilinen erkek sesler (Google: mfm, tmc; adında male/erkek geçen) erkeklere ayrılır; erkek ses
+        // yoksa erkek satırları aynı sesle ama belirgin kalın (perde 0,7) okunur.
+        val erkek = voices.filter { ERKEK.containsMatchIn(it.name) }
+        val kadin = voices.filter { !ERKEK.containsMatchIn(it.name) }
+        var perde = v.ttsPitch
+        runCatching {
+            if (v.female) { if (kadin.isNotEmpty()) t.voice = kadin[v.voiceIndex % kadin.size] }
+            else if (erkek.isNotEmpty()) t.voice = erkek[v.voiceIndex % erkek.size]
+            else { if (kadin.isNotEmpty()) t.voice = kadin[v.voiceIndex % kadin.size]; perde = minOf(v.ttsPitch, 0.72f - 0.06f * (v.voiceIndex % 3)) }
+        }
+        t.setPitch(perde)
         t.setSpeechRate(speed)
         file.delete()
         if (t.synthesizeToFile(text, null, file, "l${System.nanoTime()}") != TextToSpeech.SUCCESS) return null
@@ -59,6 +70,8 @@ class TurkishTts(private val ctx: Context, private val fileName: String) {
         val wav = runCatching { Audio.readWav(file.readBytes()) }.getOrNull() ?: return null
         return Audio.resample(wav.samples, wav.sampleRate, rate)
     }
+
+    companion object { private val ERKEK = Regex("mfm|tmc|male|erkek|-m-|_m_", RegexOption.IGNORE_CASE) }
 
     fun shutdown() { runCatching { tts?.shutdown() }; tts = null; ready = false }
 }

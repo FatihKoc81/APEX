@@ -1,6 +1,7 @@
 package com.apex.app
 
 import android.Manifest
+import androidx.compose.ui.text.withStyle
 import android.os.Build
 import android.util.Base64
 import android.content.Intent
@@ -1938,7 +1939,7 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
             // Prose as text, code blocks in their own box with a copy button.
             splitSegments(msg.text).forEach { seg ->
                 when (seg) {
-                    is Segment.Prose -> SelectionContainer { Text(seg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+                    is Segment.Prose -> SelectionContainer { Text(proseMarkdown(seg.text), color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
                     is Segment.Code -> CodeBlock(seg.lang, seg.code) { onCopyText(seg.code) }
                 }
             }
@@ -2116,5 +2117,23 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
                 }
             }
         }
+    }
+}
+
+/** Light markdown for prose (owner screenshot 2026-11-28 showed raw **bold** and # headings): bold, headings, bullets. */
+internal fun proseMarkdown(text: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    val lines = text.lines()
+    lines.forEachIndexed { i, raw ->
+        val heading = Regex("^#{1,6}\\s+").find(raw)
+        var line = if (heading != null) raw.substring(heading.range.last + 1) else raw
+        line = line.replace(Regex("^(\\s*)[*-]\\s+"), "$1• ")
+        val start = length
+        var bold = false
+        Regex("\\*\\*|__").split(line).forEachIndexed { j, part ->
+            if (j > 0) bold = !bold
+            if (bold) withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part)
+        }
+        if (heading != null) addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold), start, length)
+        if (i < lines.size - 1) append("\n")
     }
 }

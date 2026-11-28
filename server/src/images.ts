@@ -41,6 +41,13 @@ const EDIT = /(olsun|olmasın|ekle|çıkar|cikar|kaldır|kaldir|değiştir|degis
  * after an image reply ("Open yapsın", "aslan resmi olsun ve teker sayısı fazla olsun") redraw the picture
  * with all earlier requests of that picture, so changes add up instead of starting over.
  */
+const FILLER = /(görsel\w*|resim\w*|resm\w*|fotoğraf\w*|foto\w*|çizim\w*|image|picture|istiyorum|isterim|lazım|ver\w*|yap\w*|oluştur\w*|olustur\w*|üret\w*|çiz\w*|ciz\w*|göster\w*|gönder\w*|bana|bir|bunu|şunu|onu|lütfen|şimdi|artık|hadi|olarak|yazı|yazi|metin|değil|degil|prompt|ile|da|de|ki|ama|sadece|direkt|direk)/g;
+
+/** An image request without a subject of its own ("görsel ver, yazı değil"). */
+export function isVagueImageRequest(text: string): boolean {
+  return lower(text).replace(FILLER, " ").replace(/[^\p{L}\p{N}]+/gu, "").length < 4;
+}
+
 export function imagePlan(messages: ChatMessage[]): { request: string; requests: string[]; engine: ImageEngine } | null {
   const last = messages[messages.length - 1]?.content ?? "";
   const t = lower(last);
@@ -58,6 +65,11 @@ export function imagePlan(messages: ChatMessage[]): { request: string; requests:
     }
   }
   const engine: ImageEngine = wantsOpenAI(last) ? "openai" : "free";
+  // "Görsel istiyorum, yazı değil" names no subject (owner, 2026-11-28): the subject is in the turns before it.
+  if (isImageRequest(last) && !afterImage && isVagueImageRequest(last)) {
+    const before = prev.filter(m => m.role === "user").slice(-3).map(m => m.content).filter(c => c.length <= 400);
+    if (before.length) return { request: before[0], requests: [...before, last], engine };
+  }
   if (isImageRequest(last) && !afterImage) return { request: last, requests: [last], engine };
   if (afterImage && !/\?\s*$/.test(t) && last.length <= 400 && (isImageRequest(last) || EDIT.test(t) || wantsOpenAI(last))) {
     // "Open yapsın" alone only switches the engine; any other text is a change to the picture.

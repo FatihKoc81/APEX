@@ -1109,6 +1109,17 @@ test("an NSFW refusal followed by Pollinations' small filler picture is reported
   }
 });
 
+test("a subject-less image request takes its subject from the turns before it", async () => {
+  const img = await import("../src/images.js");
+  assert.equal(img.isVagueImageRequest("Görsel istiyorum. Yazı değil."), true);
+  assert.equal(img.isVagueImageRequest("kırmızı araba görseli oluştur"), false);
+  const plan = img.imagePlan([
+    { role: "user", content: "Sahilde arkası dönük bir kadın" }, { role: "assistant", content: "İşte prompt'lar: ..." },
+    { role: "user", content: "Görsel istiyorum. Yazı değil." }])!;
+  assert.deepEqual(plan.requests, ["Sahilde arkası dönük bir kadın", "Görsel istiyorum. Yazı değil."]);
+  assert.equal(img.imagePlan([{ role: "user", content: "kedi resmi çiz" }])!.requests.length, 1);
+});
+
 test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refused", async () => {
   const img = await import("../src/images.js");
   process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";

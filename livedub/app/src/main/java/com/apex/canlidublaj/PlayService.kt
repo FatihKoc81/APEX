@@ -205,6 +205,8 @@ class PlayService : Service() {
         if (!t.start()) { warn(t.error); return }
         val f = film ?: return
         val voices = castVoices(f.speakers)
+        val edge = EdgeTts(this) // doğal ses; ulaşılamazsa yerel sese düşülür
+        var edgeUyari = false
         val narrator = Speakers.Voice(0, false, 0, 1.0f)
         while (running) {
             val from = clockNext
@@ -215,7 +217,11 @@ class PlayService : Service() {
                 if (!rendered.containsKey(i)) {
                     val l = f.lines[i]
                     val slot = min(l.e - l.s, (f.lines.getOrNull(i + 1)?.s ?: l.e + 2000) - l.s)
-                    val pcm = t.render(l.t, voices[l.sp] ?: narrator, fitRate(l.t.length, slot), RATE)
+                    val v = voices[l.sp] ?: narrator
+                    val hiz = fitRate(l.t.length, slot)
+                    val pcm = edge.render(l.t, v, hiz, RATE) ?: t.render(l.t, v, hiz, RATE).also {
+                        if (!edge.kullanilabilir && !edgeUyari) { edgeUyari = true; warn("Doğal ses servisine ulaşılamadı; telefonun kendi sesi kullanılıyor.") }
+                    }
                     if (pcm != null && i >= clockNext) rendered[i] = pcm
                     did = true
                     break

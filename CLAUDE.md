@@ -462,6 +462,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    Owner screenshot 2026-11-28 05:11: the uncensored lane wrote prompts instead of drawing, and "Görsel istiyorum. Yazı
    değil." had no subject → `isVagueImageRequest` takes the subject from the last 3 user turns. The app now renders light
    markdown in prose (`proseMarkdown`: **bold**, # headings, bullets) instead of raw asterisks.
+   Same night (Render logs): every Horde picture got HTTP 403 "heavy demand, requests over 583x583 need kudos" → 512²
+   (`HORDE_SIZE`) and one retry at the size Horde names; Gemma refused two user turns in a row (left by failed replies)
+   → `alternateRoles` merges same-role neighbours for every OpenAI-compatible call.
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

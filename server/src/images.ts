@@ -216,9 +216,11 @@ export async function hordeImage(prompt: string, signal: AbortSignal): Promise<O
   const base = (process.env.HORDE_BASE_URL || "https://aihorde.net/api/v2").replace(/\/+$/, "");
   const key = process.env.HORDE_API_KEY?.trim() || "0000000000"; // anonymous: free, lower priority
   const headers = { apikey: key, "client-agent": "APEX:1.0:github.com/FatihKoc81/APEX", "content-type": "application/json" };
-  const side = key === "0000000000" ? 768 : 1024;
+  // Under heavy demand Horde refuses bigger pictures without kudos ("requests over 583x583", 2026-11-28): ask 512²,
+  // and if it still names a smaller limit, retry once at that size (multiple of 64).
+  let side = Number(process.env.HORDE_SIZE ?? 512);
   const models = (process.env.HORDE_MODELS || "").split(",").map(x => x.trim()).filter(Boolean);
-  const r = await fetch(`${base}/generate/async`, {
+  const submit = () => fetch(`${base}/generate/async`, {
     method: "POST", signal, headers,
     body: JSON.stringify({
       prompt: `${prompt} ### lowres, blurry, deformed, bad anatomy, watermark, text, child, minor`,
@@ -226,7 +228,13 @@ export async function hordeImage(prompt: string, signal: AbortSignal): Promise<O
       nsfw: true, censor_nsfw: false, trusted_workers: false, slow_workers: true, r2: true, ...(models.length ? { models } : {}),
     }),
   });
-  const job: any = await r.json().catch(() => ({}));
+  let r = await submit();
+  let job: any = await r.json().catch(() => ({}));
+  const limit = Number(/over (\d+)x\d+/.exec(String(job?.message ?? ""))?.[1] ?? 0);
+  if (r.status === 403 && limit >= 256 && limit < side) {
+    side = Math.floor(limit / 64) * 64;
+    r = await submit(); job = await r.json().catch(() => ({}));
+  }
   if (!r.ok || !job.id) throw new Error(`Horde HTTP ${r.status}: ${String(job?.message ?? "").slice(0, 160)}`);
   for (;;) {
     await sleep(4000, signal);

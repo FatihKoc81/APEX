@@ -28,6 +28,21 @@ object Prepare {
 
     fun refresh(ctx: Context) { films.value = FilmStore.list(ctx.applicationContext) }
 
+    private val VIDEO = Regex("\\.(mkv|mp4|avi|mov|m4v|webm|wmv|flv|ts|mpg|mpeg)$", RegexOption.IGNORE_CASE)
+    fun videoMu(ad: String) = VIDEO.containsMatchIn(ad)
+
+    /** Video dosya adından film adı (+ yıl): "The.Matrix.1999.1080p.BluRay.x264.mkv" → "The Matrix 1999". */
+    fun filmAdi(dosya: String): String {
+        var s = dosya.substringAfterLast('/').replace(VIDEO, "").replace(Regex("[._]+"), " ").replace(Regex("\\[[^]]*]|\\([^)]*(rip|1080|720|x26|web)[^)]*\\)", RegexOption.IGNORE_CASE), " ")
+        val yil = Regex("\\b(19[2-9]\\d|20[0-4]\\d)\\b").find(s)
+        if (yil != null && yil.range.first > 0) s = s.substring(0, yil.range.last + 1)
+        else {
+            val etiket = Regex("\\b(2160p|1080p|720p|480p|4k|bluray|brrip|bdrip|web-?dl|webrip|hdrip|dvdrip|x264|x265|h264|hevc|aac|türkçe|dublaj|altyazı)\\b", RegexOption.IGNORE_CASE).find(s)
+            if (etiket != null && etiket.range.first > 0) s = s.substring(0, etiket.range.first)
+        }
+        return s.replace(Regex("[()]"), " ").replace(Regex("[\\-]+$"), "").replace(Regex("\\s+"), " ").trim()
+    }
+
     fun start(ctx: Context, linkOrTitle: String, subtitle: String?, subtitleName: String?, onError: (String) -> Unit) {
         val app = ctx.applicationContext
         val prefs = Prefs(app)

@@ -58,15 +58,25 @@ class MainActivity : ComponentActivity() {
         } else LiveState.warning("Ses yakalama izni verilmedi.")
     }
 
+    // Sahip 2026-11-29 "Dosya seç": altyazı dosyası (.srt/.vtt) seçilirse doğrudan o kullanılır; yabancı film videosu
+    // seçilirse dosya adından filmin adı ve yılı çıkarılır (Inception.2010.1080p.mkv → "Inception 2010") ve altyazısı aranır.
     private var pickedSubtitle: ((String, String) -> Unit)? = null
+    private var pickedVideo: ((String) -> Unit)? = null
     private val subtitleLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         runCatching {
+            val name = contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null } ?: "film.srt"
+            val mime = contentResolver.getType(uri).orEmpty()
+            if (mime.startsWith("video/") || Prepare.videoMu(name)) {
+                val ad = Prepare.filmAdi(name)
+                require(ad.isNotBlank()) { "Dosya adından film adı çıkarılamadı" }
+                pickedVideo?.invoke(ad)
+                return@runCatching
+            }
             val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
             require(bytes.size <= 2_500_000) { "Dosya çok büyük" }
-            val name = contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null } ?: "film.srt"
             pickedSubtitle?.invoke(Prepare.decodeSubtitle(bytes), name)
-        }.onFailure { LiveState.warning("Altyazı dosyası okunamadı: ${it.message}") }
+        }.onFailure { PlayState.ui.update { s -> s.copy(warning = "Dosya okunamadı: ${it.message}") } }
     }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -247,8 +257,9 @@ class MainActivity : ComponentActivity() {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth().focusRequester(focus))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FocusButton("Hazırla", modifier = Modifier.weight(1f).height(50.dp), enabled = input.isNotBlank(), fontSize = 16) { prepare(null, null) }
-                    FocusButton("Yazı dosyası seç", modifier = Modifier.weight(1f).height(50.dp), color = Color(0xFF26324A), fontSize = 15) {
+                    FocusButton("Dosya seç", modifier = Modifier.weight(1f).height(50.dp), color = Color(0xFF26324A), fontSize = 15) {
                         pickedSubtitle = { text, name -> prepare(text, name) }
+                        pickedVideo = { ad -> input = ad; prepare(null, null) }
                         runCatching { subtitleLauncher.launch(arrayOf("*/*")) }.onFailure { error = "Dosya seçici açılamadı" }
                     }
                 }

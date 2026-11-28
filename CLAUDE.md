@@ -453,6 +453,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    tries Horde instead of Pollinations' small filler picture (41 KB, English text) — that filler is now `image_blocked`.
    Always refused (`ImageRefusedError`, `image_refused`): anything that mentions minors (`MINOR_RE`). Heretic idles 10 min,
    gets 170 s. Unit tests only; Horde not yet called for real from production.
+   Heretic model switch 2026-11-28: `pick_model.py` searches per family (gemma-3/qwen3), skips MoE "A4B" sizes, 15B+ and
+   Gemma 4 (`G4-…-26B-A4B` was picked once and never started); a model that does not start is replaced automatically by
+   `vars.HERETIC_FALLBACK_MODEL` (default the Llama-3 8B). Now live: `p-e-w/gemma-3-12b-it-heretic` (better Turkish) on
+   an L40S in bf16 (`HERETIC_GPU`, idle 300 s; on L4 the online fp8 path ran out of memory), its missing
+   preprocessor_config.json copied from `unsloth/gemma-3-12b-it` (`HERETIC_BASE_REPO`). Production test ok, 80 s from cold.
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

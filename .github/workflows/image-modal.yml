@@ -1,0 +1,55 @@
+name: Sansürsüz görsel (Modal) kur
+
+# SDXL (RealVisXL) sahibin Modal hesabında (sahip kararı 2026-11-28). Secret'lar: MODAL_TOKEN_ID, MODAL_TOKEN_SECRET.
+# Anahtar Heretic'in Modal secret'ı apex-heretic-key (Render'da HERETIC_API_KEY); adres Render'a APEX_IMAGE_URL olarak girilir.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Hugging Face SDXL modeli (diffusers biçimi)"
+        required: false
+        default: "SG161222/RealVisXL_V4.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-modal
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "modal>=1.1,<2"
+      - name: Kur (modal deploy)
+        env:
+          APEX_IMAGE_MODEL_ID: ${{ inputs.model }}
+        run: |
+          modal deploy modal/image_app.py 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9-]+--apex-image-imagegen-web[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
+          test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
+          echo "APEX_IMAGE_URL=$URL"
+          echo "URL=$URL" >> "$GITHUB_ENV"
+      - name: Uyandır
+        run: |
+          start=$(date +%s)
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL/health" || true)
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          echo "Soğuk başlangıç: $(( $(date +%s) - start )) sn (HTTP $code)"
+          [ "$code" = "200" ] || { echo "::error::Model açılmadı"; exit 1; }
+          echo "Anahtarsız istek: HTTP $(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/generate" -H 'content-type: application/json' -d '{"prompt":"x"}')"
+      - name: Modal günlüğü (hata olursa)
+        if: failure()
+        run: timeout 90 modal app logs apex-image 2>&1 | grep -iE "error|exception|memory|cuda|raise " | grep -v "^\s*File " | tail -40 || true

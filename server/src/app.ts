@@ -201,7 +201,8 @@ export function createApp() {
         try {
           const uncensored = EXPLICIT_ONLY_PROVIDERS.includes(body.provider as ProviderId);
           const img = await generateImage(plan.requests, plan.engine, (req as any).requestId,
-            { uncensored, promptProvider: uncensored ? body.provider : undefined });
+            // Lebrel writes the prompt when it is there: fast and uncensored (Heretic may still be waking up).
+            { uncensored, promptProvider: uncensored ? (providerConfigs().find(c => c.id === "lebrel")?.configured ? "lebrel" : body.provider) : undefined });
           const ext = img.mimeType === "image/png" ? "png" : img.mimeType === "image/webp" ? "webp" : "jpg";
           const hint = img.engine !== "openai" ? " Beğenmezsen “Open yapsın” yaz, OpenAI ile yeniden çizerim (ücretli)." : "";
           return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,

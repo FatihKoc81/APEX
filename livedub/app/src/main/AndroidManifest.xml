@@ -15,7 +15,7 @@
     <application
         android:label="DublajTR"
         android:icon="@mipmap/ic_launcher"
-        android:banner="@drawable/banner"
+        android:banner="@drawable/dublajtr_banner"
         android:allowAudioPlaybackCapture="false"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">

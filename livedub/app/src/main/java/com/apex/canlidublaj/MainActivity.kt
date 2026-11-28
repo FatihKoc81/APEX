@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -105,23 +106,44 @@ class MainActivity : ComponentActivity() {
     private fun Screen() {
         val ui by LiveState.ui.collectAsState()
         val tv = remember { isTv() }
-        Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+        // Sahip 2026-11-29: sayfalar kaymasın; her sekme tek ekranlık sabit sayfa. Uzun açıklamalar "?" penceresinde.
+        var tab by remember { mutableIntStateOf(0) }
+        var yardim by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().imePadding()) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (tv) 48.dp else 16.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.fillMaxSize().padding(horizontal = if (tv) 48.dp else 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("DublajTR", color = Color.White, fontSize = if (tv) 34.sp else 28.sp, fontWeight = FontWeight.Bold)
-                Text("Her dildeki film sesini canlı olarak Türkçe seslendirir.", color = Muted, fontSize = 15.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.dublajtr_logo), contentDescription = null,
+                        modifier = Modifier.size(if (tv) 56.dp else 44.dp).clip(RoundedCornerShape(10.dp)))
+                    Spacer(Modifier.width(10.dp))
+                    Text("DublajTR", color = Color.White, fontSize = if (tv) 34.sp else 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    FocusButton("?", color = Color(0xFF2A2A2A)) { yardim = true }
+                }
                 if (ui.needsEnroll) Enroll() else {
-                    var tab by remember { mutableIntStateOf(0) }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FocusButton("Film dublajı", color = if (tab == 0) Blue else Color(0xFF2A2A2A)) { tab = 0 }
-                        FocusButton("Anlık dublaj", color = if (tab == 1) Blue else Color(0xFF2A2A2A)) { tab = 1 }
+                        FocusButton("Film dublajı", modifier = Modifier.weight(1f), color = if (tab == 0) Blue else Color(0xFF2A2A2A)) { tab = 0 }
+                        FocusButton("Anlık dublaj", modifier = Modifier.weight(1f), color = if (tab == 1) Blue else Color(0xFF2A2A2A)) { tab = 1 }
                     }
-                    if (tab == 0) FilmTab(tv) else Controls(ui, tv)
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (tab == 0) FilmTab(tv) else Controls(ui, tv)
+                    }
                 }
             }
         }
+        if (yardim) AlertDialog(
+            onDismissRequest = { yardim = false },
+            confirmButton = { TextButton(onClick = { yardim = false }) { Text("Tamam") } },
+            title = { Text(if (tab == 0) "Film dublajı" else "Anlık dublaj") },
+            text = { Text(if (tab == 0)
+                "1. Film linkini (Netflix, HBO Max, YouTube…) ya da adını yazıp Hazırla'ya basın. Sunucu altyazıyı bulur, Türkçeye çevirir, sözleri karakterlere ayırır; hazır olunca bildirim gelir.\n\n" +
+                "2. Başlat'a basın, sonra filmi açın. Film sesi azalır, Türkçe ses aynı anda gelir. Ses erken/geç kalırsa Kayma ile ayarlayın.\n\n" +
+                "Bildirim erişimi verirseniz dublaj filmin saniyesini kendisi takip eder."
+            else
+                "Hazırlık gerektirmez. Başlat'a basın, izni verin, sonra videoyu YouTube'da ya da tarayıcıda açın. Ses birkaç saniye geriden gelir; her konuşmacıya ayrı ses verilir.\n\n" +
+                "Netflix, HBO Max, Disney+ başka uygulamaların sesini almasını engeller; onlarda Film dublajı'nı kullanın.\n\nAyarlar bir sonraki başlatmada geçerli olur.") },
+        )
     }
 
     @Composable
@@ -152,7 +174,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Controls(ui: LiveUi, tv: Boolean) {
+    private fun ColumnScope.Controls(ui: LiveUi, tv: Boolean) {
         FocusButton(
             if (ui.running) "Anlık dublajı durdur" else "Anlık dublajı başlat",
             modifier = Modifier.fillMaxWidth().height(if (tv) 72.dp else 60.dp),
@@ -165,25 +187,19 @@ class MainActivity : ComponentActivity() {
         }
         if (ui.warning.isNotEmpty()) Text(ui.warning, color = Color(0xFFFFB74D), fontSize = 15.sp)
 
-        if (ui.lines.isNotEmpty()) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ui.lines.takeLast(if (tv) 4 else 6).forEach { l ->
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)) {
+                if (ui.lines.isEmpty()) Text("Çeviriler burada görünecek.", color = Muted, fontSize = 14.sp)
+                ui.lines.takeLast(if (tv) 4 else 5).forEach { l ->
                     Column {
                         Text(l.source, color = Muted, fontSize = 13.sp)
-                        Text("${if (l.female) "♀" else "♂"}${l.speaker + 1}  ${l.text}", color = Color.White, fontSize = if (tv) 20.sp else 17.sp)
+                        Text("${if (l.female) "♀" else "♂"}${l.speaker + 1}  ${l.text}", color = Color.White, fontSize = if (tv) 20.sp else 16.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
             }
         }
 
         Settings()
-
-        Text(
-            "Anlık dublaj: hazırlık gerektirmez. Dublajı başlatın, izni verin, sonra filmi YouTube'da veya bir tarayıcıda (Chrome, Yandex…) açın. " +
-                "Ses birkaç saniye geriden gelir. Her konuşmacıya ses tonuna göre ayrı bir Türkçe ses verilir.\n\n" +
-                "Netflix, HBO Max, Disney+ gibi uygulamalar başka uygulamaların seslerini almasını kendileri engelliyor; onlarda çalışmaz.",
-            color = Muted, fontSize = 14.sp,
-        )
     }
 
     private fun openAccessSettings() {
@@ -194,13 +210,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun FilmTab(tv: Boolean) {
+    private fun ColumnScope.FilmTab(tv: Boolean) {
         val jobs by Prepare.jobs.collectAsState()
         val films by Prepare.films.collectAsState()
         val play by PlayState.ui.collectAsState()
         var input by remember { mutableStateOf("") }
         var error by remember { mutableStateOf("") }
-        var access by remember { mutableStateOf(PlayService.hasAccess(this)) }
+        var access by remember { mutableStateOf(PlayService.hasAccess(this@MainActivity)) }
         var offset by remember { mutableIntStateOf(prefs.offsetMs) }
         var filmPct by remember { mutableIntStateOf(prefs.filmPercent) }
         val focus = remember { FocusRequester() }
@@ -209,7 +225,7 @@ class MainActivity : ComponentActivity() {
         fun prepare(subtitle: String?, name: String?) {
             error = ""
             if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-            Prepare.start(this, input, subtitle, name) { error = it }
+            Prepare.start(this@MainActivity, input, subtitle, name) { error = it }
         }
 
         Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -224,28 +240,27 @@ class MainActivity : ComponentActivity() {
                         runCatching { subtitleLauncher.launch(arrayOf("*/*")) }.onFailure { error = "Dosya seçici açılamadı" }
                     }
                 }
-                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
-                jobs.values.filter { it.state != "done" }.forEach { j ->
-                    Text(if (j.state == "failed") "✗ ${j.title}: ${j.error}" else "… ${j.title.ifBlank { "Film" }}: ${j.step} ${if (j.progress > 0) "%${(j.progress * 100).toInt()}" else ""}",
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B), maxLines = 2)
+                jobs.values.filter { it.state != "done" }.toList().takeLast(2).forEach { j ->
+                    Text(maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, text = if (j.state == "failed") "✗ ${j.title}: ${j.error}" else "… ${j.title.ifBlank { "Film" }}: ${j.step} ${if (j.progress > 0) "%${(j.progress * 100).toInt()}" else ""}",
                         color = if (j.state == "failed") Color(0xFFFFB74D) else Muted, fontSize = 15.sp)
                 }
-                Text("Sunucu filmin altyazısını bulur, Türkçeye çevirir, hangi sözü hangi karakterin söylediğini belirler. Hazır olunca bildirim gelir.", color = Muted, fontSize = 13.sp)
             }
         }
 
         if (!access) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Film senkronu için izin", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("Dublajın filmle aynı saniyede konuşması için “DublajTR”a bildirim erişimi verin. Uygulama bununla yalnızca hangi filmin hangi saniyede oynadığını okur.", color = Muted, fontSize = 14.sp)
-                FocusButton("İzin ekranını aç", color = Color(0xFF2A2A2A)) { openAccessSettings() }
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Film senkronu için bildirim erişimi gerekli.", color = Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                FocusButton("İzin ver", color = Color(0xFF2A2A2A)) { openAccessSettings() }
             }
         }
 
-        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("2. Başlat, sonra filmi aç", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                 if (films.isEmpty()) Text("Henüz hazır film yok.", color = Muted)
-                films.forEach { f ->
+                // film listesi kalan yeri doldurur; çok film olursa yalnız liste kendi içinde kayar
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(films.size) { idx -> val f = films[idx]
                     val active = play.running && play.filmId == f.id
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -260,19 +275,17 @@ class MainActivity : ComponentActivity() {
                         }
                         if (!active) FocusButton("Sil", color = Color(0xFF2A2A2A)) { FilmStore.delete(this@MainActivity, f.id); Prepare.refresh(this@MainActivity) }
                     }
-                }
+                } }
                 if (play.running) {
                     Text("Takip edilen: ${play.source}", color = Muted, fontSize = 14.sp)
                     if (play.position.isNotEmpty()) Text("Film: ${play.position}", color = Muted, fontSize = 14.sp)
-                    if (play.line.isNotEmpty()) Text(play.line, color = Color.White, fontSize = if (tv) 20.sp else 16.sp)
+                    if (play.line.isNotEmpty()) Text(play.line, color = Color.White, fontSize = if (tv) 20.sp else 16.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 if (play.warning.isNotEmpty()) Text(play.warning, color = Color(0xFFFFB74D), fontSize = 14.sp)
                 Stepper("Dublaj kayması", "%+.1f sn".format(offset / 1000f),
                     { if (play.running) PlayService.shift(this@MainActivity, -500) else prefs.offsetMs = prefs.offsetMs - 500; offset -= 500 },
                     { if (play.running) PlayService.shift(this@MainActivity, 500) else prefs.offsetMs = prefs.offsetMs + 500; offset += 500 })
                 Stepper("Film sesi", "%$filmPct", { filmPct = (filmPct - 5).coerceAtLeast(10); prefs.filmPercent = filmPct }, { filmPct = (filmPct + 5).coerceAtMost(100); prefs.filmPercent = filmPct })
-                Text("Başlat'a basın, sonra filmi Netflix, HBO Max, YouTube veya tarayıcıda açın. Film sesi üçte bire iner, Türkçe ses aynı anda TV hoparlöründen gelir. " +
-                    "Ses erken/geç kalırsa kaymayı ayarlayın (telefonda bildirimden de olur).", color = Muted, fontSize = 13.sp)
             }
         }
     }
@@ -287,7 +300,7 @@ class MainActivity : ComponentActivity() {
         val langs = listOf("" to "Otomatik", "en" to "İngilizce", "es" to "İspanyolca", "fr" to "Fransızca", "de" to "Almanca", "it" to "İtalyanca",
             "ru" to "Rusça", "ko" to "Korece", "ja" to "Japonca", "zh" to "Çince", "hi" to "Hintçe", "ar" to "Arapça", "pt" to "Portekizce")
         Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Stepper("Arka plan (müzik/efekt)", "%$bed", { bed = (bed - 5).coerceAtLeast(0); prefs.bedPercent = bed }, { bed = (bed + 5).coerceAtMost(60); prefs.bedPercent = bed })
                 Stepper("Dublaj sesi", "%$dubGain", { dubGain = (dubGain - 10).coerceAtLeast(30); prefs.dubPercent = dubGain }, { dubGain = (dubGain + 10).coerceAtMost(200); prefs.dubPercent = dubGain })
                 Toggle("Orijinal sesi kapat", mute) { mute = it; prefs.muteOriginal = it }
@@ -299,7 +312,6 @@ class MainActivity : ComponentActivity() {
                         lang = langs[(i + 1) % langs.size].first; prefs.sourceLang = lang
                     }
                 }
-                Text("Ayarlar bir sonraki başlatmada geçerli olur (sesler anında).", color = Muted, fontSize = 12.sp)
             }
         }
     }

@@ -444,6 +444,8 @@ fun ApexHome() {
     var speechRecognizer: SpeechRecognizer? by remember { mutableStateOf(null) }
     val chatMessages = remember { mutableStateListOf<ChatMsg>().apply { addAll(loadHistory(prefs)) } }
     var sending by remember { mutableStateOf(false) }
+    // Separates an in-flight reply from a newly opened conversation.
+    var chatSession by remember { mutableIntStateOf(0) }
     var startVoiceCapture: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
     // Whisper dictation and the stop button (2026-11-26).
     var startWhisper: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -805,6 +807,7 @@ fun ApexHome() {
         val token = deviceToken
         val provider = selectedProvider
         val voiceTurn = liveVoice
+        val requestSession = chatSession
         sending = true
         stoppedByUser[0] = false
         Thread {
@@ -845,6 +848,7 @@ fun ApexHome() {
                 // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
                 val outFiles = materializeFiles(activity, result.optJSONArray("files"))
                 activity.runOnUiThread {
+                    if (requestSession != chatSession) return@runOnUiThread
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
                     // The server turned the order into an agent task: follow it in this chat.
                     val taskId = result.optString("taskId")
@@ -863,7 +867,7 @@ fun ApexHome() {
                 chatCall[0] = null
                 if (stoppedByUser[0]) {
                     // The user tapped ■: no error bubble, just a short note with a retry button.
-                    activity.runOnUiThread { chatMessages.add(ChatMsg("assistant", "Durduruldu.", error = true)); status = "DURDURULDU"; persist() }
+                    activity.runOnUiThread { if (requestSession == chatSession) { chatMessages.add(ChatMsg("assistant", "Durduruldu.", error = true)); status = "DURDURULDU"; persist() } }
                     return@Thread
                 }
                 val friendly = when (e) {
@@ -873,6 +877,7 @@ fun ApexHome() {
                     else -> e.message ?: "Beklenmeyen hata"
                 }
                 activity.runOnUiThread {
+                    if (requestSession != chatSession) return@runOnUiThread
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", friendly, error = true))
                     status = "YANIT ALINAMADI"
@@ -880,7 +885,7 @@ fun ApexHome() {
                     persist()
                 }
             } finally {
-                activity.runOnUiThread { sending = false }
+                activity.runOnUiThread { if (requestSession == chatSession) sending = false }
             }
         }.start()
     }
@@ -895,7 +900,15 @@ fun ApexHome() {
 
     /** New chat: the current conversation is kept in "Sohbet geçmişi", never thrown away. */
     fun newChat() {
-        if (sending) return
+        // A new chat must remain available while an answer is pending. Detach the old
+        // request so its eventual callback cannot appear in the new conversation.
+        chatSession++
+        if (sending) {
+            stoppedByUser[0] = true
+            chatCall[0]?.cancel()
+            chatCall[0] = null
+            sending = false
+        }
         val hadMessages = chatMessages.isNotEmpty()
         archiveCurrent()
         command = ""; chatMessages.clear(); taskEvents = emptyList()
@@ -1454,7 +1467,7 @@ fun ApexHome() {
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(color = AccentBlue, shape = RoundedCornerShape(50), enabled = !sending, onClick = { newChat(); closeDrawer() }, modifier = Modifier.height(54.dp)) {
+                            Surface(color = AccentBlue, shape = RoundedCornerShape(50), onClick = { newChat(); closeDrawer() }, modifier = Modifier.height(54.dp)) {
                                 Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Outlined.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                                     Spacer(Modifier.width(10.dp))

@@ -648,6 +648,7 @@ fun ApexHome() {
      * task_not_found). Then the order is started again once, from the beginning.
      */
     fun pollTask(id: String, instruction: String? = null, restarted: Boolean = false) {
+        val taskSession = chatSession
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev başladı")
@@ -668,10 +669,11 @@ fun ApexHome() {
                         listOf(ev.optString("stage").uppercase(), if (ev.isNull("provider")) "" else ev.optString("provider"), ev.optString("detail"))
                             .filter { it.isNotBlank() }.joinToString(" • ")
                     }
-                    activity.runOnUiThread { taskEvents = visible.takeLast(10) }
+                    activity.runOnUiThread { if (taskSession == chatSession) taskEvents = visible.takeLast(10) }
                     if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) {
                         val result = task.optString("result").trim()
                         activity.runOnUiThread {
+                            if (taskSession != chatSession) return@runOnUiThread
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
                             // PRs this task opened. Owner decision 2026-11-27: the server merges them itself
@@ -699,6 +701,7 @@ fun ApexHome() {
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
+                    if (taskSession != chatSession) return@runOnUiThread
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     val lost = e is ApiException && e.status == 404
                     if (lost && !instruction.isNullOrBlank() && !restarted) {
@@ -711,7 +714,7 @@ fun ApexHome() {
                     chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: $reason", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
-                activity.runOnUiThread { sending = false }
+                activity.runOnUiThread { if (taskSession == chatSession) sending = false }
             }
         }.start()
     }
@@ -755,6 +758,7 @@ fun ApexHome() {
 
     /** Long-running agent task (GitHub tools). Triggered with the "/görev " prefix. */
     fun startTask(instruction: String, file: Uri? = null, extras: List<Uri> = emptyList(), restarted: Boolean = false) {
+        val taskSession = chatSession
         val token = deviceToken
         sending = true
         taskEvents = listOf("Görev sunucuya gönderiliyor")
@@ -768,9 +772,10 @@ fun ApexHome() {
                     if (!r.isSuccessful) throw readError(r.code, raw)
                     JSONObject(raw).getString("id")
                 }
-                activity.runOnUiThread { sending = false; pollTask(id, instruction, restarted) }
+                activity.runOnUiThread { if (taskSession == chatSession) { sending = false; pollTask(id, instruction, restarted) } }
             } catch (e: Exception) {
                 activity.runOnUiThread {
+                    if (taskSession != chatSession) return@runOnUiThread
                     if (e is ApiException && e.status == 401) handleAuthLoss()
                     chatMessages.add(ChatMsg("assistant", "Görev başlatılamadı: ${e.message}", error = true)); taskEvents = emptyList(); persist()
                     sending = false

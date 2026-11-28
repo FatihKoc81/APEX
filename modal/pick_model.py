@@ -5,11 +5,14 @@ import re
 import sys
 import urllib.request
 
-SIZE = re.compile(r"(?<![\d.])(7|8|9)(\.\d)?b(?![a-z])", re.I)
+# 4-14B: 12-14B modeller L4'te fp8 ile çalışır (heretic_app.HERETIC_QUANT).
+SIZE = re.compile(r"(?<![\d.])(4|7|8|9|12|14)(\.\d)?b(?![a-z])", re.I)
 SKIP = re.compile(r"gguf|awq|gptq|exl|mlx|int4|int8|fp8|4bit|8bit|bnb|lora|adapter|vl\b|vision|coder|base", re.I)
 # Önce Heretic'in yazarı (p-e-w), sonra vLLM 0.11'in bildiği mimariler; Qwen3.5+ gibi yeni mimariler atlanır.
 NEW_ARCH = re.compile(r"qwen3\.[5-9]|qwen[4-9]|gemma-?[4-9]|llama-?[4-9]", re.I)
-PREFER = (re.compile(r"^p-e-w/", re.I), re.compile(r"qwen3", re.I), re.compile(r"llama-?3\.?1", re.I), re.compile(r"gemma", re.I), re.compile(r".", re.I))
+# Türkçe için Gemma 3 ve Qwen3 önce (2026-11-27: Llama-3 8B Türkçe soruya İngilizce cevap verdi).
+PREFER = (re.compile(r"^p-e-w/.*gemma-?3", re.I), re.compile(r"gemma-?3.*(12|14)b", re.I), re.compile(r"qwen3.*(8|14)b", re.I),
+          re.compile(r"gemma-?3", re.I), re.compile(r"qwen3", re.I), re.compile(r"^p-e-w/", re.I), re.compile(r"llama-?3\.?1", re.I), re.compile(r"gemma", re.I), re.compile(r".", re.I))
 
 
 def get(url):
@@ -41,7 +44,7 @@ def main():
         print(sys.argv[1].strip()); return
     rows = get("https://huggingface.co/api/models?search=heretic&sort=downloads&direction=-1&limit=200")
     ids = list(ranked(candidates(rows)))
-    print("Adaylar:", ", ".join(ids[:15]), file=sys.stderr)
+    print("Adaylar:", ", ".join(ids[:25]), file=sys.stderr)
     for mid in ids:
         info = get("https://huggingface.co/api/models/" + mid)
         files = [s.get("rfilename", "") for s in info.get("siblings") or []]

@@ -370,9 +370,9 @@ export type ChatOptions = {
 
 export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const started = Date.now();
-  // Heretic runs on a GPU that scales to zero: a cold start takes 1-2 minutes (the app waits 180 s).
+  // Heretic runs on a GPU that scales to zero: a cold start takes 1-3 minutes (the app waits 180 s).
   const cold = opts.provider === "heretic";
-  const perAttempt = opts.timeoutMs ?? Number(env(cold ? "HERETIC_TIMEOUT_MS" : "APEX_PROVIDER_TIMEOUT_MS") ?? (cold ? 150_000 : 45_000));
+  const perAttempt = opts.timeoutMs ?? Number(env(cold ? "HERETIC_TIMEOUT_MS" : "APEX_PROVIDER_TIMEOUT_MS") ?? (cold ? 170_000 : 45_000));
   const budget = opts.budgetMs ?? (cold ? perAttempt + 10_000 : Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000));
   const configs = new Map(providerConfigs().map(c => [c.id, c]));
   const order = providerOrder().filter(id => configs.get(id)!.configured);

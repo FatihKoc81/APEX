@@ -184,6 +184,9 @@ async function openaiImage(prompt: string, signal: AbortSignal, requestId?: stri
   return { engine: "openai", label: "OpenAI", model, mimeType: "image/png", data: res.b64, size: Buffer.from(res.b64, "base64").length };
 }
 
+/** Cloudflare refused the prompt as NSFW and Pollinations only sent back its small placeholder (2026-11-27: 41 KB). */
+export class ImageBlockedError extends Error {}
+
 export async function generateImage(request: string | string[], engine: ImageEngine, requestId?: string): Promise<ImageResult> {
   const prompt = await englishPrompt(request);
   const ctrl = new AbortController();
@@ -196,6 +199,10 @@ export async function generateImage(request: string | string[], engine: ImageEng
       catch (e: any) {
         if (ctrl.signal.aborted) throw e;
         out = await pollinations(prompt, ctrl.signal);
+        // After an NSFW refusal Pollinations answers with a small filler picture instead of the request.
+        if (/nsfw/i.test(String(e?.message)) && out.size < Number(process.env.POLLINATIONS_MIN_BYTES ?? 60_000)) {
+          throw new ImageBlockedError("blocked");
+        }
       }
     } else out = await pollinations(prompt, ctrl.signal);
     log.info("image.ok", { requestId, engine: out.engine, model: out.model, bytes: out.size });

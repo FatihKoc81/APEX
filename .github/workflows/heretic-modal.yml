@@ -53,6 +53,7 @@ jobs:
           MODEL=$(python modal/pick_model.py "$FORCED")
           echo "Model: $MODEL"
           echo "MODEL=$MODEL" >> "$GITHUB_ENV"
+          if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then echo "HERETIC_QUANT=fp8" >> "$GITHUB_ENV"; echo "fp8"; fi
       - name: APEX anahtarı
         env:
           ROTATE: ${{ inputs.rotate }}

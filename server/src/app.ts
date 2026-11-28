@@ -8,7 +8,7 @@ import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
-import { generateImage, imagePlan, IMAGE_REPLY_MARK } from "./images.js";
+import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
 import { FilmError, getJob, startPrepare } from "./filmscript.js";
@@ -205,7 +205,8 @@ export function createApp() {
           return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,
             model: img.model, latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [],
             files: [{ name: `apex-gorsel-${Date.now()}.${ext}`, mimeType: img.mimeType, data: img.data, size: img.size }] });
-        } catch {
+        } catch (e) {
+          if (e instanceof ImageBlockedError) return res.status(422).json({ error: "Bu görsel ücretsiz görsel servislerinin içerik filtresine takıldı. “Open yapsın” yazarsan OpenAI ile denerim (ücretli; o da reddedebilir).", code: "image_blocked" });
           return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (ücretsiz görsel servisleri yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
         }
       }

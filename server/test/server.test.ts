@@ -1084,6 +1084,25 @@ test("Cloudflare Flux draws first when configured and Pollinations takes over wh
   }
 });
 
+test("an NSFW refusal followed by Pollinations' small filler picture is reported as blocked", async () => {
+  const img = await import("../src/images.js");
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
+  llm.transport.call = async () => ({ text: "a forbidden scene", model: "m" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => {
+    const u = String(url);
+    if (u.startsWith("https://api.cloudflare.com/")) return new Response(JSON.stringify({ success: false, errors: [{ message: "AiError: Input prompt contains NSFW content." }] }), { status: 400 });
+    if (u.startsWith("https://image.pollinations.ai/")) return new Response(new Uint8Array(41_800), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => e instanceof img.ImageBlockedError);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
+});
+
 test("OpenAI images switch to a model the account has; Cloudflare SDXL follows a Flux refusal", async () => {
   const img = await import("../src/images.js");
   img.resetOpenAIImageModel();

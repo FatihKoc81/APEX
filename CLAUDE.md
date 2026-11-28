@@ -471,6 +471,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `.github/workflows/image-modal.yml`; Render `APEX_IMAGE_URL` (+ existing `HERETIC_API_KEY`). The uncensored path tries it
    first (`modalImage`, `sdxlSize`: dikey 832×1216 / yatay 1216×832 / 1024²), Horde only as fallback. The prompt writer is
    Lebrel when configured, with `SDXL_PROMPT_SYSTEM` (every asked detail first, ≤55 words, no softening).
+   Live 2026-11-28: `APEX_IMAGE_URL=https://fatihkoc7--apex-image-imagegen-web.us-east.modal.run` (Render API + redeploy);
+   production `/chat` (provider lebrel, "dikey … gün batımında sahilde kırmızı elbiseli kadın, arkadan") → APEX SDXL,
+   832×1216, on-prompt, 207 KB, 17.9 s incl. cold start (Modal warm-up 27 s in the deploy run).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

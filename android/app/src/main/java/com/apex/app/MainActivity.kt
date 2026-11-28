@@ -1988,8 +1988,9 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
                 }
             }
             msg.files.forEach { f ->
-                if (f.mimeType.startsWith("image/")) GeneratedImage(f) { onDownload(f) }
-                FileCard(f) { onDownload(f) }
+                // Sahip 2026-11-28: görselin altında ayrı indirme kartı yok; indirme düğmesi görselin sağ alt köşesinde.
+                val gorsel = f.mimeType.startsWith("image/") && GeneratedImage(f) { onDownload(f) }
+                if (!gorsel) FileCard(f) { onDownload(f) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = TextMuted, modifier = Modifier.size(17.dp)) }
@@ -2024,7 +2025,7 @@ private fun CodeBlock(lang: String, code: String, onCopy: () -> Unit) {
 
 /** A picture APEX drew (Pollinations / OpenAI), shown in the chat; tap saves and opens it. */
 @Composable
-private fun GeneratedImage(file: OutFile, onOpen: () -> Unit) {
+private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
     val bitmap = remember(file.path) {
         try {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -2033,12 +2034,46 @@ private fun GeneratedImage(file: OutFile, onOpen: () -> Unit) {
             while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
             android.graphics.BitmapFactory.decodeFile(file.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
         } catch (_: Exception) { null }
-    } ?: return
-    Image(
-        bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
-        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
-    )
+    } ?: return false
+    // Sahip 2026-11-28: dokununca inmez; tam ekran açılır. İndirme yalnız sağ üstteki küçük saydam düğmeyle.
+    var tamEkran by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable { tamEkran = true }) {
+        Image(
+            bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
+            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(10.dp).size(38.dp).clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f)).clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Download, contentDescription = "Görseli indir", tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(20.dp))
+        }
+    }
+    if (tamEkran) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { tamEkran = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable { tamEkran = false }) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Row(Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(Icons.Default.Download to onDownload, Icons.Default.Close to { tamEkran = false }).forEach { (ikon, is_) ->
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(onClick = is_),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(ikon, contentDescription = if (ikon == Icons.Default.Close) "Kapat" else "İndir", tint = Color.White, modifier = Modifier.size(24.dp)) }
+                    }
+                }
+            }
+        }
+    }
+    return true
 }
 
 /** A file APEX produced: icon, name, size and a download button. */

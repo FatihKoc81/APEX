@@ -42,6 +42,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -2062,18 +2065,39 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
             onDismissRequest = { tamEkran = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { tamEkran = false }) {
+            // Sahip 2026-11-28: iki parmakla yakınlaştır/kaydır, çift dokun büyüt/küçült; paylaş düğmesi.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var olcek by remember { mutableStateOf(1f) }
+            var kayma by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            val paylas = {
+                try {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".paylas", File(file.path))
+                    val gonder = android.content.Intent(android.content.Intent.ACTION_SEND).setType(file.mimeType)
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(android.content.Intent.createChooser(gonder, "Görseli paylaş"))
+                } catch (_: Exception) { android.widget.Toast.makeText(ctx, "Paylaşılamadı", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+            Box(Modifier.fillMaxSize().background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        olcek = (olcek * zoom).coerceIn(1f, 6f)
+                        val sinirX = size.width * (olcek - 1) / 2f; val sinirY = size.height * (olcek - 1) / 2f
+                        kayma = if (olcek == 1f) androidx.compose.ui.geometry.Offset.Zero else androidx.compose.ui.geometry.Offset(
+                            (kayma.x + pan.x).coerceIn(-sinirX, sinirX), (kayma.y + pan.y).coerceIn(-sinirY, sinirY))
+                    }
+                }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (olcek > 1f) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } else olcek = 2.5f }) }) {
                 Image(
                     bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = olcek, scaleY = olcek, translationX = kayma.x, translationY = kayma.y),
                 )
                 Row(Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(Icons.Default.Download to onDownload, Icons.Default.Close to { tamEkran = false }).forEach { (ikon, is_) ->
+                    listOf(Icons.Default.Share to paylas, Icons.Default.Download to onDownload, Icons.Default.Close to { tamEkran = false }).forEach { (ikon, is_) ->
                         Box(
                             Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(onClick = is_),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(ikon, contentDescription = if (ikon == Icons.Default.Close) "Kapat" else "İndir", tint = Color.White, modifier = Modifier.size(24.dp)) }
+                        ) { Icon(ikon, contentDescription = when (ikon) { Icons.Default.Close -> "Kapat"; Icons.Default.Share -> "Paylaş"; else -> "İndir" }, tint = Color.White, modifier = Modifier.size(24.dp)) }
                     }
                 }
             }

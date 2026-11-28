@@ -55,6 +55,10 @@ jobs:
           echo "Model: $MODEL"
           echo "MODEL=$MODEL" >> "$GITHUB_ENV"
           if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then echo "HERETIC_QUANT=fp8" >> "$GITHUB_ENV"; echo "fp8"; fi
+          case "$(echo "$MODEL" | tr A-Z a-z)" in
+            *gemma-3-12b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-12b-it" >> "$GITHUB_ENV";;
+            *gemma-3-4b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-4b-it" >> "$GITHUB_ENV";;
+          esac
       - name: APEX anahtarı
         env:
           ROTATE: ${{ inputs.rotate }}

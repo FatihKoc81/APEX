@@ -16,6 +16,11 @@ on:
         type: boolean
         required: false
         default: false
+      logs:
+        description: "Modal günlüğünü her durumda yaz"
+        type: boolean
+        required: false
+        default: false
       test:
         description: "Kurulumdan sonra modeli uyandırıp gerçek bir soru sor (birkaç sent GPU)"
         type: boolean
@@ -106,7 +111,7 @@ jobs:
           echo "::warning::$MODEL açılmadı; $FALLBACK geri kuruluyor"
           HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= modal deploy modal/heretic_app.py
       - name: Modal günlüğü (hata olursa)
-        if: failure()
+        if: failure() || inputs.logs
         run: timeout 90 modal app logs apex-heretic 2>&1 | grep -iE "error|exception|memory|cuda|not supported|unsupported|raise " | grep -v "^\s*File " | tail -40 || true
       - name: Özet
         if: always()

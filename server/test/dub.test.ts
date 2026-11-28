@@ -206,3 +206,10 @@ test("POST /dub/upload joins a big video sent in parts and resumes a repeated pa
   const got = Buffer.from(await (await realFetch(first.sourceUrl)).arrayBuffer());
   assert.deepEqual(got, Buffer.concat([part(1), part(2)]));
 });
+
+test("Netflix/HBO links are refused at once with a pointer to Canlı Dublaj", async () => {
+  const { startDub, DubError } = await import("../src/dubbing.js");
+  await assert.rejects(startDub({ sourceUrl: "https://www.netflix.com/title/70131314", lipsync: false } as any),
+    (e: any) => e instanceof DubError && e.status === 422 && /Canlı Dublaj/.test(e.message));
+  await assert.rejects(startDub({ sourceUrl: "https://play.max.com/movie/x", lipsync: false } as any), (e: any) => e.code === "drm_source");
+});

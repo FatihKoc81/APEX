@@ -38,7 +38,13 @@ export async function ghJson(path: string): Promise<any> {
 
 export interface DubRequest { sourceUrl: string; sourceLang?: string; lipsync: boolean }
 
+/** Streaming services encrypt their films (DRM): the video cannot be downloaded, so the Kaggle dub always fails. */
+export const DRM_HOSTS = /(^|\.)(netflix\.com|hbomax\.com|max\.com|disneyplus\.com|primevideo\.com|tv\.apple\.com|blutv\.com|exxen\.com|gain\.tv|tabii\.com|mubi\.com)$/i;
+
 export async function startDub(req: DubRequest): Promise<{ id: string }> {
+  let host = "";
+  try { host = new URL(req.sourceUrl).hostname; } catch { /* zod already checked the URL */ }
+  if (DRM_HOSTS.test(host)) throw new DubError(422, "drm_source", "Netflix, HBO Max gibi platformların filmleri indirilemez. Bu filmler için Canlı Dublaj uygulamasındaki “Film dublajı”nı kullanın.");
   const id = randomBytes(6).toString("hex");
   const res = await gh(`actions/workflows/${encodeURIComponent(workflow())}/dispatches`, {
     method: "POST",

@@ -2049,7 +2049,10 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
     } ?: return false
     // Sahip 2026-11-28: dokununca inmez; tam ekran açılır. İndirme yalnız sağ üstteki küçük saydam düğmeyle.
     var tamEkran by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable { tamEkran = true }) {
+    var ilkBuyut by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var resimBoy by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).onSizeChanged { resimBoy = it }
+        .pointerInput(Unit) { detectTapGestures(onTap = { ilkBuyut = null; tamEkran = true }, onDoubleTap = { o -> ilkBuyut = androidx.compose.ui.geometry.Offset(o.x / resimBoy.width.coerceAtLeast(1), o.y / resimBoy.height.coerceAtLeast(1)); tamEkran = true }) }) {
         Image(
             bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
             contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
@@ -2073,6 +2076,11 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             var olcek by remember { mutableStateOf(1f) }
             var kayma by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            // çift dokunulan nokta merkeze gelecek şekilde 2,5 kat büyüt (sınırlar içinde)
+            fun buyut(o: androidx.compose.ui.geometry.Offset, w: Float, h: Float) {
+                val z = 2.5f; olcek = z
+                kayma = androidx.compose.ui.geometry.Offset(((w / 2 - o.x) * z).coerceIn(-w * (z - 1) / 2, w * (z - 1) / 2), ((h / 2 - o.y) * z).coerceIn(-h * (z - 1) / 2, h * (z - 1) / 2))
+            }
             var cizim by remember { mutableStateOf(false) }
             var renk by remember { mutableStateOf(Color(0xFFFF3B30)) }
             var kalin by remember { mutableStateOf(8f) }
@@ -2131,7 +2139,7 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
                             (kayma.x + pan.x).coerceIn(-sinirX, sinirX), (kayma.y + pan.y).coerceIn(-sinirY, sinirY))
                     }
                 }
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (olcek > 1f) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } else olcek = 2.5f }) }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { o -> if (olcek > 1f) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } else buyut(o, size.width.toFloat(), size.height.toFloat()) }) }
             val ciz = Modifier.pointerInput(renk, kalin) {
                 detectDragGestures(
                     onDragStart = { aktif = listOf(it) },
@@ -2139,6 +2147,15 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
                     onDragEnd = { if (aktif.isNotEmpty()) cizgiler.add(Triple(renk, kalin, aktif)); aktif = emptyList() },
                     onDragCancel = { aktif = emptyList() },
                 )
+            }
+            LaunchedEffect(kutu) {
+                val ilk = ilkBuyut
+                if (ilk != null && kutu.width > 0) {
+                    // sohbette çift dokunulan yeri tam ekrandaki karşılığına çevir (ContentScale.Fit)
+                    val bw = bitmap.width.toFloat(); val bh = bitmap.height.toFloat(); val sc = minOf(kutu.width / bw, kutu.height / bh)
+                    buyut(androidx.compose.ui.geometry.Offset((kutu.width - bw * sc) / 2 + ilk.x * bw * sc, (kutu.height - bh * sc) / 2 + ilk.y * bh * sc), kutu.width.toFloat(), kutu.height.toFloat())
+                    ilkBuyut = null
+                }
             }
             Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { kutu = it }.then(if (cizim) ciz else yakinlastir)) {
                 Box(Modifier.fillMaxSize().graphicsLayer(scaleX = olcek, scaleY = olcek, translationX = kayma.x, translationY = kayma.y)) {

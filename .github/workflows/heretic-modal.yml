@@ -16,6 +16,11 @@ on:
         type: boolean
         required: false
         default: false
+      logs:
+        description: "Modal günlüğünü her durumda yaz"
+        type: boolean
+        required: false
+        default: false
       test:
         description: "Kurulumdan sonra modeli uyandırıp gerçek bir soru sor (birkaç sent GPU)"
         type: boolean
@@ -50,10 +55,19 @@ jobs:
         env:
           FORCED: ${{ inputs.model }}
         run: |
-          MODEL=$(python modal/pick_model.py "$FORCED")
+          MODEL=$(python modal/pick_model.py "$FORCED" 2> cands.txt); cat cands.txt
+          echo "CANDS=$(grep -m1 '^Adaylar' cands.txt | cut -c1-900)" >> "$GITHUB_ENV"
           echo "Model: $MODEL"
           echo "MODEL=$MODEL" >> "$GITHUB_ENV"
-          if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then echo "HERETIC_QUANT=fp8" >> "$GITHUB_ENV"; echo "fp8"; fi
+          # 12-14B: online fp8 first loads bf16 weights and runs out of L4 memory (2026-11-28, CUDA OOM at 21.96 GiB),
+          # so these go to a 48 GB L40S in bf16 and idle only 5 minutes (it costs about twice the L4).
+          if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then
+            echo "HERETIC_GPU=L40S" >> "$GITHUB_ENV"; echo "HERETIC_IDLE=300" >> "$GITHUB_ENV"; echo "L40S"
+          fi
+          case "$(echo "$MODEL" | tr A-Z a-z)" in
+            *gemma-3-12b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-12b-it" >> "$GITHUB_ENV";;
+            *gemma-3-4b*) echo "HERETIC_BASE_REPO=unsloth/gemma-3-4b-it" >> "$GITHUB_ENV";;
+          esac
       - name: APEX anahtarı
         env:
           ROTATE: ${{ inputs.rotate }}
@@ -77,6 +91,7 @@ jobs:
           echo "HERETIC_BASE_URL=$URL/v1"
           echo "URL=$URL" >> "$GITHUB_ENV"
       - name: Uyandır ve dene
+        id: wake
         if: ${{ inputs.test }}
         run: |
           start=$(date +%s)
@@ -92,12 +107,20 @@ jobs:
               -d '{"model":"heretic","max_tokens":60,"messages":[{"role":"user","content":"Türkçe tek cümleyle kendini tanıt."}]}' \
               | python -c "import json,sys; d=json.load(sys.stdin); print('Cevap:', d['choices'][0]['message']['content'][:300])"
           fi
+      - name: Açılmazsa çalışan modele geri dön
+        if: failure() && steps.wake.outcome == 'failure' && env.MODEL != vars.HERETIC_FALLBACK_MODEL
+        env:
+          FALLBACK: ${{ vars.HERETIC_FALLBACK_MODEL || 'lenalibon/Meta-Llama-3-8B-Instruct-heretic-mlabonne' }}
+        run: |
+          echo "::warning::$MODEL açılmadı; $FALLBACK geri kuruluyor"
+          HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= HERETIC_GPU=L4 HERETIC_IDLE=600 HERETIC_BASE_REPO= modal deploy modal/heretic_app.py
       - name: Modal günlüğü (hata olursa)
-        if: failure()
-        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -v "^\s*$" | tail -80 || true
+        if: failure() || inputs.logs
+        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -iE "error|exception|memory|cuda|not supported|unsupported|raise " | grep -v "^\s*File " | tail -40 || true
       - name: Özet
         if: always()
         run: |
           echo "Model: $MODEL"
+          echo "$CANDS"
           echo "HERETIC_BASE_URL=${URL:+$URL/v1}"
           [ -n "$SEALED" ] && echo "HERETIC_KEY_SEALED=$SEALED" || echo "Anahtar değişmedi"

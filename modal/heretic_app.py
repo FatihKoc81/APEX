@@ -11,6 +11,9 @@ MAX_LEN = int(os.environ.get("HERETIC_MAX_LEN", "8192"))
 GPU = os.environ.get("HERETIC_GPU", "L4")
 # 12-14B modeller bf16'da L4'e (24 GB) sığmaz; fp8 (L4 destekler) ile ~13 GB. İş akışı model adına göre seçer.
 QUANT = os.environ.get("HERETIC_QUANT", "")
+# Heretic repos of multimodal models (Gemma 3) can lack preprocessor_config.json; vLLM then fails with "Can't load image
+# processor" (2026-11-28). Missing processor files are copied from an ungated copy of the base model.
+BASE_REPO = os.environ.get("HERETIC_BASE_REPO", "")
 
 app = modal.App("apex-heretic")
 
@@ -18,7 +21,8 @@ image = (
     modal.Image.from_registry("nvidia/cuda:12.8.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
     .uv_pip_install("vllm==0.11.0", "huggingface_hub[hf_transfer]==0.35.3")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN), "HERETIC_QUANT": QUANT})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN), "HERETIC_QUANT": QUANT, "HERETIC_BASE_REPO": BASE_REPO, "HERETIC_GPU": GPU,
+          "HERETIC_IDLE": os.environ.get("HERETIC_IDLE", "600")})
     .run_commands(
         "python -c \"import os; from huggingface_hub import snapshot_download; "
         "snapshot_download(os.environ['HERETIC_MODEL_ID'], local_dir='/model', "
@@ -30,11 +34,16 @@ image = (
         "x=c.get('extra_special_tokens'); "
         "(isinstance(x, list) and (c.pop('extra_special_tokens'), c.setdefault('additional_special_tokens', x))); "
         "json.dump(c, open(p, 'w'))\"",
+        "python -c \"import os, shutil; from huggingface_hub import snapshot_download; b=os.environ.get('HERETIC_BASE_REPO'); "
+        "d=b and snapshot_download(b, local_dir='/base', allow_patterns=['preprocessor_config.json', 'processor_config.json', "
+        "'chat_template.json', 'chat_template.jinja']); "
+        "[shutil.copy(os.path.join('/base', f), os.path.join('/model', f)) for f in (os.listdir('/base') if d else []) "
+        "if f.endswith(('.json', '.jinja')) and not os.path.exists(os.path.join('/model', f))]\"",
     )
 )
 
 
-@app.function(image=image, gpu=GPU, scaledown_window=600, timeout=900, max_containers=1,
+@app.function(image=image, gpu=GPU, scaledown_window=int(os.environ.get("HERETIC_IDLE", "600")), timeout=900, max_containers=1,
               secrets=[modal.Secret.from_name("apex-heretic-key")])
 @modal.concurrent(max_inputs=8)
 @modal.web_server(port=8000, startup_timeout=600)

@@ -655,6 +655,7 @@ test("executor edits big files by search/replace and may not shrink them with wr
   try {
     globalThis.fetch = (async (url: any, init: any = {}) => {
       const u = String(url); const ok = (d: any) => new Response(JSON.stringify(d), { status: 200 });
+      if (/contents\/big\.kt\?ref=apex/.test(u) && !blobs.length) return new Response(JSON.stringify({ message: "No commit found for the ref apex/abcdef12" }), { status: 404 });
       if (/contents\/big\.kt/.test(u)) return ok({ type: "file", content: Buffer.from(big).toString("base64") });
       if (/contents\//.test(u)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
       if (/git\/ref\/heads/.test(u)) return ok({ object: { sha: "h" } });

@@ -53,7 +53,9 @@ const videoSchema = z.object({
   prompt: z.string().trim().max(1500).default(""),
   aspect: z.enum(["9:16", "16:9"]).default("9:16"),
   durationSeconds: z.number().int().min(15).max(180).default(60),
-  voice: z.enum(["erkek", "kadın"]).default("erkek"),
+  voice: z.enum(["erkek", "kadın", "benim"]).default("erkek"),
+  // "Benim sesim": the owner's voice sample, uploaded through /dub/upload just before (only that URL shape).
+  voiceSampleUrl: z.string().max(500).regex(/^https:\/\/[^\s/]+\/dub\/source\/[a-f0-9]{32}\.mp4$/).optional(),
   // Upload the finished video to the owner's TikTok, Reels and Shorts (media/scripts/publish.py, public by default).
   publish: z.boolean().default(false),
   // explainer = 3D "nasıl çalışır" anlatımı; prompt "… nasıl çalışır/kurulur" ise pipeline bunu kendisi de seçer.
@@ -340,8 +342,9 @@ export function createApp() {
   // The app can send the video file itself (YouTube blocks GitHub/Kaggle IPs): raw body, streamed to disk.
   app.post("/dub/upload", requireDevice, rateLimit({ name: "dub-upload", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_UPLOAD_PARTS_PER_HOUR || 200), key: deviceKey }), async (req, res) => {
     const type = String(req.header("content-type") || "").toLowerCase();
-    if (!type.startsWith("video/") && !type.startsWith("application/octet-stream")) {
-      return res.status(415).json({ error: "Video dosyası gönderin (video/mp4)", code: "invalid_request" });
+    // audio/* = the owner's voice sample for "Benim sesim" videos (same short-lived storage).
+    if (!type.startsWith("video/") && !type.startsWith("audio/") && !type.startsWith("application/octet-stream")) {
+      return res.status(415).json({ error: "Video ya da ses dosyası gönderin (video/mp4, audio/mp4)", code: "invalid_request" });
     }
     try {
       const part = req.header("x-apex-upload") || undefined;   // later parts of the same video
@@ -410,6 +413,7 @@ export function createApp() {
   app.post("/video", requireDevice, rateLimit({ name: "video", windowMs: 60 * 60_000, max: Number(process.env.APEX_VIDEO_RATE_PER_HOUR || 10), key: deviceKey }), async (req, res) => {
     const parsed = videoSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: "Geçersiz video isteği", code: "invalid_request" });
+    if (parsed.data.voice === "benim" && !parsed.data.voiceSampleUrl) return res.status(400).json({ error: "Önce sesini kaydet (Benim sesim)", code: "voice_sample_required" });
     try {
       const { id } = await startVideo(parsed.data);
       log.info("video.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, videoId: id, aspect: parsed.data.aspect, seconds: parsed.data.durationSeconds, publish: parsed.data.publish });

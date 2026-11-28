@@ -76,6 +76,22 @@ test("POST /video dispatches generate-video.yml with a job id", async () => {
   assert.deepEqual(calls[1].body.inputs, { job_id: (await r.json()).id, prompt: "", aspect: "9:16", duration: "60", voice: "erkek" });
 });
 
+test("POST /video sends the owner's voice sample for voice benim", async () => {
+  github = () => new Response(null, { status: 204 });
+  const sample = `https://apex-oknl.onrender.com/dub/source/${"c".repeat(32)}.mp4`;
+  let r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, voice: "benim" }) });
+  assert.equal(r.status, 400); assert.equal((await r.json()).code, "voice_sample_required");
+  r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, voice: "benim", voiceSampleUrl: "https://evil.example/x.mp3" }) });
+  assert.equal(r.status, 400);
+  assert.equal(calls.length, 0);
+  r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, voice: "benim", voiceSampleUrl: sample }) });
+  assert.equal(r.status, 202);
+  assert.equal(calls[0].body.inputs.voice, "benim");
+  assert.equal(calls[0].body.inputs.voice_sample, sample);
+  r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, voiceSampleUrl: sample }) });
+  assert.equal(calls[1].body.inputs.voice_sample, undefined);
+});
+
 test("POST /video explains a missing workflow and token", async () => {
   github = () => json({ message: "Not Found" }, 404);
   let r = await api("/video", { method: "POST", body: JSON.stringify(good) });

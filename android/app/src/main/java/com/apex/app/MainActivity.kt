@@ -829,6 +829,7 @@ fun ApexHome() {
                 var reply: JSONObject? = null
                 // One automatic retry for connection failures (e.g. Render waking up), never for HTTP errors.
                 for (attempt in 0..1) {
+                    if (requestSession != chatSession) throw IOException("Canceled")
                     try {
                         val req = Request.Builder().url(apiUrl("/chat")).header("Authorization", "Bearer $token").post(body.toRequestBody(JSON_TYPE)).build()
                         // Large uploads (up to 50 MB) need more than the default 3-minute call budget.
@@ -843,10 +844,10 @@ fun ApexHome() {
                         }
                         break
                     } catch (e: SocketTimeoutException) { lastError = e; break }
-                    catch (e: IOException) { lastError = e; if (stoppedByUser[0]) break; if (attempt == 0) Thread.sleep(3000) }
+                    catch (e: IOException) { lastError = e; if (requestSession != chatSession || stoppedByUser[0]) break; if (attempt == 0) Thread.sleep(3000) }
                 }
                 chatCall[0] = null
-                if (stoppedByUser[0]) throw IOException("Canceled")
+                if (stoppedByUser[0] || requestSession != chatSession) throw IOException("Canceled")
                 val result = reply ?: throw (lastError ?: IOException("Bağlantı hatası"))
                 val answer = result.optString("reply").trim()
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }

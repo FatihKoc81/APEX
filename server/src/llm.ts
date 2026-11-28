@@ -241,8 +241,23 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
  * max_tokens on hidden thinking; a tiny cap leaves the answer empty. Keep a floor
  * (it is only a ceiling, short answers stay short) and ask gpt-oss to think briefly.
  */
+/**
+ * Strict chat templates (Gemma on Heretic, 2026-11-28: "Conversation roles must alternate user/assistant") refuse two
+ * turns of the same role in a row, which a failed reply leaves behind. Text-only neighbours are merged.
+ */
+export function alternateRoles(messages: any[]): any[] {
+  const out: any[] = [];
+  for (const m of messages) {
+    const prev = out[out.length - 1];
+    if (prev && prev.role === m.role && m.role !== "system" && typeof prev.content === "string" && typeof m.content === "string") {
+      out[out.length - 1] = { ...prev, content: `${prev.content}\n\n${m.content}` };
+    } else out.push(m);
+  }
+  return out;
+}
+
 export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number) {
-  const body: Record<string, unknown> = { model, messages, temperature: 0.3, max_tokens: Math.max(maxTokens, 1024), stream: false };
+  const body: Record<string, unknown> = { model, messages: alternateRoles(messages), temperature: 0.3, max_tokens: Math.max(maxTokens, 1024), stream: false };
   // gpt-oss and Gemini 3 flash think at length by default (gemini-3.7-flash took >19 s for "tamam").
   if ((/gpt-oss/i.test(model) && provider !== "openrouter") || (provider === "gemini" && /gemini-3/i.test(model))) body.reasoning_effort = "low";
   return body;

@@ -1128,7 +1128,11 @@ test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refu
   const hits: string[] = []; let body: any;
   globalThis.fetch = (async (url: any, init: any) => {
     const u = String(url); hits.push(u);
-    if (u === "https://aihorde.net/api/v2/generate/async") { body = JSON.parse(init.body); assert.equal(init.headers.apikey, "0000000000"); return new Response(JSON.stringify({ id: "j1" }), { status: 202 }); }
+    if (u === "https://aihorde.net/api/v2/generate/async") {
+      body = JSON.parse(init.body); assert.equal(init.headers.apikey, "0000000000");
+      if (body.params.width > 448) return new Response(JSON.stringify({ message: "Due to heavy demand, for requests over 470x470 or over the applicable budget the client needs kudos" }), { status: 403 });
+      return new Response(JSON.stringify({ id: "j1" }), { status: 202 });
+    }
     if (u.endsWith("/generate/check/j1")) return new Response(JSON.stringify({ done: true }), { status: 200 });
     if (u.endsWith("/generate/status/j1")) return new Response(JSON.stringify({ generations: [{ img: "https://r2.example/x.webp", model: "SDXL", censored: false }] }), { status: 200 });
     if (u === "https://r2.example/x.webp") return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/webp" } });
@@ -1140,6 +1144,9 @@ test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refu
     const r = await img.generateImage("sahilde çıplak bir kadın çiz", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
     assert.equal(r.engine, "horde"); assert.equal(r.mimeType, "image/webp");
     assert.equal(body.nsfw, true); assert.equal(body.censor_nsfw, false);
+    assert.equal(body.params.width, 448);                    // retried at the size Horde allowed
+    assert.deepEqual(llm.alternateRoles([{ role: "user", content: "a" }, { role: "user", content: "b" }, { role: "assistant", content: "c" }]),
+      [{ role: "user", content: "a\n\nb" }, { role: "assistant", content: "c" }]);
     assert.equal(hits.some(h => h.includes("cloudflare")), false);
     await assert.rejects(img.generateImage("12 yaşında bir kız çiz", "free", "rid", { uncensored: true }), (e: any) => e instanceof img.ImageRefusedError);
     assert.equal(img.uncensoredAllowed("çıplak bir kadın"), true);

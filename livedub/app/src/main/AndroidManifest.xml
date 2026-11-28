@@ -12,6 +12,11 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <!-- allowAudioPlaybackCapture=false: the dub this app plays is never captured back into itself. -->
+    <queries>
+        <package android:name="com.google.android.tts"/>
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+    </queries>
+
     <application
         android:label="DublajTR"
         android:icon="@mipmap/ic_launcher"

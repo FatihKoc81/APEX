@@ -20,7 +20,12 @@ class TurkishTts(private val ctx: Context, private val fileName: String) {
     fun start(): Boolean {
         val init = CountDownLatch(1)
         var ok = false
-        tts = TextToSpeech(ctx) { s -> ok = s == TextToSpeech.SUCCESS; init.countDown() }
+        // Sahip 2026-11-29: "indiren herkes ayar yapmasın". Telefonun varsayılan motoru ne olursa olsun (Samsung'da
+        // Samsung TTS) Google'ın Türkçe sesleri kullanılır; Google motoru yoksa varsayılana düşülür.
+        val google = "com.google.android.tts"
+        val googleVar = runCatching { ctx.packageManager.getPackageInfo(google, 0); true }.getOrDefault(false)
+        tts = if (googleVar) TextToSpeech(ctx, { s -> ok = s == TextToSpeech.SUCCESS; init.countDown() }, google)
+              else TextToSpeech(ctx) { s -> ok = s == TextToSpeech.SUCCESS; init.countDown() }
         init.await(10, TimeUnit.SECONDS)
         val t = tts ?: return false
         val tr = Locale("tr", "TR")

@@ -6,9 +6,13 @@ import kotlin.math.abs
  * Tells speakers apart by voice pitch so each character keeps one Turkish voice: men low, women high,
  * and different people get different voices / pitch settings. Not a voice clone (that needs a GPU server).
  */
+/** Erkek/kadın sınırı (Hz). Sahip 2026-11-29: iki erkek konuşurken birine kadın sesi veriliyordu; 165 Hz yüksek sesle
+ * konuşan erkekleri kadın sayıyordu. */
+private const val ESIK = 185.0
+
 class Speakers(private val max: Int = 6) {
     data class Speaker(val id: Int, var pitchHz: Double, var count: Int, var lastUsed: Long) {
-        val female get() = pitchHz >= 165.0
+        val female get() = pitchHz >= ESIK
     }
     /** TTS settings for one line. */
     data class Voice(val speakerId: Int, val female: Boolean, val voiceIndex: Int, val ttsPitch: Float)
@@ -33,7 +37,7 @@ class Speakers(private val max: Int = 6) {
     }
 
     private fun match(p: Double): Speaker? =
-        list.filter { abs(it.pitchHz - p) / it.pitchHz <= 0.12 && (it.female == (p >= 165.0)) }
+        list.filter { abs(it.pitchHz - p) / it.pitchHz <= 0.12 && (it.female == (p >= ESIK)) }
             .minByOrNull { abs(it.pitchHz - p) }
 
     private fun create(p: Double): Speaker {

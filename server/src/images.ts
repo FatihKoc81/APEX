@@ -9,7 +9,7 @@ import { chat, providerConfigs, type ChatMessage } from "./llm.js";
 import { log, sanitizeError } from "./logger.js";
 
 export type ImageEngine = "free" | "openai";
-export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai" | "horde"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
+export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai" | "horde" | "modal"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
 
 export const IMAGE_REPLY_MARK = "Görsel hazır";
 
@@ -85,14 +85,22 @@ export function imagePlan(messages: ChatMessage[]): { request: string; requests:
 // A prompt writer that refuses ("I can't help with that") must not become the picture's prompt.
 const REFUSAL_RE = /^(i can['’]?t|i cannot|i['’]?m sorry|sorry|i am unable|i won['’]?t|as an ai)/i;
 
-export async function englishPrompt(requests: string | string[], provider?: string): Promise<string> {
+// SDXL reads ~75 CLIP tokens: the subject and every asked detail first, short phrases, no softening (owner 2026-11-28:
+// "İstediğim resmi aynen yapsın").
+const SDXL_PROMPT_SYSTEM = "You write prompts for an uncensored SDXL photo model for an adult user. Turn the request into one " +
+  "English prompt that keeps EVERY detail the user asked for (subject, count, body, pose, camera angle, clothing or nudity, " +
+  "setting, colours, style) exactly, adds nothing that contradicts it and never softens or refuses. Put the main subject and " +
+  "the asked details first, as comma-separated phrases, then lighting and camera; at most 55 words. If later changes are listed, " +
+  "apply them all. Output only the prompt.";
+
+export async function englishPrompt(requests: string | string[], provider?: string, sdxl = false): Promise<string> {
   const list = (Array.isArray(requests) ? requests : [requests]).filter(Boolean).slice(-6);
   const content = list.length === 1 ? list[0]
     : "Original request and the user's later changes, in order (apply every change):\n" + list.map((r, i) => `${i + 1}. ${r}`).join("\n");
   try {
     const r = await chat({
       messages: [{ role: "user", content }],
-      system: "Turn the user's image request into one vivid English prompt for an image generation model. " +
+      system: sdxl ? SDXL_PROMPT_SYSTEM : "Turn the user's image request into one vivid English prompt for an image generation model. " +
         "If later changes are listed, merge them all into the original subject (keep what was not changed). " +
         "Voice dictation may garble words: pick the most plausible object (e.g. 'kırmızı birliğimizin' after a car request = 'red limousine'). " +
         "Output only the prompt, no quotes, no explanation, at most 70 words.",
@@ -199,6 +207,32 @@ async function openaiImage(prompt: string, signal: AbortSignal, requestId?: stri
   return { engine: "openai", label: "OpenAI", model, mimeType: "image/png", data: res.b64, size: Buffer.from(res.b64, "base64").length };
 }
 
+// ---- Modal SDXL (modal/image_app.py): the owner's own GPU, uncensored, 1024 px (owner 2026-11-28: "Kalite istiyorum") ----
+
+export function modalImageConfigured(): boolean { return Boolean(process.env.APEX_IMAGE_URL?.trim() && process.env.HERETIC_API_KEY?.trim()); }
+
+/** Portrait/landscape words pick the SDXL frame; square otherwise. */
+export function sdxlSize(text: string): { width: number; height: number } {
+  const t = lower(text);
+  if (/(dikey|portre|boy(dan| boy)|telefon|story|hikaye|9:16|tam boy|ayakta)/.test(t)) return { width: 832, height: 1216 };
+  if (/(yatay|manzara|geniş|panorama|16:9|masaüstü|duvar kağıdı)/.test(t)) return { width: 1216, height: 832 };
+  return { width: 1024, height: 1024 };
+}
+
+export async function modalImage(prompt: string, size: { width: number; height: number }, signal: AbortSignal): Promise<Omit<ImageResult, "prompt">> {
+  const base = process.env.APEX_IMAGE_URL!.trim().replace(/\/+$/, "");
+  const photo = /(anime|cartoon|drawing|illustration|painting|sketch|3d render|pixar)/i.test(prompt) ? "" : ", RAW photo, photorealistic, highly detailed skin, natural lighting, sharp focus";
+  const r = await fetch(`${base}/generate`, {
+    method: "POST", signal,
+    headers: { authorization: `Bearer ${process.env.HERETIC_API_KEY!.trim()}`, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: prompt + photo, ...size, steps: 30, guidance: 6 }),
+  });
+  const d: any = await r.json().catch(() => ({}));
+  if (!r.ok || !d.image) throw new Error(`Modal görsel HTTP ${r.status}: ${String(d?.detail ?? "").slice(0, 120)}`);
+  const buf = Buffer.from(d.image, "base64");
+  return { engine: "modal", label: "APEX SDXL", model: String(d.model || "sdxl"), mimeType: d.mimeType || "image/jpeg", data: d.image, size: buf.length };
+}
+
 // ---- AI Horde (aihorde.net): free, crowd-sourced GPUs that allow adult content (owner request 2026-11-28) ----
 
 /** Never drawn on the uncensored path: minors, and sexual pictures of real, named people. */
@@ -264,7 +298,7 @@ export async function generateImage(request: string | string[], engine: ImageEng
   opts: { uncensored?: boolean; promptProvider?: string } = {}): Promise<ImageResult> {
   const asked = (Array.isArray(request) ? request : [request]).join(" ");
   if (opts.uncensored && !uncensoredAllowed(asked)) throw new ImageRefusedError("minor");
-  const prompt = await englishPrompt(request, opts.uncensored ? opts.promptProvider : undefined);
+  const prompt = await englishPrompt(request, opts.uncensored ? opts.promptProvider : undefined, Boolean(opts.uncensored));
   const free = uncensoredAllowed(`${asked} ${prompt}`);
   if (opts.uncensored && !free) throw new ImageRefusedError("minor");
   const ctrl = new AbortController();
@@ -272,6 +306,14 @@ export async function generateImage(request: string | string[], engine: ImageEng
   try {
     let out: Omit<ImageResult, "prompt">;
     if (engine === "openai") out = await openaiImage(prompt, ctrl.signal, requestId);
+    else if (opts.uncensored && modalImageConfigured()) {
+      try { out = await modalImage(prompt, sdxlSize(asked), ctrl.signal); }
+      catch (e: any) {
+        if (ctrl.signal.aborted) throw e;
+        log.warn("image.modal_failed", { requestId, error: sanitizeError(e?.message) });
+        out = await hordeImage(prompt, ctrl.signal);
+      }
+    }
     else if (opts.uncensored) out = await hordeImage(prompt, ctrl.signal);
     else if (cloudflareConfigured()) {
       try { out = await cloudflare(prompt, ctrl.signal, requestId); }

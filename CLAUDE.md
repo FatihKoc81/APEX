@@ -465,6 +465,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    Same night (Render logs): every Horde picture got HTTP 403 "heavy demand, requests over 583x583 need kudos" → 512²
    (`HORDE_SIZE`) and one retry at the size Horde names; Gemma refused two user turns in a row (left by failed replies)
    → `alternateRoles` merges same-role neighbours for every OpenAI-compatible call.
+   Owner: Horde pictures "çok saçma" (random SD 1.5 workers at 512²) → "Kalite istiyorum, istediğim resmi aynen yapsın":
+   `modal/image_app.py` (app `apex-image`, SDXL `SG161222/RealVisXL_V4.0` in diffusers fp16, L4, idle 300 s, FastAPI
+   `/health` + `/generate`, bearer = the Heretic key from Modal secret `apex-heretic-key`), deployed by
+   `.github/workflows/image-modal.yml`; Render `APEX_IMAGE_URL` (+ existing `HERETIC_API_KEY`). The uncensored path tries it
+   first (`modalImage`, `sdxlSize`: dikey 832×1216 / yatay 1216×832 / 1024²), Horde only as fallback. The prompt writer is
+   Lebrel when configured, with `SDXL_PROMPT_SYSTEM` (every asked detail first, ≤55 words, no softening).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

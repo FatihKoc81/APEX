@@ -1109,6 +1109,27 @@ test("an NSFW refusal followed by Pollinations' small filler picture is reported
   }
 });
 
+test("uncensored pictures go to the owner's Modal SDXL first, with the asked frame and the Heretic key", async () => {
+  const img = await import("../src/images.js");
+  process.env.APEX_IMAGE_URL = "https://x--apex-image-imagegen-web.us-east.modal.run/"; process.env.HERETIC_API_KEY = "hk"; process.env.LEBREL_API_KEY = "lk";
+  llm.transport.call = async () => ({ text: "adult woman standing on a beach at sunset", model: "m" });
+  const realFetch = globalThis.fetch; let body: any, auth = "";
+  globalThis.fetch = (async (url: any, init: any) => {
+    if (String(url) === "https://x--apex-image-imagegen-web.us-east.modal.run/generate") {
+      body = JSON.parse(init.body); auth = init.headers.authorization;
+      return new Response(JSON.stringify({ image: Buffer.from("jpgdata").toString("base64"), mimeType: "image/jpeg", model: "SG161222/RealVisXL_V4.0" }), { status: 200 });
+    }
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const r = await img.generateImage("sahilde ayakta duran kadın, dikey", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
+    assert.equal(r.engine, "modal"); assert.equal(auth, "Bearer hk");
+    assert.equal(body.width, 832); assert.equal(body.height, 1216);
+    assert.match(body.prompt, /^adult woman standing on a beach at sunset, RAW photo/);
+    assert.deepEqual(img.sdxlSize("yatay manzara"), { width: 1216, height: 832 });
+  } finally { globalThis.fetch = realFetch; delete process.env.APEX_IMAGE_URL; delete process.env.HERETIC_API_KEY; delete process.env.LEBREL_API_KEY; }
+});
+
 test("a subject-less image request takes its subject from the turns before it", async () => {
   const img = await import("../src/images.js");
   assert.equal(img.isVagueImageRequest("Görsel istiyorum. Yazı değil."), true);

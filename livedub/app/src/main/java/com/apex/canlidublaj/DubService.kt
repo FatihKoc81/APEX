@@ -334,7 +334,7 @@ class DubService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, DubService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Canlı Dublaj")
+            .setContentTitle("DublajTR")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)

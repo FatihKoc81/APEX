@@ -313,7 +313,7 @@ class PlayService : Service() {
         val stop = svc(13, Intent(this, PlayService::class.java).setAction(ACTION_STOP))
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Canlı Dublaj")
+            .setContentTitle("DublajTR")
             .setContentText(text)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)

@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (tv) 48.dp else 16.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Canlı Dublaj", color = Color.White, fontSize = if (tv) 34.sp else 28.sp, fontWeight = FontWeight.Bold)
+                Text("DublajTR", color = Color.White, fontSize = if (tv) 34.sp else 28.sp, fontWeight = FontWeight.Bold)
                 Text("Her dildeki film sesini canlı olarak Türkçe seslendirir.", color = Muted, fontSize = 15.sp)
                 if (ui.needsEnroll) Enroll() else {
                     var tab by remember { mutableIntStateOf(0) }
@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
                 FocusButton(if (busy) "Bağlanıyor…" else "Bağlan", enabled = !busy && code.isNotBlank()) {
                     busy = true; error = ""
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { Api.enroll(code.trim(), "Canlı Dublaj · ${Build.MODEL}") } }
+                        val r = withContext(Dispatchers.IO) { runCatching { Api.enroll(code.trim(), "DublajTR · ${Build.MODEL}") } }
                         busy = false
                         r.onSuccess { prefs.token = it; LiveState.ui.update { s -> s.copy(needsEnroll = false, warning = "") } }
                             .onFailure { error = it.message ?: "Bağlanılamadı" }
@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity() {
         if (!access) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Film senkronu için izin", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("Dublajın filmle aynı saniyede konuşması için “Canlı Dublaj”a bildirim erişimi verin. Uygulama bununla yalnızca hangi filmin hangi saniyede oynadığını okur.", color = Muted, fontSize = 14.sp)
+                Text("Dublajın filmle aynı saniyede konuşması için “DublajTR”a bildirim erişimi verin. Uygulama bununla yalnızca hangi filmin hangi saniyede oynadığını okur.", color = Muted, fontSize = 14.sp)
                 FocusButton("İzin ekranını aç", color = Color(0xFF2A2A2A)) { openAccessSettings() }
             }
         }

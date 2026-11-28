@@ -50,7 +50,8 @@ jobs:
         env:
           FORCED: ${{ inputs.model }}
         run: |
-          MODEL=$(python modal/pick_model.py "$FORCED")
+          MODEL=$(python modal/pick_model.py "$FORCED" 2> cands.txt); cat cands.txt
+          echo "CANDS=$(grep -m1 '^Adaylar' cands.txt | cut -c1-900)" >> "$GITHUB_ENV"
           echo "Model: $MODEL"
           echo "MODEL=$MODEL" >> "$GITHUB_ENV"
           if echo "$MODEL" | grep -qiE '(^|[^0-9.])(1[0-9])b'; then echo "HERETIC_QUANT=fp8" >> "$GITHUB_ENV"; echo "fp8"; fi
@@ -102,10 +103,11 @@ jobs:
           HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= modal deploy modal/heretic_app.py
       - name: Modal günlüğü (hata olursa)
         if: failure()
-        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -v "^\s*$" | tail -80 || true
+        run: timeout 90 modal app logs apex-heretic 2>&1 | grep -iE "error|exception|memory|cuda|not supported|unsupported|raise " | grep -v "^\s*File " | tail -40 || true
       - name: Özet
         if: always()
         run: |
           echo "Model: $MODEL"
+          echo "$CANDS"
           echo "HERETIC_BASE_URL=${URL:+$URL/v1}"
           [ -n "$SEALED" ] && echo "HERETIC_KEY_SEALED=$SEALED" || echo "Anahtar değişmedi"

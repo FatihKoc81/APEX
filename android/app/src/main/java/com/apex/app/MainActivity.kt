@@ -1482,7 +1482,8 @@ fun ApexHome() {
                         Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
                             Spacer(Modifier.height(22.dp))
-                            Text(if (userName.isNotBlank()) "$greeting. Nasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
+                            // Owner 2026-11-28: the question goes on its own line under the greeting.
+                            Text(if (userName.isNotBlank()) "$greeting.\nNasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
                                 color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             if (isErrorStatus(status)) {
                                 Spacer(Modifier.height(16.dp))
@@ -1772,7 +1773,16 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
             Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
                 .semantics { contentDescription = "Video" },
             contentAlignment = Alignment.Center
-        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
+        ) {
+            // Owner 2026-11-28: "D ve V aynı değil" — V uses exactly the D letter style.
+            Text(
+                "V",
+                style = androidx.compose.ui.text.TextStyle(
+                    brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                )
+            )
+        }
     }
 }
 

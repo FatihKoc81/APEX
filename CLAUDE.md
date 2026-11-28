@@ -39,7 +39,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Without `ANTHROPIC_API_KEY` the CEO lane falls back to a free model. Executor order:
   `APEX_EXECUTOR_ORDER` (default groq, openai, openrouter, gemini; paid ones need approval); it never falls back
   after a tool call already ran, so writes are not replayed.
-- Android header (owner request 2026-11-27): D (dubbing, left) and V (video, right) share one outlined frame, `MediaPill`.
+- Android header (owner request 2026-11-27): D (dubbing, left) and V (video, right) share one outlined frame, `MediaPill`;
+  2026-11-28 ("D ve V aynı değil"): V is the same italic gradient letter as D. Welcome text: greeting, then the question on a new line.
 - Orders, not advice (owner complaint 2026-11-27: "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir" went to chat
   and FreeLLMAPI told the owner how to edit HTML): `isTaskOrder` also takes APEX's own UI words (ana sayfa, buton, menü,
   başlık, logo, …) and the owner's project names with a word-initial change verb (değiştir, kaldır, taşı, ekle, …); the

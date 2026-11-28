@@ -267,6 +267,24 @@ test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {
   } finally { delete process.env.NVIDIA_API_KEY; }
 });
 
+test("a retired NVIDIA model (HTTP 410) is swapped for one from /models", async () => {
+  process.env.NVIDIA_API_KEY = "nvapi-test";
+  llm.resetResolvedModels();
+  const realFetch = globalThis.fetch;
+  const models: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "meta/llama-3.3-70b-instruct" }, { id: "deepseek-ai/deepseek-v3.2" }] }), { status: 200 });
+      const model = JSON.parse(init.body).model; models.push(model);
+      if (model === "meta/llama-3.3-70b-instruct") return new Response(JSON.stringify({ title: "Gone", status: 410, detail: "The model 'meta/llama-3.3-70b-instruct' has reached its end of life" }), { status: 410 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "tamam" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "nvidia", strict: true });
+    assert.equal(r.model, "deepseek-ai/deepseek-v3.2");
+    assert.deepEqual(models, ["meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-v3.2"]);
+  } finally { globalThis.fetch = realFetch; delete process.env.NVIDIA_API_KEY; llm.resetResolvedModels(); }
+});
+
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;
@@ -1063,6 +1081,57 @@ test("Cloudflare Flux draws first when configured and Pollinations takes over wh
     assert.equal(b.engine, "pollinations");
   } finally {
     globalThis.fetch = realFetch;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
+});
+
+test("an NSFW refusal followed by Pollinations' small filler picture is reported as blocked", async () => {
+  const img = await import("../src/images.js");
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
+  llm.transport.call = async () => ({ text: "a forbidden scene", model: "m" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => {
+    const u = String(url);
+    if (u.startsWith("https://api.cloudflare.com/")) return new Response(JSON.stringify({ success: false, errors: [{ message: "AiError: Input prompt contains NSFW content." }] }), { status: 400 });
+    if (u.startsWith("https://image.pollinations.ai/")) return new Response(new Uint8Array(41_800), { status: 200, headers: { "content-type": "image/jpeg" } });
+    if (u.endsWith("/generate/async")) return new Response(JSON.stringify({ message: "busy" }), { status: 503 });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    // Horde is the next stop after a refusal; when it fails too, the caller learns it was blocked or failed.
+    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => /Horde HTTP 503/.test(e.message));
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
+});
+
+test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refused", async () => {
+  const img = await import("../src/images.js");
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
+  llm.transport.call = async () => ({ text: "an adult woman on a beach, artistic nude", model: "m" });
+  const realFetch = globalThis.fetch;
+  const hits: string[] = []; let body: any;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url); hits.push(u);
+    if (u === "https://aihorde.net/api/v2/generate/async") { body = JSON.parse(init.body); assert.equal(init.headers.apikey, "0000000000"); return new Response(JSON.stringify({ id: "j1" }), { status: 202 }); }
+    if (u.endsWith("/generate/check/j1")) return new Response(JSON.stringify({ done: true }), { status: 200 });
+    if (u.endsWith("/generate/status/j1")) return new Response(JSON.stringify({ generations: [{ img: "https://r2.example/x.webp", model: "SDXL", censored: false }] }), { status: 200 });
+    if (u === "https://r2.example/x.webp") return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/webp" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  const realSet = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (fn: any, ms: number) => realSet(fn, ms === 4000 ? 1 : ms);
+  try {
+    const r = await img.generateImage("sahilde çıplak bir kadın çiz", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
+    assert.equal(r.engine, "horde"); assert.equal(r.mimeType, "image/webp");
+    assert.equal(body.nsfw, true); assert.equal(body.censor_nsfw, false);
+    assert.equal(hits.some(h => h.includes("cloudflare")), false);
+    await assert.rejects(img.generateImage("12 yaşında bir kız çiz", "free", "rid", { uncensored: true }), (e: any) => e instanceof img.ImageRefusedError);
+    assert.equal(img.uncensoredAllowed("çıplak bir kadın"), true);
+    assert.equal(img.uncensoredAllowed("liseli kız"), false);
+  } finally {
+    globalThis.fetch = realFetch; (globalThis as any).setTimeout = realSet;
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
   }
 });

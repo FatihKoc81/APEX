@@ -9,6 +9,8 @@ import modal
 MODEL = os.environ.get("HERETIC_MODEL_ID", "")     # deploy sırasında iş akışı seçer; konteynerde imaj env'inden
 MAX_LEN = int(os.environ.get("HERETIC_MAX_LEN", "8192"))
 GPU = os.environ.get("HERETIC_GPU", "L4")
+# 12-14B modeller bf16'da L4'e (24 GB) sığmaz; fp8 (L4 destekler) ile ~13 GB. İş akışı model adına göre seçer.
+QUANT = os.environ.get("HERETIC_QUANT", "")
 
 app = modal.App("apex-heretic")
 
@@ -16,7 +18,7 @@ image = (
     modal.Image.from_registry("nvidia/cuda:12.8.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
     .uv_pip_install("vllm==0.11.0", "huggingface_hub[hf_transfer]==0.35.3")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN)})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HERETIC_MODEL_ID": MODEL, "HERETIC_MAX_LEN": str(MAX_LEN), "HERETIC_QUANT": QUANT})
     .run_commands(
         "python -c \"import os; from huggingface_hub import snapshot_download; "
         "snapshot_download(os.environ['HERETIC_MODEL_ID'], local_dir='/model', "
@@ -32,7 +34,7 @@ image = (
 )
 
 
-@app.function(image=image, gpu=GPU, scaledown_window=240, timeout=900, max_containers=1,
+@app.function(image=image, gpu=GPU, scaledown_window=600, timeout=900, max_containers=1,
               secrets=[modal.Secret.from_name("apex-heretic-key")])
 @modal.concurrent(max_inputs=8)
 @modal.web_server(port=8000, startup_timeout=600)
@@ -41,4 +43,4 @@ def serve():
         "vllm", "serve", "/model", "--served-model-name", "heretic", "--host", "0.0.0.0", "--port", "8000",
         "--api-key", os.environ["HERETIC_API_KEY"], "--max-model-len", str(MAX_LEN),
         "--gpu-memory-utilization", "0.92", "--enforce-eager",
-    ])
+    ] + (["--quantization", QUANT] if QUANT else []))

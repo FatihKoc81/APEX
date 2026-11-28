@@ -12,7 +12,8 @@ android {
         applicationId = "com.nexora.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 100
+        // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 200
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

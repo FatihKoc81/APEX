@@ -379,6 +379,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   dispatches the builds (android/server/livedub/media). Workflow files cannot travel this way. Back to normal PRs once
   the flag is lifted.
 
+- Local APK (2026-11-28): GitHub Actions also stopped running for the flagged account, so the APK was built in the Claude
+  sandbox (Android SDK from dl.google.com, owner accepted the SDK licence; `gradle assembleDebug`, same stable keystore)
+  with versionCode 400 and handed to the owner as a file. CI's versionCode offset is now +200 so later CI builds
+  (run 286 → 486) still update over it. Until CI runs again, "Güncellemeleri denetle" offers the older v285 (downgrade).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

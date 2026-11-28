@@ -239,5 +239,71 @@ class KineticStyleTest(unittest.TestCase):
         self.assertEqual(kn.scrambled("HERETIC", 12, 12, __import__("random").Random(1)), "HERETIC")
 
 
+class OwnVoiceTest(unittest.TestCase):
+    def test_settings(self):
+        url = "https://x.example/dub/source/" + "a" * 32 + ".mp4"
+        self.assertEqual(vp.settings({"VIDEO_VOICE": "benim", "VIDEO_VOICE_SAMPLE": url})["own_voice"], url)
+        self.assertEqual(vp.settings({"VIDEO_VOICE": "benim"})["own_voice"], "")
+        self.assertEqual(vp.settings({"VIDEO_VOICE": "kadın", "VIDEO_VOICE_SAMPLE": url})["own_voice"], "")
+        self.assertEqual(vp.settings({"VIDEO_VOICE": "benim", "VIDEO_VOICE_SAMPLE": "http://x/a"})["own_voice"], "")
+
+    def test_own_voice_end_to_end_with_fake_model(self):
+        import subprocess, tempfile, shutil
+        from pathlib import Path
+        tmp = Path(tempfile.mkdtemp())
+        old = vp.OUT
+        vp.OUT = tmp / "output"
+        try:
+            src = tmp / "s.m4a"  # 8 sn ton, başında 1 sn sessizlik
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=1",
+                            "-f", "lavfi", "-i", "sine=f=180:d=8:sample_rate=16000", "-filter_complex", "[0][1]concat=n=2:v=0:a=1",
+                            "-c:a", "aac", str(src)], check=True)
+
+            class Resp:
+                status_code, content = 200, src.read_bytes()
+
+            class Http:
+                def get(self, url, timeout):
+                    self.url = url
+                    return Resp()
+
+            asked = []
+
+            class FakeVoice:
+                def __init__(self, py, work):
+                    self.work = work
+
+                def ask(self, **m):
+                    asked.append(m)
+                    if m["op"] == "ref":
+                        d = vp.media_duration(m["wavs"][0])
+                        assert 3 <= d <= vp.REF_SECONDS + 0.1, d
+                    if m["op"] == "speak":
+                        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=120:d=2",
+                                        m["dst"]], check=True)
+                    return {"ok": True}
+
+                def close(self):
+                    pass
+
+            p = vp.own_voice({"script": "Merhaba dünya."}, {"own_voice": "https://x/a.mp4"}, Http(), FakeVoice)
+            self.assertTrue(p.exists())
+            self.assertAlmostEqual(vp.media_duration(p), 2.0, delta=0.2)
+            self.assertEqual([m["op"] for m in asked], ["ref", "speak"])
+            self.assertEqual(asked[1]["text"], "Merhaba dünya.")
+
+            class Bad(Resp):
+                status_code = 404
+
+            class BadHttp(Http):
+                def get(self, url, timeout):
+                    return Bad()
+            with self.assertRaises(RuntimeError):
+                vp.own_voice({"script": "x"}, {"own_voice": "https://x/a.mp4"}, BadHttp(), FakeVoice)
+        finally:
+            vp.OUT = old
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

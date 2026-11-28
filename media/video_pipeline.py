@@ -7,7 +7,9 @@ Ortam değişkenleri (hepsi isteğe bağlı):
   VIDEO_PROMPT    konu veya talimat; boşsa ilgi çekici bir konu seçilir
   VIDEO_ASPECT    "9:16" (varsayılan) veya "16:9"
   VIDEO_DURATION  saniye, 15–180 (varsayılan 60)
-  VIDEO_VOICE     "erkek" (varsayılan) veya "kadın"
+  VIDEO_VOICE     "erkek" (varsayılan), "kadın" veya "benim" (sahibin kendi sesi)
+  VIDEO_VOICE_SAMPLE  "benim" için sahibin ses örneği (https); Chatterbox (MIT) bununla seslendirir
+  CB_PYTHON       chatterbox-tts kurulu sanal ortamın python'u (iş akışı kurar)
   DUB_LLM_API_KEY / GROQ_API_KEY, OPENAI_API_KEY, PIXABAY_API_KEY
 """
 import asyncio, json, math, os, re, subprocess
@@ -30,10 +32,13 @@ def settings(env=os.environ):
     except ValueError:
         duration = 60
     duration = max(15, min(180, duration))
-    voice_key = "kadın" if env.get("VIDEO_VOICE", "").strip().lower() in ("kadın", "kadin") else "erkek"
+    asked = env.get("VIDEO_VOICE", "").strip().lower()
+    sample = (env.get("VIDEO_VOICE_SAMPLE") or "").strip()
+    voice_key = "kadın" if asked in ("kadın", "kadin") else "erkek"
     voice = VOICES[voice_key]
     prompt = (env.get("VIDEO_PROMPT") or "").strip()[:1500]
-    return {"prompt": prompt, "aspect": aspect, "duration": duration, "voice": voice, "voice_key": voice_key}
+    own = sample if sample.startswith("https://") and asked in ("benim", "") else ""
+    return {"prompt": prompt, "aspect": aspect, "duration": duration, "voice": voice, "voice_key": voice_key, "own_voice": own}
 
 
 def frame_size(aspect):
@@ -361,10 +366,90 @@ def get_audio(script, voice):
     return p, words
 
 
+REF_SECONDS = 10.0  # Chatterbox örneğin ilk 10 sn'sini kullanır
+
+
+def prepare_reference(src, dst):
+    """Örneğin baştaki sessizliğini atar, 24 kHz mono WAV'a çevirir (en çok 10 sn)."""
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-af",
+         "highpass=f=70,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.2,loudnorm=I=-18:TP=-2",
+         "-t", str(REF_SECONDS), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(dst)])
+    if media_duration(dst) < 3:
+        raise RuntimeError("Ses örneği çok kısa ya da sessiz (en az 5 sn net konuşma gerekli).")
+    return dst
+
+
+class OwnVoice:
+    """chatterbox_worker.py ile (kendi sanal ortamında) konuşur; numpy bu ortamda gerekmez."""
+
+    def __init__(self, python_bin, workdir, popen=subprocess.Popen):
+        worker = Path(__file__).resolve().with_name("chatterbox_worker.py")
+        Path(workdir).mkdir(parents=True, exist_ok=True)
+        self.proc = popen([python_bin, str(worker), "--workdir", str(workdir)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, bufsize=1, cwd=str(worker.parent))
+        if not self._read().get("ready"):
+            raise RuntimeError("Chatterbox başlatılamadı")
+
+    def _read(self):
+        for line in self.proc.stdout:
+            if line.startswith("@@"):
+                return json.loads(line[2:])
+        raise RuntimeError("Chatterbox işçisi kapandı (çıkış kodu %s)" % self.proc.poll())
+
+    def ask(self, **msg):
+        self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+        reply = self._read()
+        if not reply.get("ok"):
+            raise RuntimeError("Chatterbox: %s" % reply.get("error", "hata"))
+        return reply
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=60)
+        except Exception:
+            self.proc.kill()
+
+
+def own_voice(story, cfg, http=requests, voice_cls=OwnVoice):
+    """Sahibin kendi sesiyle seslendirir (Chatterbox Multilingual, MIT; Perth filigranı ekler)."""
+    work = OUT / "own_voice"
+    work.mkdir(parents=True, exist_ok=True)
+    r = http.get(cfg["own_voice"], timeout=120)
+    if r.status_code != 200 or len(r.content) < 2000:
+        raise RuntimeError("Ses örneği indirilemedi (HTTP %s); uygulamadan sesini yeniden kaydet." % r.status_code)
+    raw = work / "sample.bin"
+    raw.write_bytes(r.content)
+    ref = prepare_reference(raw, work / "ref.wav")
+    py = os.environ.get("CB_PYTHON") or "python"
+    v = voice_cls(py, work)
+    try:
+        v.ask(op="ref", id="0", wavs=[str(ref)])
+        wav = work / "voice.wav"
+        v.ask(op="speak", id="0", text=story["script"], dst=str(wav))
+    finally:
+        v.close()
+    p = OUT / "voice.mp3"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", "loudnorm=I=-16:TP=-1.5",
+         "-ar", "44100", "-b:a", "160k", str(p)])
+    return p
+
+
 def make_voice(story, cfg):
-    """Ses + kelime zamanları. Önce Gemini (doğal anlatıcı) + Whisper zamanları, olmazsa edge-tts."""
-    gem = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    """Ses + kelime zamanları. Sahibin sesi istendiyse Chatterbox; yoksa Gemini + Whisper, olmazsa edge-tts."""
     groq = (os.environ.get("DUB_LLM_API_KEY") or os.environ.get("GROQ_API_KEY") or "").strip()
+    if cfg.get("own_voice"):
+        p = own_voice(story, cfg)  # istenen sesi başka sesle değiştirmeyiz: olmazsa iş başarısız olur
+        words = []
+        if groq:
+            try:
+                words = ai.align_words(story["script"], ai.whisper_words(p, groq))
+            except Exception as e:
+                print("UYARI: Whisper kelime zamanı alınamadı:", type(e).__name__)
+        print("Ses (kendi sesin): %d kelime, %.1f sn" % (len(story["script"].split()), media_duration(p)))
+        return p, words, "own:chatterbox"
+    gem = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if gem and os.environ.get("VIDEO_TTS", "gemini") == "gemini":
         p = OUT / "voice.mp3"
         try:

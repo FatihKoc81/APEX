@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -92,6 +94,12 @@ internal fun videoStatusLabel(s: DubJobStatus?, ageMs: Long): String = when (s?.
 }
 
 internal val VIDEO_DURATIONS = listOf(30, 60, 90, 120)
+/** Voice tile: Erkek → Kadın → Benim sesim (the owner's own voice, cloned by Chatterbox in the workflow). */
+internal fun nextVideoVoice(v: String) = when (v) { "erkek" -> "kadın"; "kadın" -> "benim"; else -> "erkek" }
+internal fun videoVoiceLabel(v: String) = when (v) { "kadın" -> "Kadın"; "benim" -> "Sesim"; else -> "Erkek" }
+internal const val MY_VOICE_FILE = "my_voice.m4a"
+internal const val MY_VOICE_MAX_MS = 40_000
+
 internal fun nextVideoDuration(s: Int) = VIDEO_DURATIONS[(VIDEO_DURATIONS.indexOf(s).coerceAtLeast(0) + 1) % VIDEO_DURATIONS.size]
 
 /** Stylised V for the header (replaces the pen): a wide left blade and a thin right stroke. */
@@ -192,6 +200,10 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     var autopilotBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<String?>(null) }
+    // "Benim sesim": a 20–40 s recording of the owner's voice kept on the phone, sent with each job.
+    val voiceFile = remember { java.io.File(context.filesDir, MY_VOICE_FILE) }
+    var hasVoice by remember { mutableStateOf(voiceFile.length() > 2000) }
+    var voiceDialog by remember { mutableStateOf(false) }
 
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
     fun fail(e: Exception) {
@@ -239,6 +251,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     }
 
     fun start() {
+        if (voice == "benim" && !hasVoice) { voiceDialog = true; return }
         busy = true
         val text = prompt.trim()
         val body = JSONObject().put("prompt", text).put("aspect", aspect).put("durationSeconds", duration).put("voice", voice).put("publish", publish)
@@ -246,6 +259,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         scope.launch {
             try {
                 val id = withContext(Dispatchers.IO) {
+                    if (voice == "benim") body.put("voiceSampleUrl", uploadVoiceSample(token, voiceFile))
                     val req = Request.Builder().url(apiUrl("/video")).header("Authorization", "Bearer $token")
                         .post(body.toString().toRequestBody(JSON_TYPE)).build()
                     http.newCall(req).execute().use { r ->
@@ -276,6 +290,9 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         }
     }
 
+    if (voiceDialog) MyVoiceDialog(voiceFile, hasVoice, onSaved = { hasVoice = true; toast("Sesin kaydedildi; videolar bu sesle anlatılacak") },
+        onDismiss = { voiceDialog = false; if (!hasVoice && voice == "benim") { voice = "erkek"; save("video_voice", voice) } })
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Prompt pill, like the dubbing link pill.
         Row(
@@ -302,8 +319,9 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                 aspect = if (aspect == "16:9") "9:16" else "16:9"; save("video_aspect", aspect)
             }
             DubTile(Icons.Outlined.Timer, "$duration sn", Modifier.weight(1f)) { duration = nextVideoDuration(duration); save("video_duration", duration) }
-            DubTile(Icons.Outlined.RecordVoiceOver, if (voice == "kadın") "Kadın" else "Erkek", Modifier.weight(1f)) {
-                voice = if (voice == "kadın") "erkek" else "kadın"; save("video_voice", voice)
+            DubTile(Icons.Outlined.RecordVoiceOver, videoVoiceLabel(voice), Modifier.weight(1f), active = voice == "benim") {
+                voice = nextVideoVoice(voice); save("video_voice", voice)
+                if (voice == "benim") voiceDialog = true
             }
             DubTile(Icons.Outlined.TextFields, VIDEO_STYLES.firstOrNull { it.first == style }?.second ?: "Oto", Modifier.weight(1f), active = style.isNotEmpty()) {
                 style = VIDEO_STYLES[(VIDEO_STYLES.indexOfFirst { it.first == style } + 1) % VIDEO_STYLES.size].first; save("video_style", style)
@@ -359,6 +377,90 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             }
         }
     }
+}
+
+/**
+ * Records (or picks) the owner's voice sample. Chatterbox uses about 10 s of it, so 20–40 s of clear, natural
+ * speech in a quiet room is enough; the file stays on the phone and goes up with each "Benim sesim" job.
+ */
+@Composable
+private fun MyVoiceDialog(file: java.io.File, hasVoice: Boolean, onSaved: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    var elapsed by remember { mutableIntStateOf(0) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val tmp = remember { java.io.File(context.cacheDir, "my_voice_rec.m4a") }
+
+    fun stop(keep: Boolean) {
+        val rec = recorder ?: return
+        recorder = null
+        val ms = System.currentTimeMillis() - startedAt
+        try { rec.stop() } catch (_: Exception) { tmp.delete() }
+        rec.release()
+        if (!keep) { tmp.delete(); return }
+        if (ms < 8_000 || tmp.length() < 2000) { note = "Çok kısa: en az 10 saniye konuş."; tmp.delete(); return }
+        tmp.copyTo(file, overwrite = true); tmp.delete()
+        onSaved(); onDismiss()
+    }
+    fun record() {
+        try {
+            val rec = if (android.os.Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(context) else @Suppress("DEPRECATION") android.media.MediaRecorder()
+            rec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioChannels(1); rec.setAudioSamplingRate(44_100); rec.setAudioEncodingBitRate(128_000)
+            rec.setMaxDuration(MY_VOICE_MAX_MS)
+            rec.setOutputFile(tmp.absolutePath)
+            rec.setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) scope.launch { stop(true) } }
+            rec.prepare(); rec.start()
+            recorder = rec; startedAt = System.currentTimeMillis(); elapsed = 0; note = null
+        } catch (e: Exception) { note = "Mikrofon açılamadı." }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) record() else note = "Mikrofon izni gerekli."
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            if (file.length() > 25L * 1024 * 1024) { file.delete(); note = "Dosya çok büyük (en çok 25 MB)." }
+            else { onSaved(); onDismiss() }
+        } catch (_: Exception) { note = "Dosya okunamadı." }
+    }
+    LaunchedEffect(recorder) { while (recorder != null) { elapsed = ((System.currentTimeMillis() - startedAt) / 1000).toInt(); delay(250) } }
+    DisposableEffect(Unit) { onDispose { recorder?.let { try { it.stop() } catch (_: Exception) {}; it.release() }; recorder = null } }
+
+    AlertDialog(
+        onDismissRequest = { stop(false); onDismiss() },
+        containerColor = ApexCanvas,
+        title = { Text("Benim sesim", color = TextMain) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (recorder != null) "Kaydediliyor… $elapsed sn / ${MY_VOICE_MAX_MS / 1000} sn"
+                    else "Sessiz bir yerde, doğal anlatıcı sesinle 20–40 saniye konuş (ör. bir paragraf oku). Videolar bu sesle anlatılır.",
+                    color = TextMain, fontSize = 15.sp
+                )
+                if (hasVoice && recorder == null) Text("Kayıtlı bir sesin var; yenisi onun yerine geçer.", color = TextMuted, fontSize = 13.sp)
+                note?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (recorder != null) stop(true)
+                else if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+                else permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }) { Text(if (recorder != null) "Bitir" else if (hasVoice) "Yeniden kaydet" else "Kaydet", color = AccentBlue) }
+        },
+        dismissButton = {
+            Row {
+                if (recorder == null) TextButton(onClick = { picker.launch("audio/*") }) { Text("Dosya seç", color = TextMuted) }
+                TextButton(onClick = { stop(false); onDismiss() }) { Text(if (hasVoice && recorder == null) "Kayıtlıyı kullan" else "Vazgeç", color = TextMuted) }
+            }
+        }
+    )
 }
 
 internal fun publishNote(asked: Boolean, s: DubJobStatus?, failed: Boolean): String = when {

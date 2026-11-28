@@ -131,6 +131,10 @@ internal fun uploadDubFile(token: String, file: java.io.File, onProgress: (Int) 
     return uploadDubStream(token, file.length(), type, { file.inputStream() }, onProgress)
 }
 
+/** "Benim sesim": the owner's voice sample (AAC in MP4) goes up the same way; the video job gets its URL. */
+internal fun uploadVoiceSample(token: String, file: java.io.File): String =
+    uploadDubStream(token, file.length(), "audio/mp4", { file.inputStream() }) { }
+
 /** One request carries one part (server limit 64 MB); the server joins them, so videos of any length fit. */
 private const val UPLOAD_PART_BYTES = 16 * 1024 * 1024
 

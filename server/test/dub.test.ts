@@ -174,6 +174,10 @@ test("POST /dub/upload stores the phone's video and serves it back for the workf
   assert.deepEqual(Buffer.from(await got.arrayBuffer()), video);
   assert.equal((await realFetch(`${base}/dub/source/${"0".repeat(32)}.mp4`)).status, 404);
   assert.equal((await realFetch(`${base}/dub/source/..%2F..%2Fetc%2Fpasswd`)).status, 404);
+  // The owner's voice sample for "Benim sesim" videos uses the same storage.
+  r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "audio/mp4" }, body: Buffer.alloc(5_000, 3) });
+  assert.equal(r.status, 201);
+  assert.match((await r.json()).sourceUrl, /\/dub\/source\/[a-f0-9]{32}\.mp4$/);
 });
 
 test("POST /dub/upload refuses empty and too large videos", async () => {
@@ -182,7 +186,7 @@ test("POST /dub/upload refuses empty and too large videos", async () => {
   r = await realFetch(`${base}/dub/upload`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "video/mp4" }, body: Buffer.alloc(600 * 1024, 1) });
   assert.equal(r.status, 413); assert.equal((await r.json()).code, "part_too_large");
   const { readdirSync } = await import("node:fs");
-  assert.equal(readdirSync(process.env.DUB_UPLOAD_DIR!).length, 1); // only the earlier good upload stays
+  assert.equal(readdirSync(process.env.DUB_UPLOAD_DIR!).length, 2); // only the earlier good uploads (video + voice sample) stay
 });
 
 test("POST /dub/upload joins a big video sent in parts and resumes a repeated part", async () => {

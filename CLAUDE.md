@@ -443,6 +443,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    discovery prefers DeepSeek → Qwen3 instruct → Llama 3.3 70B → Nemotron Super. Free developer tier, in auto fallback.
    Production 2026-11-28: the default answered HTTP 410 (end of life 2026-08-26), so 410 now counts as a retired model
    (`MODEL_GONE_RE`) and the next one comes from `/models`. Lebrel verified (3.7 s), Heretic cold start 94 s.
+   Then discovery picked bigcode/starcoder2-15b and fastino/gliner2-pii (422): NVIDIA now prefers gpt-oss-120b/DeepSeek/Kimi/
+   Qwen3/Nemotron and only falls back to instruct/chat ids.
 10f. Uncensored pictures (owner 2026-11-28: "Heretic sansürsüz yazıyor ama resim vermedi"; phone and Modal both declined):
    when the chosen provider is explicit-only (Heretic/Lebrel) `/chat` image requests go to AI Horde (`hordeImage`,
    aihorde.net crowd-sourced GPUs, `nsfw: true`, `censor_nsfw: false`, anonymous key `0000000000` → 768², optional

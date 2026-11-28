@@ -173,7 +173,9 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
-  nvidia: [/^deepseek-ai\/deepseek-v[\d.]+$/, /^qwen\/qwen3[\w.-]*instruct/, /^meta\/llama-3\.3-70b-instruct$/, /^nvidia\/llama-[\d.]+-nemotron-super/],
+  // 2026-11-28: the list has many non-chat models (starcoder2, gliner2-pii…); the old fallback picked those.
+  nvidia: [/^openai\/gpt-oss-120b$/, /^deepseek-ai\/deepseek-v[\d.]+/, /^moonshotai\/kimi-k2[\w.-]*instruct/, /^qwen\/qwen3[\w.-]*instruct/,
+    /nemotron[\w.-]*super/, /^meta\/llama-[\d.]+-[\w-]*instruct$/, /^mistralai\/mistral-(large|medium)/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],
@@ -188,6 +190,8 @@ export function pickModel(provider: ProviderId, ids: string[]): string | undefin
     const hit = byVersion.find(i => re.test(i) && !/preview|exp/i.test(i)) ?? byVersion.find(i => re.test(i));
     if (hit) return hit;
   }
+  // NVIDIA lists code, retrieval and PII models too: never fall back to one of those.
+  if (provider === "nvidia") return clean.find(i => /instruct|chat|gpt-oss/i.test(i) && !/coder|starcoder|gliner|rerank|retriev|embed|guard|pii|parse|vlm|vision/i.test(i));
   return clean[0];
 }
 

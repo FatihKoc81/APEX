@@ -264,6 +264,9 @@ test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {
     assert.equal(cfg.baseUrl, "https://integrate.api.nvidia.com/v1");
     assert.equal(llm.providerOrder().includes("nvidia"), true);
     assert.equal(llm.pickModel("nvidia", ["nvidia/nv-embed-v1", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-v3.1"]), "deepseek-ai/deepseek-v3.1");
+    assert.equal(llm.pickModel("nvidia", ["bigcode/starcoder2-15b", "fastino/gliner2-pii", "openai/gpt-oss-120b"]), "openai/gpt-oss-120b");
+    assert.equal(llm.pickModel("nvidia", ["bigcode/starcoder2-15b", "fastino/gliner2-pii", "abc/some-model-chat"]), "abc/some-model-chat");
+    assert.equal(llm.pickModel("nvidia", ["bigcode/starcoder2-15b", "fastino/gliner2-pii"]), undefined);
   } finally { delete process.env.NVIDIA_API_KEY; }
 });
 

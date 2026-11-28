@@ -3,6 +3,7 @@ tam ağırlık (GGUF/AWQ/EXL değil), erişim izni istemeyen. Kullanım: python 
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 # 4-14B: 12-14B modeller L4'te fp8 ile çalışır (heretic_app.HERETIC_QUANT).
@@ -42,7 +43,15 @@ def ranked(ids):
 
 
 def main():
-    rows = get("https://huggingface.co/api/models?search=heretic&sort=downloads&direction=-1&limit=200")
+    # One broad search misses many (2026-11-28: only 2 candidates); ask per family too and merge.
+    rows, seen = [], set()
+    for q in ("heretic", "gemma-3 heretic", "qwen3 heretic", "gemma-3-12b heretic", "qwen3-8b heretic", "qwen3-14b heretic"):
+        try:
+            for m in get("https://huggingface.co/api/models?search=" + urllib.parse.quote(q) + "&sort=downloads&direction=-1&limit=200"):
+                if m.get("id") not in seen:
+                    seen.add(m.get("id")); rows.append(m)
+        except Exception as e:
+            print("Arama olmadı:", q, e, file=sys.stderr)
     ids = list(ranked(candidates(rows)))
     print("Adaylar:", ", ".join(ids[:25]), file=sys.stderr)
     if len(sys.argv) > 1 and sys.argv[1].strip():

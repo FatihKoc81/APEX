@@ -77,6 +77,7 @@ jobs:
           echo "HERETIC_BASE_URL=$URL/v1"
           echo "URL=$URL" >> "$GITHUB_ENV"
       - name: Uyandır ve dene
+        id: wake
         if: ${{ inputs.test }}
         run: |
           start=$(date +%s)
@@ -92,6 +93,13 @@ jobs:
               -d '{"model":"heretic","max_tokens":60,"messages":[{"role":"user","content":"Türkçe tek cümleyle kendini tanıt."}]}' \
               | python -c "import json,sys; d=json.load(sys.stdin); print('Cevap:', d['choices'][0]['message']['content'][:300])"
           fi
+      - name: Açılmazsa çalışan modele geri dön
+        if: failure() && steps.wake.outcome == 'failure' && env.MODEL != vars.HERETIC_FALLBACK_MODEL
+        env:
+          FALLBACK: ${{ vars.HERETIC_FALLBACK_MODEL || 'lenalibon/Meta-Llama-3-8B-Instruct-heretic-mlabonne' }}
+        run: |
+          echo "::warning::$MODEL açılmadı; $FALLBACK geri kuruluyor"
+          HERETIC_MODEL_ID="$FALLBACK" HERETIC_QUANT= modal deploy modal/heretic_app.py
       - name: Modal günlüğü (hata olursa)
         if: failure()
         run: timeout 90 modal app logs apex-heretic 2>&1 | grep -v "^\s*$" | tail -80 || true

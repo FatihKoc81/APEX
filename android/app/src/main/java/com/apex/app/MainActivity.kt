@@ -1573,7 +1573,7 @@ fun ApexHome() {
                                 ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir ve gönder", tint = Color.Black, modifier = Modifier.size(21.dp)) }
                             } else {
                             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)
+                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
                                 BasicTextField(
                                     value = command,
                                     onValueChange = { command = it },

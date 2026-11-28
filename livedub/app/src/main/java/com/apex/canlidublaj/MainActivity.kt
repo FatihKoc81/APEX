@@ -204,6 +204,22 @@ class MainActivity : ComponentActivity() {
         if (!ok) PlayState.ui.update { it.copy(warning = "Bu cihaz bildirim erişimi ekranını açmıyor. Elle senkron kullanılacak: filmi baştan başlatıp aynı anda Başlat'a basın.") }
     }
 
+    /** Sahip 2026-11-29: kartlar mavi çerçeveli, köşeleri yuvarlak, başlıkları ortalı. */
+    @Composable
+    private fun Kart(baslik: String, modifier: Modifier = Modifier, icerik: @Composable ColumnScope.() -> Unit) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1526)),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(2.dp, Blue),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(baslik, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                icerik()
+            }
+        }
+    }
+
     @Composable
     private fun ColumnScope.FilmTab(tv: Boolean) {
         val jobs by Prepare.jobs.collectAsState()
@@ -223,14 +239,15 @@ class MainActivity : ComponentActivity() {
             Prepare.start(this@MainActivity, input, subtitle, name) { error = it }
         }
 
-        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("1. Filmi hazırla", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                OutlinedTextField(input, { input = it }, label = { Text("Film linki veya adı (Netflix, HBO Max, YouTube…)") }, singleLine = true,
+        Kart("Filmi hazırla") {
+                OutlinedTextField(input, { input = it }, placeholder = { Text("Film adı ya da linki", color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+                    singleLine = true, shape = RoundedCornerShape(16.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Blue, unfocusedBorderColor = Color(0xFF34445F), cursorColor = Blue),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth().focusRequester(focus))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FocusButton("Hazırla", enabled = input.isNotBlank()) { prepare(null, null) }
-                    FocusButton("Altyazı dosyası seç", color = Color(0xFF2A2A2A)) {
+                    FocusButton("Hazırla", modifier = Modifier.weight(1f).height(50.dp), enabled = input.isNotBlank(), fontSize = 16) { prepare(null, null) }
+                    FocusButton("Yazı dosyası seç", modifier = Modifier.weight(1f).height(50.dp), color = Color(0xFF26324A), fontSize = 15) {
                         pickedSubtitle = { text, name -> prepare(text, name) }
                         runCatching { subtitleLauncher.launch(arrayOf("*/*")) }.onFailure { error = "Dosya seçici açılamadı" }
                     }
@@ -240,7 +257,6 @@ class MainActivity : ComponentActivity() {
                     Text(maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, text = if (j.state == "failed") "✗ ${j.title}: ${j.error}" else "… ${j.title.ifBlank { "Film" }}: ${j.step} ${if (j.progress > 0) "%${(j.progress * 100).toInt()}" else ""}",
                         color = if (j.state == "failed") Color(0xFFFFB74D) else Muted, fontSize = 15.sp)
                 }
-            }
         }
 
         if (!access) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -250,9 +266,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("2. Başlat, sonra filmi aç", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        Kart("Başlat, sonra filmi aç", modifier = Modifier.weight(1f)) {
                 if (films.isEmpty()) Text("Henüz hazır film yok.", color = Muted)
                 // film listesi kalan yeri doldurur; çok film olursa yalnız liste kendi içinde kayar
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(films.size) { idx -> val f = films[idx]
@@ -277,11 +291,10 @@ class MainActivity : ComponentActivity() {
                     if (play.line.isNotEmpty()) Text(play.line, color = Color.White, fontSize = if (tv) 20.sp else 16.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 if (play.warning.isNotEmpty()) Text(play.warning, color = Color(0xFFFFB74D), fontSize = 14.sp)
-                Stepper("Dublaj kayması", "%+.1f sn".format(offset / 1000f),
+                Stepper("Kayma", "%+.1f sn".format(offset / 1000f),
                     { if (play.running) PlayService.shift(this@MainActivity, -500) else prefs.offsetMs = prefs.offsetMs - 500; offset -= 500 },
                     { if (play.running) PlayService.shift(this@MainActivity, 500) else prefs.offsetMs = prefs.offsetMs + 500; offset += 500 })
                 Stepper("Film sesi", "%$filmPct", { filmPct = (filmPct - 5).coerceAtLeast(10); prefs.filmPercent = filmPct }, { filmPct = (filmPct + 5).coerceAtMost(100); prefs.filmPercent = filmPct })
-            }
         }
     }
 
@@ -314,7 +327,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, color = Color.White, modifier = Modifier.weight(1f))
+            Text(label, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
             FocusButton("−", color = Color(0xFF2A2A2A), onClick = minus)
             Text(value, color = Color.White, modifier = Modifier.widthIn(min = 52.dp))
             FocusButton("+", color = Color(0xFF2A2A2A), onClick = plus)
@@ -331,7 +344,7 @@ class MainActivity : ComponentActivity() {
 
     /** Button with a clear white focus ring for the TV remote (D-pad). */
     @Composable
-    private fun FocusButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Blue, onClick: () -> Unit) {
+    private fun FocusButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Blue, fontSize: Int = 17, onClick: () -> Unit) {
         val src = remember { MutableInteractionSource() }
         val focused by src.collectIsFocusedAsState()
         Button(
@@ -339,6 +352,6 @@ class MainActivity : ComponentActivity() {
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
             border = if (focused) BorderStroke(3.dp, Color.White) else null,
-        ) { Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text(text, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     }
 }

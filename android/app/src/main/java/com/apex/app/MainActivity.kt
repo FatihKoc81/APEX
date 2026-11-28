@@ -42,6 +42,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -2065,19 +2068,61 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
             onDismissRequest = { tamEkran = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            // Sahip 2026-11-28: iki parmakla yakınlaştır/kaydır, çift dokun büyüt/küçült; paylaş düğmesi.
+            // Sahip 2026-11-28: iki parmakla yakınlaştır/kaydır, çift dokun büyüt; paylaş; kalemle çiz (indirmeden).
+            // Çizim yapılmışsa Kaydet/Paylaş çizilmiş hali kullanır.
             val ctx = androidx.compose.ui.platform.LocalContext.current
             var olcek by remember { mutableStateOf(1f) }
             var kayma by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            var cizim by remember { mutableStateOf(false) }
+            var renk by remember { mutableStateOf(Color(0xFFFF3B30)) }
+            var kalin by remember { mutableStateOf(8f) }
+            val cizgiler = remember { mutableStateListOf<Triple<Color, Float, List<androidx.compose.ui.geometry.Offset>>>() }
+            var aktif by remember { mutableStateOf(listOf<androidx.compose.ui.geometry.Offset>()) }
+            var kutu by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+            // ekrandaki noktayı görsel pikseline çevir (ContentScale.Fit)
+            fun pikselle(): android.graphics.Bitmap {
+                if (cizgiler.isEmpty()) return bitmap
+                val bw = bitmap.width.toFloat(); val bh = bitmap.height.toFloat()
+                val sc = minOf(kutu.width / bw, kutu.height / bh); val sol = (kutu.width - bw * sc) / 2f; val ust = (kutu.height - bh * sc) / 2f
+                val out = bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+                val c = android.graphics.Canvas(out)
+                cizgiler.forEach { (r, k, pts) ->
+                    val boya = android.graphics.Paint().apply { color = r.toArgb(); strokeWidth = k / sc; style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND; isAntiAlias = true }
+                    val yol = android.graphics.Path()
+                    pts.forEachIndexed { i, o -> val x = (o.x - sol) / sc; val y = (o.y - ust) / sc; if (i == 0) yol.moveTo(x, y) else yol.lineTo(x, y) }
+                    if (pts.size == 1) yol.lineTo((pts[0].x - sol) / sc + 0.1f, (pts[0].y - ust) / sc)
+                    c.drawPath(yol, boya)
+                }
+                return out
+            }
+            fun dosyaYaz(): File {
+                if (cizgiler.isEmpty()) return File(file.path)
+                val f = File(File(ctx.filesDir, "apex-files").apply { mkdirs() }, "apex-cizim-" + System.currentTimeMillis() + ".png")
+                f.outputStream().use { pikselle().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                return f
+            }
             val paylas = {
                 try {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".paylas", File(file.path))
-                    val gonder = android.content.Intent(android.content.Intent.ACTION_SEND).setType(file.mimeType)
+                    val f = dosyaYaz()
+                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".paylas", f)
+                    val gonder = android.content.Intent(android.content.Intent.ACTION_SEND).setType(if (cizgiler.isEmpty()) file.mimeType else "image/png")
                         .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     ctx.startActivity(android.content.Intent.createChooser(gonder, "Görseli paylaş"))
                 } catch (_: Exception) { android.widget.Toast.makeText(ctx, "Paylaşılamadı", android.widget.Toast.LENGTH_SHORT).show() }
             }
-            Box(Modifier.fillMaxSize().background(Color.Black)
+            val indir = {
+                if (cizgiler.isEmpty()) onDownload() else try {
+                    val v = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "apex-cizim-" + System.currentTimeMillis() + ".png")
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/APEX")
+                    }
+                    val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
+                    ctx.contentResolver.openOutputStream(uri)!!.use { pikselle().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    android.widget.Toast.makeText(ctx, "Galeriye kaydedildi (Resimler/APEX)", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) { android.widget.Toast.makeText(ctx, "Kaydedilemedi", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+            val yakinlastir = Modifier
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         olcek = (olcek * zoom).coerceIn(1f, 6f)
@@ -2086,18 +2131,59 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
                             (kayma.x + pan.x).coerceIn(-sinirX, sinirX), (kayma.y + pan.y).coerceIn(-sinirY, sinirY))
                     }
                 }
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (olcek > 1f) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } else olcek = 2.5f }) }) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
-                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = olcek, scaleY = olcek, translationX = kayma.x, translationY = kayma.y),
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (olcek > 1f) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } else olcek = 2.5f }) }
+            val ciz = Modifier.pointerInput(renk, kalin) {
+                detectDragGestures(
+                    onDragStart = { aktif = listOf(it) },
+                    onDrag = { ch, _ -> aktif = aktif + ch.position },
+                    onDragEnd = { if (aktif.isNotEmpty()) cizgiler.add(Triple(renk, kalin, aktif)); aktif = emptyList() },
+                    onDragCancel = { aktif = emptyList() },
                 )
+            }
+            Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { kutu = it }.then(if (cizim) ciz else yakinlastir)) {
+                Box(Modifier.fillMaxSize().graphicsLayer(scaleX = olcek, scaleY = olcek, translationX = kayma.x, translationY = kayma.y)) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(), contentDescription = "APEX görseli",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        (cizgiler + listOfNotNull(if (aktif.isNotEmpty()) Triple(renk, kalin, aktif) else null)).forEach { (r, k, pts) ->
+                            val yol = androidx.compose.ui.graphics.Path()
+                            pts.forEachIndexed { i, o -> if (i == 0) yol.moveTo(o.x, o.y) else yol.lineTo(o.x, o.y) }
+                            if (pts.size == 1) yol.lineTo(pts[0].x + 0.1f, pts[0].y)
+                            drawPath(yol, r, style = androidx.compose.ui.graphics.drawscope.Stroke(width = k, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        }
+                    }
+                }
                 Row(Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(Icons.Default.Share to paylas, Icons.Default.Download to onDownload, Icons.Default.Close to { tamEkran = false }).forEach { (ikon, is_) ->
+                    listOf(
+                        Icons.Default.Edit to { cizim = !cizim; if (cizim) { olcek = 1f; kayma = androidx.compose.ui.geometry.Offset.Zero } },
+                        Icons.Default.Share to paylas, Icons.Default.Download to indir, Icons.Default.Close to { tamEkran = false },
+                    ).forEach { (ikon, is_) ->
+                        val on = ikon == Icons.Default.Edit && cizim
                         Box(
-                            Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(onClick = is_),
+                            Modifier.size(48.dp).clip(CircleShape).background(if (on) AccentBlue else Color.White.copy(alpha = 0.16f)).clickable(onClick = is_),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(ikon, contentDescription = when (ikon) { Icons.Default.Close -> "Kapat"; Icons.Default.Share -> "Paylaş"; else -> "İndir" }, tint = Color.White, modifier = Modifier.size(24.dp)) }
+                        ) { Icon(ikon, contentDescription = when (ikon) { Icons.Default.Close -> "Kapat"; Icons.Default.Share -> "Paylaş"; Icons.Default.Edit -> "Kalem"; else -> "Kaydet" }, tint = Color.White, modifier = Modifier.size(24.dp)) }
+                    }
+                }
+                if (cizim) {
+                    Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(0xFFFF3B30, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF, 0xFFFFFFFF, 0xFF000000).forEach { h ->
+                                val c = Color(h)
+                                Box(Modifier.size(if (renk == c) 34.dp else 28.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(c).clickable { renk = c })
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(4f to "İnce", 8f to "Orta", 16f to "Kalın").forEach { (k, ad) ->
+                                Surface(color = if (kalin == k) AccentBlue else Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(50), onClick = { kalin = k }) { Text(ad, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                            }
+                            Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(50), onClick = { if (cizgiler.isNotEmpty()) cizgiler.removeAt(cizgiler.lastIndex) }) { Text("↶ Geri", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                            Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(50), onClick = { cizgiler.clear() }) { Text("Sil", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                        }
                     }
                 }
             }

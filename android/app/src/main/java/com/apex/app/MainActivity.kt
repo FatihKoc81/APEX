@@ -1,6 +1,7 @@
 package com.apex.app
 
 import android.Manifest
+import androidx.compose.ui.text.withStyle
 import android.os.Build
 import android.util.Base64
 import android.content.Intent
@@ -1482,7 +1483,8 @@ fun ApexHome() {
                         Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Image(painter = painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
                             Spacer(Modifier.height(22.dp))
-                            Text(if (userName.isNotBlank()) "$greeting. Nasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
+                            // Owner 2026-11-28: the question goes on its own line under the greeting.
+                            Text(if (userName.isNotBlank()) "$greeting.\nNasıl yardımcı olabilirim?" else "Nasıl yardımcı olabilirim?",
                                 color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             if (isErrorStatus(status)) {
                                 Spacer(Modifier.height(16.dp))
@@ -1571,7 +1573,7 @@ fun ApexHome() {
                                 ) { Icon(Icons.Default.Check, contentDescription = "Dikteyi bitir ve gönder", tint = Color.Black, modifier = Modifier.size(21.dp)) }
                             } else {
                             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Herhangi bir şey sor", color = TextMuted, fontSize = 16.sp)
+                                if (command.isEmpty()) Text(if (sending) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
                                 BasicTextField(
                                     value = command,
                                     onValueChange = { command = it },
@@ -1772,7 +1774,16 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
             Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onVideo)
                 .semantics { contentDescription = "Video" },
             contentAlignment = Alignment.Center
-        ) { VeeIcon(TextMain, Modifier.size(20.dp)) }
+        ) {
+            // Owner 2026-11-28: "D ve V aynı değil" — V uses exactly the D letter style.
+            Text(
+                "V",
+                style = androidx.compose.ui.text.TextStyle(
+                    brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                )
+            )
+        }
     }
 }
 
@@ -1928,7 +1939,7 @@ private fun MessageBubble(msg: ChatMsg, showRetry: Boolean, onRetry: () -> Unit,
             // Prose as text, code blocks in their own box with a copy button.
             splitSegments(msg.text).forEach { seg ->
                 when (seg) {
-                    is Segment.Prose -> SelectionContainer { Text(seg.text, color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
+                    is Segment.Prose -> SelectionContainer { Text(proseMarkdown(seg.text), color = TextMain, fontSize = 16.sp, lineHeight = 25.sp) }
                     is Segment.Code -> CodeBlock(seg.lang, seg.code) { onCopyText(seg.code) }
                 }
             }
@@ -2106,5 +2117,23 @@ private fun VoiceModeScreen(state: String, rms: Float, caption: String, model: S
                 }
             }
         }
+    }
+}
+
+/** Light markdown for prose (owner screenshot 2026-11-28 showed raw **bold** and # headings): bold, headings, bullets. */
+internal fun proseMarkdown(text: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    val lines = text.lines()
+    lines.forEachIndexed { i, raw ->
+        val heading = Regex("^#{1,6}\\s+").find(raw)
+        var line = if (heading != null) raw.substring(heading.range.last + 1) else raw
+        line = line.replace(Regex("^(\\s*)[*-]\\s+"), "$1• ")
+        val start = length
+        var bold = false
+        Regex("\\*\\*|__").split(line).forEachIndexed { j, part ->
+            if (j > 0) bold = !bold
+            if (bold) withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part)
+        }
+        if (heading != null) addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold), start, length)
+        if (i < lines.size - 1) append("\n")
     }
 }

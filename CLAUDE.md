@@ -268,6 +268,15 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   word with one salmon `mark` word + bar, grey mono `label`, `number` scenes count up (ease-out), `scramble` scenes resolve random
   characters into the word, `image` scenes are 3D character stills (Flux) with the headline lower left. Scene fields
   `type/show/mark/label/sub` come from the LLM. Rendered locally with a test story (frames checked); not yet run in Actions.
+- "Benim sesim" (2026-11-28, owner: "gür davudi bir sesim var"): the Video panel's voice tile cycles Erkek → Kadın → Sesim.
+  `MyVoiceDialog` (VideoScreen.kt) records 10–40 s (AAC 44.1 kHz, `filesDir/my_voice.m4a`) or takes an audio file; each job
+  uploads it through `/dub/upload` (now also `audio/*`, `uploadVoiceSample`) and `POST /video {voice:"benim", voiceSampleUrl}`
+  (only `https://…/dub/source/<32hex>.mp4`; missing → 400 `voice_sample_required`) → input `voice_sample`. The workflow builds
+  a Python 3.11 `cb-venv` with uv (CPU torch 2.6 + chatterbox-tts 0.1.7, ~10 s), caches ~/.cache/huggingface (3 GB,
+  `chatterbox-mtl-0.1.7`); `video_pipeline.own_voice` trims the sample to 10 s (`prepare_reference`), speaks through
+  `chatterbox_worker.py` (`OwnVoice`), Whisper word times; no silent fallback to another voice. Timeout 60 min.
+  Real run 46096502275 (test sample = English espeak fixture): 23 s narration in ~5 min CPU, 55 words timed, voice
+  `own:chatterbox`. Output not listened to from here; APK built by CI only, not yet on the device.
 - Dubbing voice engine (2026-11-26, owner asked to try VoiceStudio): VoiceStudio itself was NOT used — its default
   OmniVoice weights are CC-BY-NC and its own licence inventory clears no model for commercial use; it is an
   Electron/Docker app, not something to run in a Kaggle kernel. Instead `dub_clone.py` now defaults to Resemble AI

@@ -204,7 +204,7 @@ export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, fa
   } catch { return undefined; }
 }
 
-export const MODEL_GONE_RE = /model|not found|does not exist|decommissioned|deprecated|no longer/i;
+export const MODEL_GONE_RE = /model|not found|does not exist|decommissioned|deprecated|no longer|end of life|gone/i;
 
 async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
   const tried: string[] = [];
@@ -218,7 +218,8 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
       return await callOpenAIOnce(cfg, model, input);
     } catch (e) {
       if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
-      const gone = e.status === 404 && (MODEL_GONE_RE.test(e.message) || e.message.startsWith("HTTP 404")) && cfg.id !== "openrouter";
+      // 410 Gone: NVIDIA retires models that way (meta/llama-3.3-70b-instruct, end of life 2026-08-26).
+      const gone = (e.status === 404 || e.status === 410) && (MODEL_GONE_RE.test(e.message) || /^HTTP 4(04|10)/.test(e.message)) && cfg.id !== "openrouter";
       const overloaded = e.status === 503 && cfg.id === "gemini";
       if ((gone || overloaded) && tried.length < 3) {
         const next = await discoverModel(cfg, input.signal, tried);

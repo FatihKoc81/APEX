@@ -267,6 +267,24 @@ test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {
   } finally { delete process.env.NVIDIA_API_KEY; }
 });
 
+test("a retired NVIDIA model (HTTP 410) is swapped for one from /models", async () => {
+  process.env.NVIDIA_API_KEY = "nvapi-test";
+  llm.resetResolvedModels();
+  const realFetch = globalThis.fetch;
+  const models: string[] = [];
+  try {
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "meta/llama-3.3-70b-instruct" }, { id: "deepseek-ai/deepseek-v3.2" }] }), { status: 200 });
+      const model = JSON.parse(init.body).model; models.push(model);
+      if (model === "meta/llama-3.3-70b-instruct") return new Response(JSON.stringify({ title: "Gone", status: 410, detail: "The model 'meta/llama-3.3-70b-instruct' has reached its end of life" }), { status: 410 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "tamam" } }] }), { status: 200 });
+    }) as any;
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "nvidia", strict: true });
+    assert.equal(r.model, "deepseek-ai/deepseek-v3.2");
+    assert.deepEqual(models, ["meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-v3.2"]);
+  } finally { globalThis.fetch = realFetch; delete process.env.NVIDIA_API_KEY; llm.resetResolvedModels(); }
+});
+
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;

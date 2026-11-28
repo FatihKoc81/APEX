@@ -440,6 +440,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 10e. NVIDIA NIM (owner request 2026-11-27): provider `nvidia`, `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY`
    (`nvapi-…`, from build.nvidia.com → API key; owner adds it in Render), default `meta/llama-3.3-70b-instruct`, `/models`
    discovery prefers DeepSeek → Qwen3 instruct → Llama 3.3 70B → Nemotron Super. Free developer tier, in auto fallback.
+   Production 2026-11-28: the default answered HTTP 410 (end of life 2026-08-26), so 410 now counts as a retired model
+   (`MODEL_GONE_RE`) and the next one comes from `/models`. Lebrel verified (3.7 s), Heretic cold start 94 s.
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

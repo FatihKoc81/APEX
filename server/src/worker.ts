@@ -107,6 +107,10 @@ export async function autoMergeTask(id:string,opts:{firstDelayMs?:number;waitMs?
   db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
   return results;
 }
+export function isCancelled(id:string) {
+  return (db.prepare("SELECT status FROM tasks WHERE id=?").get(id) as any)?.status==="cancelled";
+}
+
 export function setTaskControl(id:string, action:"pause"|"resume"|"cancel") {
   const row=db.prepare("SELECT id,status FROM tasks WHERE id=?").get(id) as any;
   if(!row) return false;
@@ -243,6 +247,7 @@ export async function workerLoop() {
           const answer=fast.text;
           cp.transcript.push("APEX YANITI: "+answer);
           saveCheckpoint(task.id,step,cp);
+          if(isCancelled(task.id)) continue;
           db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
           event(task.id,"fast_chat","ok","Yanıt hazır; çoklu ajan döngüsü atlandı");
           continue;
@@ -262,6 +267,8 @@ export async function workerLoop() {
           event(task.id,"iteration","running",`Komuta zinciri çalışıyor • tur ${step}/${MAX_STEPS}`);
           const turn=await runHierarchyTurn(task.id,taskInput.instruction,cp,step,configured,taskInput.uploads);
           saveCheckpoint(task.id,step,cp);
+          // Stopped from the app (■) while this turn ran: keep it cancelled, never complete or auto-merge it.
+          if(isCancelled(task.id)) { terminal=true; break; }
           if(turn.status==="BLOCKED") {
             db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run("İnsan onayı, ücretli işlem onayı veya harici erişim gerekiyor. Ayrıntı görev kaydında.",new Date().toISOString(),task.id);
             event(task.id,"blocked","warning","Görev erişim/izin bekliyor"); terminal=true;
@@ -280,6 +287,7 @@ export async function workerLoop() {
         }
       } catch(e:any) {
         const message=e.message||String(e);
+        if(isCancelled(task.id)) continue;
         const attempts=Number(task.attempts||0)+1;
         if(attempts>=MAX_TASK_ATTEMPTS) {
           db.prepare("UPDATE tasks SET status='failed',attempts=?,error=?,updated_at=? WHERE id=?").run(attempts,message,new Date().toISOString(),task.id);

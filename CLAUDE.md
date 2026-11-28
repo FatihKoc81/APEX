@@ -366,6 +366,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   reply never lands in the new chat; task polling stops (the server task keeps running). Not compiled here (no Android SDK
   in this sandbox); CI builds the APK. Replaces ChatGPT's unwanted PR #81/#82 on GitHub.
 
+- ■ stop during an agent task (2026-11-28, owner: "durdurma çalışmıyor"): the button only toasted "Görev arka planda
+  sürüyor". `stopPending` now calls `POST /tasks/:id/cancel` (also when pressed before `POST /tasks` answered,
+  `cancelWhenStarted`), detaches and shows "Görev durduruldu."; the worker re-checks `isCancelled` after each turn / fast
+  answer / error, so a cancelled task is never completed, auto-merged or requeued (it stops after the running turn).
+- Logo 2026-11-28 (owner image: spiral galaxy in a glowing blue/orange rounded frame) in `apex_mark.png`, launcher mipmaps
+  and the adaptive foreground (72 dp on black).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

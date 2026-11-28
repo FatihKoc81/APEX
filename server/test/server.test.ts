@@ -1244,3 +1244,15 @@ test("Whisper's made-up lines on silence are dropped", async () => {
   assert.equal(cleanTranscript(" kırmızı bir limuzin çiz "), "kırmızı bir limuzin çiz");
   assert.equal(cleanTranscript("teşekkürler, şimdi bir kedi çiz"), "teşekkürler, şimdi bir kedi çiz");
 });
+
+test("app ■ cancels a task: POST /tasks/:id/cancel marks it cancelled and the worker treats it as stopped", async () => {
+  const worker = await import("../src/worker.js");
+  const token = await enroll();
+  const id = worker.createTask("Bana hava durumu uygulaması yap");
+  assert.equal(worker.isCancelled(id), false);
+  const r = await post(`/tasks/${id}/cancel`, token, {});
+  assert.equal(r.status, 200);
+  assert.equal(worker.isCancelled(id), true);
+  assert.equal((worker.getTask(id) as any).status, "cancelled");
+  assert.equal((await post(`/tasks/yok/cancel`, token, {})).status, 404);
+});

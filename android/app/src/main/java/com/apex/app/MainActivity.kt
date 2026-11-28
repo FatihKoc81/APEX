@@ -486,6 +486,26 @@ fun ApexHome() {
         chatCall[0] = null
         sending = false; taskEvents = emptyList()
     }
+    // Task the composer is waiting on (id; "" while POST /tasks has not answered yet).
+    val activeTask = remember { arrayOfNulls<String>(1) }
+    val cancelWhenStarted = remember { booleanArrayOf(false) }
+    fun cancelTaskOnServer(id: String) {
+        val token = deviceToken
+        Thread { try { http.newCall(Request.Builder().url(apiUrl("/tasks/$id/cancel")).header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody(JSON_TYPE)).build()).execute().close() } catch (_: Exception) {} }.start()
+    }
+    /**
+     * The ■ button (owner 2026-11-28: "durdurma çalışmıyor"). A chat reply is cancelled as before; an agent task
+     * used to only show "Görev arka planda sürüyor". Now the task is cancelled on the server and the chat unlocks.
+     */
+    fun stopPending() {
+        val call = chatCall[0]
+        if (call != null) { stoppedByUser[0] = true; call.cancel(); return }
+        val task = activeTask[0]
+        if (task != null) { if (task.isEmpty()) cancelWhenStarted[0] = true else cancelTaskOnServer(task) }
+        detachPending(); activeTask[0] = null
+        chatMessages.add(ChatMsg("assistant", if (task != null) "Görev durduruldu." else "Durduruldu.", error = true)); status = "DURDURULDU"; persist()
+    }
 
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
@@ -665,6 +685,7 @@ fun ApexHome() {
         val gen = chatGen[0]
         val token = deviceToken
         sending = true
+        activeTask[0] = id
         taskEvents = listOf("Görev başladı")
         Thread {
             try {
@@ -727,7 +748,7 @@ fun ApexHome() {
                     chatMessages.add(ChatMsg("assistant", "Görev izlenemedi: $reason", error = true)); taskEvents = emptyList(); persist()
                 }
             } finally {
-                ui(gen) { sending = false }
+                ui(gen) { sending = false; if (activeTask[0] == id) activeTask[0] = null }
             }
         }.start()
     }
@@ -775,6 +796,7 @@ fun ApexHome() {
         val gen = chatGen[0]
         val token = deviceToken
         sending = true
+        activeTask[0] = ""; cancelWhenStarted[0] = false
         taskEvents = listOf("Görev sunucuya gönderiliyor")
         Thread {
             try {
@@ -786,6 +808,7 @@ fun ApexHome() {
                     if (!r.isSuccessful) throw readError(r.code, raw)
                     JSONObject(raw).getString("id")
                 }
+                if (cancelWhenStarted[0]) { cancelWhenStarted[0] = false; cancelTaskOnServer(id); return@Thread }
                 ui(gen) { sending = false; pollTask(id, instruction, restarted) }
             } catch (e: Exception) {
                 ui(gen) {
@@ -1615,7 +1638,7 @@ fun ApexHome() {
                                     .clickable {
                                         when {
                                             // ■ stops the reply being written: the request is cancelled at once.
-                                            sending -> { val c = chatCall[0]; if (c != null) { stoppedByUser[0] = true; c.cancel() } else toast(activity, "Görev arka planda sürüyor") }
+                                            sending -> stopPending()
                                             canSend -> sendChat(command)
                                             else -> startVoiceMode()
                                         }

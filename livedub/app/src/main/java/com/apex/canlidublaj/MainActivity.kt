@@ -122,21 +122,16 @@ class MainActivity : ComponentActivity() {
                     FocusButton("?", color = Color(0xFF2A2A2A)) { yardim = true }
                 }
                 if (ui.needsEnroll) Enroll() else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FocusButton("Film dublajı", modifier = Modifier.weight(1f), color = if (tab == 0) Blue else Color(0xFF2A2A2A)) { tab = 0 }
-                        FocusButton("Anlık dublaj", modifier = Modifier.weight(1f), color = if (tab == 1) Blue else Color(0xFF2A2A2A)) { tab = 1 }
-                    }
-                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (tab == 0) FilmTab(tv) else Controls(ui, tv)
-                    }
+                    // Sahip 2026-11-29: Anlık dublaj kaldırıldı; uygulama yalnız Film dublajı.
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { FilmTab(tv) }
                 }
             }
         }
         if (yardim) AlertDialog(
             onDismissRequest = { yardim = false },
             confirmButton = { TextButton(onClick = { yardim = false }) { Text("Tamam") } },
-            title = { Text(if (tab == 0) "Film dublajı" else "Anlık dublaj") },
-            text = { Text(if (tab == 0)
+            title = { Text("Nasıl kullanılır?") },
+            text = { Text(if (true)
                 "1. Film linkini (Netflix, HBO Max, YouTube…) ya da adını yazıp Hazırla'ya basın. Sunucu altyazıyı bulur, Türkçeye çevirir, sözleri karakterlere ayırır; hazır olunca bildirim gelir.\n\n" +
                 "2. Başlat'a basın, sonra filmi açın. Film sesi azalır, Türkçe ses aynı anda gelir. Ses erken/geç kalırsa Kayma ile ayarlayın.\n\n" +
                 "Bildirim erişimi verirseniz dublaj filmin saniyesini kendisi takip eder."

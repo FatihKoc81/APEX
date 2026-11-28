@@ -88,7 +88,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   Executor file safety (2026-11-27, APEX #64 closed: the executor rewrote MainActivity.kt from a 50 KB cut-off
   `read_file` and deleted ~1400 lines, plus invented HomeScreen.kt/test): `read_file` returns line windows
   (`total_lines`, `start_line`/`end_line`, 40k chars), new tool `edit_file` (exact search/replace, each `old` must occur
-  once), and `write_files` refuses to shrink an existing >150-line file below 80 % of its lines. Task events and every
+  once), and `write_files` refuses to shrink an existing >150-line file below 80 % of its lines. `read_file` on a task branch not created yet falls back to main (GitHub answers "No commit found for the ref",
+  fixed 2026-11-28 after an F-SPEED task read nothing). Task events and every
   executor tool call (`task.event`, `executor.tool`: name, ok, bytes) are in the Render log.
   `/chat` turns orders (`isTaskOrder`: app/repo/GitHub + verb, or
   "kendini güncelle"; not questions) into tasks and returns `taskId`; the app follows it (`pollTask`).

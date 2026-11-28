@@ -101,7 +101,7 @@ const READ_WINDOW = 40_000;
 async function readText(full: string, path: string, ref: string): Promise<string | null> {
   const get = async (r: string) => {
     try { return await gh(`repos/${full}/contents/${enc(path)}?ref=${encodeURIComponent(r)}`); }
-    catch (e: any) { if (/Not Found/i.test(e.message)) return null; throw e; }
+    catch (e: any) { if (/Not Found|No commit found/i.test(e.message)) return null; throw e; }
   };
   let data: any = await get(ref);
   if (!data && ref !== BASE) data = await get(BASE);

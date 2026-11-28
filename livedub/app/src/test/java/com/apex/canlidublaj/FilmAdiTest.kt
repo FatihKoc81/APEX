@@ -16,3 +16,11 @@ class FilmAdiTest {
         assertTrue(Prepare.videoMu("film.MKV")); assertFalse(Prepare.videoMu("film.srt"))
     }
 }
+
+class BaslikTest {
+    @Test fun youtubeBasligiTemizlenir() {
+        assertEquals("Uyuyan Güzel", Prepare.filmAdiTemizle("Uyuyan Güzel | Fantastik Film"))
+        assertEquals("Kara Şövalye 2008", Prepare.filmAdiTemizle("Kara Şövalye (2008) Türkçe Dublaj Full HD İzle"))
+        assertTrue(Prepare.youtubeMu("https://youtu.be/4ySTPN0vI74?si=x")); assertFalse(Prepare.youtubeMu("Inception"))
+    }
+}

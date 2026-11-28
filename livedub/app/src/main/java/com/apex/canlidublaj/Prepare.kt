@@ -43,15 +43,37 @@ object Prepare {
         return s.replace(Regex("[()]"), " ").replace(Regex("[\\-]+$"), "").replace(Regex("\\s+"), " ").trim()
     }
 
+    fun youtubeMu(s: String) = Regex("(?i)(youtu\\.be/|youtube\\.com/)").containsMatchIn(s)
+    private val http = okhttp3.OkHttpClient.Builder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+    private fun youtubeAdi(link: String): String {
+        val url = "https://www.youtube.com/oembed?format=json&url=" + java.net.URLEncoder.encode(link.trim(), "UTF-8")
+        http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> require(r.isSuccessful); return JSONObject(r.body!!.string()).optString("title") }
+    }
+    /** "Uyuyan Güzel | Fantastik Film" → "Uyuyan Güzel"; "X (2014) Türkçe Dublaj Full HD İzle" → "X 2014". */
+    fun filmAdiTemizle(baslik: String): String {
+        var t = baslik.split(Regex("\\s[|–—]\\s|\\s-\\s|#")).first()
+        t = t.replace(Regex("(?iU)\\b(türkçe|turkce|dublaj(lı|li)?|altyazı(lı)?|full|hd|1080p|720p|4k|izle|İzle|İZLE|tek parça|film(i)?|fantastik|aksiyon|korku|komedi|dram|bilim kurgu|macera|animasyon|yeni|resmi|fragman|official|trailer|movie)\\b"), " ")
+        return t.replace(Regex("[()\\[\\]]"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+    /** Sunucu filmi bulamayıp alakasız bir altyazı döndürdüyse: ad "YouTube" gibi genel ya da film için çok az satır. */
+    fun yanlisFilm(st: PrepareState): Boolean {
+        val n = st.script?.optJSONArray("lines")?.length() ?: 0
+        return st.title.trim().equals("youtube", true) || n in 1 until 60
+    }
+
     fun start(ctx: Context, linkOrTitle: String, subtitle: String?, subtitleName: String?, onError: (String) -> Unit) {
         val app = ctx.applicationContext
         val prefs = Prefs(app)
         scope.launch {
-            runCatching { FilmApi.prepare(prefs.token, linkOrTitle, subtitle, subtitleName) }
+            // Sahip 2026-11-29: YouTube linkinde sunucu sayfanın adını okuyamıyor (veri merkezinden "YouTube" dönüyor) ve
+            // rastgele bir altyazı buluyordu. Adı telefon kendisi alır (oEmbed) ve sunucuya filmin adını gönderir.
+            val sorgu = if (subtitle == null && youtubeMu(linkOrTitle)) (runCatching { youtubeAdi(linkOrTitle) }.getOrNull()?.let { filmAdiTemizle(it) }?.ifBlank { null }
+                ?: run { onError("YouTube videosunun adı alınamadı. Kutuya filmin adını yazın."); return@launch }) else linkOrTitle
+            runCatching { FilmApi.prepare(prefs.token, sorgu, subtitle, subtitleName) }
                 .onSuccess { id ->
-                    saveInput(app, id, JSONObject().put("input", linkOrTitle).put("subtitle", subtitle ?: "").put("name", subtitleName ?: "").put("retried", false))
+                    saveInput(app, id, JSONObject().put("input", sorgu).put("subtitle", subtitle ?: "").put("name", subtitleName ?: "").put("retried", false))
                     prefs.pendingJobs = prefs.pendingJobs + id
-                    jobs.update { it + (id to PrepareState(id, "running", "Başladı…", 0.0, linkOrTitle, "", null)) }
+                    jobs.update { it + (id to PrepareState(id, "running", "Başladı…", 0.0, sorgu, "", null)) }
                     follow(app)
                 }
                 .onFailure { onError(it.message ?: "Sunucuya ulaşılamadı") }
@@ -74,7 +96,11 @@ object Prepare {
                         } else null
                     } ?: continue
                     jobs.update { it + (id to st.copy(script = null)) }
-                    if (st.state == "done" && st.script != null) {
+                    if (st.state == "done" && st.script != null && yanlisFilm(st)) {
+                        // yanlış altyazı: kaydetme, uyar
+                        prefs.pendingJobs = prefs.pendingJobs - id; inputFile(app, id).delete()
+                        jobs.update { it + (id to st.copy(state = "failed", script = null, error = "Film bulunamadı (bulunan altyazı bu filme ait değil). Filmin adını yazın ya da Dosya seç ile altyazı seçin.")) }
+                    } else if (st.state == "done" && st.script != null) {
                         FilmStore.save(app, id, st.script)
                         prefs.pendingJobs = prefs.pendingJobs - id
                         inputFile(app, id).delete()

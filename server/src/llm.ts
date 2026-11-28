@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -48,6 +48,12 @@ const DEFS: Def[] = [
   // spend limit $0). No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
   // Deployed by .github/workflows/heretic-modal.yml; scales to zero, so the first answer waits for a cold start.
   { id: "heretic", label: "Heretic (sansürsüz)", kind: "openai", keyEnvs: ["HERETIC_API_KEY"], baseUrlEnv: "HERETIC_BASE_URL", modelEnv: "HERETIC_MODEL", defaultModel: "heretic", explicitOnly: true },
+  // Lebrel (owner request 2026-11-27): OpenAI-compatible gateway, uncensored DeepSeek V4.1 Flash. Balance $0 → only its
+  // free daily window (18:00-22:00 Türkiye) answers. Explicit-only like Heretic: never in auto fallback or agent lanes.
+  { id: "lebrel", label: "Lebrel (sansürsüz)", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
+  // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
+  // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
+  { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -167,6 +173,7 @@ export function resetResolvedModels() { resolvedModels.clear(); }
 
 const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   groq: [/^llama-3\.3-70b/, /^openai\/gpt-oss-120b$/, /^moonshotai\/kimi-k2/, /^meta-llama\/llama-4-maverick/, /^qwen\/qwen3/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4-scout/, /^llama-3\.1-8b/],
+  nvidia: [/^deepseek-ai\/deepseek-v[\d.]+$/, /^qwen\/qwen3[\w.-]*instruct/, /^meta\/llama-3\.3-70b-instruct$/, /^nvidia\/llama-[\d.]+-nemotron-super/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],

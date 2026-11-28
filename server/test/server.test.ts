@@ -1093,12 +1093,44 @@ test("an NSFW refusal followed by Pollinations' small filler picture is reported
     const u = String(url);
     if (u.startsWith("https://api.cloudflare.com/")) return new Response(JSON.stringify({ success: false, errors: [{ message: "AiError: Input prompt contains NSFW content." }] }), { status: 400 });
     if (u.startsWith("https://image.pollinations.ai/")) return new Response(new Uint8Array(41_800), { status: 200, headers: { "content-type": "image/jpeg" } });
+    if (u.endsWith("/generate/async")) return new Response(JSON.stringify({ message: "busy" }), { status: 503 });
     return new Response("no", { status: 500 });
   }) as any;
   try {
-    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => e instanceof img.ImageBlockedError);
+    // Horde is the next stop after a refusal; when it fails too, the caller learns it was blocked or failed.
+    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => /Horde HTTP 503/.test(e.message));
   } finally {
     globalThis.fetch = realFetch;
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
+  }
+});
+
+test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refused", async () => {
+  const img = await import("../src/images.js");
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
+  llm.transport.call = async () => ({ text: "an adult woman on a beach, artistic nude", model: "m" });
+  const realFetch = globalThis.fetch;
+  const hits: string[] = []; let body: any;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url); hits.push(u);
+    if (u === "https://aihorde.net/api/v2/generate/async") { body = JSON.parse(init.body); assert.equal(init.headers.apikey, "0000000000"); return new Response(JSON.stringify({ id: "j1" }), { status: 202 }); }
+    if (u.endsWith("/generate/check/j1")) return new Response(JSON.stringify({ done: true }), { status: 200 });
+    if (u.endsWith("/generate/status/j1")) return new Response(JSON.stringify({ generations: [{ img: "https://r2.example/x.webp", model: "SDXL", censored: false }] }), { status: 200 });
+    if (u === "https://r2.example/x.webp") return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/webp" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  const realSet = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (fn: any, ms: number) => realSet(fn, ms === 4000 ? 1 : ms);
+  try {
+    const r = await img.generateImage("sahilde çıplak bir kadın çiz", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
+    assert.equal(r.engine, "horde"); assert.equal(r.mimeType, "image/webp");
+    assert.equal(body.nsfw, true); assert.equal(body.censor_nsfw, false);
+    assert.equal(hits.some(h => h.includes("cloudflare")), false);
+    await assert.rejects(img.generateImage("12 yaşında bir kız çiz", "free", "rid", { uncensored: true }), (e: any) => e instanceof img.ImageRefusedError);
+    assert.equal(img.uncensoredAllowed("çıplak bir kadın"), true);
+    assert.equal(img.uncensoredAllowed("liseli kız"), false);
+  } finally {
+    globalThis.fetch = realFetch; (globalThis as any).setTimeout = realSet;
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
   }
 });

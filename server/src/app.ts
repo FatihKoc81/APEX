@@ -8,11 +8,11 @@ import { orgChart } from "./hierarchy.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
-import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError } from "./images.js";
+import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
 import { FilmError, getJob, startPrepare } from "./filmscript.js";
-import { AllProvidersFailedError, chat, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
+import { AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
@@ -199,13 +199,16 @@ export function createApp() {
       if (plan) {
         const t0 = Date.now();
         try {
-          const img = await generateImage(plan.requests, plan.engine, (req as any).requestId);
+          const uncensored = EXPLICIT_ONLY_PROVIDERS.includes(body.provider as ProviderId);
+          const img = await generateImage(plan.requests, plan.engine, (req as any).requestId,
+            { uncensored, promptProvider: uncensored ? body.provider : undefined });
           const ext = img.mimeType === "image/png" ? "png" : img.mimeType === "image/webp" ? "webp" : "jpg";
           const hint = img.engine !== "openai" ? " Beğenmezsen “Open yapsın” yaz, OpenAI ile yeniden çizerim (ücretli)." : "";
           return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,
             model: img.model, latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [],
             files: [{ name: `apex-gorsel-${Date.now()}.${ext}`, mimeType: img.mimeType, data: img.data, size: img.size }] });
         } catch (e) {
+          if (e instanceof ImageRefusedError) return res.status(422).json({ error: "Bu görseli çizmiyorum: çocuk ya da reşit olmayan birini içeren istekler sansürsüz modda da reddedilir.", code: "image_refused" });
           if (e instanceof ImageBlockedError) return res.status(422).json({ error: "Bu görsel ücretsiz görsel servislerinin içerik filtresine takıldı. “Open yapsın” yazarsan OpenAI ile denerim (ücretli; o da reddedebilir).", code: "image_blocked" });
           return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (ücretsiz görsel servisleri yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
         }

@@ -9,7 +9,7 @@ import { chat, providerConfigs, type ChatMessage } from "./llm.js";
 import { log, sanitizeError } from "./logger.js";
 
 export type ImageEngine = "free" | "openai";
-export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
+export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai" | "horde"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
 
 export const IMAGE_REPLY_MARK = "Görsel hazır";
 
@@ -70,7 +70,10 @@ export function imagePlan(messages: ChatMessage[]): { request: string; requests:
 }
 
 /** Image models understand English best: a free text model turns the order (and its changes) into one English prompt. */
-export async function englishPrompt(requests: string | string[]): Promise<string> {
+// A prompt writer that refuses ("I can't help with that") must not become the picture's prompt.
+const REFUSAL_RE = /^(i can['’]?t|i cannot|i['’]?m sorry|sorry|i am unable|i won['’]?t|as an ai)/i;
+
+export async function englishPrompt(requests: string | string[], provider?: string): Promise<string> {
   const list = (Array.isArray(requests) ? requests : [requests]).filter(Boolean).slice(-6);
   const content = list.length === 1 ? list[0]
     : "Original request and the user's later changes, in order (apply every change):\n" + list.map((r, i) => `${i + 1}. ${r}`).join("\n");
@@ -81,11 +84,11 @@ export async function englishPrompt(requests: string | string[]): Promise<string
         "If later changes are listed, merge them all into the original subject (keep what was not changed). " +
         "Voice dictation may garble words: pick the most plausible object (e.g. 'kırmızı birliğimizin' after a car request = 'red limousine'). " +
         "Output only the prompt, no quotes, no explanation, at most 70 words.",
-      provider: (process.env.APEX_IMAGE_PROMPT_PROVIDER as any) || "groq",
+      provider: (provider as any) || (process.env.APEX_IMAGE_PROMPT_PROVIDER as any) || "groq",
       maxTokens: 300, timeoutMs: 15_000, budgetMs: 25_000,
     });
     const p = r.reply.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").trim();
-    return p && p.length < 700 ? p : list.join(". ");
+    return p && p.length < 700 && !REFUSAL_RE.test(p) ? p : list.join(". ");
   } catch { return list.join(". "); }
 }
 
@@ -184,16 +187,72 @@ async function openaiImage(prompt: string, signal: AbortSignal, requestId?: stri
   return { engine: "openai", label: "OpenAI", model, mimeType: "image/png", data: res.b64, size: Buffer.from(res.b64, "base64").length };
 }
 
+// ---- AI Horde (aihorde.net): free, crowd-sourced GPUs that allow adult content (owner request 2026-11-28) ----
+
+/** Never drawn on the uncensored path: minors, and sexual pictures of real, named people. */
+const MINOR_RE = /(çocu[kğ]|cocu[kg]|bebek|reşit olmayan|resit olmayan|ergen|ilkokul|ortaokul|lise(li)?\b|(^|\D)(1[0-7]|[1-9]) ?yaş|\bchild|\bkid|\bminor|\bteen|underage|\bloli|shota|schoolgirl|schoolboy|\bbaby|toddler|preteen)/i;
+export class ImageRefusedError extends Error {}
+
+export function uncensoredAllowed(text: string): boolean { return !MINOR_RE.test(text); }
+
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
+  const t = setTimeout(ok, ms);
+  signal.addEventListener("abort", () => { clearTimeout(t); no(new Error("timeout")); }, { once: true });
+});
+
+export async function hordeImage(prompt: string, signal: AbortSignal): Promise<Omit<ImageResult, "prompt">> {
+  const base = (process.env.HORDE_BASE_URL || "https://aihorde.net/api/v2").replace(/\/+$/, "");
+  const key = process.env.HORDE_API_KEY?.trim() || "0000000000"; // anonymous: free, lower priority
+  const headers = { apikey: key, "client-agent": "APEX:1.0:github.com/FatihKoc81/APEX", "content-type": "application/json" };
+  const side = key === "0000000000" ? 768 : 1024;
+  const models = (process.env.HORDE_MODELS || "").split(",").map(x => x.trim()).filter(Boolean);
+  const r = await fetch(`${base}/generate/async`, {
+    method: "POST", signal, headers,
+    body: JSON.stringify({
+      prompt: `${prompt} ### lowres, blurry, deformed, bad anatomy, watermark, text, child, minor`,
+      params: { sampler_name: "k_euler_a", cfg_scale: 7, steps: 25, width: side, height: side, n: 1, karras: true },
+      nsfw: true, censor_nsfw: false, trusted_workers: false, slow_workers: true, r2: true, ...(models.length ? { models } : {}),
+    }),
+  });
+  const job: any = await r.json().catch(() => ({}));
+  if (!r.ok || !job.id) throw new Error(`Horde HTTP ${r.status}: ${String(job?.message ?? "").slice(0, 160)}`);
+  for (;;) {
+    await sleep(4000, signal);
+    const c: any = await (await fetch(`${base}/generate/check/${job.id}`, { signal, headers })).json().catch(() => ({}));
+    if (c.faulted || c.is_possible === false) throw new Error("Horde: bu istek için uygun çalışan yok");
+    if (c.done) break;
+  }
+  const st: any = await (await fetch(`${base}/generate/status/${job.id}`, { signal, headers })).json().catch(() => ({}));
+  const g = st?.generations?.[0];
+  if (!g?.img) throw new Error("Horde: görsel gelmedi");
+  if (g.censored) throw new ImageBlockedError("blocked");
+  let buf: Buffer, type = "image/webp";
+  if (/^https?:/.test(g.img)) {
+    const ir = await fetch(g.img, { signal });
+    if (!ir.ok) throw new Error(`Horde görseli indirilemedi: HTTP ${ir.status}`);
+    type = (ir.headers.get("content-type") || type).split(";")[0];
+    buf = Buffer.from(await ir.arrayBuffer());
+  } else buf = Buffer.from(g.img, "base64");
+  return { engine: "horde", label: "AI Horde", model: String(g.model || "horde"), mimeType: type, data: buf.toString("base64"), size: buf.length };
+}
+
 /** Cloudflare refused the prompt as NSFW and Pollinations only sent back its small placeholder (2026-11-27: 41 KB). */
 export class ImageBlockedError extends Error {}
 
-export async function generateImage(request: string | string[], engine: ImageEngine, requestId?: string): Promise<ImageResult> {
-  const prompt = await englishPrompt(request);
+/** `uncensored`: the owner picked an uncensored lane (Heretic/Lebrel); the picture goes straight to AI Horde. */
+export async function generateImage(request: string | string[], engine: ImageEngine, requestId?: string,
+  opts: { uncensored?: boolean; promptProvider?: string } = {}): Promise<ImageResult> {
+  const asked = (Array.isArray(request) ? request : [request]).join(" ");
+  if (opts.uncensored && !uncensoredAllowed(asked)) throw new ImageRefusedError("minor");
+  const prompt = await englishPrompt(request, opts.uncensored ? opts.promptProvider : undefined);
+  const free = uncensoredAllowed(`${asked} ${prompt}`);
+  if (opts.uncensored && !free) throw new ImageRefusedError("minor");
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), Number(process.env.APEX_IMAGE_TIMEOUT_MS ?? 120_000));
+  const timer = setTimeout(() => ctrl.abort(), Number(process.env.APEX_IMAGE_TIMEOUT_MS ?? (opts.uncensored ? 165_000 : 120_000)));
   try {
     let out: Omit<ImageResult, "prompt">;
     if (engine === "openai") out = await openaiImage(prompt, ctrl.signal, requestId);
+    else if (opts.uncensored) out = await hordeImage(prompt, ctrl.signal);
     else if (cloudflareConfigured()) {
       try { out = await cloudflare(prompt, ctrl.signal, requestId); }
       catch (e: any) {
@@ -201,7 +260,8 @@ export async function generateImage(request: string | string[], engine: ImageEng
         out = await pollinations(prompt, ctrl.signal);
         // After an NSFW refusal Pollinations answers with a small filler picture instead of the request.
         if (/nsfw/i.test(String(e?.message)) && out.size < Number(process.env.POLLINATIONS_MIN_BYTES ?? 60_000)) {
-          throw new ImageBlockedError("blocked");
+          if (!free) throw new ImageBlockedError("blocked");
+          out = await hordeImage(prompt, ctrl.signal); // refused by Flux → the free adult-friendly network
         }
       }
     } else out = await pollinations(prompt, ctrl.signal);

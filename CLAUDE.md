@@ -442,6 +442,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    discovery prefers DeepSeek → Qwen3 instruct → Llama 3.3 70B → Nemotron Super. Free developer tier, in auto fallback.
    Production 2026-11-28: the default answered HTTP 410 (end of life 2026-08-26), so 410 now counts as a retired model
    (`MODEL_GONE_RE`) and the next one comes from `/models`. Lebrel verified (3.7 s), Heretic cold start 94 s.
+10f. Uncensored pictures (owner 2026-11-28: "Heretic sansürsüz yazıyor ama resim vermedi"; phone and Modal both declined):
+   when the chosen provider is explicit-only (Heretic/Lebrel) `/chat` image requests go to AI Horde (`hordeImage`,
+   aihorde.net crowd-sourced GPUs, `nsfw: true`, `censor_nsfw: false`, anonymous key `0000000000` → 768², optional
+   `HORDE_API_KEY` (free account, more priority, 1024²), `HORDE_MODELS`); the English prompt is written by the chosen
+   uncensored lane and a refusal ("I can't…") falls back to the raw request. A Flux NSFW refusal on the normal path also
+   tries Horde instead of Pollinations' small filler picture (41 KB, English text) — that filler is now `image_blocked`.
+   Always refused (`ImageRefusedError`, `image_refused`): anything that mentions minors (`MINOR_RE`). Heretic idles 10 min,
+   gets 170 s. Unit tests only; Horde not yet called for real from production.
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;

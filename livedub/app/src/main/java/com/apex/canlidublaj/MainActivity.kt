@@ -251,6 +251,9 @@ class MainActivity : ComponentActivity() {
             Prepare.start(this@MainActivity, input, subtitle, name) { error = it }
         }
 
+        // Android TV (sahip 2026-11-29: "genel olarak Android TV'de kullanılacak"): yatay ekranda iki sütun —
+        // solda hazırlama, sağda filmler; telefonda alt alta.
+        val hazirla: @Composable ColumnScope.() -> Unit = {
         Kart("Filmi hazırla") {
                 OutlinedTextField(input, { input = it }, placeholder = { Text("Film adı ya da linki", color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
                     singleLine = true, shape = RoundedCornerShape(16.dp),
@@ -318,6 +321,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        }
+        val liste: @Composable ColumnScope.() -> Unit = {
         Kart("Başlat, sonra filmi aç", modifier = Modifier.weight(1f)) {
                 if (films.isEmpty()) Text("Henüz hazır film yok.", color = Muted)
                 // film listesi kalan yeri doldurur; çok film olursa yalnız liste kendi içinde kayar
@@ -348,6 +353,11 @@ class MainActivity : ComponentActivity() {
                     { if (play.running) PlayService.shift(this@MainActivity, 500) else prefs.offsetMs = prefs.offsetMs + 500; offset += 500 })
                 Stepper("Film sesi", "%$filmPct", { filmPct = (filmPct - 5).coerceAtLeast(10); prefs.filmPercent = filmPct }, { filmPct = (filmPct + 5).coerceAtMost(100); prefs.filmPercent = filmPct })
         }
+        }
+        if (tv) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) { hazirla() }
+            Column(Modifier.weight(1.25f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) { liste() }
+        } else { hazirla(); liste() }
     }
 
     @Composable

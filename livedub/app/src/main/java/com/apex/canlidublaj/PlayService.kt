@@ -232,9 +232,11 @@ class PlayService : Service() {
                         p
                     }.onSuccess { bulutHata = 0 }.onFailure { e ->
                         bulutHata++
-                        if ((e is ApiError && (e.status == 404 || e.status == 503)) || bulutHata >= 3) {
+                        if ((e is ApiError && (e.status == 404 || e.status == 503 || e.status == 429)) || bulutHata >= 3) {
                             bulut = false
-                            if (!bulutUyari) { bulutUyari = true; warn(if (e is ApiError && e.status == 404) "Doğal ses sunucuda henüz açık değil; telefonun kendi sesi kullanılıyor." else "Doğal ses alınamadı (${e.message}); telefonun kendi sesi kullanılıyor.") }
+                            if (!bulutUyari) { bulutUyari = true; warn(if (e is ApiError && e.status == 404) "Doğal ses sunucuda henüz açık değil; telefonun kendi sesi kullanılıyor."
+                                else if (e is ApiError && e.status == 429) "Bu ayın doğal ses bütçesi doldu; yeni satırlar telefonun sesiyle okunuyor."
+                                else "Doğal ses alınamadı (${e.message}); telefonun kendi sesi kullanılıyor.") }
                         }
                     }.getOrNull() else null) ?: t.render(l.t, v, hiz, RATE)
                     if (pcm != null && i >= clockNext) rendered[i] = pcm

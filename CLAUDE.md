@@ -399,6 +399,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (Ekle), satır sesleri `filesDir/ses/<film>/` altında kalır (film silinince gider), `Decode.kt` Opus/MP3/WAV çözer.
   Depo sınırı (sahip "Limit koyalım"): `LimitedStore`, `FILMLIB_MAX_GB` varsayılan 9 (R2 ücretsiz 10 GB); `usage.json` yazılan
   baytı tutar, dolunca yeni dosya yazılmaz. Cloudflare'de ayrıca $1 Budget Alert (yalnız e-posta).
+  Aylık ses bütçesi (sahip "Limit belirleyelim"): `DUBLAJ_TTS_MONTHLY_USD` varsayılan 10, karakterle tahmin (`DUBLAJ_TTS_CHARS_PER_USD`
+  64000 ≈ 1 $/film), `tts-usage/<ay>.json`; dolunca 429 `tts_budget`, uygulama telefonun sesine geçer, depodaki satırlar çalar.
   Android TV (sahip 2026-11-29: asıl kullanım TV): aynı APK TV'ye kurulur (leanback, banner); TV'de sayfa iki sütun
   (solda hazırlama, sağda filmler). Her sürümde APK "DublajTR-TV-<sürüm>.apk" adıyla verilir.
   Ödeme/satın alma yok (sahip kendisi ayarlayacak). Telif uyarısı sahibe söylendi (dublaj dağıtımı hak gerektirir).

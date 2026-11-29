@@ -117,6 +117,27 @@ test("POST /livedub/tts uçtan uca: istek gövdesi, Opus yanıtı, ikinci istek 
   assert.deepEqual(new Uint8Array(await r2.arrayBuffer()), new Uint8Array([82, 73, 70, 70]));
 });
 
+test("aylık ses bütçesi: dolunca OpenAI'a gidilmez, depodaki satır yine verilir", async () => {
+  const { _setBlobStore } = await import("../src/blobstore.js");
+  const tts = await import("../src/dubtts.js");
+  const mem = memStore(); _setBlobStore(mem); tts._resetHarcama();
+  process.env.OPENAI_API_KEY = "sk-test"; process.env.DUBLAJ_TTS_MONTHLY_USD = "1"; process.env.DUBLAJ_TTS_CHARS_PER_USD = "20";
+  let cagri = 0;
+  globalThis.fetch = (async (url: any, init: any) => { if (String(url).includes("/audio/speech")) { cagri++; return new Response(new Uint8Array([1, 2]), { status: 200 }); } return realFetch(url, init); }) as any;
+  try {
+    await tts.dubTts({ text: "Onbeş karakter.", gender: "m", rank: 0 });          // 15 karakter: sığar
+    await assert.rejects(tts.dubTts({ text: "Yeni bir satır", gender: "m", rank: 0 }), (e: any) => e.code === "tts_budget");
+    const tekrar = await tts.dubTts({ text: "Onbeş karakter.", gender: "m", rank: 0 }); // depoda: bütçe gerekmez
+    assert.equal(tekrar.cached, true); assert.equal(cagri, 1);
+    assert.equal((await tts.ttsHarcama()).chars, 15);
+    await tts.harcamaYaz(); tts._resetHarcama();
+    assert.equal((await tts.ttsHarcama()).chars, 15); // kalıcı
+  } finally {
+    globalThis.fetch = realFetch; _setBlobStore(undefined); tts._resetHarcama();
+    delete process.env.OPENAI_API_KEY; delete process.env.DUBLAJ_TTS_MONTHLY_USD; delete process.env.DUBLAJ_TTS_CHARS_PER_USD;
+  }
+});
+
 test("depo sınırı: dolunca yeni dosya yazılmaz, okuma sürer, kullanım kalıcı", async () => {
   const { LimitedStore, StoreFullError } = await import("../src/blobstore.js");
   const mem = memStore();

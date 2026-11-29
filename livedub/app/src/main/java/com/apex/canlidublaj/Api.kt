@@ -47,6 +47,18 @@ object Api {
 data class PrepareState(val id: String, val state: String, val step: String, val progress: Double, val title: String, val error: String, val script: JSONObject?)
 
 object FilmApi {
+    /** Satır sesi: sunucu OpenAI ile WAV üretir (anahtar sunucuda). Hata = ApiError. */
+    fun tts(token: String, text: String, gender: String, rank: Int, emotion: String, speed: Float): ByteArray {
+        val b = JSONObject().put("text", text).put("gender", if (gender == "m" || gender == "f") gender else "?").put("rank", rank.coerceIn(0, 50)).put("speed", speed.toDouble())
+        if (emotion.isNotBlank()) b.put("emotion", emotion.take(40))
+        val req = Request.Builder().url(url("/livedub/tts")).header("authorization", "Bearer $token").post(b.toString().toRequestBody(JSON)).build()
+        ttsHttp.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) { val j = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrDefault(JSONObject()); throw ApiError(r.code, j.optString("error", "Ses alınamadı (HTTP ${r.code})")) }
+            return r.body!!.bytes()
+        }
+    }
+    private val ttsHttp = okhttp3.OkHttpClient.Builder().callTimeout(35, java.util.concurrent.TimeUnit.SECONDS).build()
+
     private val JSON = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path

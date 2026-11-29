@@ -82,3 +82,24 @@ test("cleanLine strips labels, quotes and think blocks", () => {
   assert.equal(cleanLine('<think>hmm</think> Türkçe: "Hadi gidelim!"'), "Hadi gidelim!");
   assert.equal(cleanLine("**Seni seviyorum.**"), "Seni seviyorum.");
 });
+
+// DublajTR OpenAI sesi (sahip 2026-11-29)
+test("POST /livedub/tts: OpenAI'ye karaktere göre ses ve duygu talimatı gider, WAV döner", async () => {
+  const { sesSec, talimat } = await import("../src/dubtts.js");
+  assert.equal(sesSec("m", 0), "onyx"); assert.equal(sesSec("f", 1), "coral"); assert.equal(sesSec("?", 0), "onyx");
+  assert.match(talimat("öfkeli", 1.3), /öfkeli/); assert.match(talimat("öfkeli", 1.3), /hızlı/);
+});
+test("POST /livedub/tts uçtan uca: istek gövdesi ve WAV yanıtı", async () => {
+  const token = await enroll();
+  process.env.OPENAI_API_KEY = "sk-test";
+  let giden: any = null;
+  globalThis.fetch = (async (url: any, init: any) => {
+    if (String(url).includes("/audio/speech")) { giden = JSON.parse(init.body); return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 }); }
+    return realFetch(url, init);
+  }) as any;
+  const r = await realFetch(`${base}/livedub/tts`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ text: "Merhaba", gender: "f", rank: 0, emotion: "korkmuş", speed: 1.2 }) });
+  globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-type"), "audio/wav");
+  assert.equal(giden.voice, "nova"); assert.equal(giden.response_format, "wav"); assert.match(giden.instructions, /korkmuş/);
+});

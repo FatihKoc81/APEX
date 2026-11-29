@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import java.io.File
 
-data class FilmLine(val s: Long, val e: Long, val t: String, val sp: String, val g: String)
+data class FilmLine(val s: Long, val e: Long, val t: String, val sp: String, val g: String, val d: String = "")
 data class Film(val id: String, val title: String, val year: Int, val sourceLanguage: String, val lines: List<FilmLine>, val speakers: List<Pair<String, String>>)
 data class FilmInfo(val id: String, val title: String, val lines: Int, val speakers: Int)
 
@@ -23,7 +23,7 @@ object FilmStore {
 
     fun parse(id: String, j: JSONObject): Film {
         val arr = j.getJSONArray("lines")
-        val lines = (0 until arr.length()).map { k -> arr.getJSONObject(k).let { FilmLine(it.getLong("s"), it.getLong("e"), it.getString("t"), it.optString("sp", "?"), it.optString("g", "?")) } }
+        val lines = (0 until arr.length()).map { k -> arr.getJSONObject(k).let { FilmLine(it.getLong("s"), it.getLong("e"), it.getString("t"), it.optString("sp", "?"), it.optString("g", "?"), it.optString("d", "")) } }
             .sortedBy { it.s }
         val sp = j.optJSONArray("speakers")
         val speakers = if (sp == null) emptyList() else (0 until sp.length()).map { k -> sp.getJSONObject(k).let { it.getString("name") to it.optString("g", "?") } }

@@ -384,6 +384,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   with versionCode 400 and handed to the owner as a file. CI's versionCode offset is now +200 so later CI builds
   (run 286 → 486) still update over it. Until CI runs again, "Güncellemeleri denetle" offers the older v285 (downgrade).
 
+- DublajTR (livedub/, eski adı Canlı Dublaj; 2026-11-29): Anlık dublaj sekmesi kaldırıldı, yalnız Film dublajı. Film satırları
+  sunucuda OpenAI gpt-4o-mini-tts ile seslendirilir (`POST /livedub/tts`, `server/src/dubtts.ts`; erkek onyx/ash/echo…,
+  kadın nova/coral/shimmer…, satırın duygusu `d` alanından talimat olarak; ücretli, sahip onayı 2026-11-29, `DUBLAJ_TTS_MODEL`,
+  `DUBLAJ_TTS_RATE_PER_MIN`). Sunucu yoksa/hata verirse telefonun Google TTS sesine düşülür. Film senaryosuna `d` (duygu) eklendi.
+  YouTube adı telefonda oEmbed ile alınır; "YouTube" ya da <60 satırlık sonuç "Film bulunamadı" sayılır. Sunucu kısmı GitHub
+  kısıtlaması yüzünden henüz canlıda değil (Render GitHub'a erişemiyor).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

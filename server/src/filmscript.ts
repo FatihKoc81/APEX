@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 import { registerActivity } from "./keepalive.js";
 
 export type Cue = { s: number; e: number; t: string };
-export type ScriptLine = Cue & { sp: string; g: "m" | "f" | "?" };
+export type ScriptLine = Cue & { sp: string; g: "m" | "f" | "?"; d?: string };
 export type FilmScript = { title: string; year?: number; sourceLanguage: string; lines: ScriptLine[]; speakers: { name: string; g: string; lines: number }[] };
 
 export type PrepareInput = { link?: string; title?: string; year?: number; subtitle?: string; subtitleName?: string };
@@ -142,8 +142,9 @@ export const SCRIPT_SYSTEM_PROMPT =
   "(1) satırı söyleyen karakteri bul (bilinen filmlerde oyuncu/karakter adını kullan, emin değilsen sahnedeki konuşma sırasına göre tutarlı bir ad ver, ör. 'Adam 1'), " +
   "(2) karakterin cinsiyetini yaz: m (erkek), f (kadın) veya ? , " +
   "(3) satırın doğal, konuşma dilinde, sesli okunacak Türkçesini yaz; satır zaten Türkçeyse aynen bırak. Türkçe metin orijinal kadar kısa olmalı. " +
+  "(4) satırın sahnedeki duygusunu 1-3 kelimeyle yaz (ör. sakin, öfkeli, korkmuş, fısıltı, alaycı, heyecanlı, üzgün, bağırarak); seslendirmede kullanılacak. " +
   "YALNIZCA şu biçimde JSON dizi döndür, her giriş için bir öğe, aynı sırada: " +
-  '[{"i":1,"sp":"Karakter","g":"m","t":"Türkçe metin"}]';
+  '[{"i":1,"sp":"Karakter","g":"m","t":"Türkçe metin","d":"sakin"}]';
 
 /** Builds the dub script batch by batch. */
 export async function buildScript(film: { title: string; year?: number }, cues: Cue[], sourceLanguage: string, opts: { provider?: ProviderId; batch?: number; concurrency?: number; onProgress?: (done: number) => void; requestId?: string } = {}): Promise<FilmScript> {
@@ -173,7 +174,8 @@ export async function buildScript(film: { title: string; year?: number }, cues: 
       const p = parsed.find(x => Number(x?.i) === j + 1) ?? parsed[j];
       const g = String(p?.g ?? "?").toLowerCase();
       const t = String(p?.t ?? "").trim() || (sourceLanguage === "tr" ? c.t : "");
-      if (t) out.push({ ...c, t, sp: String(p?.sp ?? "?").slice(0, 40) || "?", g: g === "m" || g === "f" ? g : "?" });
+      const d = String(p?.d ?? "").replace(/[^\p{L}\s,-]/gu, "").trim().slice(0, 30);
+      if (t) out.push({ ...c, t, sp: String(p?.sp ?? "?").slice(0, 40) || "?", g: g === "m" || g === "f" ? g : "?", ...(d ? { d } : {}) });
     });
     results[n] = out;
     done += part.length;

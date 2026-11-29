@@ -205,8 +205,9 @@ class PlayService : Service() {
         if (!t.start()) { warn(t.error); return }
         val f = film ?: return
         val voices = castVoices(f.speakers)
-        val edge = EdgeTts(this) // doğal ses; ulaşılamazsa yerel sese düşülür
-        var edgeUyari = false
+        // Sahip 2026-11-29 "OpenAI ile hazırla": her satır sunucuda OpenAI ile, karakterin sesi ve satırın duygusuyla seslendirilir.
+        // Sunucu yeni sürüme geçmemişse (404) ya da ulaşılamazsa telefonun kendi sesine düşülür.
+        var bulut = true; var bulutHata = 0; var bulutUyari = false
         val narrator = Speakers.Voice(0, false, 0, 1.0f)
         while (running) {
             val from = clockNext
@@ -219,9 +220,16 @@ class PlayService : Service() {
                     val slot = min(l.e - l.s, (f.lines.getOrNull(i + 1)?.s ?: l.e + 2000) - l.s)
                     val v = voices[l.sp] ?: narrator
                     val hiz = fitRate(l.t.length, slot)
-                    val pcm = edge.render(l.t, v, hiz, RATE) ?: t.render(l.t, v, hiz, RATE).also {
-                        if (!edge.kullanilabilir && !edgeUyari) { edgeUyari = true; warn("Doğal ses servisine ulaşılamadı; telefonun kendi sesi kullanılıyor.") }
-                    }
+                    val pcm = (if (bulut) runCatching {
+                        val wav = FilmApi.tts(prefs.token, l.t, l.g, v.voiceIndex, l.d, hiz)
+                        (Audio.readWav(wav) ?: error("Geçersiz ses")).let { w -> Audio.resample(w.samples, w.sampleRate, RATE) }
+                    }.onSuccess { bulutHata = 0 }.onFailure { e ->
+                        bulutHata++
+                        if ((e is ApiError && (e.status == 404 || e.status == 503)) || bulutHata >= 3) {
+                            bulut = false
+                            if (!bulutUyari) { bulutUyari = true; warn(if (e is ApiError && e.status == 404) "Doğal ses sunucuda henüz açık değil; telefonun kendi sesi kullanılıyor." else "Doğal ses alınamadı (${e.message}); telefonun kendi sesi kullanılıyor.") }
+                        }
+                    }.getOrNull() else null) ?: t.render(l.t, v, hiz, RATE)
                     if (pcm != null && i >= clockNext) rendered[i] = pcm
                     did = true
                     break

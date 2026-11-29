@@ -17,6 +17,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
+import { DubTtsError, dubTts } from "./dubtts.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -302,6 +303,21 @@ export function createApp() {
     if (!job) return res.status(404).json({ error: "Hazırlık bulunamadı (sunucu yeniden başlamış olabilir). Tekrar hazırlayın.", code: "job_not_found" });
     const { device: _d, created: _c, ...rest } = job;
     return res.json(rest);
+  });
+
+  // DublajTR satır sesi (OpenAI, ücretli; sahip onayı 2026-11-29). Film başına ~1500 satır; cihaz başına dakikada 120.
+  const ttsSchema = z.object({ text: z.string().trim().min(1).max(600), gender: z.enum(["m", "f", "?"]).default("?"), rank: z.number().int().min(0).max(50).default(0), emotion: z.string().max(40).optional(), speed: z.number().min(0.5).max(2).optional() });
+  app.post("/livedub/tts", requireDevice, rateLimit({ name: "dublaj-tts", windowMs: 60_000, max: Number(process.env.DUBLAJ_TTS_RATE_PER_MIN || 120), key: deviceKey }), async (req, res) => {
+    const p = ttsSchema.safeParse(req.body);
+    if (!p.success) return res.status(400).json({ error: "Geçersiz ses isteği", code: "invalid_request" });
+    try {
+      const wav = await dubTts({ ...p.data, requestId: (req as any).requestId });
+      res.setHeader("content-type", "audio/wav"); res.setHeader("cache-control", "no-store");
+      return res.send(wav);
+    } catch (e: any) {
+      if (e instanceof DubTtsError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
   });
 
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));

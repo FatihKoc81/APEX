@@ -40,11 +40,49 @@ class DiskStore implements BlobStore {
   async put(key: string, body: Buffer) { const p = this.path(key); await mkdir(dirname(p), { recursive: true }); await writeFile(p, body); }
 }
 
+/** Sert sınır (sahip 2026-11-29 "Limit koyalım"): R2'nin ücretsiz 10 GB'ı aşılmasın. Yazılan bayt `usage.json`'da tutulur;
+ * FILMLIB_MAX_GB (varsayılan 9) dolunca yeni dosya yazılmaz: depodaki filmler okunmaya devam eder, yeni satırlar yine seslendirilir
+ * ama depolanmaz. Cloudflare'in kendisinde harcama tavanı yok, yalnız e-posta uyarısı (Budget Alert) var. */
+export class LimitedStore implements BlobStore {
+  readonly kind: "r2" | "disk";
+  private used: number | undefined;
+  private dirty = false;
+  private timer: NodeJS.Timeout | undefined;
+  constructor(private inner: BlobStore, private maxBytes: number) { this.kind = inner.kind; }
+  get(key: string) { return this.inner.get(key); }
+  async usedBytes(): Promise<number> {
+    if (this.used === undefined) {
+      const raw = await this.inner.get("usage.json").catch(() => null);
+      this.used = raw ? Number(JSON.parse(raw.toString("utf8")).bytes) || 0 : 0;
+    }
+    return this.used;
+  }
+  full() { return this.usedBytes().then(u => u >= this.maxBytes); }
+  async put(key: string, body: Buffer, contentType: string) {
+    const isIndex = key === "lib/index.json";
+    if (!isIndex && (await this.usedBytes()) + body.length > this.maxBytes) throw new StoreFullError();
+    await this.inner.put(key, body, contentType);
+    if (!isIndex) { this.used = (this.used ?? 0) + body.length; this.dirty = true; this.schedule(); }
+  }
+  private schedule() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, 30_000);
+    this.timer.unref?.();
+  }
+  async flush() {
+    if (!this.dirty) return;
+    this.dirty = false;
+    await this.inner.put("usage.json", Buffer.from(JSON.stringify({ bytes: this.used, at: new Date().toISOString() })), "application/json").catch(() => { this.dirty = true; });
+  }
+}
+export class StoreFullError extends Error { constructor() { super("Depo dolu (FILMLIB_MAX_GB)"); } }
+
 let store: BlobStore | undefined;
 export function blobStore(): BlobStore {
   if (store) return store;
   const { R2_ACCOUNT_ID: a, R2_ACCESS_KEY_ID: k, R2_SECRET_ACCESS_KEY: s, R2_BUCKET: b } = process.env;
-  store = a && k && s && b ? new R2Store(a, k, s, b) : new DiskStore(process.env.FILMLIB_DIR || join(process.cwd(), "data", "filmlib"));
+  const inner = a && k && s && b ? new R2Store(a, k, s, b) : new DiskStore(process.env.FILMLIB_DIR || join(process.cwd(), "data", "filmlib"));
+  store = new LimitedStore(inner, Number(process.env.FILMLIB_MAX_GB || 9) * 1024 ** 3);
   return store;
 }
 /** Testler için. */

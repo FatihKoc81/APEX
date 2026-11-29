@@ -117,6 +117,20 @@ test("POST /livedub/tts uçtan uca: istek gövdesi, Opus yanıtı, ikinci istek 
   assert.deepEqual(new Uint8Array(await r2.arrayBuffer()), new Uint8Array([82, 73, 70, 70]));
 });
 
+test("depo sınırı: dolunca yeni dosya yazılmaz, okuma sürer, kullanım kalıcı", async () => {
+  const { LimitedStore, StoreFullError } = await import("../src/blobstore.js");
+  const mem = memStore();
+  const st = new LimitedStore(mem, 10);
+  await st.put("tts/a.ogg", Buffer.alloc(6), "audio/ogg");
+  await assert.rejects(st.put("tts/b.ogg", Buffer.alloc(6), "audio/ogg"), StoreFullError);
+  await st.put("lib/index.json", Buffer.alloc(50), "application/json"); // liste her zaman güncellenir
+  assert.equal((await st.get("tts/a.ogg"))!.length, 6);
+  assert.equal(await st.full(), false);
+  await st.flush();
+  const st2 = new LimitedStore(mem, 10);
+  assert.equal(await st2.usedBytes(), 6);
+});
+
 test("film kütüphanesi: kaydet, listele, aynı film ikinci kez hazırlanmaz", async () => {
   const { _setBlobStore } = await import("../src/blobstore.js");
   const lib = await import("../src/filmlib.js");

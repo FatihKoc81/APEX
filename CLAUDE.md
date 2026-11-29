@@ -397,6 +397,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   TTS artık Ogg Opus ve içerik özetiyle `tts/<sha256>.ogg` olarak depolanır (hız 0.05 adım); aynı satır ikinci kez OpenAI'a
   gitmez (`x-dublaj-cache: hit`). `GET /livedub/library`, `GET /livedub/library/:id`. Uygulama: "Hazır filmler" penceresi
   (Ekle), satır sesleri `filesDir/ses/<film>/` altında kalır (film silinince gider), `Decode.kt` Opus/MP3/WAV çözer.
+  Depo sınırı (sahip "Limit koyalım"): `LimitedStore`, `FILMLIB_MAX_GB` varsayılan 9 (R2 ücretsiz 10 GB); `usage.json` yazılan
+  baytı tutar, dolunca yeni dosya yazılmaz. Cloudflare'de ayrıca $1 Budget Alert (yalnız e-posta).
   Android TV (sahip 2026-11-29: asıl kullanım TV): aynı APK TV'ye kurulur (leanback, banner); TV'de sayfa iki sütun
   (solda hazırlama, sağda filmler). Her sürümde APK "DublajTR-TV-<sürüm>.apk" adıyla verilir.
   Ödeme/satın alma yok (sahip kendisi ayarlayacak). Telif uyarısı sahibe söylendi (dublaj dağıtımı hak gerektirir).

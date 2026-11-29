@@ -12,6 +12,7 @@ import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError, ImageRef
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
 import { FilmError, getJob, startPrepare } from "./filmscript.js";
+import { getLibraryScript, listLibrary } from "./filmlib.js";
 import { AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
@@ -311,13 +312,25 @@ export function createApp() {
     const p = ttsSchema.safeParse(req.body);
     if (!p.success) return res.status(400).json({ error: "Geçersiz ses isteği", code: "invalid_request" });
     try {
-      const wav = await dubTts({ ...p.data, requestId: (req as any).requestId });
-      res.setHeader("content-type", "audio/wav"); res.setHeader("cache-control", "no-store");
-      return res.send(wav);
+      const out = await dubTts({ ...p.data, requestId: (req as any).requestId });
+      res.setHeader("content-type", out.contentType); res.setHeader("cache-control", "no-store"); res.setHeader("x-dublaj-cache", out.cached ? "hit" : "miss");
+      return res.send(out.audio);
     } catch (e: any) {
       if (e instanceof DubTtsError) return res.status(e.status).json({ error: e.message, code: e.code });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
     }
+  });
+
+  // Ortak film kütüphanesi: bir kez hazırlanmış filmler herkese açık, ücretsiz (sesleri de depoda).
+  app.get("/livedub/library", requireDevice, async (_req, res) => {
+    try { return res.json({ films: await listLibrary() }); }
+    catch { return res.status(502).json({ error: "Film kütüphanesine ulaşılamadı", code: "library_unavailable" }); }
+  });
+  app.get("/livedub/library/:id", requireDevice, async (req, res) => {
+    try {
+      const script = await getLibraryScript(String(req.params.id));
+      return script ? res.json({ id: req.params.id, script }) : res.status(404).json({ error: "Film kütüphanede yok", code: "not_found" });
+    } catch { return res.status(502).json({ error: "Film kütüphanesine ulaşılamadı", code: "library_unavailable" }); }
   });
 
   app.get("/agents", requireDevice, (_req, res) => res.json(orgChart()));

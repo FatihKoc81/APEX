@@ -240,6 +240,8 @@ class MainActivity : ComponentActivity() {
         var access by remember { mutableStateOf(PlayService.hasAccess(this@MainActivity)) }
         var offset by remember { mutableIntStateOf(prefs.offsetMs) }
         var filmPct by remember { mutableIntStateOf(prefs.filmPercent) }
+        var kutuphane by remember { mutableStateOf<List<FilmApi.LibFilm>?>(null) }
+        var kutuphaneDurum by remember { mutableStateOf("") }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); access = PlayService.hasAccess(this@MainActivity); offset = prefs.offsetMs } }
@@ -263,11 +265,50 @@ class MainActivity : ComponentActivity() {
                         runCatching { subtitleLauncher.launch(arrayOf("*/*")) }.onFailure { error = "Dosya seçici açılamadı" }
                     }
                 }
+                FocusButton("Hazır filmler", modifier = Modifier.fillMaxWidth().height(46.dp), color = Color(0xFF1B2A44), fontSize = 15) {
+                    kutuphaneDurum = "Yükleniyor…"; kutuphane = emptyList()
+                    Thread {
+                        val r = runCatching { FilmApi.library(prefs.token) }
+                        runOnUiThread { r.onSuccess { kutuphane = it; kutuphaneDurum = if (it.isEmpty()) "Henüz kimse film hazırlamadı." else "" }.onFailure { kutuphaneDurum = it.message ?: "Liste alınamadı" } }
+                    }.start()
+                }
                 if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B), maxLines = 2)
                 jobs.values.filter { it.state != "done" }.toList().takeLast(2).forEach { j ->
                     Text(maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, text = if (j.state == "failed") "✗ ${j.title}: ${j.error}" else "… ${j.title.ifBlank { "Film" }}: ${j.step} ${if (j.progress > 0) "%${(j.progress * 100).toInt()}" else ""}",
                         color = if (j.state == "failed") Color(0xFFFFB74D) else Muted, fontSize = 15.sp)
                 }
+        }
+
+        kutuphane?.let { liste ->
+            AlertDialog(
+                onDismissRequest = { kutuphane = null },
+                confirmButton = { TextButton(onClick = { kutuphane = null }) { Text("Kapat") } },
+                title = { Text("Hazır filmler") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Başkalarının hazırladığı filmler. Ücretsiz; sesi bir kez inen film telefonda kalır.", color = Muted, fontSize = 13.sp)
+                        if (kutuphaneDurum.isNotEmpty()) Text(kutuphaneDurum, color = Muted)
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(liste.size) { k -> val lf = liste[k]
+                            val var_ = FilmStore.has(this@MainActivity, lf.id)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(lf.title + if (lf.year > 0) " (${lf.year})" else "", fontSize = 16.sp)
+                                    Text("${lf.lines} satır · ${lf.speakers} karakter", color = Muted, fontSize = 12.sp)
+                                }
+                                if (var_) Text("✓ Ekli", color = Muted) else FocusButton("Ekle") {
+                                    kutuphaneDurum = "${lf.title} alınıyor…"
+                                    Thread {
+                                        val r = runCatching { FilmStore.save(this@MainActivity, lf.id, FilmApi.libraryScript(prefs.token, lf.id)) }
+                                        runOnUiThread {
+                                            r.onSuccess { Prepare.refresh(this@MainActivity); kutuphaneDurum = "${lf.title} eklendi. Başlat'a basıp filmi açın."; kutuphane = liste.toList() }
+                                                .onFailure { kutuphaneDurum = it.message ?: "Alınamadı" }
+                                        }
+                                    }.start()
+                                }
+                            }
+                        } }
+                    }
+                })
         }
 
         if (!access) Card(colors = CardDefaults.cardColors(containerColor = Panel)) {

@@ -47,7 +47,7 @@ object Api {
 data class PrepareState(val id: String, val state: String, val step: String, val progress: Double, val title: String, val error: String, val script: JSONObject?)
 
 object FilmApi {
-    /** Satır sesi: sunucu OpenAI ile WAV üretir (anahtar sunucuda). Hata = ApiError. */
+    /** Satır sesi (Ogg Opus; eski sunucu WAV): sunucu deposundan ya da OpenAI ile (anahtar sunucuda). Hata = ApiError. */
     fun tts(token: String, text: String, gender: String, rank: Int, emotion: String, speed: Float): ByteArray {
         val b = JSONObject().put("text", text).put("gender", if (gender == "m" || gender == "f") gender else "?").put("rank", rank.coerceIn(0, 50)).put("speed", speed.toDouble())
         if (emotion.isNotBlank()) b.put("emotion", emotion.take(40))
@@ -57,6 +57,28 @@ object FilmApi {
             return r.body!!.bytes()
         }
     }
+    data class LibFilm(val id: String, val title: String, val year: Int, val lines: Int, val speakers: Int)
+
+    /** Ortak kütüphane: başkalarının hazırladığı filmler (ücretsiz). */
+    fun library(token: String): List<LibFilm> {
+        val req = Request.Builder().url(url("/livedub/library")).header("authorization", "Bearer $token").build()
+        http.newCall(req).execute().use { r ->
+            val j = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrDefault(JSONObject())
+            if (!r.isSuccessful) throw ApiError(r.code, if (r.code == 404) "Kütüphane sunucuda henüz açık değil." else j.optString("error", "Sunucu hatası (HTTP ${r.code})"))
+            val a = j.optJSONArray("films") ?: JSONArray()
+            return (0 until a.length()).map { a.getJSONObject(it).let { f -> LibFilm(f.getString("id"), f.optString("title"), f.optInt("year"), f.optInt("lines"), f.optInt("speakers")) } }
+        }
+    }
+
+    fun libraryScript(token: String, id: String): JSONObject {
+        val req = Request.Builder().url(url("/livedub/library/$id")).header("authorization", "Bearer $token").build()
+        http.newCall(req).execute().use { r ->
+            val j = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrDefault(JSONObject())
+            if (!r.isSuccessful) throw ApiError(r.code, j.optString("error", "Sunucu hatası (HTTP ${r.code})"))
+            return j.getJSONObject("script")
+        }
+    }
+
     private val ttsHttp = okhttp3.OkHttpClient.Builder().callTimeout(35, java.util.concurrent.TimeUnit.SECONDS).build()
 
     private val JSON = "application/json; charset=utf-8".toMediaType()

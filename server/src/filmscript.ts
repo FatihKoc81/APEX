@@ -7,13 +7,14 @@ import { randomBytes } from "node:crypto";
 import { chat, type ProviderId } from "./llm.js";
 import { log, sanitizeError } from "./logger.js";
 import { registerActivity } from "./keepalive.js";
+import { findInLibrary, saveToLibrary } from "./filmlib.js";
 
 export type Cue = { s: number; e: number; t: string };
 export type ScriptLine = Cue & { sp: string; g: "m" | "f" | "?"; d?: string };
 export type FilmScript = { title: string; year?: number; sourceLanguage: string; lines: ScriptLine[]; speakers: { name: string; g: string; lines: number }[] };
 
 export type PrepareInput = { link?: string; title?: string; year?: number; subtitle?: string; subtitleName?: string };
-type Job = { id: string; state: "running" | "done" | "failed"; step: string; progress: number; title?: string; error?: string; script?: FilmScript; created: number; device: string };
+type Job = { id: string; state: "running" | "done" | "failed"; step: string; progress: number; title?: string; error?: string; script?: FilmScript; libraryId?: string; fromLibrary?: boolean; created: number; device: string };
 
 export class FilmError extends Error { constructor(public status: number, public code: string, message: string) { super(message); } }
 
@@ -224,6 +225,13 @@ export function startPrepare(input: PrepareInput, device: string, provider?: Pro
       } else {
         film = await resolveTitle(input);
         job.title = film.title;
+        const lib = await findInLibrary(film.title, film.year).catch(() => null);
+        if (lib) {
+          job.script = lib.script; job.libraryId = lib.id; job.fromLibrary = true; job.title = lib.script.title;
+          job.state = "done"; job.step = "Hazır (kütüphaneden)"; job.progress = 1;
+          log.info("film.from_library", { requestId, id: lib.id });
+          return;
+        }
         job.step = "Altyazı aranıyor…";
         sub = await findSubtitles(film);
       }
@@ -233,6 +241,7 @@ export function startPrepare(input: PrepareInput, device: string, provider?: Pro
       job.step = sub.language === "tr" ? "Konuşmacılar belirleniyor…" : "Türkçeye çevriliyor ve konuşmacılar belirleniyor…";
       const script = await buildScript(film, cues, sub.language, { provider, requestId, onProgress: d => { job.progress = d / cues.length; } });
       if (script.lines.length < cues.length * 0.5) throw new FilmError(502, "script_failed", "Çeviri yarıda kaldı (ücretsiz model sınırı). Biraz sonra tekrar deneyin.");
+      job.libraryId = (await saveToLibrary(script)) ?? undefined;
       job.script = script; job.state = "done"; job.step = "Hazır"; job.progress = 1;
       log.info("film.prepared", { requestId, lines: script.lines.length, speakers: script.speakers.length, lang: sub.language });
     } catch (e: any) {

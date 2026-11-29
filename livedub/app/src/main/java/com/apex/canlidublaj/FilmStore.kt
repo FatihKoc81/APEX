@@ -13,7 +13,10 @@ object FilmStore {
     private fun dir(ctx: Context) = File(ctx.filesDir, "films").apply { mkdirs() }
 
     fun save(ctx: Context, id: String, script: JSONObject) { File(dir(ctx), "$id.json").writeText(script.toString()) }
-    fun delete(ctx: Context, id: String) { File(dir(ctx), "$id.json").delete() }
+    fun delete(ctx: Context, id: String) { File(dir(ctx), "$id.json").delete(); sesDir(ctx, id).deleteRecursively() }
+    /** İnen satır sesleri: film silinene kadar telefonda kalır, internet ve ücret gerekmez. */
+    fun sesDir(ctx: Context, id: String) = File(ctx.filesDir, "ses/$id")
+    fun has(ctx: Context, id: String) = File(dir(ctx), "$id.json").exists()
 
     fun list(ctx: Context): List<FilmInfo> = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()
         .sortedByDescending { it.lastModified() }

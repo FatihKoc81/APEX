@@ -89,7 +89,13 @@ test("POST /livedub/tts: OpenAI'ye karaktere göre ses ve duygu talimatı gider,
   assert.equal(sesSec("m", 0), "onyx"); assert.equal(sesSec("f", 1), "coral"); assert.equal(sesSec("?", 0), "onyx");
   assert.match(talimat("öfkeli", 1.3), /öfkeli/); assert.match(talimat("öfkeli", 1.3), /hızlı/);
 });
-test("POST /livedub/tts uçtan uca: istek gövdesi ve WAV yanıtı", async () => {
+function memStore() {
+  const m = new Map<string, Buffer>();
+  return { kind: "disk" as const, m, get: async (k: string) => m.get(k) ?? null, put: async (k: string, b: Buffer) => { m.set(k, b); } };
+}
+test("POST /livedub/tts uçtan uca: istek gövdesi, Opus yanıtı, ikinci istek depodan (ücretsiz)", async () => {
+  const { _setBlobStore } = await import("../src/blobstore.js");
+  const mem = memStore(); _setBlobStore(mem);
   const token = await enroll();
   process.env.OPENAI_API_KEY = "sk-test";
   let giden: any = null;
@@ -97,9 +103,45 @@ test("POST /livedub/tts uçtan uca: istek gövdesi ve WAV yanıtı", async () =>
     if (String(url).includes("/audio/speech")) { giden = JSON.parse(init.body); return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 }); }
     return realFetch(url, init);
   }) as any;
-  const r = await realFetch(`${base}/livedub/tts`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ text: "Merhaba", gender: "f", rank: 0, emotion: "korkmuş", speed: 1.2 }) });
-  globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
+  const istek = () => realFetch(`${base}/livedub/tts`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ text: "Merhaba", gender: "f", rank: 0, emotion: "korkmuş", speed: 1.21 }) });
+  const r = await istek();
   assert.equal(r.status, 200);
-  assert.equal(r.headers.get("content-type"), "audio/wav");
-  assert.equal(giden.voice, "nova"); assert.equal(giden.response_format, "wav"); assert.match(giden.instructions, /korkmuş/);
+  assert.equal(r.headers.get("content-type"), "audio/ogg");
+  assert.equal(r.headers.get("x-dublaj-cache"), "miss");
+  assert.equal(giden.voice, "nova"); assert.equal(giden.response_format, "opus"); assert.equal(giden.speed, 1.2); assert.match(giden.instructions, /korkmuş/);
+  assert.equal(mem.m.size, 1);
+  giden = null; delete process.env.OPENAI_API_KEY; // anahtar olmasa da depodaki ses verilir
+  const r2 = await istek();
+  globalThis.fetch = realFetch; _setBlobStore(undefined);
+  assert.equal(r2.status, 200); assert.equal(r2.headers.get("x-dublaj-cache"), "hit"); assert.equal(giden, null);
+  assert.deepEqual(new Uint8Array(await r2.arrayBuffer()), new Uint8Array([82, 73, 70, 70]));
+});
+
+test("film kütüphanesi: kaydet, listele, aynı film ikinci kez hazırlanmaz", async () => {
+  const { _setBlobStore } = await import("../src/blobstore.js");
+  const lib = await import("../src/filmlib.js");
+  const mem = memStore(); _setBlobStore(mem); lib._resetLibraryCache();
+  assert.equal(lib.filmSlug("Başlangıç (Inception)", 2010), "baslangic-inception-2010");
+  const lines = Array.from({ length: 80 }, (_, i) => ({ s: i * 1000, e: i * 1000 + 800, t: "Satır " + i, sp: "Cobb", g: "m" as const }));
+  const script = { title: "Inception", year: 2010, sourceLanguage: "en", lines, speakers: [{ name: "Cobb", g: "m", lines: 80 }] };
+  assert.equal(await lib.saveToLibrary({ ...script, lines: lines.slice(0, 10) }), null); // çok kısa: kaydedilmez
+  assert.equal(await lib.saveToLibrary(script), "inception-2010");
+  assert.equal(await lib.saveToLibrary({ ...script, sourceLanguage: "tr" }), "inception-2010"); // ilki korunur
+  assert.equal((await lib.getLibraryScript("inception-2010"))!.sourceLanguage, "en");
+  assert.equal((await lib.findInLibrary("inception"))!.id, "inception-2010");
+  assert.equal(await lib.findInLibrary("Inception", 1999), null);
+  const token = await enroll();
+  const r = await realFetch(`${base}/livedub/library`, { headers: { authorization: `Bearer ${token}` } });
+  const j = await r.json() as any;
+  assert.equal(j.films.length, 1); assert.equal(j.films[0].title, "Inception"); assert.equal(j.films[0].lines, 80);
+  const r2 = await realFetch(`${base}/livedub/library/inception-2010`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(((await r2.json()) as any).script.lines.length, 80);
+  assert.equal((await realFetch(`${base}/livedub/library/yok`, { headers: { authorization: `Bearer ${token}` } })).status, 404);
+  // Hazırla: ad kütüphanede varsa altyazı aranmaz, iş hemen biter
+  const p = await realFetch(`${base}/livedub/prepare`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ title: "Inception" }) });
+  const { id } = await p.json() as any;
+  let st: any;
+  for (let i = 0; i < 20; i++) { st = await (await realFetch(`${base}/livedub/prepare/${id}`, { headers: { authorization: `Bearer ${token}` } })).json(); if (st.state !== "running") break; await new Promise(r => setTimeout(r, 20)); }
+  _setBlobStore(undefined); lib._resetLibraryCache();
+  assert.equal(st.state, "done"); assert.equal(st.fromLibrary, true); assert.equal(st.libraryId, "inception-2010"); assert.equal(st.script.lines.length, 80);
 });

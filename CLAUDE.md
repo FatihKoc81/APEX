@@ -390,6 +390,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `DUBLAJ_TTS_RATE_PER_MIN`). Sunucu yoksa/hata verirse telefonun Google TTS sesine düşülür. Film senaryosuna `d` (duygu) eklendi.
   YouTube adı telefonda oEmbed ile alınır; "YouTube" ya da <60 satırlık sonuç "Film bulunamadı" sayılır. Sunucu kısmı GitHub
   kısıtlaması yüzünden henüz canlıda değil (Render GitHub'a erişemiyor).
+- Ortak film kütüphanesi (sahip 2026-11-29: "bir filme bir defa para verilsin, 1000 kişi izlese de"): `server/src/blobstore.ts`
+  (Cloudflare R2: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`; yoksa yerel disk `FILMLIB_DIR`,
+  Render'da her deploy'da silinir) + `server/src/filmlib.ts`. Hazırlanan senaryo `lib/films/<slug>.json` + `lib/index.json`
+  (≥60 satır, aynı slug varsa ilki kalır); "Hazırla" adı kütüphanede bulursa altyazı/çeviri yapmadan biter (`fromLibrary`).
+  TTS artık Ogg Opus ve içerik özetiyle `tts/<sha256>.ogg` olarak depolanır (hız 0.05 adım); aynı satır ikinci kez OpenAI'a
+  gitmez (`x-dublaj-cache: hit`). `GET /livedub/library`, `GET /livedub/library/:id`. Uygulama: "Hazır filmler" penceresi
+  (Ekle), satır sesleri `filesDir/ses/<film>/` altında kalır (film silinince gider), `Decode.kt` Opus/MP3/WAV çözer.
+  Ödeme/satın alma yok (sahip kendisi ayarlayacak). Telif uyarısı sahibe söylendi (dublaj dağıtımı hak gerektirir).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

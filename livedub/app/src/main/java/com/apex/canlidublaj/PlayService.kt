@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
+import java.io.File
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
@@ -205,6 +206,7 @@ class PlayService : Service() {
         if (!t.start()) { warn(t.error); return }
         val f = film ?: return
         val voices = castVoices(f.speakers)
+        val sesDir = FilmStore.sesDir(this, f.id)
         // Sahip 2026-11-29 "OpenAI ile hazırla": her satır sunucuda OpenAI ile, karakterin sesi ve satırın duygusuyla seslendirilir.
         // Sunucu yeni sürüme geçmemişse (404) ya da ulaşılamazsa telefonun kendi sesine düşülür.
         var bulut = true; var bulutHata = 0; var bulutUyari = false
@@ -220,9 +222,14 @@ class PlayService : Service() {
                     val slot = min(l.e - l.s, (f.lines.getOrNull(i + 1)?.s ?: l.e + 2000) - l.s)
                     val v = voices[l.sp] ?: narrator
                     val hiz = fitRate(l.t.length, slot)
-                    val pcm = (if (bulut) runCatching {
-                        val wav = FilmApi.tts(prefs.token, l.t, l.g, v.voiceIndex, l.d, hiz)
-                        (Audio.readWav(wav) ?: error("Geçersiz ses")).let { w -> Audio.resample(w.samples, w.sampleRate, RATE) }
+                    // Ortak kütüphane (2026-11-29): satır sesi önce telefonda (indirilmiş film), sonra sunucunun deposunda aranır;
+                    // OpenAI'a yalnız hiç seslendirilmemiş satır için gidilir. İnen ses telefonda kalır.
+                    val yerel = File(sesDir, sesAnahtari(l.t, l.g, v.voiceIndex, l.d, hiz))
+                    val pcm = (if (yerel.exists()) Decode.pcm(this, yerel.readBytes(), RATE) else null) ?: (if (bulut) runCatching {
+                        val ses = FilmApi.tts(prefs.token, l.t, l.g, v.voiceIndex, l.d, hiz)
+                        val p = Decode.pcm(this, ses, RATE) ?: error("Geçersiz ses")
+                        runCatching { sesDir.mkdirs(); yerel.writeBytes(ses) }
+                        p
                     }.onSuccess { bulutHata = 0 }.onFailure { e ->
                         bulutHata++
                         if ((e is ApiError && (e.status == 404 || e.status == 503)) || bulutHata >= 3) {
@@ -238,6 +245,11 @@ class PlayService : Service() {
             }
             if (!did) Thread.sleep(100)
         }
+    }
+
+    private fun sesAnahtari(t: String, g: String, rank: Int, d: String, hiz: Float): String {
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest("$t|$g|$rank|$d|${Math.round(hiz.coerceIn(1f, 1.6f) * 20)}".toByteArray())
+        return h.joinToString("") { "%02x".format(it) } + ".ses"
     }
 
     private fun writeLoop() {

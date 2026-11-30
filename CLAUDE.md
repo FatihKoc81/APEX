@@ -370,7 +370,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   sürüyor". `stopPending` now calls `POST /tasks/:id/cancel` (also when pressed before `POST /tasks` answered,
   `cancelWhenStarted`), detaches and shows "Görev durduruldu."; the worker re-checks `isCancelled` after each turn / fast
   answer / error, so a cancelled task is never completed, auto-merged or requeued (it stops after the running turn).
-- Logo 2026-11-28 (owner image: spiral galaxy in a glowing blue/orange rounded frame) in `apex_mark.png`, launcher mipmaps
+- Logo 2026-11-30 (owner image: four-petal blue/purple/orange knot with an orange star in a glowing rounded frame; before: 2026-11-28 spiral galaxy) in `apex_mark.png`, launcher mipmaps
   and the adaptive foreground (72 dp on black).
 
 - ZIP hand-off (2026-11-28, GitHub account flagged: no app can be authorized, Claude cannot push): Claude works on a

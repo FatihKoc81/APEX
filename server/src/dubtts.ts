@@ -25,7 +25,54 @@ export function talimat(duygu: string | undefined, speed: number): string {
     (speed > 1.15 ? "Biraz hızlı konuş, replik kısa sürede bitmeli." : "");
 }
 
-export type DubTtsResult = { audio: Buffer; contentType: string; cached: boolean };
+export type DubTtsResult = { audio: Buffer; contentType: string; cached: boolean; engine?: "elevenlabs" | "openai" };
+
+// ElevenLabs (sahip 2026-12-01, isteğe bağlı): ELEVENLABS_API_KEY sunucuda tanımlıysa satırlar önce ElevenLabs ile
+// seslendirilir (eleven_multilingual_v2, Türkçe). Kota dolarsa / anahtar geçersizse / hata olursa aynı istek OpenAI'a,
+// o da yoksa uygulama telefonun sesine geçer. Sesler aynı ortak depoya yazılır (aynı satır ikinci kez ücret almaz).
+// Ses listeleri ELEVENLABS_VOICES_M / ELEVENLABS_VOICES_F (virgülle voice_id) ile değiştirilebilir; varsayılanlar hazır çok dilli sesler.
+export const ELEVEN_ERKEK = ["pNInz6obpgDQGcFmaJgB", "TxGEqnHWrfWFTfGW9XjX", "ErXwobaYiN019PkySvjV", "VR6AewLTigWG4xSOukaG", "yoZ06aMxZJJ28mfd3POQ"];
+export const ELEVEN_KADIN = ["21m00Tcm4TlvDq8ikWAM", "EXAVITQu4vr4xnJE9KPd", "MF3mGyEYCl7XYWbV9V3O", "AZnzlk1XvdvUeBnXmlld", "XB0fDUnXU5powFXDhCwa"];
+const liste = (env: string | undefined, def: string[]) => (env || "").split(",").map(s => s.trim()).filter(Boolean).length ? (env as string).split(",").map(s => s.trim()).filter(Boolean) : def;
+export function elevenSes(gender: string, rank: number): string {
+  const l = gender === "f" ? liste(process.env.ELEVENLABS_VOICES_F, ELEVEN_KADIN) : liste(process.env.ELEVENLABS_VOICES_M, ELEVEN_ERKEK);
+  return l[Math.abs(rank | 0) % l.length];
+}
+export function elevenBody(input: { text: string; gender: string; rank: number; emotion?: string; speed?: number }) {
+  const speed = Math.round(Math.max(0.7, Math.min(1.2, Number(input.speed) || 1)) * 20) / 20;
+  return {
+    engine: "elevenlabs",
+    voice: elevenSes(input.gender, input.rank),
+    model_id: process.env.ELEVENLABS_MODEL || "eleven_multilingual_v2",
+    text: input.text.slice(0, 600),
+    voice_settings: { stability: 0.4, similarity_boost: 0.8, style: input.emotion ? 0.45 : 0.25, use_speaker_boost: true, speed },
+  };
+}
+let elevenKapaliAy = ""; // bu ay kota doldu / anahtar geçersiz: tekrar denenmez
+async function elevenTts(input: { text: string; gender: string; rank: number; emotion?: string; speed?: number; requestId?: string }, onlyCache = false): Promise<DubTtsResult | null> {
+  const key = (process.env.ELEVENLABS_API_KEY || "").trim();
+  if (!key) return null;
+  const body = elevenBody(input);
+  const ck = cacheKey(body).replace(/\.ogg$/, ".mp3");
+  const hit = await blobStore().get(ck).catch(() => null);
+  if (hit) return { audio: hit, contentType: "audio/mpeg", cached: true, engine: "elevenlabs" };
+  if (onlyCache || elevenKapaliAy === ay()) return null;
+  const { voice, engine: _e, ...payload } = body;
+  const r = await fetch(`${process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io"}/v1/text-to-speech/${voice}?output_format=mp3_44100_64`, {
+    method: "POST", headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
+    body: JSON.stringify(payload), signal: AbortSignal.timeout(Number(process.env.DUBLAJ_TTS_TIMEOUT_MS || 25_000)),
+  }).catch(() => null);
+  if (!r || !r.ok) {
+    const t = r ? await r.text().catch(() => "") : "unreachable";
+    log.warn("dubtts.eleven_failed", { requestId: input.requestId, status: r?.status, error: sanitizeError(t.slice(0, 200)) });
+    if (r && (r.status === 401 || r.status === 402 || r.status === 429 || /quota|credits/i.test(t))) elevenKapaliAy = ay();
+    return null;
+  }
+  const audio = Buffer.from(await r.arrayBuffer());
+  await blobStore().put(ck, audio, "audio/mpeg").catch(e => log.warn("dubtts.cache_write_failed", { error: sanitizeError(e?.message) }));
+  return { audio, contentType: "audio/mpeg", cached: false, engine: "elevenlabs" };
+}
+export function _resetEleven() { elevenKapaliAy = ""; }
 
 export function ttsBody(input: { text: string; gender: string; rank: number; emotion?: string; speed?: number }) {
   const speed = Math.round(Math.max(1, Math.min(1.6, Number(input.speed) || 1)) * 20) / 20; // 0.05 adım: aynı satır aynı anahtar
@@ -65,10 +112,15 @@ export async function harcamaYaz() {
 export function _resetHarcama() { harcama = undefined; yazilmadi = 0; }
 
 export async function dubTts(input: { text: string; gender: string; rank: number; emotion?: string; speed?: number; requestId?: string }): Promise<DubTtsResult> {
+  // Sıra: depodaki ElevenLabs sesi → depodaki OpenAI sesi (ücretsiz) → ElevenLabs → OpenAI
+  const elevenHit = await elevenTts(input, true);
+  if (elevenHit) return elevenHit;
   const body = ttsBody(input);
   const ck = cacheKey(body);
   const hit = await blobStore().get(ck).catch(e => { log.warn("dubtts.cache_read_failed", { error: sanitizeError(e?.message) }); return null; });
   if (hit) return { audio: hit, contentType: "audio/ogg", cached: true };
+  const eleven = await elevenTts(input);
+  if (eleven) return eleven;
   const key = process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
   if (!key) throw new DubTtsError(503, "tts_not_configured", "Ses servisi ayarlı değil");
   const h = await harcamaOku();

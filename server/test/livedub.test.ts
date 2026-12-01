@@ -138,6 +138,39 @@ test("aylık ses bütçesi: dolunca OpenAI'a gidilmez, depodaki satır yine veri
   }
 });
 
+test("ElevenLabs: anahtar varsa önce o, kota dolunca OpenAI'a geçer; ses depoya yazılır", async () => {
+  const { _setBlobStore } = await import("../src/blobstore.js");
+  const tts = await import("../src/dubtts.js");
+  const mem = memStore(); _setBlobStore(mem); tts._resetHarcama(); tts._resetEleven();
+  process.env.OPENAI_API_KEY = "sk-test"; process.env.ELEVENLABS_API_KEY = "el-test";
+  let eleven = 0, openai = 0, kotaDoldu = false;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.includes("api.elevenlabs.io/v1/text-to-speech/")) {
+      eleven++;
+      assert.equal(init.headers["xi-api-key"], "el-test");
+      assert.equal(JSON.parse(init.body).model_id, "eleven_multilingual_v2");
+      return kotaDoldu ? new Response('{"detail":{"status":"quota_exceeded"}}', { status: 401 }) : new Response(new Uint8Array([9, 9]), { status: 200 });
+    }
+    if (u.includes("/audio/speech")) { openai++; return new Response(new Uint8Array([1, 2]), { status: 200 }); }
+    return realFetch(url, init);
+  }) as any;
+  try {
+    const a = await tts.dubTts({ text: "Merhaba dünya", gender: "f", rank: 1 });
+    assert.equal(a.engine, "elevenlabs"); assert.equal(a.contentType, "audio/mpeg"); assert.equal(eleven, 1); assert.equal(openai, 0);
+    const a2 = await tts.dubTts({ text: "Merhaba dünya", gender: "f", rank: 1 });   // depodan
+    assert.equal(a2.cached, true); assert.equal(eleven, 1);
+    kotaDoldu = true;
+    const b = await tts.dubTts({ text: "Başka bir satır", gender: "m", rank: 0 });  // kota doldu: OpenAI
+    assert.equal(b.contentType, "audio/ogg"); assert.equal(openai, 1);
+    await tts.dubTts({ text: "Üçüncü satır", gender: "m", rank: 0 });               // bu ay ElevenLabs bir daha denenmez
+    assert.equal(eleven, 2); assert.equal(openai, 2);
+  } finally {
+    globalThis.fetch = realFetch; _setBlobStore(undefined); tts._resetHarcama(); tts._resetEleven();
+    delete process.env.OPENAI_API_KEY; delete process.env.ELEVENLABS_API_KEY;
+  }
+});
+
 test("depo sınırı: dolunca yeni dosya yazılmaz, okuma sürer, kullanım kalıcı", async () => {
   const { LimitedStore, StoreFullError } = await import("../src/blobstore.js");
   const mem = memStore();

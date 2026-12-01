@@ -8,6 +8,12 @@ work is completed. APEX is a Turkish-first, mobile-first, multi-provider AI comm
 - Domain: `apexai.com.tr` — keep it. As of 2026-11-23 it did not serve the API (see open tasks).
 - Android default base URL: `BuildConfig.API_BASE_URL` → the Render URL above.
 
+## ElevenLabs (owner decision 2026-12-01, optional)
+- DublajTR line voices (`server/src/dubtts.ts`): with `ELEVENLABS_API_KEY` on Render, order is cached ElevenLabs →
+  cached OpenAI → ElevenLabs API → OpenAI API → phone voice. On 401/402/429/quota ElevenLabs is skipped for the month.
+- APEX video dubbing (`dub-kaggle.yml`): with the `ELEVENLABS_API_KEY` repo secret, `media/scripts/eleven_dub.py` runs
+  ElevenLabs Dubbing on the GitHub runner first; on failure the free Kaggle GPU pipeline runs as before.
+
 ## Architecture
 ```
 Android (Compose) ──HTTPS + device token──▶ Express API on Render ──▶ AI providers

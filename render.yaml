@@ -21,6 +21,9 @@ services:
       # AI providers (configure any subset; at least one is required).
       - key: OPENAI_API_KEY
         sync: false
+      # İsteğe bağlı: DublajTR satır sesleri önce ElevenLabs ile (kota dolunca OpenAI'a geçer)
+      - key: ELEVENLABS_API_KEY
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: GEMINI_API_KEY

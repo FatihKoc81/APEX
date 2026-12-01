@@ -291,6 +291,7 @@ test("a retired NVIDIA model (HTTP 410) is swapped for one from /models", async 
 test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;
+  process.env.EVREN_FREE_UNTIL = "2999-01-01T00:00:00Z"; // test tarihten bağımsız (ücretsiz dönem 1 Ara 2026'da bitti)
   assert.equal(cfg().configured, true);
   assert.equal(cfg().baseUrl, "https://evren-llmapi.ssyz.org.tr/v1");
   process.env.EVREN_FREE_UNTIL = "2020-01-01T00:00:00Z";

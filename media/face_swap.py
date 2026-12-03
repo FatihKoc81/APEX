@@ -10,7 +10,7 @@ from pathlib import Path
 
 SWAPPER_URL = os.environ.get(
     "DUB_SWAPPER_URL",
-    "https://github.com/facefusion/facefusion-assets/releases/download/models/inswapper_128.onnx")
+    "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/inswapper_128.onnx")
 
 
 def pick_face(faces):
@@ -35,13 +35,19 @@ def swap_video(video, face_image, dst, workdir, log=print):
     import insightface
     from insightface.app import FaceAnalysis
 
-    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-    app = FaceAnalysis(name="buffalo_l", providers=providers)
-    app.prepare(ctx_id=0, det_size=(640, 640))
+    import onnxruntime
+    gpu = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"]
+    # Kaynak fotoğrafta tanıma (yüz kimliği) gerekir; karelerde yalnız algılama (kps) yeter, CPU'da çok daha hızlı.
+    src_app = FaceAnalysis(name="buffalo_l", providers=providers, allowed_modules=["detection", "recognition"])
+    src_app.prepare(ctx_id=0, det_size=(640, 640))
+    det = int(os.environ.get("DUB_FACE_DET", "640" if gpu else "384"))
+    app = FaceAnalysis(name="buffalo_l", providers=providers, allowed_modules=["detection"])
+    app.prepare(ctx_id=0, det_size=(det, det))
     src_img = cv2.imread(str(face_image))
     if src_img is None:
         raise RuntimeError("Yüz fotoğrafı okunamadı.")
-    source = pick_face(app.get(src_img))
+    source = pick_face(src_app.get(src_img))
     if source is None:
         raise RuntimeError("Fotoğrafta yüz bulunamadı; yüzün net göründüğü bir fotoğraf seç.")
     swapper = insightface.model_zoo.get_model(str(ensure_model(Path(workdir) / "inswapper_128.onnx")),

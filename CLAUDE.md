@@ -438,6 +438,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner's face (3 photos sent in chat, "Yüzümü de ekle"; the colour frontal one kept): `server/assets/yuz.enc` (same key/format).
   `/dub {selfFace: true}` without a phone photo → `face_url=<base>/dub/face/<link>` (short-lived, 3 uses). App: "Yüzüm" no longer
   forces a picker; "Yedek seç" overrides with a phone photo. Kaggle dataset `apex-ses-klonu` run 47164989918 ok (voice).
+  2026-12-03 test dub ae0a3d556766: the ElevenLabs key lacks `dubbing_write` (401) and the Kaggle kernel stayed `queued`
+  for 2 h. Now: no Dubbing → `eleven_self.runner_dub` (dub_pipeline on the runner: Whisper + `DUB_LLM_API_KEY` translation +
+  edge-tts) then STS into the owner's voice; the face is swapped on the runner CPU (step "Yüzü değiştir (CPU)", ~20 s CPU per
+  video second, frames detection-only, `DUB_FACE_DET`); Kaggle only if that fails; `wait` gives up after `KAGGLE_QUEUE_MINUTES`
+  (45) queued. inswapper URL fixed (`models-3.0.0`; the old one was 404). CPU swap verified locally on a 20 s clip.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

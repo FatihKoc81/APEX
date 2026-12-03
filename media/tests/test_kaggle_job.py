@@ -164,6 +164,8 @@ class KaggleJobTests(unittest.TestCase):
                                  status_fn=lambda: next(seq)), "complete")
         self.assertEqual(kj.wait("u/k", interval=60, limit_minutes=2, sleep=lambda _: None,
                                  status_fn=lambda: "running"), "timeout")
+        self.assertEqual(kj.wait("u/k", interval=60, sleep=lambda _: None, queue_minutes=45,
+                                 status_fn=lambda: "queued"), "queued")   # GPU sırası açılmadı
 
 
 if __name__ == "__main__":

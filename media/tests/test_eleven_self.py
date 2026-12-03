@@ -77,6 +77,23 @@ class ElevenSelfTests(unittest.TestCase):
                 es.convert(Path(d, "v.mp4"), Path(d, "out"), "", k="k")
             dub.assert_not_called()
 
+    def test_dubbing_without_permission_dubs_on_the_runner(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            def fake_run(cmd, env=None):
+                Path(env["DUB_OUTPUT_DIR"]).mkdir(parents=True, exist_ok=True)
+                (Path(env["DUB_OUTPUT_DIR"]) / "video_dublaj.mp4").write_bytes(b"v")
+                return mock.Mock(returncode=0)
+            got = es.runner_dub("v.mp4", Path(d) / "tr", "en", runner=fake_run)
+            self.assertEqual(got.name, "video_dublaj.mp4")
+            self.assertIsNone(es.runner_dub("v.mp4", Path(d) / "x", runner=lambda c, env=None: mock.Mock(returncode=1)))
+            Path(d, "v.mp4").write_bytes(b"x")
+            with mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
+                    mock.patch.object(es.ed, "dub", return_value=False), \
+                    mock.patch.object(es, "runner_dub", return_value=None) as rd:
+                self.assertFalse(es.convert(Path(d, "v.mp4"), Path(d, "out"), "en", k="k"))
+                rd.assert_called_once()
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

@@ -238,18 +238,23 @@ def parse_status(text):
     return "unknown"
 
 
-def wait(kernel_id, interval=60, limit_minutes=270, sleep=time.sleep, status_fn=None):
+def wait(kernel_id, interval=60, limit_minutes=270, sleep=time.sleep, status_fn=None,
+         queue_minutes=float(os.environ.get("KAGGLE_QUEUE_MINUTES", "45"))):
     def default_status():
         r = subprocess.run(["kaggle", "kernels", "status", kernel_id], capture_output=True,
                            text=True)
         return r.stdout + r.stderr
     status_fn = status_fn or default_status
     sleep(interval)  # yeni sürüm kuyruğa girsin
+    queued = 0
     for _ in range(int(limit_minutes * 60 / interval)):
         s = parse_status(status_fn())
         print("Kaggle durumu:", s, flush=True)
         if s in ("complete", "error", "cancelled"):
             return s
+        queued = queued + 1 if s == "queued" else 0
+        if queued * interval >= queue_minutes * 60:  # GPU sırası açılmıyor (kota/yoğunluk)
+            return "queued"
         sleep(interval)
     return "timeout"
 
@@ -293,7 +298,8 @@ def main(argv=None):
     else:
         s = wait(a.kernel_id)
         if s != "complete":
-            print("Kaggle işi bitmedi: %s" % s, flush=True)
+            print("Kaggle GPU sırası açılmadı (kota ya da yoğunluk)." if s == "queued"
+                  else "Kaggle işi bitmedi: %s" % s, flush=True)
             sys.exit(1)
 
 

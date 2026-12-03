@@ -125,6 +125,20 @@ def detect_language(video, k, req=None):
     return code
 
 
+def runner_dub(video, tmp, source_lang="", runner=subprocess.run):
+    """dub_pipeline.py ile CPU'da Türkçe dublaj; olmazsa None."""
+    env = dict(os.environ, DUB_OUTPUT_DIR=str(tmp))
+    cmd = [sys.executable, str(Path(__file__).resolve().parents[1] / "dub_pipeline.py"), str(video)]
+    if source_lang:
+        cmd += ["--source-lang", source_lang]
+    r = runner(cmd, env=env)
+    out = Path(tmp) / "video_dublaj.mp4"
+    if r.returncode != 0 or not out.exists():
+        print("Türkçe dublaj burada olmadı (kod %s)." % r.returncode, flush=True)
+        return None
+    return out
+
+
 def convert(src, out, source_lang="", k=None):
     k = k or key()
     if not k:
@@ -147,10 +161,13 @@ def convert(src, out, source_lang="", k=None):
         tmp = out.parent / "eleven_tr"
         if ed.dub(video, tmp, source_lang, key=k):
             video = tmp / "video_dublaj.mp4"
-        elif source_lang:
-            return False
         else:
-            print("Dublaj olmadı; video Türkçe sayılıp doğrudan sese çevriliyor.", flush=True)
+            # ElevenLabs Dubbing yok (izin/kredi): Türkçe dublaj bu makinede (Whisper + LLM çeviri + edge-tts),
+            # ses sonra yine sahibinin sesine çevrilir. Kaggle GPU sırası beklenmez.
+            print("ElevenLabs dublajı yok; Türkçe dublaj burada hazırlanıyor (Whisper + çeviri).", flush=True)
+            video = runner_dub(video, out.parent / "runner_tr", source_lang)
+            if video is None:
+                return False
     work = Path(tempfile.mkdtemp(prefix="eleven_self_"))
     run(["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])

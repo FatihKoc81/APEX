@@ -93,11 +93,14 @@ jobs:
           FACE_URL: ${{ inputs.face_url }}
           SELF_VOICE: ${{ inputs.self_voice }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+          DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
         run: |
           SRC="$SOURCE_URL"; [ -f srcdata/source.mp4 ] && SRC=srcdata/source.mp4
-          # Kendi sesin (ElevenLabs): Türkçeye çevir + senin sesine dönüştür; yüz de istendiyse Kaggle yalnız yüzü değiştirir.
+          # Kendi sesin (ElevenLabs): Türkçeye çevir + senin sesine dönüştür; yüz de istendiyse yalnız yüz değişir.
           if [ "$SELF_VOICE" = "eleven" ]; then
             if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
+            # Dubbing izni/kredisi yoksa Türkçe dublaj bu makinede yapılır (Whisper + çeviri + edge-tts).
+            python -m pip install -q faster-whisper edge-tts
             if python scripts/eleven_self.py convert "$SRC" --out kout/eleven --source-lang "$SOURCE_LANG"; then
               if [ -n "$FACE_URL" ]; then cp kout/eleven/video_dublaj.mp4 srcdata/source.mp4; echo "face_only=true" >> "$GITHUB_OUTPUT"
               else mkdir -p kout/output && cp kout/eleven/* kout/output/ && echo "ok=true" >> "$GITHUB_OUTPUT"; fi
@@ -108,8 +111,20 @@ jobs:
           if [ -n "$VOICE_URL$FACE_URL" ]; then echo "Kendi ses/yüz işi, Kaggle kullanılacak."; exit 0; fi
           if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
           if python scripts/eleven_dub.py "$SRC" --out kout/output --source-lang "$SOURCE_LANG"; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      # Yüz değiştirme bu makinenin CPU'sunda (Kaggle GPU sırası saatlerce açılmayabiliyor, 2026-12-03).
+      - name: Yüzü değiştir (CPU)
+        id: face
+        if: steps.eleven.outputs.face_only == 'true'
+        run: |
+          python -m pip install -q insightface onnxruntime opencv-python-headless || exit 0
+          [ -f srcdata/face.img ] || { echo "Yüz fotoğrafı yok"; exit 0; }
+          if DUB_OUTPUT_DIR=kout/output python dub_clone.py srcdata/source.mp4 --izinli --face-only --face srcdata/face.img \
+             && [ -f kout/output/video_dublaj.mp4 ] && [ ! -f kout/output/uyari.txt ]; then
+            cp kout/eleven/dublaj_tr.srt kout/output/ 2>/dev/null || true
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else cat kout/output/uyari.txt 2>/dev/null || true; rm -rf kout/output; echo "::warning::CPU'da yüz değişmedi, Kaggle deneniyor"; fi
       - name: Kaynağı Kaggle'a yükle (özel veri seti)
-        if: steps.eleven.outputs.ok != 'true' && steps.src.outputs.dataset != ''
+        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.src.outputs.dataset != ''
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -117,7 +132,7 @@ jobs:
           kaggle datasets create -p srcdata -q
           python scripts/kaggle_job.py wait-dataset "${{ steps.src.outputs.dataset }}"
       - name: Kaggle işini hazırla
-        if: steps.eleven.outputs.ok != 'true'
+        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         id: build
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
@@ -142,19 +157,19 @@ jobs:
           fi
           python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder
-        if: steps.eleven.outputs.ok != 'true'
+        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: kaggle kernels push -p kernel
       - name: Kaggle GPU'da dublaj (uzun sürer)
-        if: steps.eleven.outputs.ok != 'true'
+        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: python scripts/kaggle_job.py wait "${{ steps.build.outputs.kernel_id }}"
       - name: Sonucu indir
-        if: always() && steps.eleven.outputs.ok != 'true' && steps.build.outputs.kernel_id != ''
+        if: always() && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.build.outputs.kernel_id != ''
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}

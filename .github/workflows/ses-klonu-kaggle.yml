@@ -1,0 +1,41 @@
+name: Ses klonunu Kaggle'a kaydet
+# Sahip 2026-12-03: ElevenLabs'teki ses klonunun kaydı özel Kaggle veri seti <kullanıcı>/apex-ses-klonu olarak saklanır;
+# kendi sesinle dublaj işleri Kaggle'a düşerse bu kaydı ses örneği olarak kullanır. Ses değişince yeniden çalıştır.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ElevenLabs ses kaydını indir
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+        run: |
+          mkdir -p sesdata
+          python scripts/eleven_self.py sample sesdata/voice.bin
+          ls -la sesdata
+      - name: Kaggle'a özel veri seti olarak kaydet
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          python -m pip install -q kaggle==1.6.17
+          DS="$KAGGLE_USERNAME/apex-ses-klonu"
+          printf '{"title":"apex-ses-klonu","id":"%s","licenses":[{"name":"unknown"}]}' "$DS" > sesdata/dataset-metadata.json
+          if kaggle datasets status "$DS" 2>/dev/null | grep -qi ready; then
+            kaggle datasets version -p sesdata -m "ElevenLabs ses kaydı güncellendi" -q
+          else
+            kaggle datasets create -p sesdata -q
+          fi
+          python scripts/kaggle_job.py wait-dataset "$DS"
+          kaggle datasets status "$DS"

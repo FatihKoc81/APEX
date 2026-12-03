@@ -139,7 +139,7 @@ def validate(job_id, source_url, source_lang, consent):
 
 
 def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox",
-          source_dataset="", voice_url="", face_url="", face_only=False):
+          source_dataset="", voice_url="", face_url="", face_only=False, self_dataset=""):
     validate(job_id, source_url, source_lang, consent)
     for extra in (voice_url, face_url):
         if extra and extra != "dataset" and (urlparse(extra).scheme != "https" or len(extra) > 2000):
@@ -149,6 +149,10 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
         raise ValueError("DUB_VOICE_ENGINE chatterbox veya xtts olmalı.")
     if not re.match(r"^[A-Za-z0-9_-]{1,64}$", username or ""):
         raise ValueError("KAGGLE_USERNAME eksik veya geçersiz.")
+    if self_dataset and not re.match(r"^[A-Za-z0-9_-]{1,64}/apex-ses-klonu$", self_dataset):
+        raise ValueError("Ses klonu veri seti geçersiz.")
+    if self_dataset and not voice_url:
+        voice_url = "dataset"
     slug = "dublaj-" + job_id
     params = {"repo": REPO, "subdir": SUBDIR, "ref": ref, "source_url": source_url, "source_lang": source_lang,
               "lipsync": lipsync == "true", "voice_engine": voice_engine, "source_dataset": source_dataset or "",
@@ -160,7 +164,7 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
     meta = {"id": "%s/%s" % (username, slug), "title": slug, "code_file": "run.py",
             "language": "python", "kernel_type": "script", "is_private": True,
             "enable_gpu": True, "enable_internet": True,
-            "dataset_sources": [source_dataset] if source_dataset else [],
+            "dataset_sources": [d for d in (source_dataset, self_dataset) if d],
             "competition_sources": [], "kernel_sources": []}
     (out / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return meta["id"]
@@ -302,7 +306,7 @@ def main(argv=None):
                     e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""), e.get("LIPSYNC", "false"),
                     e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"),
                     e.get("SOURCE_DATASET", ""), e.get("VOICE_URL", "") or ("dataset" if e.get("VOICE_FILE") and Path(e["VOICE_FILE"]).exists() else ""),
-                    e.get("FACE_URL", ""), e.get("FACE_ONLY", "") == "true")
+                    e.get("FACE_URL", ""), e.get("FACE_ONLY", "") == "true", e.get("SELF_DATASET", ""))
         print(kid)
         if gh:
             with open(gh, "a") as f:

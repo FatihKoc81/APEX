@@ -52,6 +52,11 @@ class ElevenSelfTests(unittest.TestCase):
                      source_dataset=ds, voice_url="dataset", face_url="https://x.example/f", face_only=True)
             run = (Path(d) / "k" / "run.py").read_text()
             self.assertIn('"--face-only"', run)
+            kj.build(Path(d) / "k2", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "false", "true",
+                     self_dataset="fatih/apex-ses-klonu")
+            meta = json.loads((Path(d) / "k2" / "kernel-metadata.json").read_text())
+            self.assertEqual(meta["dataset_sources"], ["fatih/apex-ses-klonu"])
+            self.assertIn('"--voice-ref"', (Path(d) / "k2" / "run.py").read_text())
 
 
 if __name__ == "__main__":

@@ -131,7 +131,14 @@ jobs:
           FACE_URL: ${{ inputs.face_url }}
           VOICE_FILE: ${{ inputs.self_voice == 'eleven' && format('{0}/voice.bin', runner.temp) || '' }}
           FACE_ONLY: ${{ steps.eleven.outputs.face_only }}
-        run: python scripts/kaggle_job.py build --out kernel
+          SELF_VOICE: ${{ inputs.self_voice }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          # Kaggle'da saklanan ses klonu kaydı (ses-klonu-kaggle.yml) varsa işe bağlanır.
+          if [ "$SELF_VOICE" = "eleven" ] && kaggle datasets status "$KAGGLE_USERNAME/apex-ses-klonu" 2>/dev/null | grep -qi ready; then
+            export SELF_DATASET="$KAGGLE_USERNAME/apex-ses-klonu"; echo "Ses klonu veri seti: $SELF_DATASET"
+          fi
+          python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder
         if: steps.eleven.outputs.ok != 'true'
         env:

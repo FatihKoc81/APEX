@@ -426,6 +426,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `eleven_multilingual_sts_v2`, 4-min chunks, original at 12 %). Face too → Kaggle `--face-only` (face swap + lip sync on the
   ElevenLabs result). Any ElevenLabs failure (credit/429) → Kaggle full pipeline with the ElevenLabs recording as `--voice-ref`.
   A phone sample (menu "Yedek seç") replaces that recording for Kaggle. Unit tests only; not run against ElevenLabs.
+  Owner (same day): "ses klonunu Kaggle'a da kaydet, APEX'e de": `server/src/selfvoice.ts` copies the sample of the owner's
+  own ElevenLabs voice (`ELEVENLABS_SELF_VOICE_ID` or first cloned/professional) into R2 `voice/self.bin` (+ `self.json`) at
+  start and on the first own-voice job; `GET /voice/self`, `POST /voice/self/sync`; `/dub {selfVoice}` without a phone sample
+  sends `voice_url=<RENDER_EXTERNAL_URL>/dub/voice/<HMAC key>`. `ses-klonu-kaggle.yml` (dispatch) stores it as the private
+  Kaggle dataset `<user>/apex-ses-klonu`; `dub-kaggle.yml` attaches it to own-voice kernels (`SELF_DATASET`).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

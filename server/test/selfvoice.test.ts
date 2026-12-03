@@ -53,10 +53,32 @@ test("own-voice dub saves the ElevenLabs recording and hands it to the workflow"
   assert.equal(r.status, 202);
   const inputs = dispatched.at(-1).inputs;
   assert.equal(inputs.self_voice, "eleven");
-  assert.equal(inputs.voice_url, `https://apex.example/dub/voice/${selfVoiceKey()}`);
+  assert.match(inputs.voice_url, /^https:\/\/apex\.example\/dub\/voice\/[a-f0-9]{32}$/);
+  const link = inputs.voice_url.replace("https://apex.example", base);
   const meta = (await (await realFetch(`${base}/voice/self`, { headers: auth })).json()).saved;
   assert.equal(meta.voiceId, "me"); assert.equal(meta.bytes, audio.length);
-  const got = await realFetch(`${base}/dub/voice/${selfVoiceKey()}`);
+  const got = await realFetch(link);
   assert.equal(got.status, 200); assert.deepEqual(Buffer.from(await got.arrayBuffer()), audio);
+  await realFetch(link); await realFetch(link);
+  assert.equal((await realFetch(link)).status, 404);   // three uses, then gone
   assert.equal((await realFetch(`${base}/dub/voice/${"0".repeat(32)}`)).status, 404);
+});
+
+test("the owner's encrypted recording replaces the ElevenLabs sample", async () => {
+  const { createCipheriv, randomBytes } = await import("node:crypto");
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path"); const { tmpdir } = await import("node:os");
+  const key = randomBytes(32), nonce = randomBytes(12), mp3 = Buffer.alloc(5000, 3);
+  const c = createCipheriv("aes-256-gcm", key, nonce);
+  const enc = Buffer.concat([nonce, c.update(mp3), c.final(), c.getAuthTag()]);
+  const file = join(mkdtempSync(join(tmpdir(), "sv-")), "ses_klonu.enc"); writeFileSync(file, enc);
+  process.env.SES_KLONU_FILE = file; process.env.SES_KLONU_KEY = key.toString("hex");
+  const { ensureSelfVoice, ownerRecording } = await import("../src/selfvoice.js");
+  assert.deepEqual(ownerRecording(), mp3);
+  const meta = await ensureSelfVoice();
+  assert.equal(meta?.bytes, 5000); assert.match(String(meta?.source), /^owner-file:/);
+  assert.deepEqual(mem.get("voice/self.bin"), mp3);
+  process.env.SES_KLONU_KEY = "00".repeat(32);
+  assert.equal(ownerRecording(), null);
+  delete process.env.SES_KLONU_KEY; delete process.env.SES_KLONU_FILE;
 });

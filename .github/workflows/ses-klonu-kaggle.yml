@@ -3,6 +3,11 @@ name: Ses klonunu Kaggle'a kaydet
 # kendi sesinle dublaj işleri Kaggle'a düşerse bu kaydı ses örneği olarak kullanır. Ses değişince yeniden çalıştır.
 on:
   workflow_dispatch:
+    inputs:
+      voice_url:
+        description: "APEX sunucusunun verdiği kısa ömürlü ses bağlantısı (boş = ElevenLabs'ten al)"
+        required: false
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -20,9 +25,12 @@ jobs:
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+          VOICE_URL: ${{ inputs.voice_url }}
         run: |
           mkdir -p sesdata
-          python scripts/eleven_self.py sample sesdata/voice.bin
+          # Sahibinin kendi kaydı (APEX sunucusu verir); yoksa ElevenLabs'teki klonun kaydı.
+          if [ -n "$VOICE_URL" ]; then curl -fsSL --retry 3 -o sesdata/voice.bin "$VOICE_URL"
+          else python scripts/eleven_self.py sample sesdata/voice.bin; fi
           ls -la sesdata
       - name: Kaggle'a özel veri seti olarak kaydet
         env:
@@ -30,7 +38,7 @@ jobs:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           # Yeni Kaggle API anahtarları (KGAT_…) eski kaggle 1.6 ile 401 verir: yeni sürüm + KAGGLE_API_TOKEN.
-          python -m pip install -q "kaggle>=1.7.4.5"
+          python -m pip install -q "kaggle>=1.7.4.5" six
           case "$KAGGLE_KEY" in KGAT_*) export KAGGLE_API_TOKEN="$KAGGLE_KEY";; esac
           kaggle --version
           DS="$KAGGLE_USERNAME/apex-ses-klonu"

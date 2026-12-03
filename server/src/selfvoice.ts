@@ -2,7 +2,9 @@
 // The sample of the owner's cloned voice is copied once into APEX's private store (R2, `voice/self.bin`) and handed to
 // dubbing jobs as their voice reference, so a Kaggle job still has the owner's voice when ElevenLabs credit runs out.
 // Served to GitHub's runner at /dub/voice/<key>; the key is an HMAC of the server secret (no device token there).
-import { createHmac } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { blobStore } from "./blobstore.js";
 import { log } from "./logger.js";
 
@@ -13,7 +15,35 @@ const REF_TEXT = "Merhaba, ben bu videoyu kendi sesimle yeniden seslendiriyorum.
   "Önemli olan, her gün biraz daha iyisini yapmaya çalışmak ve sevdiklerimizle vakit geçirmektir.";
 const META_BLOB = "voice/self.json";
 
-export interface SelfVoiceMeta { voiceId: string; name: string; bytes: number; mimeType: string; savedAt: string }
+export interface SelfVoiceMeta { voiceId: string; name: string; bytes: number; mimeType: string; savedAt: string; source?: string; kaggleSaved?: string }
+
+/** The owner's own recording (owner 2026-12-03, "Kullan işte bunu"): `assets/ses_klonu.enc`, AES-256-GCM
+ * (nonce 12 | ciphertext | tag 16); the key `SES_KLONU_KEY` (hex) lives only in Render, the repo is public. */
+export function ownerRecording(file = process.env.SES_KLONU_FILE || join(process.cwd(), "assets", "ses_klonu.enc")): Buffer | null {
+  const hex = process.env.SES_KLONU_KEY?.trim();
+  if (!hex || !existsSync(file)) return null;
+  try {
+    const raw = readFileSync(file);
+    const d = createDecipheriv("aes-256-gcm", Buffer.from(hex, "hex"), raw.subarray(0, 12));
+    d.setAuthTag(raw.subarray(raw.length - 16));
+    return Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]);
+  } catch (e: any) { log.warn("selfvoice.decrypt_failed", { error: String(e?.code || "error") }); return null; }
+}
+
+// Workflow inputs show in the public repo's Actions, so the runner gets a short-lived link, not a permanent one.
+const links = new Map<string, { until: number; uses: number }>();
+export function issueVoiceLink(base: string, ttlMs = 6 * 3600_000, uses = 3): string {
+  const id = randomBytes(16).toString("hex");
+  links.set(id, { until: Date.now() + ttlMs, uses });
+  return `${base}/dub/voice/${id}`;
+}
+export function useVoiceLink(id: string): boolean {
+  if (id === selfVoiceKey()) return true;
+  const l = links.get(id);
+  if (!l || l.until < Date.now() || l.uses <= 0) { links.delete(id); return false; }
+  l.uses -= 1;
+  return true;
+}
 
 export function selfVoiceKey(): string | null {
   const secret = process.env.APEX_TOKEN_SECRET?.trim() || process.env.APEX_ENROLLMENT_CODE?.trim();
@@ -74,8 +104,47 @@ export async function syncSelfVoice(): Promise<SelfVoiceMeta> {
   return meta;
 }
 
-/** Saved recording, synced from ElevenLabs when it is missing. Never throws. */
+async function storeOwnerRecording(audio: Buffer, old: SelfVoiceMeta | null, source: string): Promise<SelfVoiceMeta> {
+  const meta: SelfVoiceMeta = { voiceId: old?.voiceId || "", name: "Sahibin kaydı", bytes: audio.length, mimeType: "audio/mpeg",
+    savedAt: new Date().toISOString(), source };
+  await blobStore().put(SELF_VOICE_BLOB, audio, meta.mimeType);
+  await blobStore().put(META_BLOB, Buffer.from(JSON.stringify(meta)), "application/json");
+  log.info("selfvoice.saved", { source: "owner-file", bytes: audio.length });
+  return meta;
+}
+
+export async function saveSelfVoiceMeta(meta: SelfVoiceMeta) {
+  await blobStore().put(META_BLOB, Buffer.from(JSON.stringify(meta)), "application/json");
+}
+
+/** Saved recording: the owner's own file first, else synced from ElevenLabs when missing. Never throws. */
 export async function ensureSelfVoice(): Promise<SelfVoiceMeta | null> {
-  try { return (await selfVoiceMeta()) || await syncSelfVoice(); }
+  try {
+    const meta = await selfVoiceMeta();
+    const own = ownerRecording();
+    if (own) {
+      const source = "owner-file:" + createHash("sha256").update(own).digest("hex").slice(0, 16);
+      return meta?.source === source ? meta : await storeOwnerRecording(own, meta, source);
+    }
+    return meta || await syncSelfVoice();
+  }
   catch (e: any) { log.warn("selfvoice.unavailable", { code: e?.code || "error" }); return null; }
+}
+
+/** Dispatches ses-klonu-kaggle.yml with a short-lived link once per recording (meta.kaggleSaved). Never throws. */
+export async function saveSelfVoiceToKaggle(): Promise<boolean> {
+  try {
+    const meta = await ensureSelfVoice();
+    const base = (process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
+    if (!meta || !base.startsWith("https://") || meta.kaggleSaved === (meta.source || meta.savedAt)) return false;
+    const { gh } = await import("./dubbing.js");
+    const r = await gh("actions/workflows/ses-klonu-kaggle.yml/dispatches", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ref: process.env.DUB_GITHUB_REF || "main", inputs: { voice_url: issueVoiceLink(base, 2 * 3600_000, 2) } }),
+    });
+    if (!r.ok) { log.warn("selfvoice.kaggle_dispatch_failed", { status: r.status }); return false; }
+    await saveSelfVoiceMeta({ ...meta, kaggleSaved: meta.source || meta.savedAt });
+    log.info("selfvoice.kaggle_dispatched", {});
+    return true;
+  } catch (e: any) { log.warn("selfvoice.kaggle_failed", { code: e?.code || "error" }); return false; }
 }

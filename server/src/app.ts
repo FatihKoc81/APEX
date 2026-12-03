@@ -18,7 +18,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
-import { ensureSelfVoice, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice } from "./selfvoice.js";
+import { ensureSelfVoice, issueVoiceLink, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts } from "./dubtts.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
@@ -411,8 +411,8 @@ export function createApp() {
     catch (e: any) { return res.status(e?.status || 502).json({ error: e?.message || "Ses kaydı alınamadı", code: e?.code || "voice_sync_failed" }); }
   });
   app.get("/dub/voice/:key", rateLimit({ name: "dub-voice", windowMs: 60_000, max: 20, key: req => String(req.ip) }), async (req, res) => {
-    const want = selfVoiceKey();
-    if (!want || String(req.params.key) !== want) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    const id = String(req.params.key);
+    if (!/^[a-f0-9]{32}$/.test(id) || !useVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
     const audio = await selfVoiceAudio();
     if (!audio) return res.status(404).json({ error: "Ses kaydı yok", code: "not_found" });
     res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
@@ -433,7 +433,7 @@ export function createApp() {
       // Own voice without a phone sample: APEX's saved ElevenLabs recording is the Kaggle fallback's reference.
       if (job.selfVoice && !job.voiceUrl && selfVoiceKey() && await ensureSelfVoice()) {
         const base = (process.env.RENDER_EXTERNAL_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0].trim()}://${req.get("host")}`).replace(/\/+$/, "");
-        if (base.startsWith("https://")) job.voiceUrl = `${base}/dub/voice/${selfVoiceKey()}`;
+        if (base.startsWith("https://")) job.voiceUrl = issueVoiceLink(base);
       }
       const { id } = await startDub(job);
       log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(parsed.data.faceUrl) });

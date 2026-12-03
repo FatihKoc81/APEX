@@ -37,6 +37,10 @@ on:
         description: "Üslup: boş = repository variable VIDEO_STYLE (story); explainer = 3D 'nasıl çalışır' anlatımı; kinetic = kinetik yazı (somon yazılar, sayaç, 3D karakter)"
         required: false
         default: ""
+      image_url:
+        description: "Fotoğraftan video: https bağlantısı (APEX yüklemesi); her sahnede bu fotoğraf kullanılır"
+        required: false
+        default: ""
   workflow_call:
     inputs:
       job_id: { type: string, required: false, default: "" }
@@ -47,6 +51,7 @@ on:
       publish: { type: boolean, required: false, default: false }
       mode: { type: string, required: false, default: "" }
       style: { type: string, required: false, default: "" }
+      image_url: { type: string, required: false, default: "" }
 
 permissions:
   contents: read
@@ -74,6 +79,7 @@ jobs:
           VIDEO_ASPECT: ${{ inputs.aspect }}
           VIDEO_DURATION: ${{ inputs.duration }}
           VIDEO_VOICE: ${{ inputs.voice }}
+          VIDEO_IMAGE_URL: ${{ inputs.image_url }}
           DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}

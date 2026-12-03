@@ -9,7 +9,8 @@ import java.util.Locale
 sealed class MediaOrder {
     /** Dubbing / remake of a video; [self] = "benim sesim ve yüzümle" (owner's own voice and face). */
     data class Dub(val url: String, val self: Boolean, val selfVoice: Boolean, val selfFace: Boolean, val lang: String = "") : MediaOrder()
-    data class Video(val prompt: String, val durationSeconds: Int?, val aspect: String?) : MediaOrder()
+    /** [fromImage] = the video is made from one photo (attached with + or the newest gallery photo). */
+    data class Video(val prompt: String, val durationSeconds: Int?, val aspect: String?, val fromImage: Boolean = false) : MediaOrder()
 }
 
 private val TR = Locale("tr", "TR")
@@ -27,13 +28,36 @@ private val TURKISH_SOURCE = Regex("(\\btürkçe\\s+(bir\\s+)?(video|klip)\\w*|\
 private val LANGS = mapOf("ingilizce" to "en", "almanca" to "de", "fransızca" to "fr", "ispanyolca" to "es", "italyanca" to "it",
     "rusça" to "ru", "arapça" to "ar", "japonca" to "ja", "korece" to "ko", "çince" to "zh")
 
+/** "galerideki son resmi …", "galerideki 3 dakikalık videoyu …" (owner 2026-12-03): which gallery item the order means. */
+data class GalleryRef(val image: Boolean, val seconds: Int?)
+
+private val GALLERY = Regex("\\bgaleri\\w*|\\bfotoğraflarım\\w*|\\bvideolarım\\w*")
+private val IMAGE_WORD = Regex("\\b(resim|resmi|resmim|fotoğraf|fotograf|foto|görsel|selfie)\\w*")
+private val ANY_VIDEO = Regex("\\b(video|klip)\\w*")
+private val CONVERT = Regex("\\b(dönüştür|donustur|çevir|cevir|yap|oluştur|olustur|hazırla|üret|canlandır)\\w*")
+
+fun galleryRef(text: String): GalleryRef? {
+    val t = text.lowercase(TR)
+    if (!GALLERY.containsMatchIn(t)) return null
+    val image = IMAGE_WORD.containsMatchIn(t)
+    if (!image && !ANY_VIDEO.containsMatchIn(t)) return null
+    val secs = if (image) null else SECONDS.find(t)?.groupValues?.get(1)?.toIntOrNull()
+        ?: MINUTES.find(t)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
+    return GalleryRef(image, secs)
+}
+
 /**
- * [hasVideoAttachment] = the message carries a video picked with "+" (its Uri is handed to the D panel).
+ * [hasVideoAttachment] = the message carries a video picked with "+" or taken from the gallery (its Uri is handed to
+ * the D panel); [hasImageAttachment] = a photo ("bunu videoya dönüştür" → V panel makes a video from it).
  * Returns null for normal chat.
  */
-fun parseMediaOrder(text: String, hasVideoAttachment: Boolean = false): MediaOrder? {
+fun parseMediaOrder(text: String, hasVideoAttachment: Boolean = false, hasImageAttachment: Boolean = false): MediaOrder? {
     val t = text.lowercase(TR)
     if (t.startsWith("/görev")) return null
+    if (hasImageAttachment && ANY_VIDEO.containsMatchIn(t) && CONVERT.containsMatchIn(t) && !QUESTION.containsMatchIn(t)) {
+        val secs = SECONDS.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: MINUTES.find(t)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
+        return MediaOrder.Video(text.trim(), secs?.let { listOf(30, 60, 90, 120).minByOrNull { d -> kotlin.math.abs(d - it) } }, null, fromImage = true)
+    }
     val url = URL_RE.find(text)?.value?.trimEnd('.', ',', ')', '!', '?').orEmpty()
     val selfVoice = SELF_VOICE.containsMatchIn(t)
     val selfFace = SELF_FACE.containsMatchIn(t)

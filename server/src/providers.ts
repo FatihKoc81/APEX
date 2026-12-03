@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js";
+import { executePhoneTool, phoneToolDef } from "./phone.js";
 import { log, sanitizeError } from "./logger.js";
 import { chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
@@ -20,7 +21,7 @@ export function providerStatus() {
   }));
 }
 
-const githubTools = githubToolDefs;
+const githubTools = [...githubToolDefs, phoneToolDef];
 
 /** Thrown by the tool loop; `toolsExecuted` tells callers whether a fallback would repeat writes. */
 export class ToolLoopError extends Error {
@@ -52,7 +53,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
    const calls=message.tool_calls||[]; if(!calls.length) return finalText||"(Yürütücü metin yanıtı üretmedi)";
    for(const call of calls) {
      let result:string;
-     try { const args=JSON.parse(call.function.arguments||"{}"); result=await executeGithubTool(call.function.name,args,ctx); }
+     try { const args=JSON.parse(call.function.arguments||"{}"); result=call.function.name==="phone_command"?await executePhoneTool(args):await executeGithubTool(call.function.name,args,ctx); }
      catch(e:any) { result=JSON.stringify({success:false,error:e.message||String(e)}); }
      toolsExecuted=true;
      // Which tool ran and whether it worked (no arguments or file contents).

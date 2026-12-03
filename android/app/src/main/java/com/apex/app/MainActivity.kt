@@ -520,6 +520,9 @@ fun ApexHome() {
     // A chat order handed to the V / D panel (owner 2026-12-03); consumed when the panel opens.
     var mediaOrder by remember { mutableStateOf<MediaOrder?>(null) }
     var mediaOrderUri by remember { mutableStateOf<Uri?>(null) }
+    // A gallery order waiting for the media permission (asked once, then the order is sent again).
+    val pendingGallery = remember { arrayOf<String?>(null) }
+    var askGallery: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -843,17 +846,37 @@ fun ApexHome() {
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
+        // "galerideki son resmi …" / "galerideki 3 dakikalık videoyu …": the newest matching gallery item is the source.
+        val gallery = if (isRetry || fileToSend != null) null else galleryRef(message)
+        if (gallery != null && !Gallery.granted(activity, gallery.image)) {
+            pendingGallery[0] = rawText
+            askGallery?.invoke()
+            return
+        }
+        val galleryUri = gallery?.let { runCatching { Gallery.newest(activity, it) }.getOrNull() }
+        if (gallery != null && galleryUri == null) {
+            chatMessages.add(ChatMsg("user", message))
+            chatMessages.add(ChatMsg("assistant", if (gallery.image) "📷 Galeride fotoğraf bulamadım."
+                else if (gallery.seconds != null) "🎞️ Galeride yaklaşık ${gallery.seconds / 60} dakika ${gallery.seconds % 60} saniyelik bir video bulamadım."
+                else "🎞️ Galeride video bulamadım."))
+            command = ""; persist(); return
+        }
         if (!isRetry) {
             chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
             command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
         }
-        val isVideoFile = fileToSend?.let { activity.contentResolver.getType(it)?.startsWith("video/") } == true
-        val order = if (isRetry) null else parseMediaOrder(message, isVideoFile)
+        val source = fileToSend ?: galleryUri
+        val sourceType = source?.let { activity.contentResolver.getType(it) }.orEmpty()
+        val isVideoFile = sourceType.startsWith("video/")
+        val isImageFile = sourceType.startsWith("image/")
+        val order = if (isRetry) null else parseMediaOrder(message, isVideoFile, isImageFile)
         if (order != null) {
-            mediaOrder = order; mediaOrderUri = if (isVideoFile) fileToSend else null
+            mediaOrder = order
+            mediaOrderUri = if (isVideoFile || (order is MediaOrder.Video && order.fromImage)) source else null
             chatMessages.add(ChatMsg("assistant", when (order) {
-                is MediaOrder.Video -> "🎬 V paneli açıldı, video hazırlanıyor: \"${order.prompt.take(80)}\""
-                is MediaOrder.Dub -> if (order.self) "🎭 D paneli açıldı: video senin " + listOfNotNull("sesin".takeIf { order.selfVoice }, "yüzün".takeIf { order.selfFace }).joinToString(" ve ") + " ile yeniden oluşturulacak."
+                is MediaOrder.Video -> if (order.fromImage) "🎬 V paneli açıldı: ${if (galleryUri != null) "galerideki son fotoğraftan" else "fotoğraftan"} video hazırlanıyor."
+                    else "🎬 V paneli açıldı, video hazırlanıyor: \"${order.prompt.take(80)}\""
+                is MediaOrder.Dub -> (if (galleryUri != null) "🎞️ Galeriden video alındı. " else "") + if (order.self) "🎭 D paneli açıldı: video senin " + listOfNotNull("sesin".takeIf { order.selfVoice }, "yüzün".takeIf { order.selfFace }).joinToString(" ve ") + " ile yeniden oluşturulacak."
                     else "🎙️ D paneli açıldı, dublaj başlıyor."
             }))
             persist()
@@ -1061,6 +1084,14 @@ fun ApexHome() {
         } else status = "EKRAN PAYLAŞIMI İPTAL EDİLDİ"
     }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val galleryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val again = pendingGallery[0]; pendingGallery[0] = null
+        if (again != null) {
+            if (result.values.any { it }) sendChat(again)
+            else { chatMessages.add(ChatMsg("assistant", "📷 Galeri izni verilmedi; fotoğraf/video için izin gerekli.")); persist() }
+        }
+    }
+    askGallery = { galleryPermission.launch(Gallery.permissions()) }
     toggleScreenShare = {
         if (ScreenShare.active.value) { ScreenShare.stop(activity); status = "EKRAN PAYLAŞIMI DURDURULDU" }
         else {
@@ -1769,7 +1800,7 @@ fun ApexHome() {
             }
 
             if (videoOpen) VideoSheet(token = deviceToken, prefs = prefs, onDismiss = { videoOpen = false; mediaOrder = null }, onAuthLoss = { videoOpen = false; handleAuthLoss() },
-                order = mediaOrder as? MediaOrder.Video, onOrderTaken = { mediaOrder = null })
+                order = mediaOrder as? MediaOrder.Video, orderImage = mediaOrderUri, onOrderTaken = { mediaOrder = null; mediaOrderUri = null })
 
             if (addExpanded) {
                 ModalBottomSheet(

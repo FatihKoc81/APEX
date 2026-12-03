@@ -127,8 +127,8 @@ internal fun uploadDubSource(context: Context, token: String, uri: Uri, onProgre
 }
 
 /** Same upload for a file the app downloaded itself (a YouTube link fetched on the phone). */
-internal fun uploadDubFile(token: String, file: java.io.File, onProgress: (Int) -> Unit): String {
-    val type = if (file.extension.equals("webm", true)) "video/webm" else "video/mp4"
+internal fun uploadDubFile(token: String, file: java.io.File, mime: String? = null, onProgress: (Int) -> Unit): String {
+    val type = mime ?: if (file.extension.equals("webm", true)) "video/webm" else "video/mp4"
     return uploadDubStream(token, file.length(), type, { file.inputStream() }, onProgress)
 }
 

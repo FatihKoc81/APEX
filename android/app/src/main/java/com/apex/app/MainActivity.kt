@@ -1539,11 +1539,13 @@ fun ApexHome() {
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            Surface(color = Color.Transparent, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                            // Owner 2026-12-03: APEX calls him "Efendim", but the avatar shows his real initials (FK)
+                            // in a green rounded rectangle.
+                            Surface(color = Color.Transparent, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
                                 onClick = { closeDrawer(); nameInput = userName; nameDialog = true }, modifier = Modifier.size(54.dp)) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Box(Modifier.size(40.dp).clip(CircleShape).background(AvatarGreen), contentAlignment = Alignment.Center) {
-                                        Text(initials(userName), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(AvatarGreen), contentAlignment = Alignment.Center) {
+                                        Text(initials(OWNER_FULL_NAME), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
@@ -1873,6 +1875,8 @@ private val DrawerColor = Color(0xFF212121)
 private val DrawerSelected = Color(0xFF424242)
 internal val AccentBlue = Color(0xFF2F6BF2)
 private val AvatarGreen = Color(0xFF1FA463)
+/** The owner's real name for the avatar initials; the greeting keeps the chosen form of address ("Efendim"). */
+private const val OWNER_FULL_NAME = "Fatih Koç"
 internal val CardColor = Color(0xFF303030)
 internal val CardBorder = Color(0xFF424242)
 internal val TextMain = Color(0xFFECECEC)

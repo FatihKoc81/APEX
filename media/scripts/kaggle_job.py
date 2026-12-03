@@ -67,10 +67,15 @@ try:
         cmd += ["--source-lang", P["source_lang"]]
     # Sahibinin ses örneği / yüz fotoğrafı (veri setinde ya da bağlantıdan).
     import glob, urllib.request
+    if P.get("face_only"):
+        cmd += ["--face-only"]
     for key, fname, flag in (("voice_url", "voice.bin", "--voice-ref"), ("face_url", "face.img", "--face")):
-        if not P.get(key):
+        if not P.get(key) or (P.get("face_only") and key == "voice_url"):
             continue
         found = sorted(glob.glob("/kaggle/input/**/" + fname, recursive=True))
+        if found or P[key] == "dataset":
+            if not found:
+                continue
         path = found[0] if found else W + "/" + fname
         if not found:
             try:
@@ -134,10 +139,10 @@ def validate(job_id, source_url, source_lang, consent):
 
 
 def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox",
-          source_dataset="", voice_url="", face_url=""):
+          source_dataset="", voice_url="", face_url="", face_only=False):
     validate(job_id, source_url, source_lang, consent)
     for extra in (voice_url, face_url):
-        if extra and (urlparse(extra).scheme != "https" or len(extra) > 2000):
+        if extra and extra != "dataset" and (urlparse(extra).scheme != "https" or len(extra) > 2000):
             raise ValueError("Ses örneği / yüz fotoğrafı https:// bağlantısı olmalı.")
     voice_engine = (voice_engine or "chatterbox").strip().lower()
     if voice_engine not in ENGINES:
@@ -147,7 +152,7 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
     slug = "dublaj-" + job_id
     params = {"repo": REPO, "subdir": SUBDIR, "ref": ref, "source_url": source_url, "source_lang": source_lang,
               "lipsync": lipsync == "true", "voice_engine": voice_engine, "source_dataset": source_dataset or "",
-              "voice_url": voice_url or "", "face_url": face_url or ""}
+              "voice_url": voice_url or "", "face_url": face_url or "", "face_only": bool(face_only)}
     encoded = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -188,7 +193,7 @@ def download_file(url, dst, limit=2048 * 1024 * 1024):
     return Path(dst)
 
 
-def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url="", fetch_extra=None):
+def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url="", fetch_extra=None, voice_file=""):
     """YouTube gibi sayfa bağlantılarını ve telefondan yüklenen videoları GitHub makinesinde indirir ve özel bir Kaggle veri seti klasörü
     hazırlar. Doğrudan dosya bağlantısında "" döndürür; sayfa indirilemezse SystemExit."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -196,6 +201,8 @@ def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url=
     upload = is_upload_url(source_url or "")
     page = upload or dp.is_page_url(source_url or "")
     extras = [(u, n) for u, n in ((voice_url, "voice.bin"), (face_url, "face.img")) if u]
+    if voice_file and Path(voice_file).exists() and not voice_url:  # ElevenLabs'teki ses kaydı
+        extras.append(("file://" + str(voice_file), "voice.bin"))
     if not page and not extras:
         return ""
     if not JOB_RE.match(job_id or "") or not re.match(r"^[A-Za-z0-9_-]{1,64}$", username or ""):
@@ -209,6 +216,10 @@ def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url=
             # Kaggle da aynı engeli alıyor (iş 45917208349); GPU kotasını harcamadan dur.
             raise SystemExit("HATA: kaynak video indirilemedi: " + str(e)[:800])
     for url, name in extras:  # sahibinin ses örneği / yüz fotoğrafı (Render diski geçici)
+        if url.startswith("file://"):
+            import shutil
+            shutil.copy(url[7:], out / name)
+            continue
         try:
             (fetch_extra or (lambda u, d: download_file(u, d, limit=200 * 1024 * 1024)))(url, out / name)
         except Exception as e:
@@ -276,7 +287,7 @@ def main(argv=None):
     gh = e.get("GITHUB_OUTPUT")
     if a.cmd == "stage":
         ds = stage(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""), e.get("SOURCE_URL", ""),
-                   voice_url=e.get("VOICE_URL", ""), face_url=e.get("FACE_URL", ""))
+                   voice_url=e.get("VOICE_URL", ""), face_url=e.get("FACE_URL", ""), voice_file=e.get("VOICE_FILE", ""))
         print("Veri seti:", ds or "yok")
         if gh:
             with open(gh, "a") as f:
@@ -290,7 +301,8 @@ def main(argv=None):
         kid = build(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""),
                     e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""), e.get("LIPSYNC", "false"),
                     e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"),
-                    e.get("SOURCE_DATASET", ""), e.get("VOICE_URL", ""), e.get("FACE_URL", ""))
+                    e.get("SOURCE_DATASET", ""), e.get("VOICE_URL", "") or ("dataset" if e.get("VOICE_FILE") and Path(e["VOICE_FILE"]).exists() else ""),
+                    e.get("FACE_URL", ""), e.get("FACE_ONLY", "") == "true")
         print(kid)
         if gh:
             with open(gh, "a") as f:

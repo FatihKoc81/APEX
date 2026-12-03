@@ -289,7 +289,6 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     }
     continueSelf = {
         when {
-            selfVoice && voiceRef == null -> voicePicker.launch(arrayOf("audio/*", "video/*"))
             selfFace && faceRef == null -> facePicker.launch(arrayOf("image/*"))
             startWhenReady -> { startWhenReady = false; startRef[0]() }
         }
@@ -344,6 +343,8 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 phase = null
                 val body = JSONObject().put("sourceUrl", source).put("lipsync", lipsync).put("consent", true)
                 if (lang.isNotBlank()) body.put("sourceLang", lang)
+                // Voice: the owner's ElevenLabs voice first; a phone sample (optional) is the Kaggle fallback's reference.
+                if (selfVoice) body.put("selfVoice", true)
                 val v = voiceRef.takeIf { selfVoice }
                 val f = faceRef.takeIf { selfFace }
                 if (v != null) body.put("voiceUrl", withContext(Dispatchers.IO) { phase = "Sesin yükleniyor"; uploadDubSource(context, token, v) {} })
@@ -359,7 +360,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                     }
                 }
                 val label = if (file == null) url.trim() else pickedLabel
-                val job = DubJob(id, if (v != null || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis(), lipsync)
+                val job = DubJob(id, if (selfVoice || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis(), lipsync)
                 jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
                 url = ""; picked = null; pickedLabel = ""; showJobs = true; toast("Dublaj başladı")
@@ -390,13 +391,13 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         title = { Text("Benim sesim ve yüzüm", color = TextMain) },
         text = {
             Column {
-                Text("Ses örneği: " + (voiceRef?.let { pickedName(context, it) } ?: "seçilmedi"), color = TextMuted, fontSize = 13.sp)
+                Text("Ses: ElevenLabs'teki kaydın" + (voiceRef?.let { " (yedek: " + pickedName(context, it) + ")" } ?: ""), color = TextMuted, fontSize = 13.sp)
                 Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "seçilmedi"), color = TextMuted, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it; if (it && voiceRef == null) voicePicker.launch(arrayOf("audio/*", "video/*")) })
+                    Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it })
                     Text("Sesim", color = TextMain); Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }) { Text("Değiştir", color = AccentBlue) }
+                    TextButton(onClick = { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }) { Text("Yedek seç", color = AccentBlue) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = selfFace, onCheckedChange = { selfFace = it; if (it && faceRef == null) facePicker.launch(arrayOf("image/*")) })

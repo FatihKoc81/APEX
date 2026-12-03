@@ -99,6 +99,9 @@ test("POST /dub passes the owner's voice sample and face photo", async () => {
   const last = calls[calls.length - 1].body;
   assert.equal(last.inputs.voice_url, voiceUrl);
   assert.equal(last.inputs.face_url, faceUrl);
+  await api("/dub", { method: "POST", body: JSON.stringify({ ...good, selfVoice: true }) });
+  assert.equal(calls[calls.length - 1].body.inputs.self_voice, "eleven");
+  assert.equal(calls[calls.length - 1].body.inputs.voice_url, undefined);
   const bad = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, faceUrl: "http://x.example/a.jpg" }) });
   assert.equal(bad.status, 400);
 });

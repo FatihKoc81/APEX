@@ -265,6 +265,38 @@ def lipsync(video, voice_wav, dst, latentsync_dir, python_bin):
     return Path(dst)
 
 
+def face_only(a, video, out, work):
+    """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir ve dudaklar sese uyar."""
+    import shutil
+    work.mkdir(parents=True, exist_ok=True)
+    track = dp.extract_wav(video, work / "voice16k.wav")
+    picture, swapped, synced = video, False, False
+    if a.face:
+        print("1/2 Yüz değiştiriliyor (InsightFace)…", flush=True)
+        try:
+            import face_swap
+            picture, swapped = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work), True
+        except Exception as e:
+            print("UYARI: yüz değiştirilemedi: %s" % dp.redact(str(e))[:400], flush=True)
+            (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
+    if a.lipsync:
+        print("2/2 Dudak senkronu (LatentSync)…", flush=True)
+        ls = lipsync(picture, track, work / "lipsync.mp4", a.latentsync_dir, a.latentsync_python)
+        if ls:
+            picture, synced = ls, True
+    final = out / "video_dublaj.mp4"
+    if picture == video:
+        shutil.copy(video, final)
+    else:
+        dp.run(["ffmpeg", "-y", "-i", str(picture), "-i", str(video), "-map", "0:v", "-map", "1:a",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(final)])
+    (out / "dublaj_tr.srt").write_text("", encoding="utf-8")
+    (out / "dublaj.json").write_text(json.dumps({
+        "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": swapped,
+        "lipsync": synced}, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({"video": str(final), "face_swap": swapped, "lipsync": synced}, ensure_ascii=False))
+
+
 # ---------------------------------------------------------------- giriş
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Oyuncunun kendi sesiyle Türkçe dublaj.")
@@ -281,6 +313,7 @@ def main(argv=None):
     ap.add_argument("--chatterbox-python", default=sys.executable)
     ap.add_argument("--voice-ref", default="", help="Sahibinin ses örneği: tüm satırlar bu sesle")
     ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
+    ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz + dudak senkronu")
     a = ap.parse_args(argv)
     require_consent(a.izinli)
     engine = voice_engine(a.voice_engine)
@@ -294,6 +327,8 @@ def main(argv=None):
         raise RuntimeError("Video %.0f sn; sınır %.0f sn (DUB_MAX_SECONDS)." % (total, dp.MAX_SECONDS))
     if not dp.has_audio(video):
         raise RuntimeError("Kaynak videoda ses yok.")
+    if a.face_only:
+        return face_only(a, video, out, work)
 
     print("1/6 Konuşma ve arka plan ayrılıyor (Demucs)…", flush=True)
     vocals, background = separate(video, work)

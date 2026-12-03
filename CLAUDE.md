@@ -419,6 +419,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `voice.bin`/`face.img` → `dub_clone.py --voice-ref` (every line in that voice) / `--face` (`face_swap.py`, InsightFace buffalo_l
   + inswapper_128, non-commercial licences; failure keeps the original face, `uyari.txt`) before LatentSync. Such jobs skip
   ElevenLabs. Unit tests + CI APK build; not yet run on Kaggle or a device.
+  Same day (owner: "ElevenLabs'te ses kaydım var, onu al; önce onu dene, kredi bitince Kaggle"): "Ben"/"sesimle" sends
+  `selfVoice: true` → input `self_voice=eleven`. Workflow: `eleven_self.py sample` saves the owner's ElevenLabs voice recording
+  (first cloned/professional voice, or `vars.ELEVENLABS_VOICE_ID`) into the dataset as `voice.bin`; `eleven_self.py convert`
+  dubs to Turkish (ElevenLabs Dubbing, skipped for `tr`) and turns the speech into that voice (Speech-to-Speech
+  `eleven_multilingual_sts_v2`, 4-min chunks, original at 12 %). Face too → Kaggle `--face-only` (face swap + lip sync on the
+  ElevenLabs result). Any ElevenLabs failure (credit/429) → Kaggle full pipeline with the ElevenLabs recording as `--voice-ref`.
+  A phone sample (menu "Yedek seç") replaces that recording for Kaggle. Unit tests only; not run against ElevenLabs.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

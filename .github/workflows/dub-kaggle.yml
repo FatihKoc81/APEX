@@ -30,6 +30,10 @@ on:
         description: "Sahibinin yüz fotoğrafı (https, isteğe bağlı): videodaki yüzler bununla değişir"
         required: false
         default: ""
+      self_voice:
+        description: "eleven = sahibinin ElevenLabs'teki sesi (önce ElevenLabs, kredi bitince Kaggle o kayıtla)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -52,6 +56,13 @@ jobs:
           python-version: "3.12"
       - name: Kaggle aracını kur
         run: python -m pip install -q kaggle==1.6.17
+      # Sahip 2026-12-03: ses kaydı ElevenLabs'te; Kaggle'a düşülürse ses klonu bu kaydı örnek alır.
+      - name: ElevenLabs ses kaydını al
+        if: inputs.self_voice == 'eleven' && inputs.voice_url == ''
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+        run: python scripts/eleven_self.py sample "$RUNNER_TEMP/voice.bin" || echo "::warning::ElevenLabs ses kaydı alınamadı"
       - name: Kaynak videoyu indir
         id: src
         env:
@@ -60,6 +71,7 @@ jobs:
           SOURCE_URL: ${{ inputs.source_url }}
           VOICE_URL: ${{ inputs.voice_url }}
           FACE_URL: ${{ inputs.face_url }}
+          VOICE_FILE: ${{ inputs.self_voice == 'eleven' && format('{0}/voice.bin', runner.temp) || '' }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}   # isteğe bağlı: tarayıcıdan dışa aktarılmış cookies.txt
         run: |
           python -m pip install -q requests "yt-dlp[default]" deno
@@ -76,11 +88,22 @@ jobs:
           SOURCE_LANG: ${{ inputs.source_lang }}
           VOICE_URL: ${{ inputs.voice_url }}
           FACE_URL: ${{ inputs.face_url }}
+          SELF_VOICE: ${{ inputs.self_voice }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
         run: |
-          # Kendi ses/yüz işi ElevenLabs'e gitmez (o, videodaki sesleri klonlar).
+          SRC="$SOURCE_URL"; [ -f srcdata/source.mp4 ] && SRC=srcdata/source.mp4
+          # Kendi sesin (ElevenLabs): Türkçeye çevir + senin sesine dönüştür; yüz de istendiyse Kaggle yalnız yüzü değiştirir.
+          if [ "$SELF_VOICE" = "eleven" ]; then
+            if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
+            if python scripts/eleven_self.py convert "$SRC" --out kout/eleven --source-lang "$SOURCE_LANG"; then
+              if [ -n "$FACE_URL" ]; then cp kout/eleven/video_dublaj.mp4 srcdata/source.mp4; echo "face_only=true" >> "$GITHUB_OUTPUT"
+              else mkdir -p kout/output && cp kout/eleven/* kout/output/ && echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+            else echo "::warning::ElevenLabs olmadı (kredi?), Kaggle senin kaydınla devam ediyor"; fi
+            exit 0
+          fi
+          # Telefondan ses örneği / yüz işi ElevenLabs Dubbing'e gitmez (o, videodaki sesleri klonlar).
           if [ -n "$VOICE_URL$FACE_URL" ]; then echo "Kendi ses/yüz işi, Kaggle kullanılacak."; exit 0; fi
           if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
-          SRC="$SOURCE_URL"; [ -f srcdata/source.mp4 ] && SRC=srcdata/source.mp4
           if python scripts/eleven_dub.py "$SRC" --out kout/output --source-lang "$SOURCE_LANG"; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - name: Kaynağı Kaggle'a yükle (özel veri seti)
         if: steps.eleven.outputs.ok != 'true' && steps.src.outputs.dataset != ''
@@ -106,6 +129,8 @@ jobs:
           SOURCE_DATASET: ${{ steps.src.outputs.dataset }}
           VOICE_URL: ${{ inputs.voice_url }}
           FACE_URL: ${{ inputs.face_url }}
+          VOICE_FILE: ${{ inputs.self_voice == 'eleven' && format('{0}/voice.bin', runner.temp) || '' }}
+          FACE_ONLY: ${{ steps.eleven.outputs.face_only }}
         run: python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder
         if: steps.eleven.outputs.ok != 'true'

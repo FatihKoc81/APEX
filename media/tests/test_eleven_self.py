@@ -1,0 +1,58 @@
+"""eleven_self.py: sahibinin ElevenLabs sesini seçme ve kayıt örneğini indirme."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import eleven_self as es  # noqa: E402
+import kaggle_job as kj  # noqa: E402
+
+VOICES = {"voices": [{"voice_id": "lib1", "category": "premade", "name": "Adam"},
+                     {"voice_id": "me", "category": "cloned", "name": "Fatih", "samples": [{"sample_id": "s1"}]}]}
+
+
+def fake_req(paths):
+    @contextmanager
+    def req(method, path, key, data=None, headers=None, timeout=120):
+        paths.append(path)
+        yield io.BytesIO(json.dumps(VOICES).encode() if path == "/voices" else b"RIFFaudio")
+    return req
+
+
+class ElevenSelfTests(unittest.TestCase):
+    def test_pick_voice(self):
+        self.assertEqual(es.pick_voice(VOICES["voices"])["voice_id"], "me")
+        self.assertEqual(es.pick_voice(VOICES["voices"], "lib1")["voice_id"], "lib1")
+        self.assertIsNone(es.pick_voice([{"voice_id": "x", "category": "premade"}]))
+
+    def test_download_sample(self):
+        paths = []
+        os.environ.pop("ELEVENLABS_VOICE_ID", None)
+        with tempfile.TemporaryDirectory() as d:
+            p = es.download_sample(Path(d) / "voice.bin", k="k", req=fake_req(paths))
+            self.assertEqual(p.read_bytes(), b"RIFFaudio")
+        self.assertEqual(paths, ["/voices", "/voices/me/samples/s1/audio"])
+
+    def test_no_key_falls_back(self):
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+        self.assertFalse(es.convert("x.mp4", "out", k=""))
+
+    def test_kaggle_uses_eleven_recording_and_face_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            vf = Path(d) / "voice.bin"
+            vf.write_bytes(b"x")
+            ds = kj.stage(Path(d) / "src", "fatih", "0123456789ab", "https://example.com/v.mp4", voice_file=str(vf))
+            self.assertTrue((Path(d) / "src" / "voice.bin").exists())
+            kj.build(Path(d) / "k", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "false", "true",
+                     source_dataset=ds, voice_url="dataset", face_url="https://x.example/f", face_only=True)
+            run = (Path(d) / "k" / "run.py").read_text()
+            self.assertIn('"--face-only"', run)
+
+
+if __name__ == "__main__":
+    unittest.main()

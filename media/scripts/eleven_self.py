@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Videoyu sahibinin ElevenLabs'teki kendi sesiyle yeniden seslendirir (sahip 2026-12-03: "ElevenLabs'te ses kaydım var,
+onu al; önce onu dene, kredi bitince Kaggle ile devam et").
+
+  python scripts/eleven_self.py convert <video|https://…> --out kout/output [--source-lang en]
+      Türkçe değilse önce ElevenLabs Dubbing ile Türkçeye çevirir, sonra konuşmayı Speech-to-Speech ile sahibinin sesine
+      çevirir (arka plan orijinalden kısık). Kredi/anahtar/hata → 3 ile çıkar, iş akışı Kaggle'a geçer.
+  python scripts/eleven_self.py sample <dosya>
+      Sahibinin ElevenLabs sesinin kayıt örneğini indirir (Kaggle ses klonu bunu kullanır).
+
+Ses: ELEVENLABS_VOICE_ID, yoksa hesaptaki ilk kendi sesi (cloned / professional). Anahtar ELEVENLABS_API_KEY.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eleven_dub as ed  # noqa: E402
+
+FALLBACK = 3
+OWN = ("cloned", "professional", "generated")
+STS_MODEL = os.environ.get("ELEVENLABS_STS_MODEL", "eleven_multilingual_sts_v2")
+CHUNK_SECONDS = 240
+
+
+def key():
+    return os.environ.get("ELEVENLABS_API_KEY", "").strip()
+
+
+def get_json(path, k, req=None):
+    with (req or ed._req)("GET", path, k) as r:
+        return json.loads(r.read())
+
+
+def pick_voice(voices, wanted=""):
+    """Sahibinin kendi sesi: ELEVENLABS_VOICE_ID ya da hazır kütüphane sesi olmayan ilk ses."""
+    voices = voices or []
+    if wanted:
+        return next((v for v in voices if v.get("voice_id") == wanted), {"voice_id": wanted, "samples": []})
+    return next((v for v in voices if (v.get("category") or "").lower() in OWN), None)
+
+
+def own_voice(k, req=None):
+    v = pick_voice(get_json("/voices", k, req).get("voices"), os.environ.get("ELEVENLABS_VOICE_ID", "").strip())
+    if not v:
+        raise RuntimeError("ElevenLabs hesabında kendi sesin bulunamadı (ELEVENLABS_VOICE_ID ile seçilebilir).")
+    return v
+
+
+def download_sample(dst, k=None, req=None):
+    k = k or key()
+    if not k:
+        raise RuntimeError("ElevenLabs anahtarı yok.")
+    v = own_voice(k, req)
+    samples = v.get("samples") or get_json("/voices/" + v["voice_id"], k, req).get("samples") or []
+    if not samples:
+        raise RuntimeError("ElevenLabs sesinin kayıt örneği yok.")
+    sid = samples[0]["sample_id"]
+    with (req or ed._req)("GET", "/voices/%s/samples/%s/audio" % (v["voice_id"], sid), k, timeout=300) as r:
+        Path(dst).write_bytes(r.read())
+    return Path(dst)
+
+
+def run(cmd):
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
+def speech_to_speech(chunk, dst, voice_id, k, req=None):
+    body, ctype = ed.multipart({"model_id": STS_MODEL, "remove_background_noise": "true"}, "audio", chunk)
+    body = body.replace(b"Content-Type: video/mp4", b"Content-Type: audio/mpeg")
+    with (req or ed._req)("POST", "/speech-to-speech/%s?output_format=mp3_44100_128" % voice_id, k, body,
+                          {"content-type": ctype}, timeout=900) as r:
+        Path(dst).write_bytes(r.read())
+
+
+def convert(src, out, source_lang="", k=None):
+    k = k or key()
+    if not k:
+        print("ElevenLabs anahtarı yok; Kaggle kullanılacak.", flush=True)
+        return False
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    voice = own_voice(k)
+    print("ElevenLabs sesi: %s" % voice.get("name", voice["voice_id"]), flush=True)
+    video = Path(src)
+    if str(src).startswith("https://"):
+        video = out.parent / "eleven_self_source.mp4"
+        urllib.request.urlretrieve(str(src), video)
+    if source_lang != "tr":  # Türkçe değilse (ya da bilinmiyorsa) önce Türkçe dublaj
+        tmp = out.parent / "eleven_tr"
+        if ed.dub(video, tmp, source_lang, key=k):
+            video = tmp / "video_dublaj.mp4"
+        elif source_lang:
+            return False
+        else:
+            print("Dublaj olmadı; video Türkçe sayılıp doğrudan sese çevriliyor.", flush=True)
+    work = Path(tempfile.mkdtemp(prefix="eleven_self_"))
+    run(["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
+         "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
+    parts = sorted(work.glob("in_*.mp3"))
+    if not parts:
+        raise RuntimeError("Videoda ses yok.")
+    outs = []
+    for i, p in enumerate(parts):
+        print("Sesine çevriliyor %d/%d…" % (i + 1, len(parts)), flush=True)
+        o = work / ("out_%03d.mp3" % i)
+        speech_to_speech(p, o, voice["voice_id"], k)
+        outs.append(o)
+    (work / "list.txt").write_text("".join("file '%s'\n" % o for o in outs))
+    voice_track = work / "voice.mp3"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-c", "copy", str(voice_track)])
+    run(["ffmpeg", "-y", "-i", str(video), "-i", str(voice_track), "-filter_complex",
+         "[0:a]volume=0.12[bg];[1:a]aresample=48000[fg];[bg][fg]amix=inputs=2:duration=first:normalize=0[a]",
+         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(out / "video_dublaj.mp4")])
+    srt = video.parent / "dublaj_tr.srt"
+    if srt.exists() and srt.parent != out:
+        (out / "dublaj_tr.srt").write_bytes(srt.read_bytes())
+    elif not (out / "dublaj_tr.srt").exists():
+        (out / "dublaj_tr.srt").write_text("", encoding="utf-8")
+    (out / "dublaj.json").write_text(json.dumps({
+        "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": False,
+        "elevenlabs_voice": voice.get("name", ""), "lipsync": False, "source_language": source_lang or "otomatik",
+    }, ensure_ascii=False), encoding="utf-8")
+    print("ElevenLabs: video senin sesinle hazır.", flush=True)
+    return True
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("convert")
+    c.add_argument("source")
+    c.add_argument("--out", default="kout/output")
+    c.add_argument("--source-lang", default="")
+    s = sub.add_parser("sample")
+    s.add_argument("dst")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "sample":
+            print("Ses örneği:", download_sample(a.dst), flush=True)
+            return
+        ok = convert(a.source, a.out, a.source_lang)
+    except urllib.error.HTTPError as e:
+        print("ElevenLabs HTTP %s (kredi/anahtar?): %s" % (e.code, e.read()[:300].decode(errors="replace")), flush=True)
+        ok = False
+    except Exception as e:
+        print("ElevenLabs hatası: %s" % str(e)[:300], flush=True)
+        ok = False
+    sys.exit(0 if ok else FALLBACK)
+
+
+if __name__ == "__main__":
+    main()

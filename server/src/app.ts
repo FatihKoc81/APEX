@@ -49,6 +49,8 @@ const dubSchema = z.object({
   lipsync: z.boolean().default(true),
   // "Benim sesim ve yüzümle yeniden oluştur" (owner 2026-12-03): uploaded voice sample / face photo.
   voiceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
+  // The owner's own voice from ElevenLabs (owner 2026-12-03): ElevenLabs first, Kaggle with that recording when credit ends.
+  selfVoice: z.boolean().default(false),
   faceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
   consent: z.literal(true),
@@ -413,7 +415,7 @@ export function createApp() {
     }
     try {
       const { id } = await startDub(parsed.data);
-      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: Boolean(parsed.data.voiceUrl), selfFace: Boolean(parsed.data.faceUrl) });
+      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(parsed.data.faceUrl) });
       return res.status(202).json({ id, status: "pending" });
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });

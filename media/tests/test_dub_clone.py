@@ -1,4 +1,4 @@
-"""Ses klonu / dudak senkronu hattının GPU gerektirmeyen kısımlarının testleri."""
+"""Ses klonu hattının GPU gerektirmeyen kısımlarının testleri."""
 import shutil
 import subprocess
 import sys

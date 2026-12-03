@@ -85,7 +85,7 @@ def dub(src, out, source_lang="", key=None, poll=20, limit_minutes=180, sleep=ti
         pass
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": "elevenlabs_dubbing", "translator": "ElevenLabs",
-        "lipsync": False, "source_language": source_lang or "otomatik", "elevenlabs_dubbing_id": did,
+        "source_language": source_lang or "otomatik", "elevenlabs_dubbing_id": did,
     }, ensure_ascii=False), encoding="utf-8")
     print("ElevenLabs dublajı hazır.", flush=True)
     return True

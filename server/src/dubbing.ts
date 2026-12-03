@@ -36,7 +36,7 @@ export async function ghJson(path: string): Promise<any> {
   return res.json();
 }
 
-export interface DubRequest { sourceUrl: string; sourceLang?: string; lipsync: boolean; voiceUrl?: string; faceUrl?: string; selfVoice?: boolean }
+export interface DubRequest { sourceUrl: string; sourceLang?: string; voiceUrl?: string; faceUrl?: string; selfVoice?: boolean }
 
 /** Streaming services encrypt their films (DRM): the video cannot be downloaded, so the Kaggle dub always fails. */
 export const DRM_HOSTS = /(^|\.)(netflix\.com|hbomax\.com|max\.com|disneyplus\.com|primevideo\.com|tv\.apple\.com|blutv\.com|exxen\.com|gain\.tv|tabii\.com|mubi\.com)$/i;
@@ -51,7 +51,7 @@ export async function startDub(req: DubRequest): Promise<{ id: string }> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ref: ref(),
-      inputs: { job_id: id, source_url: req.sourceUrl, source_lang: req.sourceLang || "", lipsync: String(req.lipsync), consent: "true",
+      inputs: { job_id: id, source_url: req.sourceUrl, source_lang: req.sourceLang || "", consent: "true",
         // Owner's own voice / face (optional; the workflow downloads them next to the source).
         ...(req.voiceUrl ? { voice_url: req.voiceUrl } : {}), ...(req.faceUrl ? { face_url: req.faceUrl } : {}),
         ...(req.selfVoice ? { self_voice: "eleven" } : {}) },

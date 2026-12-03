@@ -29,7 +29,6 @@ SUBDIR = "media"
 KERNEL = r'''
 import base64, json, os, shutil, subprocess, sys
 P = json.loads(base64.b64decode("__PARAMS__").decode("utf-8"))
-LS_COMMIT = "a229c3948406bc2cf6eaf4873e662e70c6a04746"  # bytedance/LatentSync, 2026-11-26
 W = "/tmp/dub"
 OUT = "/kaggle/working/output"
 os.makedirs(W, exist_ok=True); os.makedirs(OUT, exist_ok=True)
@@ -86,26 +85,6 @@ try:
         cmd += [flag, path]
     if P.get("face_url"):
         sh([sys.executable, "-m", "pip", "install", "-q", "insightface==0.7.3", "onnxruntime-gpu", "opencv-python-headless"], check=False)
-    if P["lipsync"]:
-        # LatentSync Python 3.10 ister (mediapipe==0.10.11'in 3.12 paketi yok; Kaggle 3.12):
-        # uv kendi 3.10'unu indirir. Kurulamazsa dublaj dudak senkronu olmadan biter.
-        ls, venv = W + "/LatentSync", W + "/ls-venv"
-        try:
-            sh([sys.executable, "-m", "pip", "install", "-q", "uv"])
-            sh(["git", "clone", "-q", "https://github.com/bytedance/LatentSync", ls])
-            sh(["git", "checkout", "-q", LS_COMMIT], cwd=ls)
-            sh(["uv", "venv", "-q", "--python", "3.10", venv])
-            r = sh(["uv", "pip", "install", "--python", venv + "/bin/python", "--index-strategy",
-                    "unsafe-best-match", "-r", "requirements.txt", "huggingface_hub[cli]"],
-                   cwd=ls, check=False, capture_output=True, text=True)
-            if r.returncode != 0:
-                raise RuntimeError("LatentSync kurulumu: " + "\n".join((r.stderr or r.stdout).strip().splitlines()[-15:]))
-            sh([venv + "/bin/huggingface-cli", "download", "ByteDance/LatentSync-1.5", "latentsync_unet.pt",
-                "whisper/tiny.pt", "--local-dir", "checkpoints"], cwd=ls)
-            cmd += ["--lipsync", "--latentsync-dir", ls, "--latentsync-python", venv + "/bin/python"]
-        except Exception as e:
-            print("UYARI: dudak senkronu kurulamadı, dublaj onsuz sürüyor:\n" + str(e)[:3000], flush=True)
-            open(OUT + "/uyari.txt", "w").write(str(e)[:3000])
     env = dict(os.environ, COQUI_TOS_AGREED="1", DUB_OUTPUT_DIR=W + "/output")
     try:  # pip'le gelen CUDA 12 kitaplıkları (Kaggle'ın kendi CUDA'sı daha yeni)
         import glob, site
@@ -138,7 +117,7 @@ def validate(job_id, source_url, source_lang, consent):
         raise ValueError("Videonun hakları ve ses sahiplerinin izni onaylanmalı.")
 
 
-def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref="main", voice_engine="chatterbox",
+def build(out, username, job_id, source_url, source_lang, consent, ref="main", voice_engine="chatterbox",
           source_dataset="", voice_url="", face_url="", face_only=False, self_dataset=""):
     validate(job_id, source_url, source_lang, consent)
     for extra in (voice_url, face_url):
@@ -155,7 +134,7 @@ def build(out, username, job_id, source_url, source_lang, lipsync, consent, ref=
         voice_url = "dataset"
     slug = "dublaj-" + job_id
     params = {"repo": REPO, "subdir": SUBDIR, "ref": ref, "source_url": source_url, "source_lang": source_lang,
-              "lipsync": lipsync == "true", "voice_engine": voice_engine, "source_dataset": source_dataset or "",
+              "voice_engine": voice_engine, "source_dataset": source_dataset or "",
               "voice_url": voice_url or "", "face_url": face_url or "", "face_only": bool(face_only)}
     encoded = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
     out = Path(out)
@@ -303,7 +282,7 @@ def main(argv=None):
         return
     if a.cmd == "build":
         kid = build(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""),
-                    e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""), e.get("LIPSYNC", "false"),
+                    e.get("SOURCE_URL", ""), e.get("SOURCE_LANG", ""),
                     e.get("CONSENT", ""), e.get("DUB_REF", "main"), e.get("DUB_VOICE_ENGINE", "chatterbox"),
                     e.get("SOURCE_DATASET", ""), e.get("VOICE_URL", "") or ("dataset" if e.get("VOICE_FILE") and Path(e["VOICE_FILE"]).exists() else ""),
                     e.get("FACE_URL", ""), e.get("FACE_ONLY", "") == "true", e.get("SELF_DATASET", ""))

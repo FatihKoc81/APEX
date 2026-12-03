@@ -7,7 +7,7 @@ APEX sunucusu (`server/src/dubbing.ts`, `server/src/video.ts`) bu depodaki iş a
 | --- | --- |
 | `video_pipeline.py` | `.github/workflows/generate-video.yml`: Groq ile senaryo, edge-tts ses, Pixabay görüntü, FFmpeg MP4 (artifact `video-<id>`). |
 | `video_pipeline.py` üslup `explainer` | "X nasıl çalışır / nasıl kurulur" konuları (ör. "İstinat duvarı nasıl kurulur?") kendiliğinden 3D anlatım üslubuna geçer: adım adım mühendislik anlatımı, her sahne aynı nesnenin 3D render görseli, ekranın alt-ortasında iri beyaz kelimeler, vurgu kelimesi turkuaz. Repository variable `VIDEO_STYLE=explainer` her videoyu (otomatik yayın dahil) bu üsluba alır. |
-| `scripts/kaggle_job.py` + `dub_clone.py` + `dub_pipeline.py` | `.github/workflows/dub-kaggle.yml`: Kaggle GPU'da Demucs → Whisper → yerel Qwen3-4B çevirisi (Apache-2.0; olmazsa NLLB) → ses klonu (varsayılan Chatterbox Multilingual, MIT; `chatterbox_worker.py` kendi sanal ortamında; repository variable `DUB_VOICE_ENGINE=xtts` eski XTTS-v2'ye döner), isteğe bağlı LatentSync (artifact `dublaj-<id>`). Kaggle çekirdeği bu depoyu klonlar ve `media/` içinde çalışır. |
+| `scripts/kaggle_job.py` + `dub_clone.py` + `dub_pipeline.py` | `.github/workflows/dub-kaggle.yml`: Kaggle GPU'da Demucs → Whisper → yerel Qwen3-4B çevirisi (Apache-2.0; olmazsa NLLB) → ses klonu (varsayılan Chatterbox Multilingual, MIT; `chatterbox_worker.py` kendi sanal ortamında; repository variable `DUB_VOICE_ENGINE=xtts` eski XTTS-v2'ye döner), isteğe bağlı yüz değişimi (artifact `dublaj-<id>`). Kaggle çekirdeği bu depoyu klonlar ve `media/` içinde çalışır. |
 | `dub_pipeline.py` | `.github/workflows/dub-video.yml`: elle tetiklenen, GPU'suz edge-tts dublajı. |
 | `dub_gpu.ipynb` | Colab/Kaggle'da elle çalıştırılan aynı dublaj. |
 

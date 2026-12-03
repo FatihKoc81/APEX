@@ -1,8 +1,8 @@
-"""Oyuncunun kendi sesiyle Türkçe dublaj + dudak senkronu (GPU: Kaggle / Colab).
+"""Oyuncunun kendi sesiyle Türkçe dublaj (GPU: Kaggle / Colab).
 
 Akış: kaynak → Demucs ile konuşma / arka plan ayrımı → konuşmanın yazıya dökülmesi
 → konuşmacı gruplama (ses imzası) → Türkçe çeviri → her konuşmacının kendi sesiyle
-Türkçe seslendirme (ses klonu) → zamanlama → isteğe bağlı LatentSync dudak senkronu
+Türkçe seslendirme (ses klonu) → zamanlama → isteğe bağlı yüz değişimi
 → arka plan + Türkçe konuşma + "Yapay zekâ ile dublajlandı" etiketi.
 
 Ses motoru (`--voice-engine`, ortamda DUB_VOICE_ENGINE):
@@ -242,48 +242,19 @@ def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0):
     return 1
 
 
-# ---------------------------------------------------------------- dudak senkronu
-def lipsync(video, voice_wav, dst, latentsync_dir, python_bin):
-    """LatentSync ile dudakları Türkçe sese uydurur. Başarısız olursa None döner."""
-    audio16 = Path(dst).with_suffix(".16k.wav")
-    dp.run(["ffmpeg", "-y", "-i", str(voice_wav), "-ac", "1", "-ar", "16000",
-            "-c:a", "pcm_s16le", str(audio16)])
-    cmd = [python_bin, "-m", "scripts.inference",
-           "--unet_config_path", os.environ.get("DUB_LS_CONFIG", "configs/unet/stage2.yaml"),
-           "--inference_ckpt_path", "checkpoints/latentsync_unet.pt",
-           "--inference_steps", os.environ.get("DUB_LS_STEPS", "20"),
-           "--guidance_scale", "1.5",
-           "--video_path", str(Path(video).resolve()),
-           "--audio_path", str(audio16.resolve()),
-           "--video_out_path", str(Path(dst).resolve())]
-    r = subprocess.run(cmd, cwd=latentsync_dir, capture_output=True, text=True)
-    if r.returncode != 0 or not Path(dst).exists():
-        tail = "\n".join((r.stderr or r.stdout).strip().splitlines()[-8:])
-        print("UYARI: dudak senkronu başarısız, dudaklar orijinal kalacak.\n" + dp.redact(tail),
-              flush=True)
-        return None
-    return Path(dst)
-
-
 def face_only(a, video, out, work):
-    """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir ve dudaklar sese uyar."""
+    """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir."""
     import shutil
     work.mkdir(parents=True, exist_ok=True)
-    track = dp.extract_wav(video, work / "voice16k.wav")
-    picture, swapped, synced = video, False, False
+    picture, swapped = video, False
     if a.face:
-        print("1/2 Yüz değiştiriliyor (InsightFace)…", flush=True)
+        print("Yüz değiştiriliyor (InsightFace)…", flush=True)
         try:
             import face_swap
             picture, swapped = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work), True
         except Exception as e:
             print("UYARI: yüz değiştirilemedi: %s" % dp.redact(str(e))[:400], flush=True)
             (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
-    if a.lipsync:
-        print("2/2 Dudak senkronu (LatentSync)…", flush=True)
-        ls = lipsync(picture, track, work / "lipsync.mp4", a.latentsync_dir, a.latentsync_python)
-        if ls:
-            picture, synced = ls, True
     final = out / "video_dublaj.mp4"
     if picture == video:
         shutil.copy(video, final)
@@ -292,9 +263,9 @@ def face_only(a, video, out, work):
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(final)])
     (out / "dublaj_tr.srt").write_text("", encoding="utf-8")
     (out / "dublaj.json").write_text(json.dumps({
-        "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": swapped,
-        "lipsync": synced}, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({"video": str(final), "face_swap": swapped, "lipsync": synced}, ensure_ascii=False))
+        "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": swapped},
+        ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({"video": str(final), "face_swap": swapped}, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------- giriş
@@ -305,15 +276,12 @@ def main(argv=None):
                     help="Videonun haklarına sahibim ve ses sahipleri izin verdi")
     ap.add_argument("--source-lang", default="")
     ap.add_argument("--whisper-model", default="medium")
-    ap.add_argument("--lipsync", action="store_true")
-    ap.add_argument("--latentsync-dir", default="LatentSync")
-    ap.add_argument("--latentsync-python", default=sys.executable)
     ap.add_argument("--burn-subtitles", action="store_true")
     ap.add_argument("--voice-engine", default="", help="chatterbox (MIT, varsayılan) veya xtts (ticari değil)")
     ap.add_argument("--chatterbox-python", default=sys.executable)
     ap.add_argument("--voice-ref", default="", help="Sahibinin ses örneği: tüm satırlar bu sesle")
     ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
-    ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz + dudak senkronu")
+    ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz değişir")
     a = ap.parse_args(argv)
     require_consent(a.izinli)
     engine = voice_engine(a.voice_engine)
@@ -330,9 +298,9 @@ def main(argv=None):
     if a.face_only:
         return face_only(a, video, out, work)
 
-    print("1/6 Konuşma ve arka plan ayrılıyor (Demucs)…", flush=True)
+    print("1/5 Konuşma ve arka plan ayrılıyor (Demucs)…", flush=True)
     vocals, background = separate(video, work)
-    print("2/6 Yazıya dökülüyor (Whisper %s)…" % a.whisper_model, flush=True)
+    print("2/5 Yazıya dökülüyor (Whisper %s)…" % a.whisper_model, flush=True)
     segments, lang = dp.transcribe(dp.extract_wav(vocals, work / "vocals16k.wav"),
                                    a.whisper_model, a.source_lang)
     if not segments:
@@ -340,14 +308,14 @@ def main(argv=None):
     segments = dp.merge_short(segments)
 
     # Çeviri konuşmacı ayrımından önce: yerel dil modeli GPU'yu boşaltsın, sonra ses klonu yüklensin.
-    print("3/6 Türkçeye çevriliyor…", flush=True)
+    print("3/5 Türkçeye çevriliyor…", flush=True)
     if lang == "tr":
         for s in segments:
             s.tr = s.text
     else:
         dp.translate_any(segments, lang)
 
-    print("4/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
+    print("4/5 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
     voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
     if a.voice_ref:
         n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs")
@@ -355,7 +323,7 @@ def main(argv=None):
         n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
 
-    print("5/6 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
+    print("5/5 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
     track, places, durs = dp.voice_track(
         segments, total, lambda text, dst, spk: voices.speak(text, dst, spk), None,
         work / "tts", voice_of=lambda s: s.speaker, ext="wav")
@@ -364,7 +332,6 @@ def main(argv=None):
     srt = dp.write_srt(segments, places, durs, out / "dublaj_tr.srt")
 
     picture = video
-    synced = False
     face_swapped = False
     if a.face:
         print("    Yüz değiştiriliyor (InsightFace)…", flush=True)
@@ -375,25 +342,18 @@ def main(argv=None):
         except Exception as e:
             print("UYARI: yüz değiştirilemedi, orijinal yüz kalıyor: %s" % dp.redact(str(e))[:400], flush=True)
             (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
-    if a.lipsync:
-        print("6/6 Dudak senkronu (LatentSync)…", flush=True)
-        ls = lipsync(picture, track, work / "lipsync.mp4", a.latentsync_dir, a.latentsync_python)
-        if ls:
-            picture, synced = ls, True
-    else:
-        print("6/6 Dudak senkronu kapalı.", flush=True)
 
     final = dp.mix(picture, track, srt, out / "video_dublaj.mp4", burn=a.burn_subtitles,
                    background=background, label=dp.AI_LABEL)
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": voices.name,
-        "translator": "kaynak Türkçe" if lang == "tr" else dp.TRANSLATOR_NAMES.get(dp.TRANSLATOR_USED, dp.TRANSLATOR_USED), "lipsync": synced,
+        "translator": "kaynak Türkçe" if lang == "tr" else dp.TRANSLATOR_NAMES.get(dp.TRANSLATOR_USED, dp.TRANSLATOR_USED),
         "self_voice": bool(a.voice_ref), "face_swap": face_swapped,
         "source_language": lang, "speakers": n_speakers, "seconds": round(total, 1),
         "lines": [{"start": round(p, 2), "speaker": s.speaker, "src": s.text, "tr": s.tr}
                   for s, p in zip(segments, places)],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"video": str(final), "speakers": n_speakers, "lipsync": synced},
+    print(json.dumps({"video": str(final), "speakers": n_speakers},
                      ensure_ascii=False))
 
 

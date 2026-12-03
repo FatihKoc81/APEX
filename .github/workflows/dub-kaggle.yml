@@ -15,10 +15,6 @@ on:
         description: "Kaynak dil kodu (ör. en); boş = otomatik"
         required: false
         default: ""
-      lipsync:
-        description: "Dudak senkronu (true/false)"
-        required: false
-        default: "true"
       consent:
         description: "Videonun hakları ve ses sahiplerinin izni (true olmalı)"
         required: true
@@ -128,7 +124,6 @@ jobs:
           JOB_ID: ${{ inputs.job_id }}
           SOURCE_URL: ${{ inputs.source_url }}
           SOURCE_LANG: ${{ inputs.source_lang }}
-          LIPSYNC: ${{ inputs.lipsync }}
           CONSENT: ${{ inputs.consent }}
           DUB_REF: ${{ vars.DUB_REF || github.ref_name }}
           DUB_VOICE_ENGINE: ${{ vars.DUB_VOICE_ENGINE || 'chatterbox' }}
@@ -166,7 +161,7 @@ jobs:
         run: |
           mkdir -p kout
           kaggle kernels output "${{ steps.build.outputs.kernel_id }}" -p kout || true
-          if [ -f kout/output/uyari.txt ]; then echo "::warning::Uyarı (dudak senkronu / yüz)"; cat kout/output/uyari.txt; fi
+          if [ -f kout/output/uyari.txt ]; then echo "::warning::Uyarı (yüz)"; cat kout/output/uyari.txt; fi
           if [ -f kout/output/error.txt ]; then echo "Kaggle hatası:"; cat kout/output/error.txt; tail -n 60 kout/*.log || true; fi
           ls -la kout/output || true
           test -f kout/output/video_dublaj.mp4

@@ -144,7 +144,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST/GET | `/tasks`, `/tasks/:id`, `/tasks/:id/:action` | device | agent tasks |
 | POST | `/tasks/:id/merge` | device | `{confirm:true}` → merges the task's PRs if checks are green; 6 / min |
 | POST | `/dub/upload` | device | raw `video/*` part (≤64 MB; later parts with `x-apex-upload`/`x-apex-offset`, 409 `{stored}`) → 201/200 `{name, sourceUrl, bytes}`, 2 GB total; GET `/dub/source/<name>.mp4` serves it (no auth) |
-| POST | `/dub` | device | `{sourceUrl (https), sourceLang?, lipsync?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
+| POST | `/dub` | device | `{sourceUrl (https), sourceLang?, selfVoice?, selfFace?, voiceUrl?, faceUrl?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
 | GET | `/video/:id`, `/video/:id/file` | device | same states as dubbing; MP4 from artifact `video-<id>` |
@@ -240,10 +240,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   restart at most twice per reply. Side effect: other apps' sound is muted while APEX is listening.
 
 - Dubbing (2026-11-24): drawer → **Dublaj** or the header "D" monogram (2026-11-25: `LetterBadge`, replaces ⋯) (owner request 2026-11-25: the ⋯ sheet is now only the
-  dubbing panel `DubPanel` in `DubScreen.kt`, no full page; same height as the + sheet (280 dp, measured on the owner's A52s screenshots), opens at that height every time, swipe up → full screen with the jobs list under the form, swipe down → back (`dubSheetSwipe`), no explanatory text: link pill with paste, tiles Dil (cycles Otomatik/EN/DE…) · Dudak senk. · İşlerim (jobs view in the same height), blue "Dublajı başlat"; consent asked once in a dialog, pref `dub_consent`; "Sohbeti paylaş" moved to the drawer). `server/src/dubbing.ts` dispatches
+  dubbing panel `DubPanel` in `DubScreen.kt`, no full page; same height as the + sheet (280 dp, measured on the owner's A52s screenshots), opens at that height every time, swipe up → full screen with the jobs list under the form, swipe down → back (`dubSheetSwipe`), no explanatory text: link pill with paste, tiles Dil (cycles Otomatik/EN/DE…) · İşlerim (jobs view in the same height), blue "Dublajı başlat"; consent asked once in a dialog, pref `dub_consent`; "Sohbeti paylaş" moved to the drawer). `server/src/dubbing.ts` dispatches
   `FatihKoc81/VIDEO-OTOMASYON` `.github/workflows/dub-kaggle.yml` (token `DUB_GITHUB_TOKEN` or `GITHUB_TOKEN`,
   needs Actions write on that repo; `DUB_GITHUB_REF` default `main`), which runs `dub_clone.py` in a private Kaggle
-  GPU kernel (Demucs, Whisper, NLLB, XTTS-v2 voice clone — non-commercial licence, LatentSync lip sync). Stateless:
+  GPU kernel (Demucs, Whisper, NLLB, XTTS-v2 voice clone — non-commercial licence). Stateless:
   the job id lives in the run name `Dublaj <id>`; jobs are listed per device in SharedPreferences `dub_jobs`; the
   video is saved to Movies/APEX (Android 10+). Unit tests only; the Kaggle/GPU path has not run for real yet.
 
@@ -290,14 +290,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   clone loads (translation is now step 3, speakers step 4); NLLB only as a warned fallback
   (`DUB_LOCAL_TRANSLATOR=nllb` forces it). `dublaj.json` records `translator` and `voice_clone`. Kernel installs
   `transformers>=4.56` + `accelerate`. Unit tests with a fake chat model; the real model has not run here.
-- Dubbing lip sync fix (2026-11-27, owner screenshot: all 3 jobs "Başarısız"): every real run (APEX Actions
-  45905063691, 45906675281, 45906759239) reached Kaggle and died installing LatentSync — its `requirements.txt` pins
-  `mediapipe==0.10.11`, which has no cp312 wheel, and Kaggle now runs Python 3.12 (upstream wants 3.10). The kernel now
-  builds `ls-venv` with `uv venv --python 3.10` (uv downloads its own 3.10), installs with uv, pins LatentSync to commit
-  a229c39, and if that setup still fails the dub finishes without lip sync (`uyari.txt`, `dublaj.json` lipsync false)
-  instead of failing. The workflow prints `uyari.txt` and the kernel log tail on errors. Checked here: deps resolve on
-  3.10, insightface/python-speech-features/mediapipe build/install in a 3.10 venv. Verified on Kaggle 2026-11-27
-  (run 45916174170): LatentSync installs (Kaggle is Python 3.13 now) and its checkpoints download.
+- Lip sync removed (owner 2026-12-03: "Dudaktan vazgeçtim, koddan da her yerden de sil"): no LatentSync, no `lipsync`
+  input/field/tile anywhere (app, server, workflow, kernel, notebook). Dubs keep the original lips.
 - Dubbing source links (2026-11-27): the app sends YouTube page links, which were saved as an HTML page
   (`moov atom not found`). `dub_pipeline.fetch_source` now sends page hosts (`is_page_url`) and text/html answers
   through yt-dlp (`fetch_with_ytdlp`, 720p MP4). YouTube answers BOTH Kaggle (run 45917208349) and the GitHub runner
@@ -314,7 +308,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   LD_LIBRARY_PATH, Whisper redoes on CPU if the GPU run fails (segments are lazy); perth watermarker None →
   `setuptools<81` in cb-venv (pkg_resources); `refs/` never created → `assign_speakers` mkdirs; raw clone wav and its
   resampled copy shared one name → `raw_%04d`. The output video was not watched from here (artifact storage blocked);
-  lip sync on a face-less test clip is not a real lip-sync test. YouTube links still need `YT_COOKIES`.
+  YouTube links still need `YT_COOKIES`.
 - Dubbing from a phone file (2026-11-27): the owner's YouTube job (run 45957450001) failed again with "not a bot" and
   the owner has NO computer (only the phone), so cookies cannot be exported. The dub panel's link pill has an upload
   button (video picker, `uploadDubSource`, streamed, % on the button) → `POST /dub/upload` (raw `video/*` body,
@@ -417,13 +411,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   text or a video attached with +). D tile "Ben": owner's voice sample (audio/video) and face photo, persistable URIs, uploaded via
   `/dub/upload` (now audio/image too) → `/dub {voiceUrl, faceUrl}` → workflow inputs `voice_url`/`face_url` → dataset
   `voice.bin`/`face.img` → `dub_clone.py --voice-ref` (every line in that voice) / `--face` (`face_swap.py`, InsightFace buffalo_l
-  + inswapper_128, non-commercial licences; failure keeps the original face, `uyari.txt`) before LatentSync. Such jobs skip
+  + inswapper_128, non-commercial licences; failure keeps the original face, `uyari.txt`). Such jobs skip
   ElevenLabs. Unit tests + CI APK build; not yet run on Kaggle or a device.
   Same day (owner: "ElevenLabs'te ses kaydım var, onu al; önce onu dene, kredi bitince Kaggle"): "Ben"/"sesimle" sends
   `selfVoice: true` → input `self_voice=eleven`. Workflow: `eleven_self.py sample` saves the owner's ElevenLabs voice recording
   (first cloned/professional voice, or `vars.ELEVENLABS_VOICE_ID`) into the dataset as `voice.bin`; `eleven_self.py convert`
   dubs to Turkish (ElevenLabs Dubbing, skipped for `tr`) and turns the speech into that voice (Speech-to-Speech
-  `eleven_multilingual_sts_v2`, 4-min chunks, original at 12 %). Face too → Kaggle `--face-only` (face swap + lip sync on the
+  `eleven_multilingual_sts_v2`, 4-min chunks, original at 12 %). Face too → Kaggle `--face-only` (face swap only on the
   ElevenLabs result). Any ElevenLabs failure (credit/429) → Kaggle full pipeline with the ElevenLabs recording as `--voice-ref`.
   A phone sample (menu "Yedek seç") replaces that recording for Kaggle. Unit tests only; not run against ElevenLabs.
   Owner (same day): "ses klonunu Kaggle'a da kaydet, APEX'e de": `server/src/selfvoice.ts` copies the sample of the owner's

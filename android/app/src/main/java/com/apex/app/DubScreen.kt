@@ -59,7 +59,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** A dubbing job this device started. The server keeps no state; GitHub holds the run. */
-data class DubJob(val id: String, val url: String, val createdAt: Long, val lipsync: Boolean)
+data class DubJob(val id: String, val url: String, val createdAt: Long)
 
 data class DubJobStatus(val status: String, val step: String = "", val conclusion: String = "", val runUrl: String = "", val videoReady: Boolean = false, val reason: String = "")
 
@@ -70,13 +70,13 @@ internal fun loadDubJobs(prefs: SharedPreferences): List<DubJob> = try {
     val arr = JSONArray(prefs.getString(DUB_JOBS_KEY, "[]") ?: "[]")
     (0 until arr.length()).map { i ->
         val o = arr.getJSONObject(i)
-        DubJob(o.getString("id"), o.optString("url"), o.optLong("createdAt"), o.optBoolean("lipsync", true))
+        DubJob(o.getString("id"), o.optString("url"), o.optLong("createdAt"))
     }
 } catch (_: Exception) { emptyList() }
 
 internal fun saveDubJobs(prefs: SharedPreferences, jobs: List<DubJob>) {
     val arr = JSONArray()
-    jobs.take(20).forEach { arr.put(JSONObject().put("id", it.id).put("url", it.url).put("createdAt", it.createdAt).put("lipsync", it.lipsync)) }
+    jobs.take(20).forEach { arr.put(JSONObject().put("id", it.id).put("url", it.url).put("createdAt", it.createdAt)) }
     prefs.edit().putString(DUB_JOBS_KEY, arr.toString()).apply()
 }
 
@@ -254,7 +254,6 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     val statuses = remember { mutableStateMapOf<String, DubJobStatus>() }
     var url by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf("") }
-    var lipsync by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<String?>(null) }
     var showJobs by remember { mutableStateOf(false) }
@@ -340,7 +339,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                     }
                 }
                 phase = null
-                val body = JSONObject().put("sourceUrl", source).put("lipsync", lipsync).put("consent", true)
+                val body = JSONObject().put("sourceUrl", source).put("consent", true)
                 if (lang.isNotBlank()) body.put("sourceLang", lang)
                 // Voice: the owner's ElevenLabs voice first; a phone sample (optional) is the Kaggle fallback's reference.
                 if (selfVoice) body.put("selfVoice", true)
@@ -361,7 +360,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                     }
                 }
                 val label = if (file == null) url.trim() else pickedLabel
-                val job = DubJob(id, if (selfVoice || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis(), lipsync)
+                val job = DubJob(id, if (selfVoice || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis())
                 jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
                 url = ""; picked = null; pickedLabel = ""; showJobs = true; toast("Dublaj başladı")
@@ -497,7 +496,6 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DubTile(Icons.Outlined.Translate, dubLangLabel(lang), Modifier.weight(1f)) { lang = nextDubLang(lang) }
-                DubTile(Icons.Outlined.Face, "Dudak senk.", Modifier.weight(1f), active = lipsync) { lipsync = !lipsync }
                 DubTile(Icons.Outlined.Person, "Ben", Modifier.weight(1f), active = selfVoice || selfFace) {
                     if (selfVoice || selfFace) selfMenu = true else { selfVoice = true; selfFace = true; continueSelf() }
                 }

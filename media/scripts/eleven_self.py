@@ -153,7 +153,7 @@ def convert(src, out, source_lang="", k=None):
         (out / "dublaj_tr.srt").write_text("", encoding="utf-8")
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": False,
-        "elevenlabs_voice": voice.get("name", ""), "lipsync": False, "source_language": source_lang or "otomatik",
+        "elevenlabs_voice": voice.get("name", ""), "source_language": source_lang or "otomatik",
     }, ensure_ascii=False), encoding="utf-8")
     print("ElevenLabs: video senin sesinle hazır.", flush=True)
     return True

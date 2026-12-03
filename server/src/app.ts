@@ -47,7 +47,6 @@ const chatSchema = z.object({
 const dubSchema = z.object({
   sourceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli"),
   sourceLang: z.string().regex(/^([a-z]{2,3})?$/).optional(),
-  lipsync: z.boolean().default(true),
   // "Benim sesim ve yüzümle yeniden oluştur" (owner 2026-12-03): uploaded voice sample / face photo.
   voiceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // The owner's own voice from ElevenLabs (owner 2026-12-03): ElevenLabs first, Kaggle with that recording when credit ends.
@@ -446,7 +445,7 @@ export function createApp() {
       // Own face without a phone photo: the owner's photo kept by APEX (assets/yuz.enc).
       if (selfFace && !job.faceUrl && base.startsWith("https://") && ownerFace()) job.faceUrl = issueVoiceLink(base, 6 * 3600_000, 3, "face");
       const { id } = await startDub(job);
-      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(job.faceUrl) });
+      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(job.faceUrl) });
       return res.status(202).json({ id, status: "pending" });
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });

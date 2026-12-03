@@ -25,7 +25,7 @@ class KaggleJobTests(unittest.TestCase):
     def test_build_embeds_params_safely(self):
         with tempfile.TemporaryDirectory() as d:
             url = 'https://example.com/v.mp4?a="1"\'\n__import__("os")'
-            kid = kj.build(d, "fatih", OK["job_id"], url, "", "true", "true")
+            kid = kj.build(d, "fatih", OK["job_id"], url, "", "true")
             self.assertEqual(kid, "fatih/dublaj-0123456789ab")
             meta = json.loads((Path(d) / "kernel-metadata.json").read_text())
             self.assertTrue(meta["is_private"] and meta["enable_gpu"] and meta["enable_internet"])
@@ -35,7 +35,7 @@ class KaggleJobTests(unittest.TestCase):
             enc = re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', src).group(1)
             params = json.loads(base64.b64decode(enc))
             self.assertEqual(params["source_url"], url)
-            self.assertIs(params["lipsync"], True)
+            self.assertNotIn("lipsync", params)
             self.assertEqual(params["repo"], "https://github.com/FatihKoc81/APEX")
             self.assertEqual(params["subdir"], "media")
             self.assertIn('cwd=W + "/repo/" + P["subdir"]', src)
@@ -47,22 +47,22 @@ class KaggleJobTests(unittest.TestCase):
             src = (Path(d) / "run.py").read_text()
             return src, json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', src).group(1)))
         with tempfile.TemporaryDirectory() as d:
-            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true")
+            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true")
             src, p = params(d)
             self.assertEqual(p["voice_engine"], "chatterbox")  # MIT engine by default
             self.assertIn('"chatterbox-tts==0.1.7"', src)
             self.assertIn('"setuptools<81"', src)  # perth needs pkg_resources
             self.assertIn('"--voice-engine", P["voice_engine"]', src)
-            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="XTTS")
+            kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true", voice_engine="XTTS")
             self.assertEqual(params(d)[1]["voice_engine"], "xtts")
             with self.assertRaises(ValueError):
-                kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "false", "true", voice_engine="bark")
+                kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true", voice_engine="bark")
 
     def _run_kernel(self, d, uv_fails):
         """Çekirdeği sahte subprocess ile çalıştırır; dublaj komutunu döndürür."""
         import subprocess
         from unittest import mock
-        kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true", "true")
+        kj.build(d, "fatih", OK["job_id"], OK["source_url"], "", "true")
         work, out = Path(d) / "w", Path(d) / "o"
         src = (Path(d) / "run.py").read_text().replace("/tmp/dub", str(work)).replace(
             "/kaggle/working/output", str(out))
@@ -81,24 +81,13 @@ class KaggleJobTests(unittest.TestCase):
             exec(compile(src, "run.py", "exec"), {"__name__": "__main__"})
         return calls, out
 
-    def test_kernel_lipsync_uses_python310(self):
+    def test_kernel_dubs_without_lip_sync(self):
         with tempfile.TemporaryDirectory() as d:
             calls, out = self._run_kernel(d, uv_fails=False)
-            self.assertIn(["uv", "venv", "-q", "--python", "3.10", str(Path(d) / "w" / "ls-venv")], calls)
-            self.assertIn(["git", "checkout", "-q", "a229c3948406bc2cf6eaf4873e662e70c6a04746"], calls)
-            dub = next(c for c in calls if "dub_clone.py" in c)
-            self.assertIn("--lipsync", dub)
-            self.assertTrue((out / "video_dublaj.mp4").exists())
-            self.assertFalse((out / "uyari.txt").exists())
-
-    def test_kernel_lipsync_install_failure_still_dubs(self):
-        with tempfile.TemporaryDirectory() as d:
-            calls, out = self._run_kernel(d, uv_fails=True)
             dub = next(c for c in calls if "dub_clone.py" in c)
             self.assertNotIn("--lipsync", dub)
-            self.assertIn("mediapipe", (out / "uyari.txt").read_text())
+            self.assertFalse(any("LatentSync" in str(c) for c in calls))
             self.assertTrue((out / "video_dublaj.mp4").exists())
-            self.assertFalse((out / "error.txt").exists())
 
     def test_stage_page_url_makes_private_dataset(self):
         with tempfile.TemporaryDirectory() as d:
@@ -116,7 +105,7 @@ class KaggleJobTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 kj.stage(d, "fatih", OK["job_id"], "https://youtu.be/abc", fetch=boom)
             self.assertIn("not a bot", str(e.exception))
-            kid = kj.build(d, "fatih", OK["job_id"], "https://youtu.be/abc", "", "false", "true", source_dataset=ds)
+            kid = kj.build(d, "fatih", OK["job_id"], "https://youtu.be/abc", "", "true", source_dataset=ds)
             meta = json.loads((Path(d) / "kernel-metadata.json").read_text())
             self.assertEqual(meta["dataset_sources"], [ds])
             self.assertIn('glob.glob("/kaggle/input/**/source.mp4", recursive=True)',
@@ -145,13 +134,13 @@ class KaggleJobTests(unittest.TestCase):
             self.assertEqual(got, [v, f])
             self.assertTrue((Path(d) / "voice.bin").exists() and (Path(d) / "face.img").exists())
             self.assertFalse((Path(d) / "source.mp4").exists())
-            kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "false", "true", source_dataset=ds,
+            kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "true", source_dataset=ds,
                      voice_url=v, face_url=f)
             run = (Path(d) / "run.py").read_text()
             self.assertIn('"--voice-ref"', run)
             self.assertIn("insightface", run)
             with self.assertRaises(ValueError):
-                kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "false", "true", face_url="http://x/y")
+                kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "true", face_url="http://x/y")
 
     def test_wait_dataset(self):
         seq = iter(["Dataset is pending", "ready"])
@@ -160,7 +149,7 @@ class KaggleJobTests(unittest.TestCase):
 
     def test_build_rejects_bad_username(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
-            kj.build(d, "", OK["job_id"], OK["source_url"], "", "false", "true")
+            kj.build(d, "", OK["job_id"], OK["source_url"], "", "true")
 
     def test_parse_status(self):
         self.assertEqual(kj.parse_status('x has status "KernelWorkerStatus.COMPLETE"'), "complete")

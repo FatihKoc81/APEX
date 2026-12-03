@@ -68,11 +68,11 @@ class ElevenSelfTests(unittest.TestCase):
             vf.write_bytes(b"x")
             ds = kj.stage(Path(d) / "src", "fatih", "0123456789ab", "https://example.com/v.mp4", voice_file=str(vf))
             self.assertTrue((Path(d) / "src" / "voice.bin").exists())
-            kj.build(Path(d) / "k", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "false", "true",
+            kj.build(Path(d) / "k", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "true",
                      source_dataset=ds, voice_url="dataset", face_url="https://x.example/f", face_only=True)
             run = (Path(d) / "k" / "run.py").read_text()
             self.assertIn('"--face-only"', run)
-            kj.build(Path(d) / "k2", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "false", "true",
+            kj.build(Path(d) / "k2", "fatih", "0123456789ab", "https://example.com/v.mp4", "", "true",
                      self_dataset="fatih/apex-ses-klonu")
             meta = json.loads((Path(d) / "k2" / "kernel-metadata.json").read_text())
             self.assertEqual(meta["dataset_sources"], ["fatih/apex-ses-klonu"])

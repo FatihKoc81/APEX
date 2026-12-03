@@ -44,7 +44,7 @@ beforeEach(() => { calls = []; process.env.DUB_GITHUB_TOKEN = "ghp_test"; github
 
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 const api = (path: string, init: RequestInit = {}) => realFetch(`${base}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(init.headers || {}) } });
-const good = { sourceUrl: "https://example.com/v.mp4", sourceLang: "en", lipsync: true, consent: true };
+const good = { sourceUrl: "https://example.com/v.mp4", sourceLang: "en", consent: true };
 
 function zipOf(name: string, data: Buffer, deflate: boolean): Buffer {
   const comp = deflate ? deflateRawSync(data) : data, n = Buffer.from(name), crc = crc32(data);
@@ -87,7 +87,7 @@ test("POST /dub dispatches the workflow with a job id", async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.github.com/repos/FatihKoc81/APEX/actions/workflows/dub-kaggle.yml/dispatches");
   assert.equal(calls[0].auth, "Bearer ghp_test");
-  assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, source_url: good.sourceUrl, source_lang: "en", lipsync: "true", consent: "true" } });
+  assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, source_url: good.sourceUrl, source_lang: "en", consent: "true" } });
 });
 
 test("POST /dub passes the owner's voice sample and face photo", async () => {
@@ -225,7 +225,7 @@ test("POST /dub/upload joins a big video sent in parts and resumes a repeated pa
 
 test("Netflix/HBO links are refused at once with a pointer to Canlı Dublaj", async () => {
   const { startDub, DubError } = await import("../src/dubbing.js");
-  await assert.rejects(startDub({ sourceUrl: "https://www.netflix.com/title/70131314", lipsync: false } as any),
+  await assert.rejects(startDub({ sourceUrl: "https://www.netflix.com/title/70131314" } as any),
     (e: any) => e instanceof DubError && e.status === 422 && /Canlı Dublaj/.test(e.message));
-  await assert.rejects(startDub({ sourceUrl: "https://play.max.com/movie/x", lipsync: false } as any), (e: any) => e.code === "drm_source");
+  await assert.rejects(startDub({ sourceUrl: "https://play.max.com/movie/x" } as any), (e: any) => e.code === "drm_source");
 });

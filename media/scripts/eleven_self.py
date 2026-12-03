@@ -43,11 +43,18 @@ def pick_voice(voices, wanted=""):
     voices = voices or []
     if wanted:
         return next((v for v in voices if v.get("voice_id") == wanted), {"voice_id": wanted, "samples": []})
-    return next((v for v in voices if (v.get("category") or "").lower() in OWN), None)
+    cat = lambda v: (v.get("category") or "").lower()
+    mine = lambda v: v.get("is_owner") is not False and not (v.get("sharing") or {}).get("original_voice_id")
+    # Kendi klonun önce; kütüphaneden eklenen profesyonel sesler (ör. "Jessica") sahibi sen değilsen sayılmaz.
+    return (next((v for v in voices if cat(v) == "cloned" and mine(v)), None)
+            or next((v for v in voices if cat(v) == "professional" and v.get("is_owner") is True), None))
 
 
 def own_voice(k, req=None):
-    v = pick_voice(get_json("/voices", k, req).get("voices"), os.environ.get("ELEVENLABS_VOICE_ID", "").strip())
+    voices = get_json("/voices", k, req).get("voices") or []
+    print("Hesaptaki sesler: " + ", ".join("%s [%s%s]" % (v.get("name", "?"), v.get("category", "?"),
+          ", senin" if v.get("is_owner") else "") for v in voices if (v.get("category") or "") != "premade"), flush=True)
+    v = pick_voice(voices, os.environ.get("ELEVENLABS_VOICE_ID", "").strip())
     if not v:
         raise RuntimeError("ElevenLabs hesabında kendi sesin bulunamadı (ELEVENLABS_VOICE_ID ile seçilebilir).")
     return v

@@ -7,7 +7,6 @@ import { blobStore } from "./blobstore.js";
 import { log } from "./logger.js";
 
 const API = () => (process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io").replace(/\/$/, "") + "/v1";
-const OWN = new Set(["cloned", "professional", "generated"]);
 export const SELF_VOICE_BLOB = "voice/self.bin";
 const REF_TEXT = "Merhaba, ben bu videoyu kendi sesimle yeniden seslendiriyorum. Bugün size kısa bir hikâye anlatacağım. " +
   "Sabah erkenden kalktım, kahvemi içtim ve işe koyuldum. Hayat bazen hızlı akar, bazen de durup düşünmek gerekir. " +
@@ -23,7 +22,10 @@ export function selfVoiceKey(): string | null {
 
 export function pickOwnVoice(voices: any[], wanted = ""): any | undefined {
   if (wanted) return voices.find(v => v?.voice_id === wanted) || { voice_id: wanted, samples: [] };
-  return voices.find(v => OWN.has(String(v?.category || "").toLowerCase()));
+  const cat = (v: any) => String(v?.category || "").toLowerCase();
+  // The owner's own clone first; professional voices only when the owner made them (library voices like "Jessica" are not his).
+  return voices.find(v => cat(v) === "cloned" && v?.is_owner !== false && !v?.sharing?.original_voice_id)
+    || voices.find(v => cat(v) === "professional" && v?.is_owner === true);
 }
 
 export async function selfVoiceMeta(): Promise<SelfVoiceMeta | null> {

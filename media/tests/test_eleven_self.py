@@ -28,6 +28,7 @@ class ElevenSelfTests(unittest.TestCase):
     def test_pick_voice(self):
         self.assertEqual(es.pick_voice(VOICES["voices"])["voice_id"], "me")
         self.assertEqual(es.pick_voice(VOICES["voices"], "lib1")["voice_id"], "lib1")
+        self.assertIsNone(es.pick_voice([{"voice_id": "j", "category": "professional", "is_owner": False}]))
         self.assertIsNone(es.pick_voice([{"voice_id": "x", "category": "premade"}]))
 
     def test_download_sample(self):

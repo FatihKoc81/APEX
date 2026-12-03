@@ -40,7 +40,9 @@ before(async () => {
 after(() => { globalThis.fetch = realFetch; server.close(); _setBlobStore(undefined); });
 
 test("pickOwnVoice prefers the owner's cloned voice", () => {
-  assert.equal(pickOwnVoice([{ voice_id: "a", category: "premade" }, { voice_id: "b", category: "professional" }]).voice_id, "b");
+  assert.equal(pickOwnVoice([{ voice_id: "a", category: "professional" }, { voice_id: "b", category: "cloned" }]).voice_id, "b");
+  assert.equal(pickOwnVoice([{ voice_id: "j", category: "professional", is_owner: false }]), undefined);
+  assert.equal(pickOwnVoice([{ voice_id: "p", category: "professional", is_owner: true }]).voice_id, "p");
   assert.equal(pickOwnVoice([{ voice_id: "a", category: "premade" }]), undefined);
 });
 

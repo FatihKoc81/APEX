@@ -253,7 +253,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                 if (withPhoto != null) {
                     val link = withContext(Dispatchers.IO) {
                         val jpg = Gallery.jpegCopy(context, withPhoto)
-                        try { uploadDubFile(token, jpg, { p -> scope.launch { photoProgress = p } }, "image/jpeg") } finally { jpg.delete() }
+                        try { uploadDubFile(token, jpg, "image/jpeg") { p -> scope.launch { photoProgress = p } } } finally { jpg.delete() }
                     }
                     body.put("imageUrl", link)
                     photo = null; photoProgress = -1

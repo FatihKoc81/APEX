@@ -20,6 +20,7 @@ import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
 import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts } from "./dubtts.js";
+import { PHONE_ACTIONS, PHONE_HELP, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -203,6 +204,23 @@ export function createApp() {
       // An order to build an app or to update APEX itself becomes an agent task ("emir vermek yeterli").
       const order = body.messages[body.messages.length - 1].content;
       // "bir araba çiz" → a real picture (Pollinations, free); "Open yapsın" → OpenAI's paid image model.
+      // "telefon durumu", "telefon servislerini yeniden başlat" → Termux bridge on the owner's Samsung (phone.ts).
+      const phone = !images.length ? phoneOrder(order) : null;
+      if (phone) {
+        const t0 = Date.now();
+        const out = (reply: string) => res.json({ reply, provider: "telefon", providerLabel: "Telefon (Termux)", model: "termux-bridge",
+          latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [] });
+        if (phone === "help") return out(PHONE_HELP);
+        try {
+          const { id, result } = await runPhoneTask(phone);
+          log.info("phone.order", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, action: phone.action, id, answered: !!result, ok: result?.ok });
+          return out(formatPhoneReply(phone, result));
+        } catch (e: any) {
+          if (e instanceof PhoneError) return out(`📱 ${e.message}`);
+          log.error("phone.unexpected", { requestId: (req as any).requestId, error: sanitizeError(e?.message) });
+          return out("📱 Telefon köprüsüne ulaşılamadı. Biraz sonra tekrar dene.");
+        }
+      }
       const plan = !body.voice && !images.length && !isTaskOrder(order) ? imagePlan(body.messages) : null;
       if (plan) {
         const t0 = Date.now();
@@ -509,6 +527,26 @@ export function createApp() {
       res.setHeader("content-length", String(video.length));
       return res.end(video);
     } catch (e) { return videoFail(res, e, (req as any).requestId); }
+  });
+
+  // Phone management (Termux Command Bridge on the owner's Samsung): one allow-listed action at a time.
+  const phoneSchema = z.object({ action: z.enum(PHONE_ACTIONS), workspace: z.enum(PHONE_WORKSPACES).optional(), path: z.string().max(200).optional() }).strict();
+  const phoneFail = (res: Response, e: any, requestId: string) => {
+    if (e instanceof PhoneError) return res.status(e.status).json({ error: e.message, code: e.code });
+    log.error("phone.unexpected", { requestId, error: sanitizeError(e?.message) });
+    return res.status(502).json({ error: "Telefon köprüsüne ulaşılamadı", code: "phone_unavailable" });
+  };
+  app.post("/phone", requireDevice, rateLimit({ name: "phone", windowMs: 60_000, max: 6, key: deviceKey }), async (req, res) => {
+    const parsed = phoneSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: "Geçersiz telefon komutu", code: "invalid_request" });
+    try { return res.status(202).json({ id: await sendPhoneTask(parsed.data), status: "queued" }); } catch (e) { return phoneFail(res, e, (req as any).requestId); }
+  });
+  app.get("/phone/latest", requireDevice, rateLimit({ name: "phone-status", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
+    try { return res.json({ latest: await phoneLatest() }); } catch (e) { return phoneFail(res, e, (req as any).requestId); }
+  });
+  app.get("/phone/:id", requireDevice, rateLimit({ name: "phone-status", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
+    try { const r = await phoneResult(String(req.params.id)); return res.json(r ? { status: "done", ...r } : { id: req.params.id, status: "queued" }); }
+    catch (e) { return phoneFail(res, e, (req as any).requestId); }
   });
 
   app.get("/admin/devices", requireAdmin, (_req, res) => res.json(listDevices()));

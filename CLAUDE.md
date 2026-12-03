@@ -148,6 +148,8 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
 | POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
 | GET | `/video/:id`, `/video/:id/file` | device | same states as dubbing; MP4 from artifact `video-<id>` |
+| POST | `/phone` | device | `{action, workspace?, path?}` (allow-list in `phone.ts`) → 202 `{id}`; 409 `phone_busy`; 6 / min |
+| GET | `/phone/:id`, `/phone/latest` | device | phone answer `{status done\|queued, ok, result}` from the bridge repo |
 | GET/POST | `/admin/devices`, `/admin/devices/:id/revoke`, `/admin/providers/test` | `x-apex-admin` | |
 
 ## Commands
@@ -438,6 +440,18 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner's face (3 photos sent in chat, "Yüzümü de ekle"; the colour frontal one kept): `server/assets/yuz.enc` (same key/format).
   `/dub {selfFace: true}` without a phone photo → `face_url=<base>/dub/face/<link>` (short-lived, 3 uses). App: "Yüzüm" no longer
   forces a picker; "Yedek seç" overrides with a phone photo. Kaggle dataset `apex-ses-klonu` run 47164989918 ok (voice).
+
+- Phone management (owner 2026-12-03: "Samsung telefonun yönetim emrini Termux yöntemiyle Apex'e ver"): `server/src/phone.ts`
+  writes `queue/task.json` of the private repo `FatihKoc81/-TERMUX-COMMAND-BRIDGE` (`PHONE_BRIDGE_REPO`, token
+  `PHONE_BRIDGE_TOKEN` or `GITHUB_TOKEN`) and waits ≤110 s (`PHONE_WAIT_MS`) for `results/<id>.json`; the phone's `agent.py`
+  (Termux, pulls every 15 s, self-updates when a new agent.py arrives) runs ONE allow-listed action: device_status (model,
+  Android, battery via Termux:API, uptime, memory, storage), services_status (FreeLLMAPI 127.0.0.1:3001 + cloudflared),
+  restart_services (only stopped ones, via their Termux:Boot scripts), update_bridge, and the F-TRADE/freellmapi project
+  actions. No shell strings, no app/account/file deletion. `/chat` orders (`phoneOrder`: "telefon durumu", "telefon
+  servisleri", "… yeniden başlat", "telefon köprüsünü güncelle", "telefon komutları") answer directly (provider `telefon`);
+  executor tool `phone_command`. The phone was on the old agent (last result 2026-11-23); the owner must run once in
+  Termux: `cd ~/-TERMUX-COMMAND-BRIDGE && git pull && bash kur.sh` (also adds Termux:Boot autostart `30-apex-bridge.sh`).
+  Unit tests only; not yet run against the real phone.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

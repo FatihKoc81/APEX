@@ -289,7 +289,6 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     }
     continueSelf = {
         when {
-            selfFace && faceRef == null -> facePicker.launch(arrayOf("image/*"))
             startWhenReady -> { startWhenReady = false; startRef[0]() }
         }
     }
@@ -345,6 +344,8 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 if (lang.isNotBlank()) body.put("sourceLang", lang)
                 // Voice: the owner's ElevenLabs voice first; a phone sample (optional) is the Kaggle fallback's reference.
                 if (selfVoice) body.put("selfVoice", true)
+                // Face: a phone photo if one was picked, otherwise the owner's photo kept by APEX.
+                if (selfFace) body.put("selfFace", true)
                 val v = voiceRef.takeIf { selfVoice }
                 val f = faceRef.takeIf { selfFace }
                 if (v != null) body.put("voiceUrl", withContext(Dispatchers.IO) { phase = "Sesin yükleniyor"; uploadDubSource(context, token, v) {} })
@@ -392,7 +393,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         text = {
             Column {
                 Text("Ses: ElevenLabs'teki kaydın" + (voiceRef?.let { " (yedek: " + pickedName(context, it) + ")" } ?: ""), color = TextMuted, fontSize = 13.sp)
-                Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "seçilmedi"), color = TextMuted, fontSize = 13.sp)
+                Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "APEX'teki fotoğrafın"), color = TextMuted, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it })
@@ -400,9 +401,9 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                     TextButton(onClick = { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }) { Text("Yedek seç", color = AccentBlue) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = selfFace, onCheckedChange = { selfFace = it; if (it && faceRef == null) facePicker.launch(arrayOf("image/*")) })
+                    Checkbox(checked = selfFace, onCheckedChange = { selfFace = it })
                     Text("Yüzüm", color = TextMain); Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selfFace = true; facePicker.launch(arrayOf("image/*")) }) { Text("Değiştir", color = AccentBlue) }
+                    TextButton(onClick = { selfFace = true; facePicker.launch(arrayOf("image/*")) }) { Text("Yedek seç", color = AccentBlue) }
                 }
             }
         },

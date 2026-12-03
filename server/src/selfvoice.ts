@@ -20,6 +20,15 @@ export interface SelfVoiceMeta { voiceId: string; name: string; bytes: number; m
 /** The owner's own recording (owner 2026-12-03, "Kullan işte bunu"): `assets/ses_klonu.enc`, AES-256-GCM
  * (nonce 12 | ciphertext | tag 16); the key `SES_KLONU_KEY` (hex) lives only in Render, the repo is public. */
 export function ownerRecording(file = process.env.SES_KLONU_FILE || join(process.cwd(), "assets", "ses_klonu.enc")): Buffer | null {
+  return decryptAsset(file);
+}
+
+/** The owner's face photo (owner 2026-12-03, "Yüzümü de ekle"): `assets/yuz.enc`, same key and format. */
+export function ownerFace(file = process.env.YUZ_FILE || join(process.cwd(), "assets", "yuz.enc")): Buffer | null {
+  return decryptAsset(file);
+}
+
+function decryptAsset(file: string): Buffer | null {
   const hex = process.env.SES_KLONU_KEY?.trim();
   if (!hex || !existsSync(file)) return null;
   try {
@@ -31,16 +40,16 @@ export function ownerRecording(file = process.env.SES_KLONU_FILE || join(process
 }
 
 // Workflow inputs show in the public repo's Actions, so the runner gets a short-lived link, not a permanent one.
-const links = new Map<string, { until: number; uses: number }>();
-export function issueVoiceLink(base: string, ttlMs = 6 * 3600_000, uses = 3): string {
+const links = new Map<string, { until: number; uses: number; kind: "voice" | "face" }>();
+export function issueVoiceLink(base: string, ttlMs = 6 * 3600_000, uses = 3, kind: "voice" | "face" = "voice"): string {
   const id = randomBytes(16).toString("hex");
-  links.set(id, { until: Date.now() + ttlMs, uses });
-  return `${base}/dub/voice/${id}`;
+  links.set(id, { until: Date.now() + ttlMs, uses, kind });
+  return `${base}/dub/${kind}/${id}`;
 }
-export function useVoiceLink(id: string): boolean {
-  if (id === selfVoiceKey()) return true;
+export function useVoiceLink(id: string, kind: "voice" | "face" = "voice"): boolean {
+  if (kind === "voice" && id === selfVoiceKey()) return true;
   const l = links.get(id);
-  if (!l || l.until < Date.now() || l.uses <= 0) { links.delete(id); return false; }
+  if (!l || l.kind !== kind || l.until < Date.now() || l.uses <= 0) { if (l && l.kind === kind) links.delete(id); return false; }
   l.uses -= 1;
   return true;
 }

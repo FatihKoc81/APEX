@@ -101,3 +101,25 @@ test("the recording goes to Kaggle once, again only after a failed run", async (
     assert.equal(sent.length, 2); assert.match(sent[0], /\/dub\/voice\/[a-f0-9]{32}$/);
   } finally { globalThis.fetch = prev; }
 });
+
+test("own-face dub hands the owner's encrypted photo to the workflow through a short-lived link", async () => {
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path"); const { tmpdir } = await import("node:os");
+  const { createCipheriv, randomBytes } = await import("node:crypto");
+  const key = randomBytes(32), nonce = randomBytes(12), photo = Buffer.alloc(4096, 7);
+  const c = createCipheriv("aes-256-gcm", key, nonce);
+  const enc = Buffer.concat([nonce, c.update(photo), c.final(), c.getAuthTag()]);
+  const file = join(mkdtempSync(join(tmpdir(), "yuz-")), "yuz.enc"); writeFileSync(file, enc);
+  process.env.YUZ_FILE = file; process.env.SES_KLONU_KEY = key.toString("hex");
+  try {
+    const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const r = await realFetch(`${base}/dub`, { method: "POST", headers: auth, body: JSON.stringify({ sourceUrl: "https://example.com/v.mp4", consent: true, selfFace: true }) });
+    assert.equal(r.status, 202);
+    const url = dispatched.at(-1).inputs.face_url;
+    assert.match(url, /^https:\/\/apex\.example\/dub\/face\/[a-f0-9]{32}$/);
+    const link = url.replace("https://apex.example", base);
+    const got = await realFetch(link);
+    assert.equal(got.status, 200); assert.deepEqual(Buffer.from(await got.arrayBuffer()), photo);
+    assert.equal((await realFetch(link.replace("/face/", "/voice/"))).status, 404);   // a face link is not a voice link
+  } finally { delete process.env.YUZ_FILE; delete process.env.SES_KLONU_KEY; }
+});

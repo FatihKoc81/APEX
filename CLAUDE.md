@@ -438,6 +438,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   if that run failed. ElevenLabs voice picking: own `cloned` first, `professional` only with `is_owner` (library "Jessica"
   was picked once). 2026-12-03: delivery to the runner verified (779,271 bytes); Kaggle answered 401 with the stored
   KAGGLE_KEY (legacy key expired?) → workflows accept new `KGAT_` tokens (CLI ≥1.7, `KAGGLE_API_TOKEN`).
+  Owner's face (3 photos sent in chat, "Yüzümü de ekle"; the colour frontal one kept): `server/assets/yuz.enc` (same key/format).
+  `/dub {selfFace: true}` without a phone photo → `face_url=<base>/dub/face/<link>` (short-lived, 3 uses). App: "Yüzüm" no longer
+  forces a picker; "Yedek seç" overrides with a phone photo. Kaggle dataset `apex-ses-klonu` run 47164989918 ok (voice).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

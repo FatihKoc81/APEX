@@ -18,7 +18,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
-import { ensureSelfVoice, issueVoiceLink, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
+import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts } from "./dubtts.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
@@ -52,6 +52,7 @@ const dubSchema = z.object({
   voiceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // The owner's own voice from ElevenLabs (owner 2026-12-03): ElevenLabs first, Kaggle with that recording when credit ends.
   selfVoice: z.boolean().default(false),
+  selfFace: z.boolean().default(false),
   faceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
   consent: z.literal(true),
@@ -418,6 +419,13 @@ export function createApp() {
     res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
     return res.end(audio);
   });
+  app.get("/dub/face/:key", rateLimit({ name: "dub-face", windowMs: 60_000, max: 20, key: req => String(req.ip) }), (req, res) => {
+    const id = String(req.params.key);
+    const face = /^[a-f0-9]{32}$/.test(id) && useVoiceLink(id, "face") ? ownerFace() : null;
+    if (!face) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    res.setHeader("content-type", "image/jpeg"); res.setHeader("cache-control", "no-store");
+    return res.end(face);
+  });
   app.get("/dub/status", requireDevice, (_req, res) => res.json({ configured: dubConfigured() }));
   app.post("/dub", requireDevice, rateLimit({ name: "dub", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_RATE_PER_HOUR || 6), key: deviceKey }), async (req, res) => {
     const parsed = dubSchema.safeParse(req.body);
@@ -429,14 +437,16 @@ export function createApp() {
       });
     }
     try {
-      const job = { ...parsed.data };
+      const { selfFace, ...job } = parsed.data;
+      const base = (process.env.RENDER_EXTERNAL_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0].trim()}://${req.get("host")}`).replace(/\/+$/, "");
       // Own voice without a phone sample: APEX's saved ElevenLabs recording is the Kaggle fallback's reference.
       if (job.selfVoice && !job.voiceUrl && selfVoiceKey() && await ensureSelfVoice()) {
-        const base = (process.env.RENDER_EXTERNAL_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0].trim()}://${req.get("host")}`).replace(/\/+$/, "");
         if (base.startsWith("https://")) job.voiceUrl = issueVoiceLink(base);
       }
+      // Own face without a phone photo: the owner's photo kept by APEX (assets/yuz.enc).
+      if (selfFace && !job.faceUrl && base.startsWith("https://") && ownerFace()) job.faceUrl = issueVoiceLink(base, 6 * 3600_000, 3, "face");
       const { id } = await startDub(job);
-      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(parsed.data.faceUrl) });
+      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: parsed.data.selfVoice || Boolean(parsed.data.voiceUrl), selfFace: Boolean(job.faceUrl) });
       return res.status(202).json({ id, status: "pending" });
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });

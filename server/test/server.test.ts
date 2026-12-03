@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -48,6 +48,22 @@ test("provider config never reports configured without a key", () => {
   assert.equal(free.configured, false);
   assert.deepEqual(free.missing, ["FREELLMAPI_BASE_URL"]);
   assert.equal(llm.providerConfigs().find(c => c.id === "openai")!.configured, false);
+});
+
+test("Amazon Ergo is configured with Bedrock bearer key and remains opt-in", () => {
+  process.env.AWS_BEARER_TOKEN_BEDROCK = "bedrock-test-key";
+  const ergo = llm.providerConfigs().find(c => c.id === "amazon_ergo")!;
+  assert.equal(ergo.configured, true);
+  assert.equal(ergo.label, "Amazon Ergo 1.0");
+  assert.equal(ergo.model, "global.amazon.ergo-1.0");
+  assert.equal(ergo.baseUrl, "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1");
+  assert.ok(!llm.providerOrder().includes("amazon_ergo"), "paid Ergo must not enter automatic fallback");
+});
+
+test("Amazon Ergo uses required reasoning and output-token floor", () => {
+  const body = llm.openAIBody("amazon_ergo", "global.amazon.ergo-1.0", [{ role: "user", content: "test" }], 16);
+  assert.equal(body.reasoning_effort, "medium");
+  assert.equal(body.max_tokens, 8192);
 });
 
 test("chat falls back to the next provider when the first fails", async () => {

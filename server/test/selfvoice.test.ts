@@ -82,3 +82,22 @@ test("the owner's encrypted recording replaces the ElevenLabs sample", async () 
   assert.equal(ownerRecording(), null);
   delete process.env.SES_KLONU_KEY; delete process.env.SES_KLONU_FILE;
 });
+
+test("the recording goes to Kaggle once, again only after a failed run", async () => {
+  const { saveSelfVoiceToKaggle } = await import("../src/selfvoice.js");
+  let last = "failure"; const sent: string[] = [];
+  const prev = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    const url = String(input);
+    if (url.includes("ses-klonu-kaggle.yml/runs")) return Response.json({ workflow_runs: [{ status: "completed", conclusion: last }] });
+    if (url.includes("ses-klonu-kaggle.yml/dispatches")) { sent.push(JSON.parse(init.body).inputs.voice_url); return new Response(null, { status: 204 }); }
+    return prev(input, init);
+  }) as typeof fetch;
+  try {
+    assert.equal(await saveSelfVoiceToKaggle(), true);
+    assert.equal(await saveSelfVoiceToKaggle(), true);    // last run failed → again
+    last = "success";
+    assert.equal(await saveSelfVoiceToKaggle(), false);
+    assert.equal(sent.length, 2); assert.match(sent[0], /\/dub\/voice\/[a-f0-9]{32}$/);
+  } finally { globalThis.fetch = prev; }
+});

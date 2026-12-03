@@ -136,8 +136,13 @@ export async function saveSelfVoiceToKaggle(): Promise<boolean> {
   try {
     const meta = await ensureSelfVoice();
     const base = (process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
-    if (!meta || !base.startsWith("https://") || meta.kaggleSaved === (meta.source || meta.savedAt)) return false;
-    const { gh } = await import("./dubbing.js");
+    if (!meta || !base.startsWith("https://")) return false;
+    const { gh, ghJson } = await import("./dubbing.js");
+    if (meta.kaggleSaved === (meta.source || meta.savedAt)) {
+      // Sent before: send again only when that run failed (e.g. the Kaggle key was wrong).
+      const last = (await ghJson("actions/workflows/ses-klonu-kaggle.yml/runs?per_page=1")).workflow_runs?.[0];
+      if (!last || last.status !== "completed" || last.conclusion === "success") return false;
+    }
     const r = await gh("actions/workflows/ses-klonu-kaggle.yml/dispatches", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ ref: process.env.DUB_GITHUB_REF || "main", inputs: { voice_url: issueVoiceLink(base, 2 * 3600_000, 2) } }),

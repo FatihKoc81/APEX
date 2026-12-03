@@ -431,6 +431,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   start and on the first own-voice job; `GET /voice/self`, `POST /voice/self/sync`; `/dub {selfVoice}` without a phone sample
   sends `voice_url=<RENDER_EXTERNAL_URL>/dub/voice/<HMAC key>`. `ses-klonu-kaggle.yml` (dispatch) stores it as the private
   Kaggle dataset `<user>/apex-ses-klonu`; `dub-kaggle.yml` attaches it to own-voice kernels (`SELF_DATASET`).
+  Owner's own file (30 s mp3 sent in chat, "Kullan işte bunu"): `server/assets/ses_klonu.enc` (AES-256-GCM, nonce|ct|tag; key
+  `SES_KLONU_KEY` only in Render — public repo, GitHub secrets cannot be written from the session). `ensureSelfVoice` prefers it
+  over the ElevenLabs sample (`source: owner-file:<sha>`). Runner links are short-lived (`issueVoiceLink`, 3 uses / 6 h)
+  because workflow inputs are public. At start the server dispatches `ses-klonu-kaggle.yml {voice_url}` once, again only
+  if that run failed. ElevenLabs voice picking: own `cloned` first, `professional` only with `is_owner` (library "Jessica"
+  was picked once). 2026-12-03: delivery to the runner verified (779,271 bytes); Kaggle answered 401 with the stored
+  KAGGLE_KEY (legacy key expired?) → workflows accept new `KGAT_` tokens (CLI ≥1.7, `KAGGLE_API_TOKEN`).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

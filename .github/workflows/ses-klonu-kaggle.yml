@@ -38,8 +38,10 @@ jobs:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           # Yeni Kaggle API anahtarları (KGAT_…) eski kaggle 1.6 ile 401 verir: yeni sürüm + KAGGLE_API_TOKEN.
-          python -m pip install -q "kaggle>=1.7.4.5" six
-          case "$KAGGLE_KEY" in KGAT_*) export KAGGLE_API_TOKEN="$KAGGLE_KEY";; esac
+          case "$KAGGLE_KEY" in
+            KGAT_*) python -m pip install -q "kaggle>=1.7.4.5" six; export KAGGLE_API_TOKEN="$KAGGLE_KEY";;
+            *) python -m pip install -q kaggle==1.6.17;;
+          esac
           kaggle --version
           DS="$KAGGLE_USERNAME/apex-ses-klonu"
           printf '{"title":"apex-ses-klonu","id":"%s","licenses":[{"name":"unknown"}]}' "$DS" > sesdata/dataset-metadata.json

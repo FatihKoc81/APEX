@@ -55,7 +55,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Kaggle aracını kur
-        run: python -m pip install -q kaggle==1.6.17
+        env:
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        # Yeni Kaggle API anahtarı (KGAT_…) yeni CLI ister; eski anahtar (kaggle.json türü) eski CLI ile çalışır.
+        run: |
+          case "$KAGGLE_KEY" in
+            KGAT_*) python -m pip install -q "kaggle>=1.7.4.5" six; echo "KAGGLE_API_TOKEN=$KAGGLE_KEY" >> "$GITHUB_ENV";;
+            *) python -m pip install -q kaggle==1.6.17;;
+          esac
       # Sahip 2026-12-03: ses kaydı ElevenLabs'te; Kaggle'a düşülürse ses klonu bu kaydı örnek alır.
       - name: ElevenLabs ses kaydını al
         if: inputs.self_voice == 'eleven' && inputs.voice_url == ''

@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -54,6 +54,8 @@ const DEFS: Def[] = [
   // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
   // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
   { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
+  // Amazon Ergo-1.0 via Bedrock OpenAI-compatible Chat Completions. Paid provider: explicit selection only.
+  { id: "amazon_ergo", label: "Amazon Ergo 1.0", kind: "openai", keyEnvs: ["AWS_BEARER_TOKEN_BEDROCK"], baseUrlEnv: "AMAZON_ERGO_BASE_URL", modelEnv: "AMAZON_ERGO_MODEL", defaultModel: "global.amazon.ergo-1.0", explicitOnly: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -78,7 +80,9 @@ export function evrenAllowed(now = Date.now()): boolean {
 export function providerConfigs(): ProviderConfig[] {
   return DEFS.map(def => {
     const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
-    const baseUrl = (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined) ?? def.baseUrl;
+    const baseUrl = def.id === "amazon_ergo"
+      ? env("AMAZON_ERGO_BASE_URL") ?? `https://bedrock-runtime.${env("AWS_REGION") ?? "us-west-2"}.amazonaws.com/openai/v1`
+      : (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined) ?? def.baseUrl;
     const missing: string[] = [];
     if (!keyEnv) missing.push(def.keyEnvs[0]);
     // EVREN's free quota ends on 1 Dec 2026; afterwards it stays off until the owner approves it.
@@ -257,7 +261,9 @@ export function alternateRoles(messages: any[]): any[] {
 }
 
 export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number) {
-  const body: Record<string, unknown> = { model, messages: alternateRoles(messages), temperature: 0.3, max_tokens: Math.max(maxTokens, 1024), stream: false };
+  const body: Record<string, unknown> = { model, messages: alternateRoles(messages), temperature: 0.3, max_tokens: provider === "amazon_ergo" ? Math.max(maxTokens, 8192) : Math.max(maxTokens, 1024), stream: false };
+  // Ergo always reasons; AWS requires a non-none reasoning effort and at least 8,192 output tokens.
+  if (provider === "amazon_ergo") body.reasoning_effort = "medium";
   // gpt-oss and Gemini 3 flash think at length by default (gemini-3.7-flash took >19 s for "tamam").
   if ((/gpt-oss/i.test(model) && provider !== "openrouter") || (provider === "gemini" && /gemini-3/i.test(model))) body.reasoning_effort = "low";
   return body;

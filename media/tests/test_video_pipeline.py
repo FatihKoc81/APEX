@@ -241,3 +241,24 @@ class KineticStyleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhotoVideoTest(unittest.TestCase):
+    """Image → video (owner 2026-12-03: "galerideki son resmi al videoya dönüştür")."""
+
+    def test_fetch_and_describe_photo(self):
+        import tempfile
+        from types import SimpleNamespace as NS
+        img = b"\xff\xd8" + b"x" * 2000
+        http = NS(get=lambda url, timeout: NS(content=img, raise_for_status=lambda: None),
+                  post=lambda url, params, json, timeout: NS(raise_for_status=lambda: None,
+                       json=lambda: {"candidates": [{"content": {"parts": [{"text": "Denizde gün batımı."}]}}]}))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(vp.fetch_photo("http://x/a.jpg", d, http))
+            p = vp.fetch_photo("https://x/a.jpg", d, http)
+            self.assertEqual(p.read_bytes(), img)
+            self.assertEqual(vp.describe_photo(p, "k", http), "Denizde gün batımı.")
+            self.assertIsNone(vp.describe_photo(p, "", http))
+        prompt = vp.photo_prompt("galerideki son resmi videoya dönüştür", "Denizde gün batımı.")
+        self.assertIn("Denizde gün batımı.", prompt)
+        self.assertIn("galerideki son resmi", prompt)

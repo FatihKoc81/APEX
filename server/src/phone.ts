@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 
 export const PHONE_REPO = (process.env.PHONE_BRIDGE_REPO || "FatihKoc81/-TERMUX-COMMAND-BRIDGE").trim();
 export const PHONE_ACTIONS = ["device_status", "services_status", "restart_services", "update_bridge", "pwd", "list_files",
-  "git_status", "git_log", "read_file", "run_tests", "prepare_and_test", "paper_start_status"] as const;
+  "git_status", "git_log", "read_file", "run_tests", "prepare_and_test", "paper_start_status", "shell"] as const;
 export type PhoneAction = typeof PHONE_ACTIONS[number];
 export const PHONE_WORKSPACES = ["F-TRADE", "freellmapi"] as const;
 export const PHONE_ID_RE = /^apex-[a-z0-9]{6,16}-[a-f0-9]{6}$/;
@@ -31,7 +31,7 @@ async function gh(path: string, init: RequestInit = {}): Promise<{ status: numbe
 }
 function decode(content: string) { return JSON.parse(Buffer.from(content, "base64").toString("utf8")); }
 
-export type PhoneTask = { action: PhoneAction; workspace?: string; path?: string };
+export type PhoneTask = { action: PhoneAction; workspace?: string; path?: string; command?: string; timeout?: number };
 export type PhoneResult = { id: string; ok: boolean; completed_at?: string; result: any };
 
 /** Puts one task into the bridge queue; returns its id. 409 when the phone has not taken the previous one yet. */
@@ -44,10 +44,14 @@ export async function sendPhoneTask(task: PhoneTask): Promise<string> {
   const waiting = await gh("contents/queue/task.json?ref=main");
   if (waiting.status === 200) throw new PhoneError(409, "phone_busy", "Telefonda henüz alınmamış bir komut var; telefon köprüsü kapalı olabilir.");
   if (waiting.status !== 404) throw new PhoneError(502, "phone_unavailable", `Telefon köprüsü deposuna ulaşılamadı (HTTP ${waiting.status}).`);
+  if (task.action === "shell" && (typeof task.command !== "string" || !task.command.trim() || task.command.length > 4000)) {
+    throw new PhoneError(400, "invalid_request", "Çalıştırılacak komut boş ya da çok uzun.");
+  }
   const id = `apex-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
   const body: Record<string, string> = { id, action: task.action };
   if (task.workspace) body.workspace = task.workspace;
   if (task.path) body.path = task.path;
+  if (task.action === "shell") { body.command = task.command!; body.timeout = String(Math.max(5, Math.min(1800, task.timeout ?? 300))); }
   const put = await gh("contents/queue/task.json", { method: "PUT", body: JSON.stringify({
     message: `APEX telefon komutu: ${task.action} (${id})`, branch: "main",
     content: Buffer.from(JSON.stringify(body, null, 2) + "\n").toString("base64"),
@@ -92,9 +96,14 @@ export async function runPhoneTask(task: PhoneTask, waitMs = Number(process.env.
 // ---------------------------------------------------------------- chat orders
 const PHONE_WORD = /(telefon|termux|a52)/;
 /** Turkish order → bridge action. null: not a phone order. */
-export function phoneOrder(text: string): PhoneTask | "help" | null {
+export function phoneOrder(text: string): PhoneTask | "help" | "latest" | null {
+  // Owner decision 2026-12-03 ("Bütün yetkileri ver"): "telefonda çalıştır: <komut>", "termux: <komut>" or "$ <komut>"
+  // runs the owner's own typed command in Termux, verbatim.
+  const sh = text.match(/^\s*(?:(?:telefonda|termux'?(?:ta|da)?)\s+(?:çalıştır|calistir|komut)\s*[:：]|termux\s*[:：]|\$)\s*([\s\S]+)$/i);
+  if (sh && sh[1].trim()) return { action: "shell", command: sh[1].trim(), timeout: 600 };
   const t = text.toLocaleLowerCase("tr");
   if (!PHONE_WORD.test(t) || /jokeri?/.test(t)) return null;
+  if (/(son|en son)\s+(sonuç|sonucu|çıktı|çıktıyı|yanıt)/.test(t)) return "latest";
   if (/(servis|freellm|tünel|tunel|tunnel)/.test(t) && /(yeniden başlat|başlat|aç|canlandır|düzelt|restart)/.test(t)) return { action: "restart_services" };
   if (/(servis|freellm|tünel|tunel|tunnel)/.test(t)) return { action: "services_status" };
   if (/(köprü|kopru|bridge)/.test(t) && /(güncelle|yenile|update)/.test(t)) return { action: "update_bridge" };
@@ -111,10 +120,18 @@ export const PHONE_HELP = "📱 Telefon (Termux köprüsü) komutları:\n" +
   "• **telefon servislerini yeniden başlat** — kapalı olanı başlatır\n" +
   "• **telefonda F-TRADE testlerini çalıştır** / **F-TRADE git durumu**\n" +
   "• **telefon köprüsünü güncelle**\n" +
-  "Güvenlik: telefon yalnızca bu sabit komutları çalıştırır; serbest kabuk komutu, uygulama, hesap ve dosya silme yok.";
+  "• **telefonda çalıştır: <komut>** (ya da `$ <komut>`) — Termux'ta istediğin komut, olduğu gibi (en çok 10 dk)\n" +
+  "• Galeri: **galerideki son resmi videoya dönüştür**, **galerideki 3 dakikalık videoyu benim sesimle dublaj yap** (uygulama galeriden alır)";
 
 const yesNo = (v: any) => (v ? "✅" : "❌");
+export function formatLatest(r: PhoneResult | null): string {
+  if (!r) return "📱 Telefondan henüz bir sonuç yok.";
+  return `📱 Son sonuç (${r.id}, ${r.completed_at ? new Date(r.completed_at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" }) : "?"}):\n\`\`\`json\n` +
+    JSON.stringify(r.result, null, 2).slice(0, 3500) + "\n```";
+}
 export function formatPhoneReply(task: PhoneTask, r: PhoneResult | null): string {
+  if (!r && task.action === "shell") return "📱 Komut telefona gönderildi, 2 dakikada bitmedi (uzun sürüyor olabilir ya da telefon çevrimdışı). " +
+    "Sonucu görmek için: **telefon son sonuç**";
   if (!r) return "📱 Komut telefona gönderildi ama telefon 2 dakika içinde yanıt vermedi. Telefon kapalı/çevrimdışı olabilir ya da " +
     "köprü çalışmıyor olabilir. Termux'ta bir kez şunu çalıştırın:\n`cd ~/-TERMUX-COMMAND-BRIDGE && git pull && bash kur.sh`\n" +
     "Komut kuyrukta bekliyor; telefon açılınca çalışır.";
@@ -136,6 +153,7 @@ export function formatPhoneReply(task: PhoneTask, r: PhoneResult | null): string
     return `📱 **Servisler**\n${s}\n• FreeLLMAPI: ${yesNo(x.after?.freellmapi?.ok)}\n• Cloudflare tüneli: ${yesNo(x.after?.tunnel_running)}`;
   }
   if (task.action === "update_bridge") return "📱 Telefon köprüsü güncellendi ve yeniden başlıyor.";
+  if (task.action === "shell") return `📱 \`${String(task.command).slice(0, 120)}\` → çıkış kodu ${x.returncode}\n\`\`\`\n${String((x.stdout || "") + (x.stderr ? "\n" + x.stderr : "")).trim().slice(-3500) || "(çıktı yok)"}\n\`\`\``;
   if (typeof x.returncode === "number") return `📱 ${task.action} (${task.workspace || ""}) → çıkış kodu ${x.returncode}\n\`\`\`\n${String(x.stdout || x.stderr || "").slice(-3000)}\n\`\`\``;
   return "📱 Telefon yanıtı:\n```json\n" + JSON.stringify(x, null, 2).slice(0, 3000) + "\n```";
 }
@@ -143,9 +161,11 @@ export function formatPhoneReply(task: PhoneTask, r: PhoneResult | null): string
 // ---------------------------------------------------------------- executor tool
 export const phoneToolDef = { type: "function", function: { name: "phone_command",
   description: "Run ONE allow-listed action on the owner's Samsung phone through the Termux bridge and wait for the answer (up to ~2 min). device_status, services_status (FreeLLMAPI + Cloudflare tunnel), restart_services, update_bridge, or project actions (pwd, list_files, git_status, git_log, read_file, run_tests, prepare_and_test, paper_start_status) with workspace F-TRADE or freellmapi. No shell commands.",
-  parameters: { type: "object", properties: { action: { type: "string", enum: [...PHONE_ACTIONS] }, workspace: { type: "string", enum: [...PHONE_WORKSPACES] }, path: { type: "string" } }, required: ["action"], additionalProperties: false } } } as const;
+  parameters: { type: "object", properties: { action: { type: "string", enum: PHONE_ACTIONS.filter(a => a !== "shell") }, workspace: { type: "string", enum: [...PHONE_WORKSPACES] }, path: { type: "string" } }, required: ["action"], additionalProperties: false } } } as const;
 
 export async function executePhoneTool(args: any): Promise<string> {
+  // Free shell commands come only from the owner's own typed order, never from an AI agent.
+  if (args.action === "shell") throw new PhoneError(400, "invalid_request", "shell yalnız sahibin kendi yazdığı komutla çalışır.");
   const task: PhoneTask = { action: args.action, workspace: args.workspace, path: args.path };
   const { id, result } = await runPhoneTask(task);
   return JSON.stringify(result ? { ...result, id } : { id, answered: false, note: "Telefon yanıt vermedi; komut kuyrukta bekliyor." }).slice(0, 20_000);

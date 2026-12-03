@@ -117,7 +117,7 @@ private val SheetBottomPad = 8.dp
  * stop at both heights.
  */
 @Composable
-fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, onOrderTaken: () -> Unit = {}) {
+fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, orderImage: Uri? = null, onOrderTaken: () -> Unit = {}) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -165,7 +165,7 @@ fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, o
                 Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp).padding(bottom = SheetBottomPad + navInset)) {
                     VideoPanel(token, prefs, expanded,
                         onExpand = { scope.launch { height.animateTo(if (expanded) compact else full) } },
-                        onAuthLoss = { onAuthLoss(); close() }, order = order, onOrderTaken = onOrderTaken)
+                        onAuthLoss = { onAuthLoss(); close() }, order = order, orderImage = orderImage, onOrderTaken = onOrderTaken)
                 }
             }
         }
@@ -173,7 +173,7 @@ fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, o
 }
 
 @Composable
-private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolean, onExpand: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, onOrderTaken: () -> Unit = {}) {
+private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolean, onExpand: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, orderImage: Uri? = null, onOrderTaken: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var jobs by remember { mutableStateOf(loadVideoJobs(prefs)) }
@@ -238,13 +238,26 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         }
     }
 
+    // Photo → video: the photo (gallery or +) is uploaded as JPEG first; its link goes to /video as imageUrl.
+    var photo by remember { mutableStateOf<Uri?>(null) }
+    var photoProgress by remember { mutableIntStateOf(-1) }
+
     fun start() {
         busy = true
         val text = prompt.trim()
         val body = JSONObject().put("prompt", text).put("aspect", aspect).put("durationSeconds", duration).put("voice", voice).put("publish", publish)
             .apply { if (style.isNotEmpty()) put("style", style) }
+        val withPhoto = photo
         scope.launch {
             try {
+                if (withPhoto != null) {
+                    val link = withContext(Dispatchers.IO) {
+                        val jpg = Gallery.jpegCopy(context, withPhoto)
+                        try { uploadDubFile(token, jpg, { p -> scope.launch { photoProgress = p } }, "image/jpeg") } finally { jpg.delete() }
+                    }
+                    body.put("imageUrl", link)
+                    photo = null; photoProgress = -1
+                }
                 val id = withContext(Dispatchers.IO) {
                     val req = Request.Builder().url(apiUrl("/video")).header("Authorization", "Bearer $token")
                         .post(body.toString().toRequestBody(JSON_TYPE)).build()
@@ -268,6 +281,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
         val o = order ?: return@LaunchedEffect
         onOrderTaken()
         prompt = o.prompt.take(1500)
+        if (o.fromImage) photo = orderImage
         o.durationSeconds?.let { duration = it }
         o.aspect?.let { aspect = it }
         if (!busy) start()
@@ -332,7 +346,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
             else Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
-            Text(if (busy) "Başlatılıyor…" else "Videoyu oluştur", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (busy && photoProgress >= 0) "Fotoğraf yükleniyor %$photoProgress" else if (busy) "Başlatılıyor…" else "Videoyu oluştur", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         if (expanded) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AutopilotRow(autopilot, autopilotBusy) { switchAutopilot(it) }

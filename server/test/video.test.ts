@@ -196,3 +196,15 @@ test("autopilot is on by default, switches via the AUTOPILOT_ON variable and the
   r = await api("/video/autopilot", { method: "POST", body: JSON.stringify({ enabled: true }) });
   assert.equal(r.status, 409); assert.equal((await r.json()).code, "autopilot_missing");
 });
+
+test("POST /video passes a gallery photo as image_url (https only)", async () => {
+  github = () => new Response(null, { status: 204 });
+  const img = "https://apex-oknl.onrender.com/dub/source/0123456789abcdef0123456789abcdef.mp4";
+  const r = await api("/video", { method: "POST", body: JSON.stringify({ ...good, imageUrl: img }) });
+  assert.equal(r.status, 202);
+  assert.equal(calls[0].body.inputs.image_url, img);
+  assert.equal((await api("/video", { method: "POST", body: JSON.stringify({ ...good, imageUrl: "http://x/a.jpg" }) })).status, 400);
+  calls = [];
+  await api("/video", { method: "POST", body: JSON.stringify(good) });
+  assert.equal(calls[0].body.inputs.image_url, undefined);
+});

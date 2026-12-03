@@ -87,7 +87,7 @@ test("busy queue and silent phone give Turkish answers", async () => {
 });
 
 test("POST /phone validates and GET /phone/:id reads the result", async () => {
-  for (const bad of [{ action: "rm_rf" }, { action: "list_files", workspace: "Belgeler" }, { action: "device_status", command: "ls" }]) {
+  for (const bad of [{ action: "rm_rf" }, { action: "list_files", workspace: "Belgeler" }, { action: "device_status", cmd: "ls" }]) {
     const r = await api("/phone", { method: "POST", body: JSON.stringify(bad) });
     assert.equal(r.status, 400);
   }
@@ -105,4 +105,18 @@ test("phone_command executor tool returns the phone's JSON", async () => {
   bridge(t => ({ returncode: 0, stdout: `ok ${t.workspace}` }));
   const out = JSON.parse(await executePhoneTool({ action: "git_status", workspace: "F-TRADE" }));
   assert.equal(out.ok, true); assert.equal(out.result.stdout, "ok F-TRADE");
+});
+
+test("owner's typed Termux command runs verbatim; the AI executor cannot send shell", async () => {
+  assert.deepEqual(phoneOrder("telefonda çalıştır: ls -la ~/storage"), { action: "shell", command: "ls -la ~/storage", timeout: 600 });
+  assert.deepEqual(phoneOrder("$ pkg upgrade -y"), { action: "shell", command: "pkg upgrade -y", timeout: 600 });
+  assert.equal(phoneOrder("telefon son sonuç"), "latest");
+  let sent: any = null;
+  bridge(t => { sent = t; return { returncode: 0, stdout: "merhaba\n", stderr: "" }; });
+  const r = await api("/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "termux: echo merhaba" }] }) });
+  const d = await r.json();
+  assert.equal(sent.command, "echo merhaba"); assert.equal(sent.timeout, "600");
+  assert.match(d.reply, /çıkış kodu 0/); assert.match(d.reply, /merhaba/);
+  await assert.rejects(executePhoneTool({ action: "shell", command: "rm -rf ~" }), /sahibin/);
+  assert.equal((await api("/phone", { method: "POST", body: JSON.stringify({ action: "shell" }) })).status, 400);
 });

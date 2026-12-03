@@ -36,6 +36,47 @@ def settings(env=os.environ):
     return {"prompt": prompt, "aspect": aspect, "duration": duration, "voice": voice, "voice_key": voice_key}
 
 
+def fetch_photo(url, out_dir, http=requests):
+    """Owner's photo for an image → video order (APEX upload link). Returns the saved path or None."""
+    if not url or not url.startswith("https://"):
+        return None
+    r = http.get(url, timeout=120)
+    r.raise_for_status()
+    if len(r.content) < 1000:
+        return None
+    p = Path(out_dir) / "kaynak_foto.jpg"
+    p.write_bytes(r.content)
+    return p
+
+
+def describe_photo(path, key, http=requests):
+    """Gemini looks at the photo and describes it in Turkish (what the video will be about). None on failure."""
+    if not key:
+        return None
+    import base64
+    body = {"contents": [{"parts": [
+        {"text": "Bu fotoğrafı Türkçe 2-3 cümleyle ayrıntılı anlat: kimler/neler var, ortam, renkler, duygu. Sadece anlatımı yaz."},
+        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(Path(path).read_bytes()).decode()}}]}]}
+    for model in ("gemini-flash-latest", "gemini-2.5-flash"):
+        try:
+            r = http.post(f"{ai.GEMINI}/models/{model}:generateContent", params={"key": key}, json=body, timeout=90)
+            r.raise_for_status()
+            text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
+            if text:
+                return text[:800]
+        except Exception:
+            continue
+    return None
+
+
+def photo_prompt(order, description):
+    """Script topic for a video made from one photo: the order plus what the photo shows."""
+    base = (order or "").strip()
+    about = ("Fotoğrafta: " + description) if description else "Elimdeki tek bir fotoğraf."
+    return (about + " Bu fotoğraftan duygusal, akıcı bir kısa video anlatımı yaz; görüntü boyunca hep bu fotoğraf görünecek. "
+            + ("Kullanıcının isteği: " + base if base else ""))[:1500]
+
+
 def frame_size(aspect):
     return (1920, 1080) if aspect == "16:9" else (1080, 1920)
 
@@ -643,6 +684,10 @@ def main():
     OUT.mkdir(exist_ok=True)
     cfg = settings()
     w, h = frame_size(cfg["aspect"])
+    # Image → video (owner 2026-12-03: "galerideki son resmi al videoya dönüştür"): the photo is every scene.
+    photo = fetch_photo((os.environ.get("VIDEO_IMAGE_URL") or "").strip(), OUT)
+    if photo:
+        cfg = {**cfg, "prompt": photo_prompt(cfg["prompt"], describe_photo(photo, (os.environ.get("GEMINI_API_KEY") or "").strip()))}
     story = make_story(cfg)
     (OUT / "metadata.json").write_text(json.dumps({**story, "aspect": cfg["aspect"]}, ensure_ascii=False, indent=2), encoding="utf-8")
     audio, words, voice_engine = make_voice(story, cfg)
@@ -652,9 +697,13 @@ def main():
     timed = ai.align_words(story["script"], words) if words else timed_by_chars(story["script"], total)
     spans = scene_spans(story["scenes"], timed, total)
     images, engines, plan = [], [], []
+    if photo and style == "kinetic":
+        style = "shorts"  # kinetic has no photo scenes
     if style == "kinetic":
         return finish_kinetic(story, cfg, audio, voice_engine, words, spans, total, w, h)
-    if os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
+    if photo and spans:
+        images, engines = [photo] * len(spans), ["foto"]
+    elif os.environ.get("VIDEO_VISUALS", "ai") == "ai" and spans and all(sc.get("image") for _, _, sc in spans):
         look = story.get("look") or ""
         if style == "explainer" and not look:
             look = EXPLAINER_LOOK

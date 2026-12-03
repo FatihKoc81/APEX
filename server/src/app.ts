@@ -20,7 +20,7 @@ import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
 import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts } from "./dubtts.js";
-import { PHONE_ACTIONS, PHONE_HELP, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
+import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -67,6 +67,8 @@ const videoSchema = z.object({
   publish: z.boolean().default(false),
   // explainer = 3D "nasıl çalışır" anlatımı; prompt "… nasıl çalışır/kurulur" ise pipeline bunu kendisi de seçer.
   style: z.enum(["story", "shorts", "explainer", "kinetic"]).optional(),
+  // Photo → video (owner 2026-12-03): the app uploads a gallery photo via /dub/upload and sends its https link.
+  imageUrl: z.string().url().startsWith("https://").max(500).optional(),
 });
 const autopilotSchema = z.object({ enabled: z.boolean() });
 
@@ -211,6 +213,7 @@ export function createApp() {
         const out = (reply: string) => res.json({ reply, provider: "telefon", providerLabel: "Telefon (Termux)", model: "termux-bridge",
           latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [] });
         if (phone === "help") return out(PHONE_HELP);
+        if (phone === "latest") { try { return out(formatLatest(await phoneLatest())); } catch { return out("📱 Telefon köprüsüne ulaşılamadı."); } }
         try {
           const { id, result } = await runPhoneTask(phone);
           log.info("phone.order", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, action: phone.action, id, answered: !!result, ok: result?.ok });
@@ -530,7 +533,8 @@ export function createApp() {
   });
 
   // Phone management (Termux Command Bridge on the owner's Samsung): one allow-listed action at a time.
-  const phoneSchema = z.object({ action: z.enum(PHONE_ACTIONS), workspace: z.enum(PHONE_WORKSPACES).optional(), path: z.string().max(200).optional() }).strict();
+  const phoneSchema = z.object({ action: z.enum(PHONE_ACTIONS), workspace: z.enum(PHONE_WORKSPACES).optional(), path: z.string().max(200).optional(),
+    command: z.string().max(4000).optional(), timeout: z.number().int().min(5).max(1800).optional() }).strict();
   const phoneFail = (res: Response, e: any, requestId: string) => {
     if (e instanceof PhoneError) return res.status(e.status).json({ error: e.message, code: e.code });
     log.error("phone.unexpected", { requestId, error: sanitizeError(e?.message) });

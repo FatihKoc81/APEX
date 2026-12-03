@@ -146,7 +146,7 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
 | POST | `/dub/upload` | device | raw `video/*` part (≤64 MB; later parts with `x-apex-upload`/`x-apex-offset`, 409 `{stored}`) → 201/200 `{name, sourceUrl, bytes}`, 2 GB total; GET `/dub/source/<name>.mp4` serves it (no auth) |
 | POST | `/dub` | device | `{sourceUrl (https), sourceLang?, selfVoice?, selfFace?, voiceUrl?, faceUrl?, consent:true}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `dub-kaggle.yml`; 6 / h / device |
 | GET | `/dub/:id`, `/dub/:id/video`, `/dub/status` | device | state from GitHub (`pending/queued/running/done/failed`, current step); video streamed out of artifact `dublaj-<id>` |
-| POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
+| POST | `/video` | device | `{prompt?, aspect 9:16\|16:9, durationSeconds 15–180, voice erkek\|kadın, imageUrl? (https photo → video)}` → 202 `{id}`; dispatches VIDEO-OTOMASYON `generate-video.yml`; 10 / h / device |
 | GET | `/video/:id`, `/video/:id/file` | device | same states as dubbing; MP4 from artifact `video-<id>` |
 | POST | `/phone` | device | `{action, workspace?, path?}` (allow-list in `phone.ts`) → 202 `{id}`; 409 `phone_busy`; 6 / min |
 | GET | `/phone/:id`, `/phone/latest` | device | phone answer `{status done\|queued, ok, result}` from the bridge repo |
@@ -452,6 +452,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   executor tool `phone_command`. The phone was on the old agent (last result 2026-11-23); the owner must run once in
   Termux: `cd ~/-TERMUX-COMMAND-BRIDGE && git pull && bash kur.sh` (also adds Termux:Boot autostart `30-apex-bridge.sh`).
   Unit tests only; not yet run against the real phone.
+  Owner 2026-12-03 ("Bütün yetkileri ver … ne istersem hepsini yapsın"): bridge action `shell` — the owner's own typed
+  command, verbatim, `bash -lc` in Termux `$HOME` (≤ 10 min from chat, ≤ 30 min via `/phone`): chat "telefonda çalıştır: …",
+  "termux: …" or "$ …"; "telefon son sonuç" shows `results/latest.json`. The executor tool `phone_command` cannot send
+  `shell` (AI-written commands never run on the phone).
+  Gallery orders (same day, `Gallery.kt` + `galleryRef` in `MediaOrders.kt`): "galerideki son resmi videoya dönüştür" →
+  newest MediaStore photo → JPEG (≤ 2048 px) → `/dub/upload` → `/video {imageUrl}` → workflow input `image_url` →
+  `video_pipeline.fetch_photo` + `describe_photo` (Gemini looks at it, the script is about it) and the photo is every
+  scene with Ken Burns motion. "galerideki 3 dakikalık videoyu benim sesimle dublaj yap" → newest video within
+  max(20 s, 20 %) of that length → D panel as if attached with + (own voice). Media permission asked once
+  (READ_MEDIA_IMAGES/VIDEO, 14+ partial access). A photo attached with + and "videoya dönüştür" works the same way.
+  Unit tests (server, media) + CI APK build only; not yet run on the device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

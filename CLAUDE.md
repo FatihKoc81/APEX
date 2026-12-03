@@ -411,6 +411,15 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (solda hazırlama, sağda filmler). Her sürümde APK "DublajTR-TV-<sürüm>.apk" adıyla verilir.
   Ödeme/satın alma yok (sahip kendisi ayarlayacak). Telif uyarısı sahibe söylendi (dublaj dağıtımı hak gerektirir).
 
+- 2026-12-03 (owner: "modeller yazmıyor, seçemiyorum", "emirler V ve D'yi harekete geçirsin", "benim sesim ve yüzümle yeniden
+  oluştur"): model picker is `ModelListPopup` (`ModelList.kt`, translucent vertical list, loading/retry). `parseMediaOrder`
+  (`MediaOrders.kt`) sends chat orders to V (`VideoSheet(order)`, starts at once) or D (`DubPanel(order, orderUri)`; link in the
+  text or a video attached with +). D tile "Ben": owner's voice sample (audio/video) and face photo, persistable URIs, uploaded via
+  `/dub/upload` (now audio/image too) → `/dub {voiceUrl, faceUrl}` → workflow inputs `voice_url`/`face_url` → dataset
+  `voice.bin`/`face.img` → `dub_clone.py --voice-ref` (every line in that voice) / `--face` (`face_swap.py`, InsightFace buffalo_l
+  + inswapper_128, non-commercial licences; failure keeps the original face, `uyari.txt`) before LatentSync. Such jobs skip
+  ElevenLabs. Unit tests + CI APK build; not yet run on Kaggle or a device.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

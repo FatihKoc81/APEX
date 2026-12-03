@@ -1602,8 +1602,18 @@ fun ApexHome() {
 
                 if (attachmentLabel.isNotBlank()) {
                     Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
-                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
+                        Row(Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // Owner 2026-12-03: the picked photo/video itself is shown, not only "eklendi".
+                            val thumb = attachmentUri?.let { attachmentThumbnail(it) }
+                            if (thumb != null) {
+                                Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))) {
+                                    Image(thumb, contentDescription = attachmentLabel, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    if (attachmentLabel.startsWith("Video")) Box(Modifier.align(Alignment.Center).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                if (extraUris.isNotEmpty()) Text("  +${extraUris.size}", color = TextMain, fontSize = 13.sp)
+                            } else Text("  📎 $attachmentLabel", color = TextMain, fontSize = 13.sp)
                             IconButton(onClick = { attachmentUri = null; extraUris = emptyList(); attachmentLabel = "" }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Eki kaldır", tint = TextMuted, modifier = Modifier.size(16.dp))
                             }
@@ -1662,7 +1672,8 @@ fun ApexHome() {
                                     maxLines = 6
                                 )
                             }
-                            if (!canSend && !sending) {
+                            // The mic stays when only an attachment is waiting (owner: "mikrofon nereye gidiyor?").
+                            if (command.isBlank() && !sending) {
                                 IconButton(onClick = { liveVoice = false; dictationLevels.clear(); startWhisper?.invoke() }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.Mic, contentDescription = "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp))
                                 }
@@ -2367,4 +2378,31 @@ internal fun proseMarkdown(text: String): androidx.compose.ui.text.AnnotatedStri
         if (heading != null) addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold), start, length)
         if (i < lines.size - 1) append("\n")
     }
+}
+
+
+/** Thumbnail of a picked photo or video (first frame), or null for other files. */
+@Composable
+private fun attachmentThumbnail(uri: Uri): androidx.compose.ui.graphics.ImageBitmap? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val cr = context.contentResolver
+                val type = cr.getType(uri) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.toString().substringAfterLast('.').lowercase()).orEmpty()
+                when {
+                    android.os.Build.VERSION.SDK_INT >= 29 && uri.scheme == "content" && (type.startsWith("image/") || type.startsWith("video/")) ->
+                        cr.loadThumbnail(uri, android.util.Size(256, 256), null)
+                    type.startsWith("video/") -> android.media.MediaMetadataRetriever().run {
+                        try { setDataSource(context, uri); getFrameAtTime(0) } finally { release() }
+                    }
+                    type.startsWith("image/") -> cr.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 })
+                    }
+                    else -> null
+                }?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    return bmp
 }

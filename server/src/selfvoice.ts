@@ -9,6 +9,9 @@ import { log } from "./logger.js";
 const API = () => (process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io").replace(/\/$/, "") + "/v1";
 const OWN = new Set(["cloned", "professional", "generated"]);
 export const SELF_VOICE_BLOB = "voice/self.bin";
+const REF_TEXT = "Merhaba, ben bu videoyu kendi sesimle yeniden seslendiriyorum. Bugün size kısa bir hikâye anlatacağım. " +
+  "Sabah erkenden kalktım, kahvemi içtim ve işe koyuldum. Hayat bazen hızlı akar, bazen de durup düşünmek gerekir. " +
+  "Önemli olan, her gün biraz daha iyisini yapmaya çalışmak ve sevdiklerimizle vakit geçirmektir.";
 const META_BLOB = "voice/self.json";
 
 export interface SelfVoiceMeta { voiceId: string; name: string; bytes: number; mimeType: string; savedAt: string }
@@ -42,14 +45,27 @@ export async function syncSelfVoice(): Promise<SelfVoiceMeta> {
   const voices = (await (await call("/voices")).json() as any).voices || [];
   const voice = pickOwnVoice(voices, process.env.ELEVENLABS_SELF_VOICE_ID?.trim() || "");
   if (!voice) throw Object.assign(new Error("ElevenLabs hesabında kendi sesin bulunamadı."), { code: "eleven_no_voice", status: 404 });
-  let samples: any[] = voice.samples || [];
-  if (!samples.length) samples = ((await (await call(`/voices/${voice.voice_id}`)).json()) as any).samples || [];
-  if (!samples.length) throw Object.assign(new Error("ElevenLabs sesinin kayıt örneği yok."), { code: "eleven_no_sample", status: 404 });
-  const s = samples[0];
-  const audio = Buffer.from(await (await call(`/voices/${voice.voice_id}/samples/${s.sample_id}/audio`)).arrayBuffer());
+  let samples: any[] = [];
+  try { samples = ((await (await call(`/voices/${voice.voice_id}`)).json()) as any).samples || []; } catch { /* list below */ }
+  if (!samples.length) samples = voice.samples || [];
+  let audio: Buffer | null = null, mimeType = "audio/mpeg";
+  for (const s of samples) {   // a listed sample can be gone on ElevenLabs' side ("does not exist")
+    const r = await fetch(`${API()}/voices/${voice.voice_id}/samples/${s.sample_id}/audio`, { headers: { "xi-api-key": key } });
+    if (!r.ok) continue;
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length > 1024) { audio = b; mimeType = String(s.mime_type || "audio/mpeg"); break; }
+  }
+  if (!audio) {   // no downloadable recording: ~30 s of Turkish spoken by the cloned voice itself
+    const r = await fetch(`${API()}/text-to-speech/${voice.voice_id}?output_format=mp3_44100_128`, {
+      method: "POST", headers: { "xi-api-key": key, "content-type": "application/json" },
+      body: JSON.stringify({ text: REF_TEXT, model_id: process.env.ELEVENLABS_TTS_MODEL || "eleven_multilingual_v2" }),
+    });
+    if (!r.ok) throw Object.assign(new Error(`ElevenLabs HTTP ${r.status}`), { code: "eleven_failed", status: 502 });
+    audio = Buffer.from(await r.arrayBuffer()); mimeType = "audio/mpeg";
+  }
   if (audio.length < 1024) throw Object.assign(new Error("ElevenLabs ses örneği boş."), { code: "eleven_no_sample", status: 502 });
   const meta: SelfVoiceMeta = { voiceId: voice.voice_id, name: String(voice.name || ""), bytes: audio.length,
-    mimeType: String(s.mime_type || "audio/mpeg"), savedAt: new Date().toISOString() };
+    mimeType, savedAt: new Date().toISOString() };
   await blobStore().put(SELF_VOICE_BLOB, audio, meta.mimeType);
   await blobStore().put(META_BLOB, Buffer.from(JSON.stringify(meta)), "application/json");
   log.info("selfvoice.saved", { voiceId: meta.voiceId, bytes: meta.bytes });

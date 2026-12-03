@@ -20,7 +20,7 @@ def fake_req(paths):
     @contextmanager
     def req(method, path, key, data=None, headers=None, timeout=120):
         paths.append(path)
-        yield io.BytesIO(json.dumps(VOICES).encode() if path == "/voices" else b"RIFFaudio")
+        yield io.BytesIO(json.dumps(VOICES).encode() if path == "/voices" else b"RIFF" + b"a" * 2000)
     return req
 
 
@@ -35,8 +35,27 @@ class ElevenSelfTests(unittest.TestCase):
         os.environ.pop("ELEVENLABS_VOICE_ID", None)
         with tempfile.TemporaryDirectory() as d:
             p = es.download_sample(Path(d) / "voice.bin", k="k", req=fake_req(paths))
-            self.assertEqual(p.read_bytes(), b"RIFFaudio")
-        self.assertEqual(paths, ["/voices", "/voices/me/samples/s1/audio"])
+            self.assertEqual(p.read_bytes()[:4], b"RIFF")
+        self.assertEqual(paths, ["/voices", "/voices/me", "/voices/me/samples/s1/audio"])
+
+    def test_missing_sample_falls_back_to_tts(self):
+        import urllib.error
+        paths = []
+
+        @contextmanager
+        def req(method, path, key, data=None, headers=None, timeout=120):
+            paths.append(path)
+            if path == "/voices":
+                yield io.BytesIO(json.dumps(VOICES).encode()); return
+            if path == "/voices/me":
+                yield io.BytesIO(json.dumps({"samples": [{"sample_id": "gone"}]}).encode()); return
+            if "/samples/" in path:
+                raise urllib.error.HTTPError(path, 400, "does not exist", {}, io.BytesIO(b""))
+            yield io.BytesIO(b"T" * 4000)
+        with tempfile.TemporaryDirectory() as d:
+            p = es.download_sample(Path(d) / "v.bin", k="k", req=req)
+            self.assertEqual(len(p.read_bytes()), 4000)
+        self.assertTrue(paths[-1].startswith("/text-to-speech/me"))
 
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)

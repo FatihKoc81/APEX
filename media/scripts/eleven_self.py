@@ -53,16 +53,37 @@ def own_voice(k, req=None):
     return v
 
 
+REF_TEXT = ("Merhaba, ben bu videoyu kendi sesimle yeniden seslendiriyorum. Bugün size kısa bir hikâye anlatacağım. "
+            "Sabah erkenden kalktım, kahvemi içtim ve işe koyuldum. Hayat bazen hızlı akar, bazen de durup düşünmek gerekir. "
+            "Önemli olan, her gün biraz daha iyisini yapmaya çalışmak ve sevdiklerimizle vakit geçirmektir.")
+
+
 def download_sample(dst, k=None, req=None):
+    """Sesin kayıt örneklerini sırayla dener; hiçbiri inmezse sesin kendisiyle ~30 sn Türkçe örnek üretir."""
     k = k or key()
     if not k:
         raise RuntimeError("ElevenLabs anahtarı yok.")
     v = own_voice(k, req)
-    samples = v.get("samples") or get_json("/voices/" + v["voice_id"], k, req).get("samples") or []
-    if not samples:
-        raise RuntimeError("ElevenLabs sesinin kayıt örneği yok.")
-    sid = samples[0]["sample_id"]
-    with (req or ed._req)("GET", "/voices/%s/samples/%s/audio" % (v["voice_id"], sid), k, timeout=300) as r:
+    vid = v["voice_id"]
+    try:
+        detail = get_json("/voices/" + vid, k, req)
+    except Exception:
+        detail = {}
+    samples = detail.get("samples") or v.get("samples") or []
+    print("Ses: %s (%s), %d kayıt örneği" % (v.get("name", vid), v.get("category", "?"), len(samples)), flush=True)
+    for s in samples:
+        try:
+            with (req or ed._req)("GET", "/voices/%s/samples/%s/audio" % (vid, s["sample_id"]), k, timeout=300) as r:
+                data = r.read()
+            if len(data) > 1024:
+                Path(dst).write_bytes(data)
+                return Path(dst)
+        except urllib.error.HTTPError as e:
+            print("Kayıt örneği inmedi (HTTP %s), sıradaki deneniyor." % e.code, flush=True)
+    print("Kayıt örneği yok; sesin kendisiyle Türkçe örnek üretiliyor.", flush=True)
+    body = json.dumps({"text": REF_TEXT, "model_id": os.environ.get("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2")}).encode()
+    with (req or ed._req)("POST", "/text-to-speech/%s?output_format=mp3_44100_128" % vid, k, body,
+                          {"content-type": "application/json"}, timeout=300) as r:
         Path(dst).write_bytes(r.read())
     return Path(dst)
 

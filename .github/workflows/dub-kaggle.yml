@@ -22,6 +22,14 @@ on:
       consent:
         description: "Videonun hakları ve ses sahiplerinin izni (true olmalı)"
         required: true
+      voice_url:
+        description: "Sahibinin ses örneği (https, isteğe bağlı): tüm satırlar bu sesle"
+        required: false
+        default: ""
+      face_url:
+        description: "Sahibinin yüz fotoğrafı (https, isteğe bağlı): videodaki yüzler bununla değişir"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -50,6 +58,8 @@ jobs:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           JOB_ID: ${{ inputs.job_id }}
           SOURCE_URL: ${{ inputs.source_url }}
+          VOICE_URL: ${{ inputs.voice_url }}
+          FACE_URL: ${{ inputs.face_url }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}   # isteğe bağlı: tarayıcıdan dışa aktarılmış cookies.txt
         run: |
           python -m pip install -q requests "yt-dlp[default]" deno
@@ -64,7 +74,11 @@ jobs:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           SOURCE_URL: ${{ inputs.source_url }}
           SOURCE_LANG: ${{ inputs.source_lang }}
+          VOICE_URL: ${{ inputs.voice_url }}
+          FACE_URL: ${{ inputs.face_url }}
         run: |
+          # Kendi ses/yüz işi ElevenLabs'e gitmez (o, videodaki sesleri klonlar).
+          if [ -n "$VOICE_URL$FACE_URL" ]; then echo "Kendi ses/yüz işi, Kaggle kullanılacak."; exit 0; fi
           if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
           SRC="$SOURCE_URL"; [ -f srcdata/source.mp4 ] && SRC=srcdata/source.mp4
           if python scripts/eleven_dub.py "$SRC" --out kout/output --source-lang "$SOURCE_LANG"; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
@@ -90,6 +104,8 @@ jobs:
           DUB_VOICE_ENGINE: ${{ vars.DUB_VOICE_ENGINE || 'chatterbox' }}
           DUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           SOURCE_DATASET: ${{ steps.src.outputs.dataset }}
+          VOICE_URL: ${{ inputs.voice_url }}
+          FACE_URL: ${{ inputs.face_url }}
         run: python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder
         if: steps.eleven.outputs.ok != 'true'
@@ -111,7 +127,7 @@ jobs:
         run: |
           mkdir -p kout
           kaggle kernels output "${{ steps.build.outputs.kernel_id }}" -p kout || true
-          if [ -f kout/output/uyari.txt ]; then echo "::warning::Dudak senkronu kurulamadı"; cat kout/output/uyari.txt; fi
+          if [ -f kout/output/uyari.txt ]; then echo "::warning::Uyarı (dudak senkronu / yüz)"; cat kout/output/uyari.txt; fi
           if [ -f kout/output/error.txt ]; then echo "Kaggle hatası:"; cat kout/output/error.txt; tail -n 60 kout/*.log || true; fi
           ls -la kout/output || true
           test -f kout/output/video_dublaj.mp4

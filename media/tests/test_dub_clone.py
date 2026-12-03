@@ -29,6 +29,40 @@ class PureTests(unittest.TestCase):
         self.assertEqual(dc.split_text("Kısa."), ["Kısa."])
         self.assertEqual(dc.split_text("   "), [])
 
+    def test_self_voice_makes_one_speaker(self):
+        class V:
+            latents = {}
+            def embed(self, paths):
+                self.paths = paths
+                return "ref"
+        segs = [dp.Segment(0, 1, "a", speaker=3), dp.Segment(1, 2, "b", speaker=5)]
+        runs = []
+        old = dp.run
+        dp.run = lambda cmd, **kw: runs.append(cmd)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                v = V()
+                self.assertEqual(dc.assign_self_voice(segs, "/x/voice.bin", v, Path(d) / "refs"), 1)
+        finally:
+            dp.run = old
+        self.assertEqual({s.speaker for s in segs}, {0})
+        self.assertEqual(v.latents[0], "ref")
+        self.assertIn("/x/voice.bin", runs[0])
+
+    def test_face_swap_helpers(self):
+        import face_swap as fs
+
+        class F:
+            def __init__(self, b): self.bbox = b
+        small, big = F([0, 0, 10, 10]), F([0, 0, 50, 40])
+        self.assertIs(fs.pick_face([small, big]), big)
+        self.assertIsNone(fs.pick_face([]))
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            fs.ensure_model(Path(d) / "m.onnx", url="u", fetch=lambda u, dst: (got.append(u), Path(dst).write_bytes(b"0" * 2_000_000)))
+            fs.ensure_model(Path(d) / "m.onnx", url="u", fetch=lambda u, dst: got.append("again"))
+            self.assertEqual(got, ["u"])
+
     def test_cluster_speakers(self):
         a, b = [1.0, 0.0, 0.1], [0.0, 1.0, 0.1]
         labels = dc.cluster_speakers([None, a, [0.95, 0.05, 0.1], b, None, a], threshold=0.8)

@@ -1,0 +1,58 @@
+package com.apex.app
+
+import java.util.Locale
+
+/**
+ * Chat orders that belong to the header's V (video) and D (dubbing) panels (owner request 2026-12-03:
+ * "verdiğim emirler sağ üstteki V ve D bölümlerini harekete geçirsin"). Pure, so it can be unit tested.
+ */
+sealed class MediaOrder {
+    /** Dubbing / remake of a video; [self] = "benim sesim ve yüzümle" (owner's own voice and face). */
+    data class Dub(val url: String, val self: Boolean, val selfVoice: Boolean, val selfFace: Boolean, val lang: String = "") : MediaOrder()
+    data class Video(val prompt: String, val durationSeconds: Int?, val aspect: String?) : MediaOrder()
+}
+
+private val TR = Locale("tr", "TR")
+private val URL_RE = Regex("https?://\\S+")
+private val DUB_WORD = Regex("\\bdubla[jy]\\w*|\\bseslendir\\w*")
+private val SELF_VOICE = Regex("\\b(benim|kendi)\\s+(ses|sesim|sesimle|sesimi)\\b|\\bsesim(le|i)?\\b")
+private val SELF_FACE = Regex("\\b(benim|kendi)\\s+(yüz|yüzüm|yüzümle|yüzümü)\\b|\\byüzüm(le|ü)?\\b")
+private val REMAKE = Regex("\\b(yeniden|tekrar|baştan)\\s+(oluştur|yap|çek|üret|hazırla)\\w*")
+private val VIDEO_WORD = Regex("\\b(video|videosu|videoyu|videosunu|klip|kısa\\s+video|reels|shorts)\\b")
+private val MAKE_VERB = Regex("\\b(yap|oluştur|olustur|hazırla|üret|çek|çıkar|kur|istiyorum|lazım)\\w*")
+private val QUESTION = Regex("\\b(nasıl\\s+(yapılır|yaparım|yapabilirim)|nedir|ne\\s+demek|mı\\s*\\?|mi\\s*\\?)")
+private val SECONDS = Regex("(\\d{2,3})\\s*(sn|saniye|saniyelik)")
+private val MINUTES = Regex("(\\d)\\s*(dk|dakika|dakikalık)")
+private val LANGS = mapOf("ingilizce" to "en", "almanca" to "de", "fransızca" to "fr", "ispanyolca" to "es", "italyanca" to "it",
+    "rusça" to "ru", "arapça" to "ar", "japonca" to "ja", "korece" to "ko", "çince" to "zh")
+
+/**
+ * [hasVideoAttachment] = the message carries a video picked with "+" (its Uri is handed to the D panel).
+ * Returns null for normal chat.
+ */
+fun parseMediaOrder(text: String, hasVideoAttachment: Boolean = false): MediaOrder? {
+    val t = text.lowercase(TR)
+    if (t.startsWith("/görev")) return null
+    val url = URL_RE.find(text)?.value?.trimEnd('.', ',', ')', '!', '?').orEmpty()
+    val selfVoice = SELF_VOICE.containsMatchIn(t)
+    val selfFace = SELF_FACE.containsMatchIn(t)
+    val dub = DUB_WORD.containsMatchIn(t)
+    val remake = REMAKE.containsMatchIn(t)
+    val hasSource = url.isNotEmpty() || hasVideoAttachment
+    if ((hasSource && (dub || selfVoice || selfFace || remake)) || (!hasSource && dub && !QUESTION.containsMatchIn(t)) ||
+        (!hasSource && (selfVoice || selfFace) && remake)) {
+        val lang = LANGS.entries.firstOrNull { t.contains(it.key) }?.value.orEmpty()
+        return MediaOrder.Dub(url, selfVoice || selfFace, selfVoice, selfFace, lang)
+    }
+    if (url.isEmpty() && VIDEO_WORD.containsMatchIn(t) && MAKE_VERB.containsMatchIn(t) && !QUESTION.containsMatchIn(t)) {
+        val secs = SECONDS.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: MINUTES.find(t)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
+        val duration = secs?.let { listOf(30, 60, 90, 120).minByOrNull { d -> kotlin.math.abs(d - it) } }
+        val aspect = when {
+            Regex("\\b(yatay|16:9|youtube)\\b").containsMatchIn(t) -> "16:9"
+            Regex("\\b(dikey|9:16|tiktok|reels|shorts)\\b").containsMatchIn(t) -> "9:16"
+            else -> null
+        }
+        return MediaOrder.Video(text.trim(), duration, aspect)
+    }
+    return null
+}

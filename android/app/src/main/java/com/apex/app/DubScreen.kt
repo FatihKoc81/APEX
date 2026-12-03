@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -121,7 +122,7 @@ internal fun uploadDubSource(context: Context, token: String, uri: Uri, onProgre
     val size = resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
         if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
     } ?: -1L
-    val type = resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+    val type = resolver.getType(uri)?.takeIf { it.startsWith("video/") || it.startsWith("audio/") || it.startsWith("image/") } ?: "video/mp4"
     return uploadDubStream(token, size, type, { resolver.openInputStream(uri) ?: throw IllegalStateException("Video açılamadı.") }, onProgress)
 }
 
@@ -233,6 +234,8 @@ internal fun dubLangLabel(code: String) = if (code.isBlank()) "Otomatik" else co
 internal fun nextDubLang(code: String): String = DUB_LANGS[(DUB_LANGS.indexOf(code).coerceAtLeast(0) + 1) % DUB_LANGS.size]
 
 private const val DUB_CONSENT_KEY = "dub_consent"
+private const val SELF_VOICE_KEY = "dub_self_voice_uri"
+private const val SELF_FACE_KEY = "dub_self_face_uri"
 
 /** Same height as the + sheet (three 100 dp tiles + two rows), so both sheets open to the same line. */
 internal val DubPanelHeight = 280.dp
@@ -242,7 +245,8 @@ internal val DubPanelHeight = 280.dp
  * explanatory text, tile buttons like the + sheet. Consent is asked once in a dialog.
  */
 @Composable
-fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAuthLoss: () -> Unit) {
+fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAuthLoss: () -> Unit,
+             order: MediaOrder.Dub? = null, orderUri: Uri? = null, onOrderTaken: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -261,6 +265,34 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     var phase by remember { mutableStateOf<String?>(null) }   // "İndiriliyor %40", "Yükleniyor %10"
     val videoPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) { picked = uri; pickedLabel = pickedName(context, uri); url = "" }
+    }
+
+    // "Ben" (owner 2026-12-03: "bunu benim sesim ve yüzümle yeniden oluştur"): the owner's voice sample and
+    // face photo are kept (persistable URIs) and replace the speakers' voices / the faces in the video.
+    var selfVoice by remember { mutableStateOf(false) }
+    var selfFace by remember { mutableStateOf(false) }
+    var voiceRef by remember { mutableStateOf(prefs.getString(SELF_VOICE_KEY, null)?.let(Uri::parse)) }
+    var faceRef by remember { mutableStateOf(prefs.getString(SELF_FACE_KEY, null)?.let(Uri::parse)) }
+    var selfMenu by remember { mutableStateOf(false) }
+    var startWhenReady by remember { mutableStateOf(false) }
+    val startRef = remember { arrayOf<() -> Unit>({}) }
+
+    fun keep(uri: Uri) = try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+    lateinit var continueSelf: () -> Unit
+    val facePicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { keep(uri); faceRef = uri; prefs.edit().putString(SELF_FACE_KEY, uri.toString()).apply(); continueSelf() }
+        else { selfFace = false; startWhenReady = false }
+    }
+    val voicePicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { keep(uri); voiceRef = uri; prefs.edit().putString(SELF_VOICE_KEY, uri.toString()).apply(); continueSelf() }
+        else { selfVoice = false; startWhenReady = false }
+    }
+    continueSelf = {
+        when {
+            selfVoice && voiceRef == null -> voicePicker.launch(arrayOf("audio/*", "video/*"))
+            selfFace && faceRef == null -> facePicker.launch(arrayOf("image/*"))
+            startWhenReady -> { startWhenReady = false; startRef[0]() }
+        }
     }
 
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
@@ -312,6 +344,11 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 phase = null
                 val body = JSONObject().put("sourceUrl", source).put("lipsync", lipsync).put("consent", true)
                 if (lang.isNotBlank()) body.put("sourceLang", lang)
+                val v = voiceRef.takeIf { selfVoice }
+                val f = faceRef.takeIf { selfFace }
+                if (v != null) body.put("voiceUrl", withContext(Dispatchers.IO) { phase = "Sesin yükleniyor"; uploadDubSource(context, token, v) {} })
+                if (f != null) body.put("faceUrl", withContext(Dispatchers.IO) { phase = "Yüzün yükleniyor"; uploadDubSource(context, token, f) {} })
+                phase = null
                 val id = withContext(Dispatchers.IO) {
                     val req = Request.Builder().url(apiUrl("/dub")).header("Authorization", "Bearer $token")
                         .post(body.toString().toRequestBody(JSON_TYPE)).build()
@@ -321,13 +358,55 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                         JSONObject(raw).getString("id")
                     }
                 }
-                val job = DubJob(id, if (file == null) url.trim() else pickedLabel, System.currentTimeMillis(), lipsync)
+                val label = if (file == null) url.trim() else pickedLabel
+                val job = DubJob(id, if (v != null || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis(), lipsync)
                 jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
                 statuses[id] = DubJobStatus("pending")
                 url = ""; picked = null; pickedLabel = ""; showJobs = true; toast("Dublaj başladı")
             } catch (e: Exception) { fail(e) } finally { busy = false; phase = null }
         }
     }
+
+    startRef[0] = { start() }
+
+    // A chat order ("bu videoyu benim sesim ve yüzümle yeniden oluştur", "şunu dublajla <link>") fills the
+    // panel and starts it; a missing voice sample / face photo is asked first.
+    LaunchedEffect(order) {
+        val o = order ?: return@LaunchedEffect
+        onOrderTaken()
+        if (orderUri != null) { picked = orderUri; pickedLabel = pickedName(context, orderUri); url = "" }
+        else if (o.url.isNotBlank()) { url = o.url; picked = null }
+        if (o.lang.isNotBlank()) lang = o.lang
+        selfVoice = o.selfVoice; selfFace = o.selfFace
+        val hasSource = orderUri != null || isHttpsUrl(o.url)
+        if (!hasSource) { toast(if (o.self) "Videonun bağlantısını yapıştır ya da telefondan seç" else "Video bağlantısını yapıştır"); continueSelf(); return@LaunchedEffect }
+        startWhenReady = true
+        continueSelf()
+    }
+
+    if (selfMenu) AlertDialog(
+        onDismissRequest = { selfMenu = false },
+        containerColor = CardColor,
+        title = { Text("Benim sesim ve yüzüm", color = TextMain) },
+        text = {
+            Column {
+                Text("Ses örneği: " + (voiceRef?.let { pickedName(context, it) } ?: "seçilmedi"), color = TextMuted, fontSize = 13.sp)
+                Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "seçilmedi"), color = TextMuted, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it; if (it && voiceRef == null) voicePicker.launch(arrayOf("audio/*", "video/*")) })
+                    Text("Sesim", color = TextMain); Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }) { Text("Değiştir", color = AccentBlue) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = selfFace, onCheckedChange = { selfFace = it; if (it && faceRef == null) facePicker.launch(arrayOf("image/*")) })
+                    Text("Yüzüm", color = TextMain); Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { selfFace = true; facePicker.launch(arrayOf("image/*")) }) { Text("Değiştir", color = AccentBlue) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { selfMenu = false }) { Text("Tamam", color = AccentBlue) } }
+    )
 
     fun download(job: DubJob) {
         downloading = job.id
@@ -417,6 +496,9 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DubTile(Icons.Outlined.Translate, dubLangLabel(lang), Modifier.weight(1f)) { lang = nextDubLang(lang) }
                 DubTile(Icons.Outlined.Face, "Dudak senk.", Modifier.weight(1f), active = lipsync) { lipsync = !lipsync }
+                DubTile(Icons.Outlined.Person, "Ben", Modifier.weight(1f), active = selfVoice || selfFace) {
+                    if (selfVoice || selfFace) selfMenu = true else { selfVoice = true; selfFace = true; continueSelf() }
+                }
                 DubTile(Icons.Outlined.VideoLibrary, if (jobs.isEmpty()) "İşlerim" else "İşlerim (${jobs.size})", Modifier.weight(1f)) { showJobs = true }
             }
             Button(

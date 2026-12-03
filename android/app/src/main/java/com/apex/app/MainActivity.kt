@@ -516,6 +516,9 @@ fun ApexHome() {
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
     var videoOpen by remember { mutableStateOf(false) }
+    // A chat order handed to the V / D panel (owner 2026-12-03); consumed when the panel opens.
+    var mediaOrder by remember { mutableStateOf<MediaOrder?>(null) }
+    var mediaOrderUri by remember { mutableStateOf<Uri?>(null) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -842,6 +845,19 @@ fun ApexHome() {
         if (!isRetry) {
             chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
             command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
+        }
+        val isVideoFile = fileToSend?.let { activity.contentResolver.getType(it)?.startsWith("video/") } == true
+        val order = if (isRetry) null else parseMediaOrder(message, isVideoFile)
+        if (order != null) {
+            mediaOrder = order; mediaOrderUri = if (isVideoFile) fileToSend else null
+            chatMessages.add(ChatMsg("assistant", when (order) {
+                is MediaOrder.Video -> "🎬 V paneli açıldı, video hazırlanıyor: \"${order.prompt.take(80)}\""
+                is MediaOrder.Dub -> if (order.self) "🎭 D paneli açıldı: video senin " + listOfNotNull("sesin".takeIf { order.selfVoice }, "yüzün".takeIf { order.selfFace }).joinToString(" ve ") + " ile yeniden oluşturulacak."
+                    else "🎙️ D paneli açıldı, dublaj başlıyor."
+            }))
+            persist()
+            if (order is MediaOrder.Video) videoOpen = true else historyOpen = true
+            return
         }
         persist()
         val mergeFor = pendingMergeTask
@@ -1692,20 +1708,12 @@ fun ApexHome() {
                             Text(" " + if (selectedProvider == "auto") "Otomatik" else selectedLabel, color = TextMuted, fontSize = 19.sp, maxLines = 1)
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
                         }
-                            DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }, containerColor = CardColor) {
-                                DropdownMenuItem(
-                                    text = { Column { Text("Otomatik"); Text("En hızlı çalışan sağlayıcı, sorun olursa yedeğe geçer", fontSize = 11.sp, color = TextMuted) } },
-                                    trailingIcon = { if (selectedProvider == "auto") Icon(Icons.Default.Check, null, tint = TextMain) },
-                                    onClick = { selectedProvider = "auto"; prefs.edit().putString("selected_provider", "auto").apply(); modelMenu = false }
-                                )
-                                providers.filter { it.configured }.forEach { p ->
-                                    DropdownMenuItem(
-                                        text = { Column { Text(p.label); Text(p.model + if (!p.healthy) " • sorunlu" else "", fontSize = 11.sp, color = if (p.healthy) TextMuted else ErrorRed) } },
-                                        trailingIcon = { if (selectedProvider == p.id) Icon(Icons.Default.Check, null, tint = TextMain) },
-                                        onClick = { selectedProvider = p.id; prefs.edit().putString("selected_provider", p.id).apply(); modelMenu = false }
-                                    )
-                                }
-                            }
+                            if (modelMenu) ModelListPopup(
+                                providers = providers, selected = selectedProvider,
+                                onRetry = { if (deviceToken.isNotBlank()) refreshProviders() },
+                                onPick = { id -> selectedProvider = id; prefs.edit().putString("selected_provider", id).apply(); modelMenu = false },
+                                onDismiss = { modelMenu = false }
+                            )
                     }
                     Spacer(Modifier.weight(1f))
                     // Video (formerly NEXORA); a new chat is the drawer's "Sohbet" pill.
@@ -1736,12 +1744,14 @@ fun ApexHome() {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (deviceToken.isBlank()) {
                             SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Davet koduyla giriş") { historyOpen = false; enrollmentOpen = true }
-                        } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() })
+                        } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() },
+                            order = mediaOrder as? MediaOrder.Dub, orderUri = mediaOrderUri, onOrderTaken = { mediaOrder = null; mediaOrderUri = null })
                     }
                 }
             }
 
-            if (videoOpen) VideoSheet(token = deviceToken, prefs = prefs, onDismiss = { videoOpen = false }, onAuthLoss = { videoOpen = false; handleAuthLoss() })
+            if (videoOpen) VideoSheet(token = deviceToken, prefs = prefs, onDismiss = { videoOpen = false; mediaOrder = null }, onAuthLoss = { videoOpen = false; handleAuthLoss() },
+                order = mediaOrder as? MediaOrder.Video, onOrderTaken = { mediaOrder = null })
 
             if (addExpanded) {
                 ModalBottomSheet(

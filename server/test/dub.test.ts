@@ -90,6 +90,19 @@ test("POST /dub dispatches the workflow with a job id", async () => {
   assert.deepEqual(calls[0].body, { ref: "main", inputs: { job_id: id, source_url: good.sourceUrl, source_lang: "en", lipsync: "true", consent: "true" } });
 });
 
+test("POST /dub passes the owner's voice sample and face photo", async () => {
+  github = () => new Response(null, { status: 204 });
+  const voiceUrl = "https://apex.example/dub/source/" + "a".repeat(32) + ".mp4";
+  const faceUrl = "https://apex.example/dub/source/" + "b".repeat(32) + ".mp4";
+  const r = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, voiceUrl, faceUrl }) });
+  assert.equal(r.status, 202);
+  const last = calls[calls.length - 1].body;
+  assert.equal(last.inputs.voice_url, voiceUrl);
+  assert.equal(last.inputs.face_url, faceUrl);
+  const bad = await api("/dub", { method: "POST", body: JSON.stringify({ ...good, faceUrl: "http://x.example/a.jpg" }) });
+  assert.equal(bad.status, 400);
+});
+
 test("POST /dub explains missing configuration and denied tokens", async () => {
   delete process.env.DUB_GITHUB_TOKEN;
   let r = await api("/dub", { method: "POST", body: JSON.stringify(good) });

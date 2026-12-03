@@ -117,7 +117,7 @@ private val SheetBottomPad = 8.dp
  * stop at both heights.
  */
 @Composable
-fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, onAuthLoss: () -> Unit) {
+fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, onOrderTaken: () -> Unit = {}) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -165,7 +165,7 @@ fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, o
                 Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp).padding(bottom = SheetBottomPad + navInset)) {
                     VideoPanel(token, prefs, expanded,
                         onExpand = { scope.launch { height.animateTo(if (expanded) compact else full) } },
-                        onAuthLoss = { onAuthLoss(); close() })
+                        onAuthLoss = { onAuthLoss(); close() }, order = order, onOrderTaken = onOrderTaken)
                 }
             }
         }
@@ -173,7 +173,7 @@ fun VideoSheet(token: String, prefs: SharedPreferences, onDismiss: () -> Unit, o
 }
 
 @Composable
-private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolean, onExpand: () -> Unit, onAuthLoss: () -> Unit) {
+private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolean, onExpand: () -> Unit, onAuthLoss: () -> Unit, order: MediaOrder.Video? = null, onOrderTaken: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var jobs by remember { mutableStateOf(loadVideoJobs(prefs)) }
@@ -261,6 +261,16 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                 if (!expanded) onExpand()
             } catch (e: Exception) { fail(e) } finally { busy = false }
         }
+    }
+
+    // A chat order ("… hakkında 60 saniyelik video yap") fills the panel and starts it right away.
+    LaunchedEffect(order) {
+        val o = order ?: return@LaunchedEffect
+        onOrderTaken()
+        prompt = o.prompt.take(1500)
+        o.durationSeconds?.let { duration = it }
+        o.aspect?.let { aspect = it }
+        if (!busy) start()
     }
 
     fun download(job: VideoJob) {

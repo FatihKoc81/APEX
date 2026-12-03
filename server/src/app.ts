@@ -47,6 +47,9 @@ const dubSchema = z.object({
   sourceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli"),
   sourceLang: z.string().regex(/^([a-z]{2,3})?$/).optional(),
   lipsync: z.boolean().default(true),
+  // "Benim sesim ve yüzümle yeniden oluştur" (owner 2026-12-03): uploaded voice sample / face photo.
+  voiceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
+  faceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
   consent: z.literal(true),
 });
@@ -370,8 +373,8 @@ export function createApp() {
   // The app can send the video file itself (YouTube blocks GitHub/Kaggle IPs): raw body, streamed to disk.
   app.post("/dub/upload", requireDevice, rateLimit({ name: "dub-upload", windowMs: 60 * 60_000, max: Number(process.env.APEX_DUB_UPLOAD_PARTS_PER_HOUR || 200), key: deviceKey }), async (req, res) => {
     const type = String(req.header("content-type") || "").toLowerCase();
-    if (!type.startsWith("video/") && !type.startsWith("application/octet-stream")) {
-      return res.status(415).json({ error: "Video dosyası gönderin (video/mp4)", code: "invalid_request" });
+    if (!/^(video|audio|image)\//.test(type) && !type.startsWith("application/octet-stream")) {
+      return res.status(415).json({ error: "Video, ses ya da fotoğraf dosyası gönderin", code: "invalid_request" });
     }
     try {
       const part = req.header("x-apex-upload") || undefined;   // later parts of the same video
@@ -410,7 +413,7 @@ export function createApp() {
     }
     try {
       const { id } = await startDub(parsed.data);
-      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync });
+      log.info("dub.started", { requestId: (req as any).requestId, deviceId: (req as any).device?.id, dubId: id, lipsync: parsed.data.lipsync, selfVoice: Boolean(parsed.data.voiceUrl), selfFace: Boolean(parsed.data.faceUrl) });
       return res.status(202).json({ id, status: "pending" });
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });

@@ -237,7 +237,7 @@ test("Heretic (Modal) stays out of auto fallback and answers only when chosen", 
     assert.equal(cfg.configured, true);
     assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
     assert.equal(llm.providerOrder().includes("heretic"), false);
-    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel"]);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel", "amazon_ergo"]);
     globalThis.fetch = (async (url: any, init: any) => {
       seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
       return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });

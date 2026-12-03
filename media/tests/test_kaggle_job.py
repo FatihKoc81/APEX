@@ -134,6 +134,25 @@ class KaggleJobTests(unittest.TestCase):
             self.assertEqual(got, [up])
             self.assertTrue((Path(d) / "source.mp4").exists())
 
+    def test_stage_self_voice_and_face(self):
+        v = "https://apex-oknl.onrender.com/dub/source/" + "b" * 32 + ".mp4"
+        f = "https://apex-oknl.onrender.com/dub/source/" + "c" * 32 + ".mp4"
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            ds = kj.stage(d, "fatih", OK["job_id"], "https://example.com/v.mp4", voice_url=v, face_url=f,
+                          fetch_extra=lambda url, dst: (got.append(url), Path(dst).write_bytes(b"x")))
+            self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
+            self.assertEqual(got, [v, f])
+            self.assertTrue((Path(d) / "voice.bin").exists() and (Path(d) / "face.img").exists())
+            self.assertFalse((Path(d) / "source.mp4").exists())
+            kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "false", "true", source_dataset=ds,
+                     voice_url=v, face_url=f)
+            run = (Path(d) / "run.py").read_text()
+            self.assertIn('"--voice-ref"', run)
+            self.assertIn("insightface", run)
+            with self.assertRaises(ValueError):
+                kj.build(d, "fatih", OK["job_id"], "https://example.com/v.mp4", "", "false", "true", face_url="http://x/y")
+
     def test_wait_dataset(self):
         seq = iter(["Dataset is pending", "ready"])
         self.assertTrue(kj.wait_dataset("a/b", sleep=lambda s: None, status_fn=lambda: next(seq)))

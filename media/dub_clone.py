@@ -230,6 +230,18 @@ def assign_speakers(segments, vocals, voices, workdir):
     return len(voices.latents)
 
 
+def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0):
+    """Sahibinin ses örneği: tüm satırlar tek konuşmacı (0), onun sesiyle (sahip 2026-12-03)."""
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    ref = Path(workdir) / "self_voice.wav"
+    dp.run(["ffmpeg", "-y", "-t", "%.1f" % max_seconds, "-i", str(voice_ref), "-vn",
+            "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(ref)])
+    for s in segments:
+        s.speaker = 0
+    voices.latents[0] = voices.embed([ref])
+    return 1
+
+
 # ---------------------------------------------------------------- dudak senkronu
 def lipsync(video, voice_wav, dst, latentsync_dir, python_bin):
     """LatentSync ile dudakları Türkçe sese uydurur. Başarısız olursa None döner."""
@@ -267,6 +279,8 @@ def main(argv=None):
     ap.add_argument("--burn-subtitles", action="store_true")
     ap.add_argument("--voice-engine", default="", help="chatterbox (MIT, varsayılan) veya xtts (ticari değil)")
     ap.add_argument("--chatterbox-python", default=sys.executable)
+    ap.add_argument("--voice-ref", default="", help="Sahibinin ses örneği: tüm satırlar bu sesle")
+    ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
     a = ap.parse_args(argv)
     require_consent(a.izinli)
     engine = voice_engine(a.voice_engine)
@@ -300,7 +314,10 @@ def main(argv=None):
 
     print("4/6 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
     voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
-    n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
+    if a.voice_ref:
+        n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs")
+    else:
+        n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
 
     print("5/6 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
@@ -313,9 +330,19 @@ def main(argv=None):
 
     picture = video
     synced = False
+    face_swapped = False
+    if a.face:
+        print("    Yüz değiştiriliyor (InsightFace)…", flush=True)
+        try:
+            import face_swap
+            picture = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work)
+            face_swapped = True
+        except Exception as e:
+            print("UYARI: yüz değiştirilemedi, orijinal yüz kalıyor: %s" % dp.redact(str(e))[:400], flush=True)
+            (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
     if a.lipsync:
         print("6/6 Dudak senkronu (LatentSync)…", flush=True)
-        ls = lipsync(video, track, work / "lipsync.mp4", a.latentsync_dir, a.latentsync_python)
+        ls = lipsync(picture, track, work / "lipsync.mp4", a.latentsync_dir, a.latentsync_python)
         if ls:
             picture, synced = ls, True
     else:
@@ -326,6 +353,7 @@ def main(argv=None):
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": voices.name,
         "translator": "kaynak Türkçe" if lang == "tr" else dp.TRANSLATOR_NAMES.get(dp.TRANSLATOR_USED, dp.TRANSLATOR_USED), "lipsync": synced,
+        "self_voice": bool(a.voice_ref), "face_swap": face_swapped,
         "source_language": lang, "speakers": n_speakers, "seconds": round(total, 1),
         "lines": [{"start": round(p, 2), "speaker": s.speaker, "src": s.text, "tr": s.tr}
                   for s, p in zip(segments, places)],

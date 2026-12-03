@@ -23,6 +23,7 @@ private val MAKE_VERB = Regex("\\b(yap|oluştur|olustur|hazırla|üret|çek|çı
 private val QUESTION = Regex("\\b(nasıl\\s+(yapılır|yaparım|yapabilirim)|nedir|ne\\s+demek|mı\\s*\\?|mi\\s*\\?)")
 private val SECONDS = Regex("(\\d{2,3})\\s*(sn|saniye|saniyelik)")
 private val MINUTES = Regex("(\\d)\\s*(dk|dakika|dakikalık)")
+private val TURKISH_SOURCE = Regex("(\\btürkçe\\s+(bir\\s+)?(video|klip)\\w*|\\b(video|klip)\\w*\\s+(zaten\\s+)?türkçe)(?!\\w|\\s+(dubla|seslendir|çevir|yap))")
 private val LANGS = mapOf("ingilizce" to "en", "almanca" to "de", "fransızca" to "fr", "ispanyolca" to "es", "italyanca" to "it",
     "rusça" to "ru", "arapça" to "ar", "japonca" to "ja", "korece" to "ko", "çince" to "zh")
 
@@ -41,7 +42,8 @@ fun parseMediaOrder(text: String, hasVideoAttachment: Boolean = false): MediaOrd
     val hasSource = url.isNotEmpty() || hasVideoAttachment
     if ((hasSource && (dub || selfVoice || selfFace || remake)) || (!hasSource && dub && !QUESTION.containsMatchIn(t)) ||
         (!hasSource && (selfVoice || selfFace) && remake)) {
-        val lang = LANGS.entries.firstOrNull { t.contains(it.key) }?.value.orEmpty()
+        // "Türkçe video" / "video Türkçe" = the source is Turkish (no translation; only voice/face change).
+        val lang = if (TURKISH_SOURCE.containsMatchIn(t)) "tr" else LANGS.entries.firstOrNull { t.contains(it.key) }?.value.orEmpty()
         return MediaOrder.Dub(url, selfVoice || selfFace, selfVoice, selfFace, lang)
     }
     if (url.isEmpty() && VIDEO_WORD.containsMatchIn(t) && MAKE_VERB.containsMatchIn(t) && !QUESTION.containsMatchIn(t)) {

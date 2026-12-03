@@ -292,6 +292,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `transformers>=4.56` + `accelerate`. Unit tests with a fake chat model; the real model has not run here.
 - Lip sync removed (owner 2026-12-03: "Dudaktan vazgeçtim, koddan da her yerden de sil"): no LatentSync, no `lipsync`
   input/field/tile anywhere (app, server, workflow, kernel, notebook). Dubs keep the original lips.
+  Turkish source (owner same day): own-voice jobs never translate a Turkish video — `eleven_self.detect_language` (ElevenLabs
+  Speech-to-Text `scribe_v1` on the first 30 s) when no language is given, "tr" → only Speech-to-Text voice change + face;
+  app Dil tile has TR, and "türkçe video" / "video türkçe" in a chat order sets `lang = tr`.
 - Dubbing source links (2026-11-27): the app sends YouTube page links, which were saved as an HTML page
   (`moov atom not found`). `dub_pipeline.fetch_source` now sends page hosts (`is_page_url`) and text/html answers
   through yt-dlp (`fetch_with_ytdlp`, 720p MP4). YouTube answers BOTH Kaggle (run 45917208349) and the GitHub runner

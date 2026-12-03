@@ -58,6 +58,25 @@ class ElevenSelfTests(unittest.TestCase):
             self.assertEqual(len(p.read_bytes()), 4000)
         self.assertTrue(paths[-1].startswith("/text-to-speech/me"))
 
+    def test_turkish_video_skips_dubbing(self):
+        from unittest import mock
+        stt = []
+
+        @contextmanager
+        def req(method, path, key, data=None, headers=None, timeout=120):
+            stt.append(path)
+            yield io.BytesIO(json.dumps({"language_code": "tur"}).encode())
+        with mock.patch.object(es, "run"), mock.patch.object(es.ed, "multipart", return_value=(b"x", "multipart/form-data")):
+            self.assertEqual(es.detect_language("v.mp4", "k", req), "tr")
+        self.assertEqual(stt, ["/speech-to-text"])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
+                mock.patch.object(es, "detect_language", return_value="tr"), mock.patch.object(es.ed, "dub") as dub, \
+                mock.patch.object(es, "run"), mock.patch.object(es, "speech_to_speech"):
+            Path(d, "v.mp4").write_bytes(b"x")
+            with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
+                es.convert(Path(d, "v.mp4"), Path(d, "out"), "", k="k")
+            dub.assert_not_called()
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

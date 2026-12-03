@@ -227,7 +227,7 @@ internal fun downloadToMovies(context: Context, token: String, path: String, dis
 }
 
 /** Source languages the tile cycles through ("" = detect automatically). */
-internal val DUB_LANGS = listOf("", "en", "de", "fr", "es", "it", "ru", "ar", "ja", "ko", "zh")
+internal val DUB_LANGS = listOf("", "tr", "en", "de", "fr", "es", "it", "ru", "ar", "ja", "ko", "zh")
 
 internal fun dubLangLabel(code: String) = if (code.isBlank()) "Otomatik" else code.uppercase(Locale.ROOT)
 

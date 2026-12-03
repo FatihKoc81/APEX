@@ -107,6 +107,24 @@ def speech_to_speech(chunk, dst, voice_id, k, req=None):
         Path(dst).write_bytes(r.read())
 
 
+def detect_language(video, k, req=None):
+    """Kaynak dil belirtilmemişse ilk 30 sn'yi ElevenLabs Speech-to-Text ile dinler ("tr" / "en" / … ya da "")."""
+    clip = Path(tempfile.mkdtemp(prefix="eleven_lang_")) / "clip.mp3"
+    try:
+        run(["ffmpeg", "-y", "-i", str(video), "-t", "30", "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", str(clip)])
+        body, ctype = ed.multipart({"model_id": "scribe_v1"}, "file", clip)
+        body = body.replace(b"Content-Type: video/mp4", b"Content-Type: audio/mpeg")
+        with (req or ed._req)("POST", "/speech-to-text", k, body, {"content-type": ctype}, timeout=300) as r:
+            code = (json.loads(r.read()).get("language_code") or "").lower()
+    except Exception as e:
+        print("Dil algılanamadı (%s); otomatik devam." % str(e)[:120], flush=True)
+        return ""
+    code = {"tur": "tr", "eng": "en", "deu": "de", "ger": "de", "fra": "fr", "fre": "fr", "spa": "es", "ita": "it",
+            "rus": "ru", "ara": "ar", "jpn": "ja", "kor": "ko", "zho": "zh", "chi": "zh"}.get(code, code[:2])
+    print("Algılanan dil: %s" % (code or "?"), flush=True)
+    return code
+
+
 def convert(src, out, source_lang="", k=None):
     k = k or key()
     if not k:
@@ -120,7 +138,12 @@ def convert(src, out, source_lang="", k=None):
     if str(src).startswith("https://"):
         video = out.parent / "eleven_self_source.mp4"
         urllib.request.urlretrieve(str(src), video)
-    if source_lang != "tr":  # Türkçe değilse (ya da bilinmiyorsa) önce Türkçe dublaj
+    if not source_lang:
+        source_lang = detect_language(video, k)
+    # Türkçe video (sahip 2026-12-03): çeviri/dublaj yok; yalnız ses sahibinin sesine, yüz Kaggle'da değişir.
+    if source_lang == "tr":
+        print("Video Türkçe: çeviri yok, yalnız ses senin sesine çevriliyor.", flush=True)
+    else:  # Türkçe değilse (ya da bilinmiyorsa) önce Türkçe dublaj
         tmp = out.parent / "eleven_tr"
         if ed.dub(video, tmp, source_lang, key=k):
             video = tmp / "video_dublaj.mp4"

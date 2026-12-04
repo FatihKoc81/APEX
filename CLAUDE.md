@@ -476,6 +476,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   SEND_SMS asked once, result shown); WhatsApp anywhere in the order ("WhatsApp'tan", "whatsapp üzerinden", typos masaj/yağız handled) → WhatsApp chat opened
   with the text and `WaSendService` (accessibility service "APEX WhatsApp gönderici", enabled once; the app opens the
   setting and resends on return) presses `:id/send` within 25 s, then goes back. CI APK only.
+  "Hey APEX" (owner 2026-12-04, "telefon kapalıyken de"): drawer switch (pref `hey_apex`) → `WakeService` (microphone
+  foreground service, partial wake lock, START_STICKY) runs offline Vosk (`com.alphacephei:vosk-android:0.3.47`, model
+  vosk-model-small-en-us-0.15 downloaded once from alphacephei.com into `filesDir/vosk-en`, grammar "hey apex"/"okay apex").
+  On the phrase: screen on, APEX opened over the lock screen (overlay permission + full-screen notification), voice mode
+  starts and takes the order; the service frees the mic while voice mode runs and listens again afterwards. Not after a
+  reboot until APEX is opened once (Android 14 forbids starting microphone services at boot). CI APK only.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -59,4 +59,7 @@ dependencies {
     // yt-dlp on the phone (YouTube blocks GitHub/Kaggle IPs, not home/mobile connections). No ffmpeg module (140 MB):
     // single-file formats only.
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    // "Hey APEX" wake word (owner 2026-12-04): offline Vosk recognizer with a two-phrase grammar, runs in WakeService.
+    implementation("com.alphacephei:vosk-android:0.3.47") { exclude(group = "net.java.dev.jna") }
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 }

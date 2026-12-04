@@ -1,0 +1,180 @@
+package com.apex.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * "Hey APEX" (owner 2026-12-04: "Hey Apex diyince dinlemeye başlasın, telefon kapalıyken de"). A microphone foreground
+ * service listens all the time with an offline Vosk model (English small model, grammar "hey apex" only — nothing leaves
+ * the phone until the wake phrase is heard). On the phrase it wakes the screen and opens APEX in voice mode, which takes
+ * the order; the service releases the microphone meanwhile and starts again when voice mode ends ([resume]).
+ */
+class WakeService : Service() {
+    @Volatile private var running = false
+    private var worker: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { stopEverything(); stopSelf(); return START_NOT_STICKY }
+            ACTION_RESUME -> paused = false
+        }
+        notify("Hey APEX dinleniyor")
+        if (worker?.isAlive != true) {
+            running = true
+            wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apex:hey").apply { acquire() }
+            worker = Thread { loop() }.apply { start() }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() { stopEverything(); super.onDestroy() }
+
+    private fun stopEverything() {
+        running = false
+        worker?.interrupt(); worker = null
+        runCatching { wakeLock?.release() }; wakeLock = null
+        state.value = "off"
+    }
+
+    private fun loop() {
+        val model = try { loadModel() } catch (e: Exception) {
+            state.value = "error"; notify("Hey APEX modeli indirilemedi: ${e.message ?: "bağlantı"}"); running = false; return
+        }
+        val rate = 16000
+        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val buf = ByteArray(maxOf(min, 4096))
+        while (running) {
+            if (paused) {
+                state.value = "paused"
+                if (!voiceActive && System.currentTimeMillis() - pausedAt > 4 * 60_000) paused = false else { Thread.sleep(500); continue }
+            }
+            state.value = "listening"; notify("Hey APEX dinleniyor")
+            val rec = try {
+                @Suppress("MissingPermission")
+                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
+            } catch (_: Exception) { Thread.sleep(3000); continue }
+            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); Thread.sleep(3000); continue }
+            val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"[unk]\"]")
+            var heard = false
+            try {
+                rec.startRecording()
+                while (running && !paused) {
+                    val n = rec.read(buf, 0, buf.size)
+                    if (n <= 0) { Thread.sleep(50); continue }
+                    val text = if (recognizer.acceptWaveForm(buf, n)) JSONObject(recognizer.result).optString("text")
+                        else JSONObject(recognizer.partialResult).optString("partial")
+                    if (Regex("\\b(hey|okay) apex\\b").containsMatchIn(text)) { heard = true; break }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { rec.stop() }; rec.release(); recognizer.close()
+            }
+            if (heard) wake()
+        }
+    }
+
+    /** Screen on + APEX in voice mode; the mic stays free until [resume] (or 4 minutes). */
+    private fun wake() {
+        paused = true; pausedAt = System.currentTimeMillis()
+        state.value = "woke"
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        @Suppress("DEPRECATION")
+        runCatching { pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "apex:screen").acquire(10_000) }
+        val open = Intent(this, MainActivity::class.java).setAction(ACTION_WAKE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        // Direct start works with "Diğer uygulamaların üzerinde göster"; the full-screen notification covers the lock screen.
+        runCatching { startActivity(open) }
+        val pi = PendingIntent.getActivity(this, 7, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(WAKE_CHANNEL, "Hey APEX uyanma", NotificationManager.IMPORTANCE_HIGH))
+        nm.notify(WAKE_NOTE, Notification.Builder(this, WAKE_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("APEX dinliyor").setContentText("Talimatını söyle").setCategory(Notification.CATEGORY_CALL)
+            .setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(15_000).build())
+    }
+
+    private fun notify(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey APEX", NotificationManager.IMPORTANCE_MIN))
+        val open = PendingIntent.getActivity(this, 6, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 8, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("APEX")
+            .setContentText(text).setOngoing(true).setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Kapat", stop).build()).build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NOTE, n)
+    }
+
+    /** vosk-model-small-en-us-0.15 (~40 MB) downloaded once into filesDir. */
+    private fun loadModel(): Model {
+        val dir = File(filesDir, "vosk-en")
+        val ready = File(dir, ".ok")
+        if (!ready.exists()) {
+            state.value = "download"; notify("Hey APEX modeli indiriliyor (40 MB, bir kez)")
+            dir.deleteRecursively(); dir.mkdirs()
+            val c = URL(MODEL_URL).openConnection() as HttpURLConnection
+            c.connectTimeout = 20_000; c.readTimeout = 60_000
+            if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
+            ZipInputStream(c.inputStream.buffered()).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    val rel = e.name.substringAfter('/', "")
+                    if (rel.isEmpty() || rel.contains("..")) continue
+                    val out = File(dir, rel)
+                    if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) } }
+                }
+            }
+            ready.writeText("1")
+        }
+        return Model(dir.absolutePath)
+    }
+
+    companion object {
+        const val ACTION_WAKE = "com.apex.app.HEY_APEX"
+        private const val ACTION_STOP = "stop"
+        private const val ACTION_RESUME = "resume"
+        private const val CHANNEL = "hey_apex"
+        private const val WAKE_CHANNEL = "hey_apex_wake"
+        private const val NOTE = 4711
+        private const val WAKE_NOTE = 4712
+        private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+        @Volatile var paused = false
+        /** APEX voice mode holds the microphone (set by the UI). */
+        @Volatile var voiceActive = false
+        @Volatile private var pausedAt = 0L
+        /** off / download / listening / paused / woke / error */
+        val state = MutableStateFlow("off")
+        /** Bumped when the wake phrase opens APEX; the UI starts voice mode. */
+        val wakes = MutableStateFlow(0)
+
+        fun start(context: Context) { paused = false; context.startForegroundService(Intent(context, WakeService::class.java)) }
+        fun stop(context: Context) { context.startService(Intent(context, WakeService::class.java).setAction(ACTION_STOP)) }
+        /** Voice mode ended: listen for "Hey APEX" again. */
+        fun resume(context: Context) {
+            if (state.value == "off" || state.value == "error") return
+            paused = false
+            runCatching { context.startService(Intent(context, WakeService::class.java).setAction(ACTION_RESUME)) }
+        }
+    }
+}

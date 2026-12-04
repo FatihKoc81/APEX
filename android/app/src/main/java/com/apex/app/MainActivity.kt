@@ -394,7 +394,19 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        handleWake(intent)
         setContent { ApexHome() }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleWake(intent) }
+
+    /** "Hey APEX" from [WakeService]: show over the lock screen, turn the screen on, start voice mode. */
+    private fun handleWake(i: Intent?) {
+        if (i?.action != WakeService.ACTION_WAKE) return
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        else @Suppress("DEPRECATION") window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        getSystemService(android.app.NotificationManager::class.java).cancel(4712)
+        WakeService.wakes.value = WakeService.wakes.value + 1
     }
 }
 
@@ -1165,6 +1177,38 @@ fun ApexHome() {
         waLifecycle.lifecycle.addObserver(obs)
         onDispose { waLifecycle.lifecycle.removeObserver(obs) }
     }
+    // "Hey APEX" (owner 2026-12-04): drawer switch, pref hey_apex; the service is (re)started whenever APEX opens.
+    var heyApex by remember { mutableStateOf(prefs.getBoolean("hey_apex", false)) }
+    val heyState by WakeService.state.collectAsState()
+    fun heyStart() {
+        WakeService.start(activity)
+        if (!android.provider.Settings.canDrawOverlays(activity)) {
+            toast(activity, "Ekran kapalıyken açılabilmem için \"Diğer uygulamaların üzerinde göster\" iznini aç")
+            runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + activity.packageName))) }
+        } else {
+            val pm = activity.getSystemService(android.os.PowerManager::class.java)
+            if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) runCatching {
+                @android.annotation.SuppressLint("BatteryLife")
+                val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
+                activity.startActivity(i)
+            }
+        }
+    }
+    val heyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r[Manifest.permission.RECORD_AUDIO] == true) heyStart()
+        else { heyApex = false; prefs.edit().putBoolean("hey_apex", false).apply(); toast(activity, "Hey APEX için mikrofon izni gerekli") }
+    }
+    fun setHeyApex(on: Boolean) {
+        heyApex = on; prefs.edit().putBoolean("hey_apex", on).apply()
+        if (!on) { WakeService.stop(activity); return }
+        val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null)
+            .filter { activity.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (need.isEmpty()) heyStart() else heyPermission.launch(need.toTypedArray())
+    }
+    LaunchedEffect(Unit) {
+        if (heyApex && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            runCatching { WakeService.start(activity) }
+    }
     toggleScreenShare = {
         if (ScreenShare.active.value) { ScreenShare.stop(activity); status = "EKRAN PAYLAŞIMI DURDURULDU" }
         else {
@@ -1495,6 +1539,17 @@ fun ApexHome() {
         }
     }
 
+    // Wake phrase → voice mode; the wake service gets the microphone back when voice mode ends.
+    var lastWake by remember { mutableStateOf(WakeService.wakes.value) }
+    val wakeCount by WakeService.wakes.collectAsState()
+    LaunchedEffect(wakeCount) {
+        if (wakeCount != lastWake) { lastWake = wakeCount; if (!liveVoice) { kotlinx.coroutines.delay(300); startVoiceMode() } }
+    }
+    LaunchedEffect(liveVoice) {
+        WakeService.voiceActive = liveVoice
+        if (liveVoice) WakeService.paused = true else WakeService.resume(activity)
+    }
+
     val selectedLabel = if (selectedProvider == "auto") "Otomatik" else providers.firstOrNull { it.id == selectedProvider }?.label ?: selectedProvider
 
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF000000), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
@@ -1607,6 +1662,12 @@ fun ApexHome() {
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                             if (query.isEmpty()) {
                                 item(key = "m0") { DrawerRow(Icons.Default.RecordVoiceOver, "Dublaj") { closeDrawer(); historyOpen = true } }
+                                item(key = "m0h") {
+                                    val heyLabel = if (!heyApex) "Hey APEX: kapalı" else when (heyState) {
+                                        "download" -> "Hey APEX: model indiriliyor…"; "error" -> "Hey APEX: hata (dokun, tekrar dene)"
+                                        else -> "Hey APEX: açık" }
+                                    DrawerRow(Icons.Default.RecordVoiceOver, heyLabel) { setHeyApex(!heyApex || heyState == "error") }
+                                }
                                 item(key = "m0b") { DrawerRow(Icons.Outlined.Share, "Sohbeti paylaş") { closeDrawer(); if (chatMessages.isNotEmpty()) shareChat() else toast(activity, "Paylaşılacak sohbet yok") } }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }

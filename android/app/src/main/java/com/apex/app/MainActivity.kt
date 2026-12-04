@@ -853,6 +853,59 @@ fun ApexHome() {
     }
     restartTask = { instruction -> startTask(instruction, restarted = true) }
 
+    // Sends a message order from this phone (SMS directly, WhatsApp via the accessibility service). Used by the app's own
+    // parser and by the server's `action` for phrasings the parser missed (owner 2026-12-04: never "gönderemiyorum").
+    fun executeMessage(mo: MessageOrder, rawText: String) {
+        if (mo.body.isBlank()) {
+            pendingMsgTo[0] = mo
+            chatMessages.add(ChatMsg("assistant", "✍️ ${mo.recipient.replaceFirstChar { it.uppercase() }} için ne yazayım?"))
+            persist(); return
+        }
+        if (!Messages.granted(activity, mo.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(mo.whatsapp); return }
+        val contact = runCatching { Messages.findContact(activity, mo.recipient) }.getOrNull()
+        if (contact == null) {
+            chatMessages.add(ChatMsg("assistant", "📇 Rehberde \"${mo.recipient}\" bulamadım. Kişinin rehberdeki adını ya da numarasını yaz."))
+            persist(); return
+        }
+        val (name, number) = contact
+        if (mo.whatsapp) {
+            // WhatsApp has no sending API: APEX's accessibility service presses its Gönder button (enabled once).
+            if (!WaSendService.enabled(activity)) {
+                chatMessages.add(ChatMsg("assistant", "⚙️ WhatsApp'tan kendim gönderebilmem için bir kez izin gerekiyor: açılan Erişilebilirlik ekranında " +
+                    "\"Yüklü uygulamalar → APEX WhatsApp gönderici\"yi aç, sonra APEX'e dön; mesajı hemen göndereceğim."))
+                persist()
+                pendingWa[0] = rawText
+                runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                return
+            }
+            val idx = chatMessages.size
+            chatMessages.add(ChatMsg("assistant", "💬 WhatsApp'tan $name kişisine gönderiliyor: “${mo.body}”"))
+            persist()
+            WaSendService.pending = WaSendService.Pending(System.currentTimeMillis() + 25_000) { err ->
+                mainHandler.post {
+                    val text = if (err == null) "✅ WhatsApp'tan gönderildi → $name: “${mo.body}”" else "❌ WhatsApp mesajı gönderilemedi ($err) → $name"
+                    if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
+                    persist()
+                }
+            }
+            if (!Messages.openWhatsApp(activity, number, mo.body)) {
+                WaSendService.pending = null
+                chatMessages[idx] = ChatMsg("assistant", "❌ WhatsApp açılamadı (yüklü mü?).", error = true); persist()
+            }
+            return
+        }
+        val idx = chatMessages.size
+        chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${mo.body}”"))
+        persist()
+        Messages.sendSms(activity, number, mo.body) { err ->
+            mainHandler.post {
+                val text = if (err == null) "✅ SMS gönderildi → $name ($number): “${mo.body}”" else "❌ SMS gönderilemedi ($err) → $name"
+                if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
+                persist()
+            }
+        }
+    }
+
     /**
      * Send a chat message. Guarded by [sending] so a double tap cannot create a
      * duplicate request. On retry the user bubble already exists and is reused.
@@ -882,48 +935,7 @@ fun ApexHome() {
         if (mo != null) {
             if (!Messages.granted(activity, mo.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(mo.whatsapp); return }
             chatMessages.add(ChatMsg("user", message)); command = ""
-            val contact = runCatching { Messages.findContact(activity, mo.recipient) }.getOrNull()
-            if (contact == null) {
-                chatMessages.add(ChatMsg("assistant", "📇 Rehberde \"${mo.recipient}\" bulamadım. Kişinin rehberdeki adını ya da numarasını yaz."))
-                persist(); return
-            }
-            val (name, number) = contact
-            if (mo.whatsapp) {
-                // WhatsApp has no sending API: APEX's accessibility service presses its Gönder button (enabled once).
-                if (!WaSendService.enabled(activity)) {
-                    chatMessages.add(ChatMsg("assistant", "⚙️ WhatsApp'tan kendim gönderebilmem için bir kez izin gerekiyor: açılan Erişilebilirlik ekranında " +
-                        "\"Yüklü uygulamalar → APEX WhatsApp gönderici\"yi aç, sonra APEX'e dön; mesajı hemen göndereceğim."))
-                    persist()
-                    pendingWa[0] = rawText
-                    runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    return
-                }
-                val idx = chatMessages.size
-                chatMessages.add(ChatMsg("assistant", "💬 WhatsApp'tan $name kişisine gönderiliyor: “${mo.body}”"))
-                persist()
-                WaSendService.pending = WaSendService.Pending(System.currentTimeMillis() + 25_000) { err ->
-                    mainHandler.post {
-                        val text = if (err == null) "✅ WhatsApp'tan gönderildi → $name: “${mo.body}”" else "❌ WhatsApp mesajı gönderilemedi ($err) → $name"
-                        if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
-                        persist()
-                    }
-                }
-                if (!Messages.openWhatsApp(activity, number, mo.body)) {
-                    WaSendService.pending = null
-                    chatMessages[idx] = ChatMsg("assistant", "❌ WhatsApp açılamadı (yüklü mü?).", error = true); persist()
-                }
-                return
-            }
-            val idx = chatMessages.size
-            chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${mo.body}”"))
-            persist()
-            Messages.sendSms(activity, number, mo.body) { err ->
-                mainHandler.post {
-                    val text = if (err == null) "✅ SMS gönderildi → $name ($number): “${mo.body}”" else "❌ SMS gönderilemedi ($err) → $name"
-                    if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
-                    persist()
-                }
-            }
+            executeMessage(mo, rawText)
             return
         }
         // "galerideki son resmi …" / "galerideki 3 dakikalık videoyu …": the newest matching gallery item is the source.
@@ -1014,6 +1026,16 @@ fun ApexHome() {
                 val label = result.optString("providerLabel").ifBlank { result.optString("provider") }
                 // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
                 val outFiles = materializeFiles(activity, result.optJSONArray("files"))
+                val action = result.optJSONObject("action")
+                if (action != null && action.optString("type") == "message" && action.optString("to").isNotBlank()) {
+                    ui(gen) {
+                        executeMessage(MessageOrder(action.optString("to"), action.optString("body"), action.optString("channel") == "whatsapp"), rawText)
+                        status = "MESAJ EMRİ"
+                        val said = chatMessages.lastOrNull()?.takeIf { it.role == "assistant" }?.text.orEmpty()
+                        if (liveVoice && said.isNotBlank()) { voiceState = "speaking"; voiceCaption = said; speakingText = speakableText(said); muteBeeps(false); speakLive(tts, said) }
+                    }
+                    return@Thread
+                }
                 ui(gen) {
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
                     // The server turned the order into an agent task: follow it in this chat.

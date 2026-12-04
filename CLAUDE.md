@@ -489,6 +489,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`canUseFullScreenIntent`, asked in the Hey APEX setup) to turn the screen on; `stripWake` removes "Hey APEX" from
   the order; voice turns handled on the phone (SMS/WhatsApp/V/D) are spoken back; "Aşkıma mesaj at" without a text asks
   "… için ne yazayım?" and the next sentence is sent (`pendingMsgTo`).
+  Voice WhatsApp order answered "doğrudan mesaj gönderemiyorum" (owner screenshot): phrasings the app parser misses reach
+  `/chat`; `server/src/messageorder.ts` (`isMessageIntent` + LLM JSON {to, body, channel}) returns `action: {type:"message"}` and the
+  app runs it (`executeMessage`, spoken back in voice mode). SYSTEM_PROMPT forbids "mesaj gönderemiyorum".
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

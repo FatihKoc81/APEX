@@ -23,7 +23,7 @@ data class MessageOrder(val recipient: String, val body: String, val whatsapp: B
 
 private val TRL = Locale("tr", "TR")
 private val ORDER = Regex(
-    "^(.{1,60}?)\\s+(?:bir\\s+)?(sms|mesaj|masaj|mesej|msj)(?:\\s+(?:mesajı|mesaj|sms))?\\s+(?:(?:at|gönder|gonder|yolla|yaz|çek|cek|ilet)\\p{L}*|ay(?!\\p{L}))\\s*[.,:!;-]*\\s*(.*)$",
+    "^(.{1,60}?)\\s+(?:bir\\s+)?(sms|mesaj|masaj|mesej|msj)\\p{L}*(?:\\s+(?:mesajı|mesaj|sms))?\\s+(?:(?:at|gönder|gonder|yolla|yaz|çek|cek|ilet)\\p{L}*|ay(?!\\p{L}))\\s*[.,:!;-]*\\s*(.*)$",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val QUOTED = Regex("[\"“”'‘’«](.+?)[\"“”'‘’»]")
 private val TAIL = Regex("^(.*?)[\\s,]*(?:diye\\s+)?(?:yaz|yağız|de|söyle|soyle|olarak\\s+yaz|yazsın|desin)\\p{L}*[.!]*$", RegexOption.IGNORE_CASE)

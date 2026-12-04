@@ -1275,3 +1275,15 @@ test("app ■ cancels a task: POST /tasks/:id/cancel marks it cancelled and the 
   assert.equal((worker.getTask(id) as any).status, "cancelled");
   assert.equal((await post(`/tasks/yok/cancel`, token, {})).status, 404);
 });
+
+test("message orders become a phone action, not 'gönderemiyorum'", async () => {
+  const mo = await import("../src/messageorder.js");
+  assert.equal(mo.isMessageIntent("Aşkıma WhatsApp'tan ne yapıyorsun yaz"), true);
+  assert.equal(mo.isMessageIntent("WhatsApp nasıl çalışır?"), false);
+  assert.equal(mo.isMessageIntent("bugün hava nasıl"), false);
+  process.env.GROQ_API_KEY = "k3";
+  llm.transport.call = async (cfg) => ({ text: '{"to":"Aşkım","body":"ne yapıyorsun","channel":"sms"}', model: cfg.model });
+  const a = await mo.extractMessageAction("Aşkıma WhatsApp'tan ne yapıyorsun yaz");
+  assert.deepEqual(a, { type: "message", to: "Aşkım", body: "ne yapıyorsun", channel: "whatsapp" });
+  assert.equal(mo.parseMessageAction('{"to":""}', "x"), null);
+});

@@ -21,6 +21,7 @@ import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } fro
 import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
+import { extractMessageAction, isMessageIntent } from "./messageorder.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -222,6 +223,16 @@ export function createApp() {
           if (e instanceof PhoneError) return out(`📱 ${e.message}`);
           log.error("phone.unexpected", { requestId: (req as any).requestId, error: sanitizeError(e?.message) });
           return out("📱 Telefon köprüsüne ulaşılamadı. Biraz sonra tekrar dene.");
+        }
+      }
+      // "Aşkıma WhatsApp'tan … yaz": the phone sends it (app runs `action`); never "mesaj gönderemiyorum".
+      if (!images.length && isMessageIntent(order)) {
+        const t0 = Date.now();
+        const action = await extractMessageAction(order, (req as any).requestId);
+        if (action) {
+          log.info("message.order", { requestId: (req as any).requestId, channel: action.channel, hasBody: !!action.body });
+          return res.json({ reply: "", action, provider: "telefon", providerLabel: "Telefon", model: "message-order",
+            latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [] });
         }
       }
       const plan = !body.voice && !images.length && !isTaskOrder(order) ? imagePlan(body.messages) : null;

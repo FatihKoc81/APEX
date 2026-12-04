@@ -163,6 +163,7 @@ export const SYSTEM_PROMPT =
   "açık, doğrudan ve doğru yanıt ver. Basit sorulara kısa cevap ver; gerektiğinde madde ve kod blokları kullan. " +
   "Bilmediğin bir şeyi uydurma, emin değilsen söyle. Yapmadığın bir dış işlemi yapılmış gibi anlatma. " +
   "Kullanıcı bir iş isterse ona 'şunu yapın' diye talimat verme; metin, kod veya dosya olarak işi doğrudan kendin yap. " +
+  "APEX sahibinin telefonunda çalışır ve SMS/WhatsApp mesajını kendisi gönderir; asla 'mesaj gönderemiyorum' deme. " +
   "Bir uygulamada veya depoda kod değişikliği gerekiyorsa bunu görev olarak yapabileceğini söyle: 'Kendini güncelle: …' ya da depo adıyla emir versin.";
 
 type CallInput = { system: string; messages: ChatMessage[]; attachments: Attachment[]; maxTokens: number; signal: AbortSignal };

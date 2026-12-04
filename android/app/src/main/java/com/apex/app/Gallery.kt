@@ -42,7 +42,12 @@ object Gallery {
         val projection = if (ref.image) arrayOf(MediaStore.MediaColumns._ID)
             else arrayOf(MediaStore.MediaColumns._ID, MediaStore.Video.VideoColumns.DURATION)
         val order = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-        context.contentResolver.query(collection, projection, null, null, order)?.use { c ->
+        // APEX's own outputs (Pictures/APEX, Movies/APEX, Download/APEX) are not "the gallery's last photo":
+        // a generated picture was picked once (owner 2026-12-04: "rast gele bi resim oluşturmuş").
+        val (sel, args) = if (Build.VERSION.SDK_INT >= 29)
+            "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE ?" to arrayOf("%APEX%", "Download%")
+            else null to null
+        context.contentResolver.query(collection, projection, sel, args, order)?.use { c ->
             var n = 0
             while (c.moveToNext() && n++ < 500) {
                 val id = c.getLong(0)

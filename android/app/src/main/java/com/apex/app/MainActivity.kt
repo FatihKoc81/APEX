@@ -523,6 +523,9 @@ fun ApexHome() {
     // A gallery order waiting for the media permission (asked once, then the order is sent again).
     val pendingGallery = remember { arrayOf<String?>(null) }
     var askGallery: (() -> Unit)? by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // A message order waiting for the contacts/SMS permission (owner 2026-12-04: "Aşkıma mesaj at").
+    val pendingMessage = remember { arrayOf<String?>(null) }
+    var askMessage: ((Boolean) -> Unit)? by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -846,6 +849,35 @@ fun ApexHome() {
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
+        // "Aşkıma mesaj at. Seni seviyorum yaz.": APEX sends it from this phone (SMS), or opens WhatsApp with the text.
+        val msgOrder = if (isRetry || fileToSend != null) null else parseMessageOrder(message)
+        if (msgOrder != null) {
+            if (!Messages.granted(activity, msgOrder.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(msgOrder.whatsapp); return }
+            chatMessages.add(ChatMsg("user", message)); command = ""
+            val contact = runCatching { Messages.findContact(activity, msgOrder.recipient) }.getOrNull()
+            if (contact == null) {
+                chatMessages.add(ChatMsg("assistant", "📇 Rehberde \"${msgOrder.recipient}\" bulamadım. Kişinin rehberdeki adını ya da numarasını yaz."))
+                persist(); return
+            }
+            val (name, number) = contact
+            if (msgOrder.whatsapp) {
+                val ok = Messages.openWhatsApp(activity, number, msgOrder.body)
+                chatMessages.add(ChatMsg("assistant", if (ok) "💬 WhatsApp'ta $name açıldı, mesaj yazılı: “${msgOrder.body}”. Gönder'e bas (WhatsApp başka uygulamanın göndermesine izin vermiyor)."
+                    else "WhatsApp açılamadı."))
+                persist(); return
+            }
+            val idx = chatMessages.size
+            chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${msgOrder.body}”"))
+            persist()
+            Messages.sendSms(activity, number, msgOrder.body) { err ->
+                mainHandler.post {
+                    val text = if (err == null) "✅ SMS gönderildi → $name ($number): “${msgOrder.body}”" else "❌ SMS gönderilemedi ($err) → $name"
+                    if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
+                    persist()
+                }
+            }
+            return
+        }
         // "galerideki son resmi …" / "galerideki 3 dakikalık videoyu …": the newest matching gallery item is the source.
         val gallery = if (isRetry || fileToSend != null) null else galleryRef(message)
         if (gallery != null && !Gallery.granted(activity, gallery.image)) {
@@ -1092,6 +1124,14 @@ fun ApexHome() {
         }
     }
     askGallery = { galleryPermission.launch(Gallery.permissions()) }
+    val messagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val again = pendingMessage[0]; pendingMessage[0] = null
+        if (again != null) {
+            if (result.values.all { it }) sendChat(again)
+            else { chatMessages.add(ChatMsg("assistant", "📵 Rehber/SMS izni verilmedi; mesaj göndermek için izin gerekli.")); persist() }
+        }
+    }
+    askMessage = { wa -> messagePermission.launch(Messages.permissions(wa)) }
     toggleScreenShare = {
         if (ScreenShare.active.value) { ScreenShare.stop(activity); status = "EKRAN PAYLAŞIMI DURDURULDU" }
         else {

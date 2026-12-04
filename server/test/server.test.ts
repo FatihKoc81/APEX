@@ -1012,6 +1012,8 @@ test("image requests are recognised; questions and repo orders are not", async (
   assert.equal(img.isImageRequest("Basit bir araba görseli oluştur"), true);
   assert.equal(img.isImageRequest("bir araba çiz"), true);
   assert.equal(img.isImageRequest("kedi resmi yap"), true);
+  assert.equal(img.isImageRequest("Galeri deki son resmi al videoya dönüştür"), false);
+  assert.equal(img.isImageRequest("bu resmi videoya çevir"), false);
   assert.equal(img.isImageRequest("basit bir araba görseli olmuştur"), true); // autocorrect slip from the owner's phone
   assert.equal(img.isImageRequest("araba görseli olustur"), true);
   assert.equal(img.isImageRequest("deniz manzarası fotoğrafı at"), true);

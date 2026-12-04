@@ -468,6 +468,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   max(20 s, 20 %) of that length → D panel as if attached with + (own voice). Media permission asked once
   (READ_MEDIA_IMAGES/VIDEO, 14+ partial access). A photo attached with + and "videoya dönüştür" works the same way.
   Unit tests (server, media) + CI APK build only; not yet run on the device.
+  2026-12-04 (owner: "rast gele bi resim oluşturmuş"): the "newest gallery photo" was APEX's own saved Flux picture
+  (Pictures/APEX) → `Gallery.newest` skips RELATIVE_PATH `%APEX%` and `Download%`; `isImageRequest` ignores galeri/videoya.
+  Message orders (owner: "Aşkıma mesaj at. Seni seviyorum yaz." got "doğrudan mesaj gönderemiyorum"): `Messages.kt`
+  `parseMessageOrder` ("<kişi> mesaj/sms at|gönder|yolla … <metin> yaz", "'…' diye mesaj at", typo "mesaj ay") → contact
+  from the phone book (`findContact`, Turkish suffix stems aşkıma→aşkım) → SMS sent directly with SmsManager (READ_CONTACTS +
+  SEND_SMS asked once, result shown); "whatsapp" opens WhatsApp with the text typed (owner presses Gönder). CI APK only.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

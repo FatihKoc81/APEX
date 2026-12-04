@@ -25,6 +25,8 @@ export function isImageRequest(text: string): boolean {
   const t = lower(text);
   if (!t || /(github|\brepo|\bdepo)/.test(t)) return false;
   if (/(nedir|nasıl|neden|ne demek)/.test(t)) return false;
+  // Gallery / photo→video orders belong to the app's V panel, never a new picture (owner 2026-12-04).
+  if (/galeri|videoya|video yap|video oluştur|videoya dönüştür/.test(t)) return false;
   // JS \b is ASCII-only, so "ç" needs an explicit start-of-word check.
   if (/(^|[\s,.!])çiz(er|ebilir|sene|in|iver|er misin)?($|[\s,.!?])/.test(t)) return true;
   return NOUN.test(t) && VERB.test(t);

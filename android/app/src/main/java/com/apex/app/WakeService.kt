@@ -63,6 +63,7 @@ class WakeService : Service() {
         val model = try { loadModel() } catch (e: Exception) {
             state.value = "error"; notify("Hey APEX modeli indirilemedi: ${e.message ?: "bağlantı"}"); running = false; return
         }
+        notify("Hey APEX dinleniyor")
         val rate = 16000
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val buf = ByteArray(maxOf(min, 4096))
@@ -71,7 +72,7 @@ class WakeService : Service() {
                 state.value = "paused"
                 if (!voiceActive && System.currentTimeMillis() - pausedAt > 4 * 60_000) paused = false else { Thread.sleep(500); continue }
             }
-            state.value = "listening"; notify("Hey APEX dinleniyor")
+            state.value = "listening"
             val rec = try {
                 @Suppress("MissingPermission")
                 AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
@@ -121,7 +122,7 @@ class WakeService : Service() {
         val open = PendingIntent.getActivity(this, 6, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 8, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("APEX")
-            .setContentText(text).setOngoing(true).setContentIntent(open)
+            .setContentText(text).setOngoing(true).setContentIntent(open).setShowWhen(false).setVisibility(Notification.VISIBILITY_SECRET)
             .addAction(Notification.Action.Builder(null, "Kapat", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NOTE, n)
     }

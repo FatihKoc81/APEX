@@ -1187,10 +1187,19 @@ fun ApexHome() {
             runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + activity.packageName))) }
         } else {
             val pm = activity.getSystemService(android.os.PowerManager::class.java)
+            val nm = activity.getSystemService(android.app.NotificationManager::class.java)
+            nm.createNotificationChannel(android.app.NotificationChannel("hey_apex", "Hey APEX", android.app.NotificationManager.IMPORTANCE_MIN))
             if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) runCatching {
                 @android.annotation.SuppressLint("BatteryLife")
                 val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
                 activity.startActivity(i)
+            } else if ((nm.getNotificationChannel("hey_apex")?.importance ?: 0) != android.app.NotificationManager.IMPORTANCE_NONE) runCatching {
+                // Owner 2026-12-04: "Bildirim çubuğunda sürekli bildirim olmasın". Android requires the service's notification,
+                // but a switched-off channel hides it while listening goes on (the wake channel stays on).
+                toast(activity, "Sürekli bildirimi gizlemek için bu ekrandaki anahtarı kapat; Hey APEX dinlemeye devam eder")
+                activity.startActivity(Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "hey_apex"))
             }
         }
     }

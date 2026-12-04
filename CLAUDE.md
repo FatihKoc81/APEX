@@ -481,7 +481,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   vosk-model-small-en-us-0.15 downloaded once from alphacephei.com into `filesDir/vosk-en`, grammar "hey apex"/"okay apex").
   On the phrase: screen on, APEX opened over the lock screen (overlay permission + full-screen notification), voice mode
   starts and takes the order; the service frees the mic while voice mode runs and listens again afterwards. Not after a
-  reboot until APEX is opened once (Android 14 forbids starting microphone services at boot). CI APK only.
+  reboot until APEX is opened once (Android 14 forbids starting microphone services at boot). Persistent notice: channel
+  `hey_apex` (MIN, secret on lock screen); enabling opens its channel settings so the owner switches it off (owner: "sürekli
+  bildirim olmasın"; the service keeps running). CI APK only.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

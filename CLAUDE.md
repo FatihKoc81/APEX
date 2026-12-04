@@ -492,6 +492,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Voice WhatsApp order answered "doğrudan mesaj gönderemiyorum" (owner screenshot): phrasings the app parser misses reach
   `/chat`; `server/src/messageorder.ts` (`isMessageIntent` + LLM JSON {to, body, channel}) returns `action: {type:"message"}` and the
   app runs it (`executeMessage`, spoken back in voice mode). SYSTEM_PROMPT forbids "mesaj gönderemiyorum".
+  Owner 2026-12-04 ("bi uyanmıyor", "cebimdeyken kendi kendine uyanıyor", "menü açık", "talimat almıyor", "ses kalitesi seninle aynı"):
+  wake only on a FINAL Vosk result "hey/okay/hi apex" with word conf ≥ 0.7, never while the proximity sensor is covered, gain ×2;
+  `WakeService.pendingWake` starts voice mode also when the wake created the activity (the counter was already bumped);
+  the drawer snaps closed on wake. `/chat` phone actions (`isPhoneActionIntent` / `extractPhoneAction`): message, call
+  (CALL_PHONE, dialer until granted), open app (launcher label match), alarm (AlarmClock, skip UI) — `PhoneActions.kt`; task
+  orders now also work in voice; VOICE_SYSTEM_PROMPT forbids "yapamıyorum". Voice replies use `POST /voice/tts` (OpenAI
+  gpt-4o-mini-tts, voice `APEX_VOICE_TTS_VOICE` default marin, MP3, same monthly TTS budget) via `VoiceTts.kt`; phone TTS on error.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

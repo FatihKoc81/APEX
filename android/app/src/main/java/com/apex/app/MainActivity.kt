@@ -406,6 +406,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         else @Suppress("DEPRECATION") window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         getSystemService(android.app.NotificationManager::class.java).cancel(4712)
+        WakeService.pendingWake = true
         WakeService.wakes.value = WakeService.wakes.value + 1
     }
 }
@@ -1027,12 +1028,18 @@ fun ApexHome() {
                 // Files APEX produced (PDF is rendered here, ZIP/other files are written as sent).
                 val outFiles = materializeFiles(activity, result.optJSONArray("files"))
                 val action = result.optJSONObject("action")
-                if (action != null && action.optString("type") == "message" && action.optString("to").isNotBlank()) {
+                val atype = action?.optString("type").orEmpty()
+                if (action != null && atype in setOf("message", "call", "open", "alarm")) {
                     ui(gen) {
-                        executeMessage(MessageOrder(action.optString("to"), action.optString("body"), action.optString("channel") == "whatsapp"), rawText)
-                        status = "MESAJ EMRİ"
+                        when (atype) {
+                            "message" -> executeMessage(MessageOrder(action.optString("to"), action.optString("body"), action.optString("channel") == "whatsapp"), rawText)
+                            "call" -> { chatMessages.add(ChatMsg("assistant", PhoneActions.call(activity, action.optString("to")))); persist() }
+                            "open" -> { chatMessages.add(ChatMsg("assistant", PhoneActions.open(activity, action.optString("app")))); persist() }
+                            else -> { chatMessages.add(ChatMsg("assistant", PhoneActions.alarm(activity, action.optInt("hour"), action.optInt("minute"), action.optString("label")))); persist() }
+                        }
+                        status = "TELEFON EMRİ"
                         val said = chatMessages.lastOrNull()?.takeIf { it.role == "assistant" }?.text.orEmpty()
-                        if (liveVoice && said.isNotBlank()) { voiceState = "speaking"; voiceCaption = said; speakingText = speakableText(said); muteBeeps(false); speakLive(tts, said) }
+                        if (liveVoice && said.isNotBlank()) { voiceState = "speaking"; voiceCaption = said; speakingText = speakableText(said); muteBeeps(false); VoiceTts.speak(activity, deviceToken, tts, said) }
                     }
                     return@Thread
                 }
@@ -1046,7 +1053,7 @@ fun ApexHome() {
                     if (liveVoice && answer.isNotBlank()) {
                         voiceState = "speaking"; voiceCaption = answer; speakingText = speakableText(answer)
                         muteBeeps(false); bargeRestarts = 0
-                        speakLive(tts, answer)
+                        VoiceTts.speak(activity, deviceToken, tts, answer)
                         // Listen while speaking so the user can interrupt (after the first words started).
                         mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 400)
                     }
@@ -1152,7 +1159,7 @@ fun ApexHome() {
             }
         })
     }
-    DisposableEffect(tts) { onDispose { tts.stop(); tts.shutdown() } }
+    DisposableEffect(tts) { onDispose { tts.stop(); VoiceTts.stop(); tts.shutdown() } }
 
     // Owner 2026-12-03: "+ fotoğraf diyince ChatGPT gibi videoları da göstersin" → system photo picker, photos and videos.
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1335,7 +1342,7 @@ fun ApexHome() {
                             if (bargeRestarts < 2) { bargeRestarts++; mainHandler.postDelayed({ if (liveVoice && voiceState == "speaking" && !bargeIn) { bargeIn = true; startVoiceCapture?.invoke() } }, 200) }
                             return
                         }
-                        tts.stop()
+                        tts.stop(); VoiceTts.stop()
                     }
                 }
                 if (liveVoice) {
@@ -1370,7 +1377,7 @@ fun ApexHome() {
                 speechPreview = partial
                 if (liveVoice && bargeIn && voiceState == "speaking") {
                     // The user started talking over APEX: stop speaking at once and keep capturing.
-                    if (isBargeIn(partial, speakingText)) { tts.stop(); bargeIn = false; voiceState = "listening"; voiceCaption = partial }
+                    if (isBargeIn(partial, speakingText)) { tts.stop(); VoiceTts.stop(); bargeIn = false; voiceState = "listening"; voiceCaption = partial }
                     return
                 }
                 if (liveVoice && partial.isNotBlank()) voiceCaption = partial
@@ -1480,7 +1487,7 @@ fun ApexHome() {
                             if (!sending && liveVoice) {
                                 val last = chatMessages.lastOrNull { it.role == "assistant" }?.text.orEmpty()
                                 voiceState = "speaking"; voiceCaption = last; speakingText = speakableText(last)
-                                speakLive(tts, last.ifBlank { "Tamam." })
+                                VoiceTts.speak(activity, deviceToken, tts, last.ifBlank { "Tamam." })
                             }
                         }
                     }
@@ -1561,7 +1568,7 @@ fun ApexHome() {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pendingWhisper[0] = true; audioPermission.launch(Manifest.permission.RECORD_AUDIO); return@start
         }
-        tts.stop()
+        tts.stop(); VoiceTts.stop()
         val f = File(activity.cacheDir, "dikte-${System.currentTimeMillis()}.m4a")
         val rec = newRecorder(f)
         try {
@@ -1577,7 +1584,7 @@ fun ApexHome() {
 
     fun startVoiceMode() {
         if (deviceToken.isBlank()) { enrollmentOpen = true; return }
-        tts.stop(); liveVoice = true; voiceState = "listening"; voiceCaption = ""; voiceRms = 0f
+        tts.stop(); VoiceTts.stop(); liveVoice = true; voiceState = "listening"; voiceCaption = ""; voiceRms = 0f
         startVoiceCapture?.invoke()
     }
     fun stopVoiceMode() {
@@ -1585,13 +1592,13 @@ fun ApexHome() {
         muteBeeps(false)
         if (ScreenShare.active.value) ScreenShare.stop(activity)
         mainHandler.removeCallbacksAndMessages(null)
-        tts.stop(); speechRecognizer?.cancel(); listening = false
+        tts.stop(); VoiceTts.stop(); speechRecognizer?.cancel(); listening = false
         stopLiveRecorder()?.delete()
     }
     /** Tap on the orb: interrupt APEX while it speaks, or retry after an error. */
     fun voiceTap() {
         when (voiceState) {
-            "speaking", "error" -> { tts.stop(); if (bargeIn) { bargeIn = false; speechRecognizer?.cancel() }; voiceState = "listening"; startVoiceCapture?.invoke() }
+            "speaking", "error" -> { tts.stop(); VoiceTts.stop(); if (bargeIn) { bargeIn = false; speechRecognizer?.cancel() }; voiceState = "listening"; startVoiceCapture?.invoke() }
             // Tap while listening: end the turn now (Whisper gets what was said so far).
             "listening" -> { if (liveRecorder != null) finishLiveTurn(heard = true) else speechRecognizer?.stopListening() }
             else -> {}
@@ -1602,7 +1609,8 @@ fun ApexHome() {
     var lastWake by remember { mutableStateOf(WakeService.wakes.value) }
     val wakeCount by WakeService.wakes.collectAsState()
     LaunchedEffect(wakeCount) {
-        if (wakeCount != lastWake) { lastWake = wakeCount; if (!liveVoice) { kotlinx.coroutines.delay(300); startVoiceMode() } }
+        // A fresh activity bumps the counter before the UI exists, so the pending flag (not the counter) starts voice mode.
+        if (WakeService.pendingWake) { WakeService.pendingWake = false; lastWake = wakeCount; if (!liveVoice) { kotlinx.coroutines.delay(400); startVoiceMode() } }
     }
     LaunchedEffect(liveVoice) {
         WakeService.voiceActive = liveVoice
@@ -1679,6 +1687,9 @@ fun ApexHome() {
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         fun closeDrawer() { scope.launch { drawerState.close() } }
+        // Owner 2026-12-04: after "Hey APEX" the home page showed with the side menu open.
+        val wakeSeen by WakeService.wakes.collectAsState()
+        LaunchedEffect(wakeSeen) { if (wakeSeen > 0) drawerState.snapTo(DrawerValue.Closed) }
         // Owner 2026-11-27: opening the drawer (button or swipe) while typing must close the keyboard.
         val drawerKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         val drawerFocus = androidx.compose.ui.platform.LocalFocusManager.current

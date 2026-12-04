@@ -140,3 +140,29 @@ export async function dubTts(input: { text: string; gender: string; rank: number
   await blobStore().put(ck, audio, "audio/ogg").catch(e => log.warn("dubtts.cache_write_failed", { error: sanitizeError(e?.message) }));
   return { audio, contentType: "audio/ogg", cached: false };
 }
+
+/**
+ * APEX live voice (owner 2026-12-04: "Ses kalitesi seninle aynı olsun"): natural OpenAI voice for spoken replies,
+ * MP3, not cached, counted in the same monthly TTS budget. `APEX_VOICE_TTS_VOICE` (default marin).
+ */
+export async function voiceTts(text: string, requestId?: string): Promise<Buffer> {
+  const key = process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
+  if (!key) throw new DubTtsError(503, "tts_not_configured", "Ses servisi ayarlı değil");
+  const input = text.slice(0, 1500);
+  const h = await harcamaOku();
+  if (h.chars + input.length > ttsButce().maxChars) throw new DubTtsError(429, "tts_budget", "Bu ayın ses bütçesi doldu");
+  const r = await fetch((process.env.OPENAI_BASE_URL || "https://api.openai.com/v1") + "/audio/speech", {
+    method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: process.env.APEX_VOICE_TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.APEX_VOICE_TTS_VOICE || "marin", input,
+      instructions: "Doğal, sıcak, akıcı ve canlı bir Türkçeyle, gerçek bir insan asistan gibi konuş; robotik olma, tempoyu sohbet gibi tut.",
+      response_format: "mp3" }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => { throw new DubTtsError(502, "tts_unreachable", "Ses servisine ulaşılamadı"); });
+  if (!r.ok) {
+    log.warn("voicetts.failed", { requestId, status: r.status, error: sanitizeError((await r.text().catch(() => "")).slice(0, 300)) });
+    throw new DubTtsError(r.status === 429 ? 429 : 502, r.status === 429 ? "tts_quota" : "tts_failed", "Ses üretilemedi");
+  }
+  h.chars += input.length;
+  if (++yazilmadi >= 10) { yazilmadi = 0; await harcamaYaz(); }
+  return Buffer.from(await r.arrayBuffer());
+}

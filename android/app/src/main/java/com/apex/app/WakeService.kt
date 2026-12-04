@@ -8,6 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -33,6 +37,9 @@ class WakeService : Service() {
     @Volatile private var running = false
     private var worker: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    // Owner 2026-12-04: "telefon cebimdeyken kendi kendine uyanıyor" — no wake while the proximity sensor is covered.
+    @Volatile private var covered = false
+    private var proximity: SensorEventListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,6 +53,15 @@ class WakeService : Service() {
             running = true
             wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apex:hey").apply { acquire() }
             worker = Thread { loop() }.apply { start() }
+            val sm = getSystemService(SENSOR_SERVICE) as SensorManager
+            sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { sensor ->
+                val l = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) { covered = e.values[0] < minOf(sensor.maximumRange, 3f) }
+                    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+                }
+                proximity = l
+                sm.registerListener(l, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
         }
         return START_STICKY
     }
@@ -56,6 +72,7 @@ class WakeService : Service() {
         running = false
         worker?.interrupt(); worker = null
         runCatching { wakeLock?.release() }; wakeLock = null
+        proximity?.let { runCatching { (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(it) } }; proximity = null
         state.value = "off"
     }
 
@@ -78,18 +95,24 @@ class WakeService : Service() {
                 AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
             } catch (_: Exception) { Thread.sleep(3000); continue }
             if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); Thread.sleep(3000); continue }
-            val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"hi apex\", \"apex\", \"[unk]\"]")
+            // "apex" alone woke the phone from pocket noise; only the full phrase, heard clearly, wakes it now.
+            val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"hi apex\", \"hey\", \"okay\", \"[unk]\"]")
+            recognizer.setWords(true)
             var heard = false
             try {
                 rec.startRecording()
                 while (running && !paused) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) { Thread.sleep(50); continue }
-                    // Owner 2026-12-04: "ekran kapalıyken zor duyuyor" — far / quiet speech gets a software gain (×3, clipped).
-                    boost(buf, n, 3.0f)
-                    val final = recognizer.acceptWaveForm(buf, n)
-                    val text = if (final) JSONObject(recognizer.result).optString("text") else JSONObject(recognizer.partialResult).optString("partial")
-                    if (Regex("\\b(hey|okay|hi) apex\\b").containsMatchIn(text) || (final && text.trim() == "apex")) { heard = true; break }
+                    boost(buf, n, 2.0f)
+                    if (!recognizer.acceptWaveForm(buf, n)) continue
+                    if (covered) continue
+                    val res = JSONObject(recognizer.result)
+                    if (!Regex("\\b(hey|okay|hi) apex\\b").containsMatchIn(res.optString("text"))) continue
+                    val words = res.optJSONArray("result") ?: continue
+                    var apexConf = 0.0
+                    for (i in 0 until words.length()) words.optJSONObject(i)?.let { if (it.optString("word") == "apex") apexConf = maxOf(apexConf, it.optDouble("conf")) }
+                    if (apexConf >= MIN_CONF) { heard = true; break }
                 }
             } catch (_: Exception) {
             } finally {
@@ -172,7 +195,10 @@ class WakeService : Service() {
         private const val NOTE = 4711
         private const val WAKE_NOTE = 4712
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+        private const val MIN_CONF = 0.7
         @Volatile var paused = false
+        /** Set when the wake phrase opened APEX; the UI clears it when voice mode starts. */
+        @Volatile var pendingWake = false
         /** APEX voice mode holds the microphone (set by the UI). */
         @Volatile var voiceActive = false
         @Volatile private var pausedAt = 0L

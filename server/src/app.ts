@@ -19,9 +19,9 @@ import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
 import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
-import { DubTtsError, dubTts } from "./dubtts.js";
+import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
-import { extractMessageAction, isMessageIntent } from "./messageorder.js";
+import { extractPhoneAction, isPhoneActionIntent } from "./messageorder.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
 
 export const VERSION = "0.2.0";
@@ -78,7 +78,9 @@ export const VOICE_SYSTEM_PROMPT =
   "Sen APEX'sin ve kullanıcıyla sesli, canlı bir sohbettesin. Yanıtın yüksek sesle okunacak: " +
   "doğal, samimi, konuşma dilinde Türkçe yaz; çoğu zaman bir-üç kısa cümle yeterli. Madde işareti, başlık, " +
   "tablo, kod bloğu, emoji, yıldız veya diğer biçimlendirme kullanma; sayıları ve kısaltmaları okunacak gibi yaz. " +
-  "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma.";
+  "Kullanıcı ayrıntı isterse daha uzun anlat. Bilmediğin şeyi uydurma. " +
+  "APEX sahibinin telefonunda çalışır: mesaj, WhatsApp, arama, uygulama açma, alarm, video ve dublaj emirlerini telefon kendisi yapar; " +
+  "'yapamıyorum' ya da 'gönderemiyorum' deme, emri anlamadıysan kısaca tekrar söylemesini iste.";
 /**
  * True for orders that need the agent and GitHub: build an app/site/repo, push to GitHub,
  * "kendini güncelle" (update APEX itself), or a change to APEX's own screens or one of the
@@ -226,11 +228,11 @@ export function createApp() {
         }
       }
       // "Aşkıma WhatsApp'tan … yaz": the phone sends it (app runs `action`); never "mesaj gönderemiyorum".
-      if (!images.length && isMessageIntent(order)) {
+      if (!images.length && isPhoneActionIntent(order)) {
         const t0 = Date.now();
-        const action = await extractMessageAction(order, (req as any).requestId);
+        const action = await extractPhoneAction(order, (req as any).requestId);
         if (action) {
-          log.info("message.order", { requestId: (req as any).requestId, channel: action.channel, hasBody: !!action.body });
+          log.info("phone.action", { requestId: (req as any).requestId, type: action.type });
           return res.json({ reply: "", action, provider: "telefon", providerLabel: "Telefon", model: "message-order",
             latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [] });
         }
@@ -254,7 +256,7 @@ export function createApp() {
           return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (ücretsiz görsel servisleri yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
         }
       }
-      if (!body.voice && isTaskOrder(order)) {
+      if (isTaskOrder(order)) {
         const uploads = (body.attachments ?? []).filter(a => !a.mimeType.startsWith("image/") && a.data);
         const id = createTask(messages[messages.length - 1].content, images, uploads);
         log.info("chat.task_started", { requestId: (req as any).requestId, taskId: id, uploads: uploads.length });
@@ -353,6 +355,20 @@ export function createApp() {
       const out = await dubTts({ ...p.data, requestId: (req as any).requestId });
       res.setHeader("content-type", out.contentType); res.setHeader("cache-control", "no-store"); res.setHeader("x-dublaj-cache", out.cached ? "hit" : "miss");
       return res.send(out.audio);
+    } catch (e: any) {
+      if (e instanceof DubTtsError) return res.status(e.status).json({ error: e.message, code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
+  // Live voice replies in a natural cloud voice (owner 2026-12-04); the app falls back to the phone's TTS on any error.
+  app.post("/voice/tts", requireDevice, rateLimit({ name: "voice-tts", windowMs: 60_000, max: 40, key: deviceKey }), async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz ses isteği", code: "invalid_request" });
+    try {
+      const audio = await voiceTts(text, (req as any).requestId);
+      res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
+      return res.send(audio);
     } catch (e: any) {
       if (e instanceof DubTtsError) return res.status(e.status).json({ error: e.message, code: e.code });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });

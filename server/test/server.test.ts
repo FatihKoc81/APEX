@@ -1287,3 +1287,16 @@ test("message orders become a phone action, not 'gönderemiyorum'", async () => 
   assert.deepEqual(a, { type: "message", to: "Aşkım", body: "ne yapıyorsun", channel: "whatsapp" });
   assert.equal(mo.parseMessageAction('{"to":""}', "x"), null);
 });
+
+test("phone orders: call, open app, alarm become actions", async () => {
+  const mo = await import("../src/messageorder.js");
+  assert.equal(mo.isPhoneActionIntent("Annemi ara"), true);
+  assert.equal(mo.isPhoneActionIntent("YouTube'u aç"), true);
+  assert.equal(mo.isPhoneActionIntent("sabah 7'ye alarm kur"), true);
+  assert.equal(mo.isPhoneActionIntent("bugün hava nasıl"), false);
+  assert.deepEqual(mo.parsePhoneAction('{"type":"call","to":"Annem"}', "Annemi ara"), { type: "call", to: "Annem" });
+  assert.deepEqual(mo.parsePhoneAction('{"type":"open","app":"YouTube"}', "x"), { type: "open", app: "YouTube" });
+  assert.deepEqual(mo.parsePhoneAction('{"type":"alarm","hour":7,"minute":30}', "x"), { type: "alarm", hour: 7, minute: 30, label: "" });
+  assert.equal(mo.parsePhoneAction('{"type":"alarm","hour":31}', "x"), null);
+  assert.equal(mo.parsePhoneAction('{"type":"none"}', "x"), null);
+});

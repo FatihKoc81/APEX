@@ -473,7 +473,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Message orders (owner: "Aşkıma mesaj at. Seni seviyorum yaz." got "doğrudan mesaj gönderemiyorum"): `Messages.kt`
   `parseMessageOrder` ("<kişi> mesaj/sms at|gönder|yolla … <metin> yaz", "'…' diye mesaj at", typo "mesaj ay") → contact
   from the phone book (`findContact`, Turkish suffix stems aşkıma→aşkım) → SMS sent directly with SmsManager (READ_CONTACTS +
-  SEND_SMS asked once, result shown); "whatsapp" opens WhatsApp with the text typed (owner presses Gönder). CI APK only.
+  SEND_SMS asked once, result shown); WhatsApp anywhere in the order ("WhatsApp'tan", "whatsapp üzerinden", typos masaj/yağız handled) → WhatsApp chat opened
+  with the text and `WaSendService` (accessibility service "APEX WhatsApp gönderici", enabled once; the app opens the
+  setting and resends on return) presses `:id/send` within 25 s, then goes back. CI APK only.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -23,16 +23,22 @@ data class MessageOrder(val recipient: String, val body: String, val whatsapp: B
 
 private val TRL = Locale("tr", "TR")
 private val ORDER = Regex(
-    "^(.{1,60}?)\\s+(?:bir\\s+)?(sms|mesaj|whatsapp|whatsap|wp)(?:\\s+(?:mesajı|mesaj|sms|den|dan|tan|ten|'?(?:dan|den|tan|ten)))?\\s+(?:(?:at|gönder|gonder|yolla|yaz|çek|cek|ilet)\\p{L}*|ay(?!\\p{L}))\\s*[.,:!;-]*\\s*(.*)$",
+    "^(.{1,60}?)\\s+(?:bir\\s+)?(sms|mesaj|masaj|mesej|msj)(?:\\s+(?:mesajı|mesaj|sms))?\\s+(?:(?:at|gönder|gonder|yolla|yaz|çek|cek|ilet)\\p{L}*|ay(?!\\p{L}))\\s*[.,:!;-]*\\s*(.*)$",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val QUOTED = Regex("[\"“”'‘’«](.+?)[\"“”'‘’»]")
-private val TAIL = Regex("^(.*?)[\\s,]*(?:diye\\s+)?(?:yaz|de|söyle|soyle|olarak\\s+yaz|yazsın|desin)\\p{L}*[.!]*$", RegexOption.IGNORE_CASE)
+private val TAIL = Regex("^(.*?)[\\s,]*(?:diye\\s+)?(?:yaz|yağız|de|söyle|soyle|olarak\\s+yaz|yazsın|desin)\\p{L}*[.!]*$", RegexOption.IGNORE_CASE)
 private val DIYE = Regex("^(.+?)\\s+(?:[\"“'‘«](.+?)[\"”'’»]|(.+?))\\s+diye$", RegexOption.IGNORE_CASE)
 
+// "WhatsApp'tan", "whatsapp üzerinden", "wp ile" … anywhere in the order (owner 2026-12-04).
+private val WA = Regex("(?<![\\p{L}])(?:whatsapp|whatsap|watsap|vatsap|watsapp|wapp|wp)\\p{L}*(?:['’]\\p{L}+)?(?:\\s+(?:üzerinden|uzerinden|ile|den|dan|tan|ten))?", RegexOption.IGNORE_CASE)
+private val MSG_WORD = Regex("(?<![\\p{L}])(?:sms|mesaj|masaj|mesej|msj)", RegexOption.IGNORE_CASE)
+
 fun parseMessageOrder(text: String): MessageOrder? {
-    val m = ORDER.find(text.trim()) ?: return null
+    var src = text.trim()
+    val wa = WA.containsMatchIn(src)
+    if (wa) src = WA.replace(src, if (MSG_WORD.containsMatchIn(src)) " " else " mesaj ").replace(Regex("\\s+"), " ").trim()
+    val m = ORDER.find(src) ?: return null
     var who = m.groupValues[1].trim().trimEnd(',', ':')
-    val channel = m.groupValues[2].lowercase(TRL)
     var rest = m.groupValues[3].trim()
     var body = ""
     // "Aşkıma 'seni seviyorum' diye mesaj at"
@@ -42,9 +48,7 @@ fun parseMessageOrder(text: String): MessageOrder? {
         body = QUOTED.find(rest)?.groupValues?.get(1) ?: rest
     }
     body = body.trim().trim('"', '“', '”', '\'', '‘', '’', '«', '»').trim()
-    // "WhatsApp'tan aşkıma mesaj at" style: the channel word can also sit in front of the name.
-    var whatsapp = channel.startsWith("wh") || channel == "wp"
-    Regex("^(?:whatsapp|whatsap|wp)\\p{L}*'?\\p{L}*\\s+", RegexOption.IGNORE_CASE).find(who)?.let { whatsapp = true; who = who.substring(it.range.last + 1) }
+    val whatsapp = wa
     who = who.removePrefix("bana ").trim()
     if (who.isBlank() || body.isBlank() || who.split(Regex("\\s+")).size > 4) return null
     if (Regex("^(ben|sen|biz|siz|o|bu|şu|kim|nasıl|neden|bir)$", RegexOption.IGNORE_CASE).matches(who)) return null

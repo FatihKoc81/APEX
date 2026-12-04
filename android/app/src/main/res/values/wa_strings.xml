@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wa_gonder_ad">APEX WhatsApp gönderici</string>
+    <string name="wa_gonder_aciklama">APEX\'e "WhatsApp\'tan mesaj at" dediğinde açılan sohbette Gönder düğmesine basar. Yalnız APEX mesaj açtığında ve yalnız WhatsApp\'ta çalışır.</string>
+</resources>

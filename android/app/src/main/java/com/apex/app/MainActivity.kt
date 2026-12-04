@@ -526,6 +526,8 @@ fun ApexHome() {
     // A message order waiting for the contacts/SMS permission (owner 2026-12-04: "Aşkıma mesaj at").
     val pendingMessage = remember { arrayOf<String?>(null) }
     var askMessage: ((Boolean) -> Unit)? by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    // A WhatsApp order waiting for the owner to switch on the accessibility service; sent when APEX comes back.
+    val pendingWa = remember { arrayOf<String?>(null) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -861,10 +863,30 @@ fun ApexHome() {
             }
             val (name, number) = contact
             if (msgOrder.whatsapp) {
-                val ok = Messages.openWhatsApp(activity, number, msgOrder.body)
-                chatMessages.add(ChatMsg("assistant", if (ok) "💬 WhatsApp'ta $name açıldı, mesaj yazılı: “${msgOrder.body}”. Gönder'e bas (WhatsApp başka uygulamanın göndermesine izin vermiyor)."
-                    else "WhatsApp açılamadı."))
-                persist(); return
+                // WhatsApp has no sending API: APEX's accessibility service presses its Gönder button (enabled once).
+                if (!WaSendService.enabled(activity)) {
+                    chatMessages.add(ChatMsg("assistant", "⚙️ WhatsApp'tan kendim gönderebilmem için bir kez izin gerekiyor: açılan Erişilebilirlik ekranında " +
+                        "\"Yüklü uygulamalar → APEX WhatsApp gönderici\"yi aç, sonra APEX'e dön; mesajı hemen göndereceğim."))
+                    persist()
+                    pendingWa[0] = rawText
+                    runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    return
+                }
+                val idx = chatMessages.size
+                chatMessages.add(ChatMsg("assistant", "💬 WhatsApp'tan $name kişisine gönderiliyor: “${msgOrder.body}”"))
+                persist()
+                WaSendService.pending = WaSendService.Pending(System.currentTimeMillis() + 25_000) { err ->
+                    mainHandler.post {
+                        val text = if (err == null) "✅ WhatsApp'tan gönderildi → $name: “${msgOrder.body}”" else "❌ WhatsApp mesajı gönderilemedi ($err) → $name"
+                        if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
+                        persist()
+                    }
+                }
+                if (!Messages.openWhatsApp(activity, number, msgOrder.body)) {
+                    WaSendService.pending = null
+                    chatMessages[idx] = ChatMsg("assistant", "❌ WhatsApp açılamadı (yüklü mü?).", error = true); persist()
+                }
+                return
             }
             val idx = chatMessages.size
             chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${msgOrder.body}”"))
@@ -1132,6 +1154,17 @@ fun ApexHome() {
         }
     }
     askMessage = { wa -> messagePermission.launch(Messages.permissions(wa)) }
+    val waLifecycle: androidx.lifecycle.LifecycleOwner = activity
+    DisposableEffect(waLifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val again = pendingWa[0]
+                if (again != null && WaSendService.enabled(activity)) { pendingWa[0] = null; mainHandler.postDelayed({ sendChat(again) }, 400) }
+            }
+        }
+        waLifecycle.lifecycle.addObserver(obs)
+        onDispose { waLifecycle.lifecycle.removeObserver(obs) }
+    }
     toggleScreenShare = {
         if (ScreenShare.active.value) { ScreenShare.stop(activity); status = "EKRAN PAYLAŞIMI DURDURULDU" }
         else {

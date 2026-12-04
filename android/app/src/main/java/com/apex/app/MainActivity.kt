@@ -540,6 +540,8 @@ fun ApexHome() {
     var askMessage: ((Boolean) -> Unit)? by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     // A WhatsApp order waiting for the owner to switch on the accessibility service; sent when APEX comes back.
     val pendingWa = remember { arrayOf<String?>(null) }
+    // "Aşkıma mesaj at" without a text: the next sentence is the message (owner 2026-12-04, voice).
+    val pendingMsgTo = remember { arrayOf<MessageOrder?>(null) }
 
     /** Move the current conversation into the history (if it has any messages). */
     fun archiveCurrent() {
@@ -864,17 +866,29 @@ fun ApexHome() {
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
         // "Aşkıma mesaj at. Seni seviyorum yaz.": APEX sends it from this phone (SMS), or opens WhatsApp with the text.
-        val msgOrder = if (isRetry || fileToSend != null) null else parseMessageOrder(message)
-        if (msgOrder != null) {
-            if (!Messages.granted(activity, msgOrder.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(msgOrder.whatsapp); return }
+        val waiting = pendingMsgTo[0]
+        pendingMsgTo[0] = null
+        var msgOrder = if (isRetry || fileToSend != null) null else parseMessageOrder(message)
+        if (msgOrder == null && waiting != null && !isRetry && fileToSend == null && !isVoiceStopCommand(message) &&
+            !Regex("^(vazgeç|vazgec|iptal|boşver|bosver)", RegexOption.IGNORE_CASE).containsMatchIn(message))
+            msgOrder = waiting.copy(body = message.trim())
+        val mo = msgOrder
+        if (mo != null && mo.body.isBlank()) {
+            pendingMsgTo[0] = mo
             chatMessages.add(ChatMsg("user", message)); command = ""
-            val contact = runCatching { Messages.findContact(activity, msgOrder.recipient) }.getOrNull()
+            chatMessages.add(ChatMsg("assistant", "✍️ ${mo.recipient.replaceFirstChar { it.uppercase() }} için ne yazayım?"))
+            persist(); return
+        }
+        if (mo != null) {
+            if (!Messages.granted(activity, mo.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(mo.whatsapp); return }
+            chatMessages.add(ChatMsg("user", message)); command = ""
+            val contact = runCatching { Messages.findContact(activity, mo.recipient) }.getOrNull()
             if (contact == null) {
-                chatMessages.add(ChatMsg("assistant", "📇 Rehberde \"${msgOrder.recipient}\" bulamadım. Kişinin rehberdeki adını ya da numarasını yaz."))
+                chatMessages.add(ChatMsg("assistant", "📇 Rehberde \"${mo.recipient}\" bulamadım. Kişinin rehberdeki adını ya da numarasını yaz."))
                 persist(); return
             }
             val (name, number) = contact
-            if (msgOrder.whatsapp) {
+            if (mo.whatsapp) {
                 // WhatsApp has no sending API: APEX's accessibility service presses its Gönder button (enabled once).
                 if (!WaSendService.enabled(activity)) {
                     chatMessages.add(ChatMsg("assistant", "⚙️ WhatsApp'tan kendim gönderebilmem için bir kez izin gerekiyor: açılan Erişilebilirlik ekranında " +
@@ -885,27 +899,27 @@ fun ApexHome() {
                     return
                 }
                 val idx = chatMessages.size
-                chatMessages.add(ChatMsg("assistant", "💬 WhatsApp'tan $name kişisine gönderiliyor: “${msgOrder.body}”"))
+                chatMessages.add(ChatMsg("assistant", "💬 WhatsApp'tan $name kişisine gönderiliyor: “${mo.body}”"))
                 persist()
                 WaSendService.pending = WaSendService.Pending(System.currentTimeMillis() + 25_000) { err ->
                     mainHandler.post {
-                        val text = if (err == null) "✅ WhatsApp'tan gönderildi → $name: “${msgOrder.body}”" else "❌ WhatsApp mesajı gönderilemedi ($err) → $name"
+                        val text = if (err == null) "✅ WhatsApp'tan gönderildi → $name: “${mo.body}”" else "❌ WhatsApp mesajı gönderilemedi ($err) → $name"
                         if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
                         persist()
                     }
                 }
-                if (!Messages.openWhatsApp(activity, number, msgOrder.body)) {
+                if (!Messages.openWhatsApp(activity, number, mo.body)) {
                     WaSendService.pending = null
                     chatMessages[idx] = ChatMsg("assistant", "❌ WhatsApp açılamadı (yüklü mü?).", error = true); persist()
                 }
                 return
             }
             val idx = chatMessages.size
-            chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${msgOrder.body}”"))
+            chatMessages.add(ChatMsg("assistant", "✉️ $name ($number) kişisine SMS gönderiliyor: “${mo.body}”"))
             persist()
-            Messages.sendSms(activity, number, msgOrder.body) { err ->
+            Messages.sendSms(activity, number, mo.body) { err ->
                 mainHandler.post {
-                    val text = if (err == null) "✅ SMS gönderildi → $name ($number): “${msgOrder.body}”" else "❌ SMS gönderilemedi ($err) → $name"
+                    val text = if (err == null) "✅ SMS gönderildi → $name ($number): “${mo.body}”" else "❌ SMS gönderilemedi ($err) → $name"
                     if (idx < chatMessages.size) chatMessages[idx] = ChatMsg("assistant", text, error = err != null) else chatMessages.add(ChatMsg("assistant", text))
                     persist()
                 }
@@ -1189,7 +1203,12 @@ fun ApexHome() {
             val pm = activity.getSystemService(android.os.PowerManager::class.java)
             val nm = activity.getSystemService(android.app.NotificationManager::class.java)
             nm.createNotificationChannel(android.app.NotificationChannel("hey_apex", "Hey APEX", android.app.NotificationManager.IMPORTANCE_MIN))
-            if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) runCatching {
+            // Owner 2026-12-04: "Ekranı açmıyor". On Android 14+ only a full-screen notification can turn the screen on and
+            // show APEX over the lock screen, and that needs this special permission.
+            if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) runCatching {
+                toast(activity, "Ekranı açabilmem için \"Tam ekran bildirimleri\" iznini aç")
+                activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + activity.packageName)))
+            } else if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) runCatching {
                 @android.annotation.SuppressLint("BatteryLife")
                 val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
                 activity.startActivity(i)
@@ -1426,13 +1445,22 @@ fun ApexHome() {
                 activity.runOnUiThread {
                     if (!liveVoice) return@runOnUiThread
                     when {
-                        spoken.isBlank() -> { voiceState = "listening"; startLive?.invoke() }
+                        stripWake(spoken).isBlank() -> { voiceState = "listening"; startLive?.invoke() }
                         isVoiceStopCommand(spoken) -> {
                             liveVoice = false; voiceState = "idle"; mainHandler.removeCallbacksAndMessages(null)
                             tts.speak("Tamam, görüşmek üzere.", TextToSpeech.QUEUE_FLUSH, null, "apex-voice-bye")
                             status = "SESLİ SOHBET KAPATILDI"
                         }
-                        else -> { voiceCaption = spoken; sendChat(spoken) }
+                        else -> {
+                            val said = stripWake(spoken)
+                            voiceCaption = said; sendChat(said)
+                            // Handled on the phone (SMS, WhatsApp, V/D panel…): say the answer and listen again.
+                            if (!sending && liveVoice) {
+                                val last = chatMessages.lastOrNull { it.role == "assistant" }?.text.orEmpty()
+                                voiceState = "speaking"; voiceCaption = last; speakingText = speakableText(last)
+                                speakLive(tts, last.ifBlank { "Tamam." })
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {

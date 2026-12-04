@@ -34,12 +34,12 @@ private val WA = Regex("(?<![\\p{L}])(?:whatsapp|whatsap|watsap|vatsap|watsapp|w
 private val MSG_WORD = Regex("(?<![\\p{L}])(?:sms|mesaj|masaj|mesej|msj)", RegexOption.IGNORE_CASE)
 
 fun parseMessageOrder(text: String): MessageOrder? {
-    var src = text.trim()
+    var src = stripWake(text)
     val wa = WA.containsMatchIn(src)
     if (wa) src = WA.replace(src, if (MSG_WORD.containsMatchIn(src)) " " else " mesaj ").replace(Regex("\\s+"), " ").trim()
     val m = ORDER.find(src) ?: return null
     var who = m.groupValues[1].trim().trimEnd(',', ':')
-    var rest = m.groupValues[3].trim()
+    var rest = m.groupValues[3].trim().replace(Regex("^(m[ıiuü]s[ıiuü]n|lütfen|lutfen)[?.!]*\\s*", RegexOption.IGNORE_CASE), "")
     var body = ""
     // "Aşkıma 'seni seviyorum' diye mesaj at"
     DIYE.find(who)?.let { d -> who = d.groupValues[1].trim(); body = d.groupValues[2].ifBlank { d.groupValues[3] }.trim() }
@@ -50,10 +50,15 @@ fun parseMessageOrder(text: String): MessageOrder? {
     body = body.trim().trim('"', '“', '”', '\'', '‘', '’', '«', '»').trim()
     val whatsapp = wa
     who = who.removePrefix("bana ").trim()
-    if (who.isBlank() || body.isBlank() || who.split(Regex("\\s+")).size > 4) return null
-    if (Regex("^(ben|sen|biz|siz|o|bu|şu|kim|nasıl|neden|bir)$", RegexOption.IGNORE_CASE).matches(who)) return null
+    // An empty body is allowed: APEX then asks "Ne yazayım?" and the next sentence is the message.
+    if (who.isBlank() || who.split(Regex("\\s+")).size > 4) return null
+    if (Regex("^(ben|sen|biz|siz|o|ona|bu|şu|kim|nasıl|neden|bir)$", RegexOption.IGNORE_CASE).matches(who)) return null
     return MessageOrder(who, body, whatsapp)
 }
+
+/** "Hey APEX, …" said to wake the phone is not part of the order. */
+fun stripWake(text: String): String =
+    text.trim().replace(Regex("^(hey|hi|hay|ey|okay|ok)?\\s*,?\\s*(apex|apeks|ap[eı]ks)\\b[\\s,.!:]*", RegexOption.IGNORE_CASE), "").trim()
 
 /** Name forms to look up: "Aşkıma" → aşkıma, aşkım; "Ahmet'e" → ahmet; "Ayşeye" → ayşe. */
 fun recipientStems(who: String): List<String> {

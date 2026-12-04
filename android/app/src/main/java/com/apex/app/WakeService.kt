@@ -75,25 +75,37 @@ class WakeService : Service() {
             state.value = "listening"
             val rec = try {
                 @Suppress("MissingPermission")
-                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
+                AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
             } catch (_: Exception) { Thread.sleep(3000); continue }
             if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); Thread.sleep(3000); continue }
-            val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"[unk]\"]")
+            val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"hi apex\", \"apex\", \"[unk]\"]")
             var heard = false
             try {
                 rec.startRecording()
                 while (running && !paused) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) { Thread.sleep(50); continue }
-                    val text = if (recognizer.acceptWaveForm(buf, n)) JSONObject(recognizer.result).optString("text")
-                        else JSONObject(recognizer.partialResult).optString("partial")
-                    if (Regex("\\b(hey|okay) apex\\b").containsMatchIn(text)) { heard = true; break }
+                    // Owner 2026-12-04: "ekran kapalıyken zor duyuyor" — far / quiet speech gets a software gain (×3, clipped).
+                    boost(buf, n, 3.0f)
+                    val final = recognizer.acceptWaveForm(buf, n)
+                    val text = if (final) JSONObject(recognizer.result).optString("text") else JSONObject(recognizer.partialResult).optString("partial")
+                    if (Regex("\\b(hey|okay|hi) apex\\b").containsMatchIn(text) || (final && text.trim() == "apex")) { heard = true; break }
                 }
             } catch (_: Exception) {
             } finally {
                 runCatching { rec.stop() }; rec.release(); recognizer.close()
             }
             if (heard) wake()
+        }
+    }
+
+    private fun boost(b: ByteArray, n: Int, k: Float) {
+        var i = 0
+        while (i + 1 < n) {
+            val v = ((b[i].toInt() and 0xff) or (b[i + 1].toInt() shl 8)).toShort() * k
+            val c = v.coerceIn(-32768f, 32767f).toInt()
+            b[i] = (c and 0xff).toByte(); b[i + 1] = ((c shr 8) and 0xff).toByte()
+            i += 2
         }
     }
 

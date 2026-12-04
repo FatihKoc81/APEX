@@ -484,6 +484,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   reboot until APEX is opened once (Android 14 forbids starting microphone services at boot). Persistent notice: channel
   `hey_apex` (MIN, secret on lock screen); enabling opens its channel settings so the owner switches it off (owner: "sürekli
   bildirim olmasın"; the service keeps running). CI APK only.
+  Owner test 2026-12-04 ("ekran kapalıyken zor duyuyor", "Apex hakkında ne öğrenmek istersiniz diyor", "ekranı açmıyor"):
+  MIC source + ×3 software gain, "apex" alone also wakes; Android 14+ needs "Tam ekran bildirimleri"
+  (`canUseFullScreenIntent`, asked in the Hey APEX setup) to turn the screen on; `stripWake` removes "Hey APEX" from
+  the order; voice turns handled on the phone (SMS/WhatsApp/V/D) are spoken back; "Aşkıma mesaj at" without a text asks
+  "… için ne yazayım?" and the next sentence is sent (`pendingMsgTo`).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

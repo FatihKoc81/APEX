@@ -500,6 +500,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   orders now also work in voice; VOICE_SYSTEM_PROMPT forbids "yapamıyorum". Voice replies use `POST /voice/tts` (OpenAI
   gpt-4o-mini-tts, voice `APEX_VOICE_TTS_VOICE` default marin, MP3, same monthly TTS budget) via `VoiceTts.kt`; phone TTS on error.
 
+- Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

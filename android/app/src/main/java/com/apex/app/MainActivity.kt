@@ -1731,14 +1731,12 @@ fun ApexHome() {
                         val shown = archive.filter { query.isEmpty() || it.title.lowercase(Locale("tr", "TR")).contains(query) }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                             if (query.isEmpty()) {
-                                item(key = "m0") { DrawerRow(Icons.Default.RecordVoiceOver, "Dublaj") { closeDrawer(); historyOpen = true } }
                                 item(key = "m0h") {
                                     val heyLabel = if (!heyApex) "Hey APEX: kapalı" else when (heyState) {
                                         "download" -> "Hey APEX: model indiriliyor…"; "error" -> "Hey APEX: hata (dokun, tekrar dene)"
                                         else -> "Hey APEX: açık" }
                                     DrawerRow(Icons.Default.RecordVoiceOver, heyLabel) { setHeyApex(!heyApex || heyState == "error") }
                                 }
-                                item(key = "m0b") { DrawerRow(Icons.Outlined.Share, "Sohbeti paylaş") { closeDrawer(); if (chatMessages.isNotEmpty()) shareChat() else toast(activity, "Paylaşılacak sohbet yok") } }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
                                 item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }

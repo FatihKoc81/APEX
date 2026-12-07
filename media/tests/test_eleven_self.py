@@ -94,6 +94,21 @@ class ElevenSelfTests(unittest.TestCase):
                 self.assertFalse(es.convert(Path(d, "v.mp4"), Path(d, "out"), "en", k="k"))
                 rd.assert_called_once()
 
+    def test_original_sound_is_muted_by_default(self):
+        cmd = " ".join(es.mix_cmd("v.mp4", "s.mp3", "o.mp4"))
+        self.assertNotIn("[0:a]", cmd)
+        self.assertIn("[0:a]volume=0.12", " ".join(es.mix_cmd("v.mp4", "s.mp3", "o.mp4", 0.12)))
+
+    def test_runner_dub_mutes_original_and_limits_speed(self):
+        from unittest import mock
+        seen = {}
+        def fake_run(cmd, env=None):
+            seen.update(env); return mock.Mock(returncode=1)
+        with tempfile.TemporaryDirectory() as d:
+            es.runner_dub("v.mp4", Path(d) / "x", "en", runner=fake_run)
+        self.assertEqual(float(seen["DUB_ORIGINAL_VOLUME"]), 0.0)
+        self.assertEqual(seen["DUB_MAX_SPEEDUP"], "1.2")
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

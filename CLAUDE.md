@@ -500,6 +500,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   orders now also work in voice; VOICE_SYSTEM_PROMPT forbids "yapamıyorum". Voice replies use `POST /voice/tts` (OpenAI
   gpt-4o-mini-tts, voice `APEX_VOICE_TTS_VOICE` default marin, MP3, same monthly TTS budget) via `VoiceTts.kt`; phone TTS on error.
 
+- Termux removed (owner 2026-12-07, battery drain on the A52s): FreeLLMAPI lane, Cloudflare tunnel and the phone bridge
+  are off. `freellmapi` needs `FREELLMAPI_ENABLED=true`, phone orders/`/phone` answer 503 `phone_disabled` unless
+  `PHONE_BRIDGE_ENABLED=true`. Storage was never on the phone (R2, capped 9 GB → $0).
+
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
 ## Open tasks

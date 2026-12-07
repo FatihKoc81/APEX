@@ -36,7 +36,7 @@ before(async () => {
   token = (await r.json()).token;
 });
 after(() => { globalThis.fetch = realFetch; server.close(); });
-beforeEach(() => { calls = []; process.env.GITHUB_TOKEN = "ghp_test"; github = () => json({}, 404); });
+beforeEach(() => { calls = []; process.env.GITHUB_TOKEN = "ghp_test"; process.env.PHONE_BRIDGE_ENABLED = "true"; github = () => json({}, 404); });
 const api = (path: string, init: RequestInit = {}) => realFetch(`${base}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(init.headers || {}) } });
 
 /** Bridge simulation: the queued task gets an answer on the next read of results/<id>.json. */
@@ -119,4 +119,11 @@ test("owner's typed Termux command runs verbatim; the AI executor cannot send sh
   assert.match(d.reply, /çıkış kodu 0/); assert.match(d.reply, /merhaba/);
   await assert.rejects(executePhoneTool({ action: "shell", command: "rm -rf ~" }), /sahibin/);
   assert.equal((await api("/phone", { method: "POST", body: JSON.stringify({ action: "shell" }) })).status, 400);
+});
+
+test("bridge is off by default after Termux was removed", async () => {
+  delete process.env.PHONE_BRIDGE_ENABLED;
+  const r = await api("/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "telefon durumu" }] }) });
+  assert.match((await r.json()).reply, /Termux kaldırıldı/);
+  assert.equal(calls.length, 0);
 });

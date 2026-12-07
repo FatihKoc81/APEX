@@ -16,6 +16,8 @@ export class PhoneError extends Error {
 }
 
 function token() {
+  // Owner removed Termux on 2026-12-07 (battery drain): the bridge is off unless re-enabled.
+  if (process.env.PHONE_BRIDGE_ENABLED !== "true") throw new PhoneError(503, "phone_disabled", "Telefon köprüsü kapalı (Termux kaldırıldı). Yeniden açmak için Render'da PHONE_BRIDGE_ENABLED=true.");
   const t = process.env.PHONE_BRIDGE_TOKEN || process.env.GITHUB_TOKEN;
   if (!t) throw new PhoneError(503, "phone_not_configured", "Telefon köprüsü için Render ortamına GITHUB_TOKEN (veya PHONE_BRIDGE_TOKEN) eklenmeli.");
   return t;

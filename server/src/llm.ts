@@ -110,6 +110,8 @@ export function providerConfigs(): ProviderConfig[] {
     // EVREN's free quota ends on 1 Dec 2026; afterwards it stays off until the owner approves it.
     if (def.id === "evren" && !evrenAllowed()) missing.push("EVREN_FREE_UNTIL (ücretsiz dönem bitti; APEX_APPROVED_PAID_PROVIDERS=evren ile onaylayın)");
     if (def.kind === "openai" && !baseUrl && def.baseUrlEnv) missing.push(def.baseUrlEnv);
+    // FreeLLMAPI ran in Termux on the owner's phone; Termux removed 2026-12-07 (battery). Off unless re-enabled.
+    if (def.id === "freellmapi" && env("FREELLMAPI_ENABLED") !== "true") missing.push("FREELLMAPI_ENABLED (telefon/Termux kaldırıldı)");
     return {
       id: def.id, label: def.label, kind: def.kind,
       baseUrl: baseUrl?.replace(/\/+$/, ""),

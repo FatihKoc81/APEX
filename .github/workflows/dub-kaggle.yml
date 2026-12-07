@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: kaggle-dublaj   # Kaggle'da aynı anda tek GPU işi
+  group: kaggle-dublaj-2   # Kaggle'da aynı anda tek GPU işi
   cancel-in-progress: false
 
 jobs:

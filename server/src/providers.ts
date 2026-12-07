@@ -38,7 +38,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
  for(let round=0;round<16;round++) {
    let data:any;
    try {
-     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:0.1,messages,tools:githubTools,tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
+     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:cfg.id==="kimi"?1:0.1,messages,tools:githubTools,tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
      let response=await send();
      data=await response.json().catch(()=>({}));
      // Retired model (e.g. Groq dropped llama-3.3-70b-versatile): switch to an available one; safe because nothing ran yet in this round.

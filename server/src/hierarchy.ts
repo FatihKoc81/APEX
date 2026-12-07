@@ -10,22 +10,23 @@
 // - Every agent except the CEO runs on free / free-quota providers. Paid providers (Anthropic,
 //   DeepSeek) are never used by a non-CEO lane, so no paid call happens without the owner's
 //   approval. The CEO may use Anthropic (setting ANTHROPIC_API_KEY is that approval); any other
-//   paid provider needs APEX_APPROVED_PAID_PROVIDERS (e.g. "deepseek").
+//   paid provider needs APEX_APPROVED_PAID_PROVIDERS (e.g. "deepseek"); kimi and amazon_ergo are owner-approved
+//   (2026-12-07, llm.ts OWNER_APPROVED_PAID).
 // - When a provider's quota runs out or it fails, the agent moves on to the next candidate.
-import { providerConfigs, providerHealth, type ProviderId } from "./llm.js";
+import { approvedPaid, providerConfigs, providerHealth, type ProviderId } from "./llm.js";
 import { askProvider } from "./providers.js";
 
 /** Pay-per-token providers. DeepSeek bills every call from a prepaid balance. */
-export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek"];
+export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek", "kimi", "amazon_ergo"];
 /** Free / free-quota providers in the default preference order. */
 export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "evren", "freellmapi", "omniroute", "9router"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
-export const TOOL_PROVIDERS: ProviderId[] = ["groq", "openai", "openrouter", "gemini", "deepseek"];
+// Ergo first (owner 2026-12-07: fast, cheap coding model); Kimi after the free lanes.
+export const TOOL_PROVIDERS: ProviderId[] = ["amazon_ergo", "groq", "openai", "openrouter", "gemini", "kimi", "deepseek"];
 
 /** Paid providers the owner approved for every lane, via APEX_APPROVED_PAID_PROVIDERS=deepseek,... */
 export function approvedPaidProviders(): ProviderId[] {
-  return (process.env.APEX_APPROVED_PAID_PROVIDERS ?? "").split(",").map(s => s.trim().toLowerCase())
-    .filter((s): s is ProviderId => PAID_PROVIDERS.includes(s as ProviderId));
+  return approvedPaid().filter(p => PAID_PROVIDERS.includes(p));
 }
 /** A paid provider is usable only if the owner approved it, or it is the paid agent's own provider. */
 function paidAllowed(p: ProviderId, agent?: Agent): boolean {
@@ -47,16 +48,16 @@ export type Agent = {
 export const CEO: Agent = {
   id: "ceo", tier: 0, title: "Claude Code — Baş Yönetici / CEO",
   duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
-  providers: ["anthropic"], paid: true,
+  providers: ["anthropic", "kimi"], paid: true,
 };
 
 export const MANAGERS: Agent[] = [
   { id: "gpt", tier: 1, parent: "ceo", title: "GPT Yöneticisi", duty: "Analiz, planlama, mantık ve çözüm.", providers: ["openai"] },
   { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
-  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq"] },
+  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["amazon_ergo", "groq"] },
   { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
-  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
-  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
+  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["kimi", "evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["kimi", "evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
 ];
 
 export const SPECIALISTS: Agent[] = [

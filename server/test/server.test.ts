@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -50,14 +50,44 @@ test("provider config never reports configured without a key", () => {
   assert.equal(llm.providerConfigs().find(c => c.id === "openai")!.configured, false);
 });
 
-test("Amazon Ergo is configured with Bedrock bearer key and remains opt-in", () => {
+test("Amazon Ergo uses Bedrock when its key is set; approved, it is a late paid fallback", () => {
   process.env.AWS_BEARER_TOKEN_BEDROCK = "bedrock-test-key";
   const ergo = llm.providerConfigs().find(c => c.id === "amazon_ergo")!;
   assert.equal(ergo.configured, true);
   assert.equal(ergo.label, "Amazon Ergo 1.0");
   assert.equal(ergo.model, "global.amazon.ergo-1.0");
   assert.equal(ergo.baseUrl, "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1");
-  assert.ok(!llm.providerOrder().includes("amazon_ergo"), "paid Ergo must not enter automatic fallback");
+  const order = llm.providerOrder();
+  assert.ok(order.indexOf("amazon_ergo") > order.indexOf("groq"), "paid Ergo comes after the free lanes");
+  process.env.APEX_REVOKED_PAID_PROVIDERS = "amazon_ergo";
+  assert.ok(!llm.providerOrder().includes("amazon_ergo"), "a revoked paid provider leaves automatic fallback");
+  delete process.env.APEX_REVOKED_PAID_PROVIDERS;
+});
+
+test("Amazon Ergo falls back to OpenRouter's amazon/ergo-1.0 with the OpenRouter key", () => {
+  process.env.OPENROUTER_API_KEY = "or-key";
+  const ergo = llm.providerConfigs().find(c => c.id === "amazon_ergo")!;
+  assert.equal(ergo.configured, true);
+  assert.equal(ergo.baseUrl, "https://openrouter.ai/api/v1");
+  assert.equal(ergo.model, "amazon/ergo-1.0");
+  assert.equal(ergo.key, "or-key");
+});
+
+test("Kimi K3.1 Pro: Moonshot endpoint, approved paid lane for CEO/Kalite/Güvenlik and executor", () => {
+  process.env.KIMI_API_KEY = "sk-kimi"; process.env.GROQ_API_KEY = "g";
+  const kimi = llm.providerConfigs().find(c => c.id === "kimi")!;
+  assert.equal(kimi.configured, true);
+  assert.equal(kimi.baseUrl, "https://api.moonshot.ai/v1");
+  assert.equal(kimi.model, "kimi-k3.1-pro");
+  assert.equal(llm.pickModel("kimi", ["kimi-k2-turbo", "kimi-k3.1-pro", "kimi-k3"]), "kimi-k3.1-pro");
+  const configured = ["groq", "kimi", "amazon_ergo"] as const;
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured])[0], "kimi");
+  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured])[0], "kimi");
+  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["amazon_ergo", "groq", "kimi"]);
+  process.env.APEX_REVOKED_PAID_PROVIDERS = "kimi,amazon_ergo";
+  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["groq"]);
+  assert.ok(!hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("kimi"));
+  delete process.env.APEX_REVOKED_PAID_PROVIDERS;
 });
 
 test("Amazon Ergo uses required reasoning and output-token floor", () => {
@@ -237,7 +267,7 @@ test("Heretic (Modal) stays out of auto fallback and answers only when chosen", 
     assert.equal(cfg.configured, true);
     assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
     assert.equal(llm.providerOrder().includes("heretic"), false);
-    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel", "amazon_ergo"]);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel"]);
     globalThis.fetch = (async (url: any, init: any) => {
       seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
       return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });

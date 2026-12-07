@@ -538,7 +538,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    (`openai/gpt-oss-120b`, auto-picked), openrouter OK. Gemini (`gemini-flash-latest`, auto-picked)
    returned HTTP 503 twice; recheck, pin `GEMINI_MODEL` if it persists. DeepSeek has no balance
    (unused by design); FreeLLMAPI returns HTTP 530 (its origin is down).
-9. Kimi (`KIMI_API_KEY`, `sk-` key) is in Render but not wired as a provider yet.
+9. Done 2026-12-07 (owner: "ikisini de bağla, onaylıyorum"): provider `kimi` (Kimi K3.1 Pro, `KIMI_API_KEY`/`MOONSHOT_API_KEY`,
+   `https://api.moonshot.ai/v1` (`KIMI_BASE_URL`; a China-platform key needs `https://api.moonshot.cn/v1`), model `kimi-k3.1-pro`,
+   `/models` discovery) and `amazon_ergo` (Bedrock when `AWS_BEARER_TOKEN_BEDROCK`, else OpenRouter `amazon/ergo-1.0` with
+   `OPENROUTER_API_KEY`). Both paid and approved in code (`OWNER_APPROVED_PAID`; `APEX_REVOKED_PAID_PROVIDERS=kimi,...` takes it
+   back): in auto chat fallback after the free lanes; Ergo is the first executor (Yazılım), Kimi the CEO's fallback and first
+   lane of Kalite/Güvenlik and a late executor. Unit tests only; not yet called for real (Moonshot balance / OpenRouter credit
+   needed; the Render key's platform was not checked).
 10. EVREN (SSB) wired 2026-11-24 as provider `evren`: key `FK_EVREN_API_KEY`/`EVREN_API_KEY`
    (`evren_llm_…`), base URL `https://evren-llmapi.ssyz.org.tr/v1` (from the site's CSP and docs;
    override `EVREN_BASE_URL`), default model `deepseek-v4.1-flash`, `/models` discovery. Free quota

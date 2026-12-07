@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -33,6 +33,8 @@ type Def = {
   modelEnv: string; defaultModel: string;
   /** Never part of automatic fallback; used only when the owner picks it in the app. */
   explicitOnly?: boolean;
+  /** Bills per token: joins automatic fallback (after the free lanes) only when approved, see approvedPaid(). */
+  paid?: boolean;
 };
 
 const DEFS: Def[] = [
@@ -54,8 +56,11 @@ const DEFS: Def[] = [
   // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
   // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
   { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
-  // Amazon Ergo-1.0 via Bedrock OpenAI-compatible Chat Completions. Paid provider: explicit selection only.
-  { id: "amazon_ergo", label: "Amazon Ergo 1.0", kind: "openai", keyEnvs: ["AWS_BEARER_TOKEN_BEDROCK"], baseUrlEnv: "AMAZON_ERGO_BASE_URL", modelEnv: "AMAZON_ERGO_MODEL", defaultModel: "global.amazon.ergo-1.0", explicitOnly: true },
+  // Amazon Ergo 1.0 (1.1T MoE, coding/agents). Bedrock (AWS_BEARER_TOKEN_BEDROCK) when set, else OpenRouter's
+  // amazon/ergo-1.0 with the existing OPENROUTER_API_KEY (~$1/$3 per 1M tokens). Paid, owner approved 2026-12-07.
+  { id: "amazon_ergo", label: "Amazon Ergo 1.0", kind: "openai", keyEnvs: ["AWS_BEARER_TOKEN_BEDROCK", "OPENROUTER_API_KEY"], baseUrlEnv: "AMAZON_ERGO_BASE_URL", modelEnv: "AMAZON_ERGO_MODEL", defaultModel: "global.amazon.ergo-1.0", paid: true },
+  // Kimi K3.1 Pro (Moonshot, OpenAI-compatible, $2/$10 per 1M tokens, 1M context). Paid, owner approved 2026-12-07.
+  { id: "kimi", label: "Kimi K3.1 Pro", kind: "openai", keyEnvs: ["KIMI_API_KEY", "MOONSHOT_API_KEY"], baseUrl: "https://api.moonshot.ai/v1", baseUrlEnv: "KIMI_BASE_URL", modelEnv: "KIMI_MODEL", defaultModel: "kimi-k3.1-pro", paid: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -63,7 +68,11 @@ const DEFS: Def[] = [
 
 export const PROVIDER_IDS = DEFS.map(d => d.id);
 export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
-const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id));
+export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
+const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id));
+
+/** Paid providers approved by the owner in chat (2026-12-07: "ikisini de bağla, onaylıyorum"). */
+export const OWNER_APPROVED_PAID: ProviderId[] = ["kimi", "amazon_ergo"];
 
 function env(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -76,13 +85,26 @@ export function evrenAllowed(now = Date.now()): boolean {
   return approved || !(now >= until);
 }
 
+/**
+ * Approved paid providers: the owner's standing approvals plus APEX_APPROVED_PAID_PROVIDERS.
+ * APEX_REVOKED_PAID_PROVIDERS=kimi,... takes an approval back without a deploy.
+ */
+export function approvedPaid(): ProviderId[] {
+  const list = (name: string) => (env(name) ?? "").toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
+  const revoked = list("APEX_REVOKED_PAID_PROVIDERS");
+  return [...new Set([...OWNER_APPROVED_PAID, ...list("APEX_APPROVED_PAID_PROVIDERS")])]
+    .filter((p): p is ProviderId => PROVIDER_IDS.includes(p as ProviderId) && !revoked.includes(p));
+}
+
 /** Read provider configuration from the environment (at call time, so tests and restarts see changes). */
 export function providerConfigs(): ProviderConfig[] {
   return DEFS.map(def => {
     const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
+    const ergoViaOpenRouter = def.id === "amazon_ergo" && keyEnv === "OPENROUTER_API_KEY";
     const baseUrl = def.id === "amazon_ergo"
-      ? env("AMAZON_ERGO_BASE_URL") ?? `https://bedrock-runtime.${env("AWS_REGION") ?? "us-west-2"}.amazonaws.com/openai/v1`
+      ? env("AMAZON_ERGO_BASE_URL") ?? (ergoViaOpenRouter ? "https://openrouter.ai/api/v1" : `https://bedrock-runtime.${env("AWS_REGION") ?? "us-west-2"}.amazonaws.com/openai/v1`)
       : (def.baseUrlEnv ? env(def.baseUrlEnv) : undefined) ?? def.baseUrl;
+    const defaultModel = ergoViaOpenRouter ? "amazon/ergo-1.0" : def.defaultModel;
     const missing: string[] = [];
     if (!keyEnv) missing.push(def.keyEnvs[0]);
     // EVREN's free quota ends on 1 Dec 2026; afterwards it stays off until the owner approves it.
@@ -92,7 +114,7 @@ export function providerConfigs(): ProviderConfig[] {
       id: def.id, label: def.label, kind: def.kind,
       baseUrl: baseUrl?.replace(/\/+$/, ""),
       key: keyEnv ? env(keyEnv) : undefined,
-      keyEnv, model: resolvedModels.get(def.id) ?? env(def.modelEnv) ?? def.defaultModel,
+      keyEnv, model: resolvedModels.get(def.id) ?? env(def.modelEnv) ?? defaultModel,
       configured: missing.length === 0, missing,
     };
   });
@@ -101,8 +123,9 @@ export function providerConfigs(): ProviderConfig[] {
 /** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
 export function providerOrder(): ProviderId[] {
   const raw = env("APEX_PROVIDER_ORDER");
-  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => AUTO_PROVIDER_IDS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...AUTO_PROVIDER_IDS])];
+  const auto = [...AUTO_PROVIDER_IDS, ...approvedPaid().filter(p => PAID_API_PROVIDERS.includes(p))];
+  const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => auto.includes(s as ProviderId)) : [];
+  return [...new Set([...custom, ...auto])];
 }
 
 // ---- health / cooldown -----------------------------------------------------
@@ -181,6 +204,7 @@ const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   // 2026-11-28: the list has many non-chat models (starcoder2, gliner2-pii…); the old fallback picked those.
   nvidia: [/^openai\/gpt-oss-120b$/, /^deepseek-ai\/deepseek-v[\d.]+/, /^moonshotai\/kimi-k2[\w.-]*instruct/, /^qwen\/qwen3[\w.-]*instruct/,
     /nemotron[\w.-]*super/, /^meta\/llama-[\d.]+-[\w-]*instruct$/, /^mistralai\/mistral-(large|medium)/],
+  kimi: [/^kimi-k3\.1-pro$/, /^kimi-k3\.1/, /^kimi-k3/, /^kimi-k2/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],

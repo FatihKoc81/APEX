@@ -92,12 +92,13 @@ test("Kimi K3.1 Pro: Moonshot endpoint, approved paid lane for CEO/Kalite/Güven
 
 test("Kimi only accepts temperature 1", () => {
   assert.equal(llm.openAIBody("kimi", "kimi-k3.1-pro", [], 16).temperature, 1);
+  assert.equal(llm.openAIBody("kimi", "kimi-k3.1-pro", [], 16).reasoning_effort, "low");
   assert.equal(llm.openAIBody("groq", "x", [], 16).temperature, 0.3);
 });
 
 test("Amazon Ergo uses required reasoning and output-token floor", () => {
   const body = llm.openAIBody("amazon_ergo", "global.amazon.ergo-1.0", [{ role: "user", content: "test" }], 16);
-  assert.equal(body.reasoning_effort, "low");
+  assert.equal(body.reasoning_effort, "medium");
   assert.equal(body.max_tokens, 8192);
 });
 

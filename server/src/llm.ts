@@ -292,9 +292,8 @@ export function openAIBody(provider: ProviderId, model: string, messages: any[],
   // Ergo always reasons; AWS requires a non-none reasoning effort and at least 8,192 output tokens.
   if (provider === "amazon_ergo") body.reasoning_effort = "medium";
   // Kimi K3.x answers 400 "invalid temperature: only 1 is allowed for this model" (production log 2026-12-07).
-  // K3.1 Pro always thinks and defaults to reasoning_effort "max" (slow; owner 2026-12-07: "Kimi geç cevap veriyor").
-  // Allowed: low/high/max; KIMI_REASONING_EFFORT overrides. The executor tool loop keeps Kimi's default.
-  if (provider === "kimi") { body.temperature = 1; body.reasoning_effort = env("KIMI_REASONING_EFFORT") ?? "low"; }
+  // K3.1 Pro always thinks; owner 2026-12-07 wants the full "max" effort (Kimi's default). KIMI_REASONING_EFFORT overrides.
+  if (provider === "kimi") { body.temperature = 1; const effort = env("KIMI_REASONING_EFFORT"); if (effort) body.reasoning_effort = effort; }
   // gpt-oss and Gemini 3 flash think at length by default (gemini-3.7-flash took >19 s for "tamam").
   if ((/gpt-oss/i.test(model) && provider !== "openrouter") || (provider === "gemini" && /gemini-3/i.test(model))) body.reasoning_effort = "low";
   return body;

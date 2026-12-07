@@ -97,7 +97,7 @@ test("Kimi only accepts temperature 1", () => {
 
 test("Amazon Ergo uses required reasoning and output-token floor", () => {
   const body = llm.openAIBody("amazon_ergo", "global.amazon.ergo-1.0", [{ role: "user", content: "test" }], 16);
-  assert.equal(body.reasoning_effort, "medium");
+  assert.equal(body.reasoning_effort, "low");
   assert.equal(body.max_tokens, 8192);
 });
 

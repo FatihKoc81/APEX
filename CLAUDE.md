@@ -460,6 +460,16 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   50 % recording + 50 % mean of the pieces (timbre prompt stays the recording). Unit tests only for the reference path. Real
   improvement beyond this needs fine-tuning on the collected pieces (not done).
 
+- APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
+  idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
+  Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest
+  ElevenLabs pieces) is posted once per version by `server/src/ownvoice.ts` (`syncOwnVoice`, at start and after every new piece;
+  Modal Dict `apex-ses`; 409 from /speak → resend). Auth = `HERETIC_API_KEY` (Modal secret `apex-heretic-key`); URL default
+  `https://fatihkoc7--apex-ses-voicegen-web.modal.run` (`APEX_VOICE_URL`), `APEX_VOICE_OWN=false` turns it off. Uses:
+  `/voice/tts` answers in the owner's voice (`x-apex-voice: own`) if the GPU answers within `APEX_VOICE_OWN_TIMEOUT_MS` (7000),
+  else OpenAI as before; `/chat {voice:true}` wakes it. Dub: `GET/POST /dub/voice/<link>/speak` (link not used up) → own step
+  passes `--voice-remote` (`RemoteVoices`, wav per line) and skips the CPU Chatterbox install; GPU failure → same clone on CPU.
+
 - Phone management (owner 2026-12-03: "Samsung telefonun yönetim emrini Termux yöntemiyle Apex'e ver"): `server/src/phone.ts`
   writes `queue/task.json` of the private repo `FatihKoc81/-TERMUX-COMMAND-BRIDGE` (`PHONE_BRIDGE_REPO`, token
   `PHONE_BRIDGE_TOKEN` or `GITHUB_TOKEN`) and waits ≤110 s (`PHONE_WAIT_MS`) for `results/<id>.json`; the phone's `agent.py`

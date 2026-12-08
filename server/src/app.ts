@@ -18,6 +18,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
+import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
@@ -187,6 +188,7 @@ export function createApp() {
     if (body.messages[body.messages.length - 1].role !== "user") return res.status(400).json({ error: "Son mesaj kullanıcıdan olmalı", code: "invalid_request" });
     if (!body.messages[body.messages.length - 1].content.trim() && !body.attachments?.length) return res.status(400).json({ error: "Mesaj boş olamaz", code: "invalid_request" });
     // Keep the most recent context within a sane size.
+    if (body.voice) warmOwnVoice();   // the owner's GPU voice wakes while the reply is written
     let messages = body.voice ? body.messages.slice(-12) : body.messages;
     let total = 0;
     const kept: typeof messages = [];
@@ -365,6 +367,15 @@ export function createApp() {
   app.post("/voice/tts", requireDevice, rateLimit({ name: "voice-tts", windowMs: 60_000, max: 40, key: deviceKey }), async (req, res) => {
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz ses isteği", code: "invalid_request" });
+    // Owner 2026-12-08: replies in the owner's own cloned voice (APEX Ses on Modal GPU); a cold or failed GPU never makes the
+    // reply wait longer than APEX_VOICE_OWN_TIMEOUT_MS: then the OpenAI voice answers as before.
+    if (ownVoiceConfigured()) {
+      try {
+        const own = await speakOwn(text, { timeoutMs: Number(process.env.APEX_VOICE_OWN_TIMEOUT_MS) || 7000 });
+        res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store"); res.setHeader("x-apex-voice", "own");
+        return res.send(own);
+      } catch (e: any) { log.info("voicetts.own_skipped", { code: e?.code || "error" }); warmOwnVoice(); }
+    }
     try {
       const audio = await voiceTts(text, (req as any).requestId);
       res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
@@ -465,9 +476,29 @@ export function createApp() {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id, true)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
       if (body.length < 4096) return res.status(400).json({ error: "Ses örneği boş", code: "empty_ref" });
-      try { return res.status(201).json({ ref: await addVoiceRef(body) }); }
+      try { const ref = await addVoiceRef(body); void syncOwnVoice(); return res.status(201).json({ ref }); }
       catch { return res.status(507).json({ error: "Ses örneği saklanamadı", code: "ref_store_failed" }); }
     });
+  // Dub lines in the owner's voice from the GPU (APEX Ses) for the runner; GET wakes it and says whether it is ready.
+  app.get("/dub/voice/:key/speak", rateLimit({ name: "dub-voice-speak", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id) || !ownVoiceConfigured()) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    return res.json({ ready: await syncOwnVoice() });
+  });
+  app.post("/dub/voice/:key/speak", rateLimit({ name: "dub-voice-speak-post", windowMs: 60_000, max: 600, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz metin", code: "invalid_request" });
+    try {
+      const wav = await speakOwn(text, { format: "wav", timeoutMs: 170_000 });
+      res.setHeader("content-type", "audio/wav"); res.setHeader("cache-control", "no-store");
+      return res.send(wav);
+    } catch (e: any) {
+      const err = e instanceof OwnVoiceError ? e : new OwnVoiceError(502, "own_voice_failed", "Kendi ses üretilemedi");
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+  });
   app.get("/dub/voice/:key/refs", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);
     if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });

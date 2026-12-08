@@ -300,3 +300,26 @@ class BlendSpeakerTests(unittest.TestCase):
             self.assertAlmostEqual(float(np.linalg.norm(emb)), 5.0, places=4)
             self.assertGreater(emb[0, 1], 4.0)   # moved towards the extra pieces
             self.assertEqual(w.handle({"op": "ref", "id": "1", "wavs": ["a_3"]})["extra"], 0)
+
+
+class RemoteVoicesTests(unittest.TestCase):
+    def test_lines_come_from_the_link_with_retries(self):
+        class R:
+            def __init__(self, code, content=b""):
+                self.status_code, self.content = code, content
+        answers = [R(502), R(200, b"RIFF" + b"\0" * 100)]
+        calls = []
+
+        def post(url, body):
+            calls.append((url, body))
+            return answers.pop(0)
+        v = dc.RemoteVoices("https://apex.example/dub/voice/abc/", post=post)
+        self.assertEqual(v.embed(["x.wav"], extra=["y.mp3"]), "self")
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "l.wav"
+            v.speak("Merhaba.", dst, 0)
+            self.assertEqual(dst.read_bytes()[:4], b"RIFF")
+        self.assertEqual(calls[0], ("https://apex.example/dub/voice/abc/speak", {"text": "Merhaba."}))
+        v2 = dc.RemoteVoices("https://x/dub/voice/k", post=lambda u, b: (_ for _ in ()).throw(OSError("ağ")), attempts=2)
+        with self.assertRaises(RuntimeError):
+            v2.speak("a", "/tmp/none.wav", 0)

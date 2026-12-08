@@ -149,12 +149,20 @@ jobs:
             if [ "${DUR:-0}" -gt "$SELF_CPU_MAX_SECONDS" ]; then echo "Video $DUR sn: CPU için uzun, Kaggle denenecek."; exit 0; fi
           fi
           set -o pipefail
+          # APEX Ses (Modal GPU, aynı model): sunucu bağlantısıyla gelen kendi ses işinde önce o; uyanması beklenir.
+          REMOTE=""
+          if [[ "$VOICE_URL" == https://*/dub/voice/* ]] && curl -sf --max-time 240 "$VOICE_URL/speak" | grep -q '"ready":true'; then
+            REMOTE="$VOICE_URL"; echo "APEX Ses (GPU) hazır: satırlar GPU'da senin sesinle üretilecek."
+          fi
           python -m pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu \
             && python -m pip install -q demucs==4.0.1 soundfile faster-whisper==1.1.1 edge-tts==7.3.1 numpy \
-            && python3.11 -m venv "$RUNNER_TEMP/cb" \
-            && "$RUNNER_TEMP/cb/bin/pip" install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
-            && "$RUNNER_TEMP/cb/bin/pip" install -q chatterbox-tts==0.1.7 requests "setuptools<81" \
-            || { echo "::warning::Ses klonu kurulamadı; Kaggle denenecek."; exit 0; }
+            || { echo "::warning::Dublaj araçları kurulamadı; Kaggle denenecek."; exit 0; }
+          cpu_clone() {
+            python3.11 -m venv "$RUNNER_TEMP/cb" \
+              && "$RUNNER_TEMP/cb/bin/pip" install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
+              && "$RUNNER_TEMP/cb/bin/pip" install -q chatterbox-tts==0.1.7 requests "setuptools<81"
+          }
+          [ -n "$REMOTE" ] || cpu_clone || { echo "::warning::Ses klonu kurulamadı; Kaggle denenecek."; exit 0; }
           FACE=()
           if [ -f srcdata/face.img ]; then
             python -m pip install -q insightface onnxruntime opencv-python-headless && FACE=(--face srcdata/face.img)
@@ -169,9 +177,19 @@ jobs:
             echo "Önceki ElevenLabs sonuçlarından ses parçası: $(( ${#EXTRA[@]} / 2 ))"
           fi
           LANG_ARG=(); [ -n "$SOURCE_LANG" ] && LANG_ARG=(--source-lang "$SOURCE_LANG")
-          if DUB_OUTPUT_DIR=kout/output DUB_ORIGINAL_VOLUME=0 python dub_clone.py "$SRC" --izinli --whisper-model small \
-               --voice-engine chatterbox --chatterbox-python "$RUNNER_TEMP/cb/bin/python" --voice-ref srcdata/voice.bin \
-               "${LANG_ARG[@]}" "${EXTRA[@]}" "${FACE[@]}" && [ -f kout/output/video_dublaj.mp4 ]; then
+          dub() {
+            rm -rf kout/output
+            DUB_OUTPUT_DIR=kout/output DUB_ORIGINAL_VOLUME=0 python dub_clone.py "$SRC" --izinli --whisper-model small \
+              --voice-engine chatterbox --chatterbox-python "$RUNNER_TEMP/cb/bin/python" --voice-ref srcdata/voice.bin \
+              "${LANG_ARG[@]}" "${EXTRA[@]}" "${FACE[@]}" "$@" && [ -f kout/output/video_dublaj.mp4 ]
+          }
+          ok=""
+          if [ -n "$REMOTE" ]; then
+            dub --voice-remote "$REMOTE" && ok=1 || { echo "::warning::APEX Ses (GPU) olmadı; CPU'da aynı klonla deneniyor."; cpu_clone && dub && ok=1; }
+          else
+            dub && ok=1
+          fi
+          if [ -n "$ok" ]; then
             echo "Video senin klonlanmış sesinle hazır (APEX ses klonu, ElevenLabs kullanılmadı)."
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else

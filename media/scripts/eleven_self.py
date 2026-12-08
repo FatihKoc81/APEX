@@ -187,6 +187,12 @@ def isolate_vocals(video, workdir, runner=None):
     return vocals
 
 
+def music_of(vocals):
+    """isolate_vocals'ın yanında bıraktığı müzik/ortam izi (no_vocals.wav) ya da None."""
+    m = Path(vocals).parent / "no_vocals.wav" if vocals else None
+    return m if m and m.exists() else None
+
+
 def runner_language(dubbed):
     """dub_pipeline'ın yazdığı dublaj.json'daki kaynak dil; yoksa ""."""
     try:
@@ -195,15 +201,20 @@ def runner_language(dubbed):
         return ""
 
 
-def mix_cmd(video, voice_track, dst, original_volume=None):
-    """Sahibinin sesi; orijinal ses yalnız SELF_ORIGINAL_VOLUME > 0 ise altta (varsayılan 0 = hiç)."""
+def mix_cmd(video, voice_track, dst, original_volume=None, music=None):
+    """Sahip 2026-12-08: "her videoda sadece ses değişecek" — müzik/ortam (orijinal konuşma olmadan) aynen kalır,
+    üstünde sahibinin sesi. Müzik ayrılamazsa orijinal ses SELF_ORIGINAL_VOLUME kadar (varsayılan 0 = hiç)."""
     vol = ORIGINAL_VOLUME if original_volume is None else original_volume
-    if vol <= 0:
+    cmd = ["ffmpeg", "-y", "-i", str(video), "-i", str(voice_track)]
+    if music:
+        cmd += ["-i", str(music)]
+        audio = "[2:a]aresample=48000[bg];[1:a]aresample=48000[fg];[bg][fg]amix=inputs=2:duration=first:normalize=0[a]"
+    elif vol <= 0:
         audio = "[1:a]aresample=48000,apad[a]"
     else:
         audio = "[0:a]volume=%g[bg];[1:a]aresample=48000[fg];[bg][fg]amix=inputs=2:duration=first:normalize=0[a]" % vol
-    return ["ffmpeg", "-y", "-i", str(video), "-i", str(voice_track), "-filter_complex", audio,
-            "-map", "0:v", "-map", "[a]", "-shortest", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(dst)]
+    return cmd + ["-filter_complex", audio, "-map", "0:v", "-map", "[a]", "-shortest",
+                  "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(dst)]
 
 
 def convert(src, out, source_lang="", k=None):
@@ -219,6 +230,7 @@ def convert(src, out, source_lang="", k=None):
     if str(src).startswith("https://"):
         video = out.parent / "eleven_self_source.mp4"
         urllib.request.urlretrieve(str(src), video)
+    original = video
     if not source_lang:
         source_lang = detect_language(video, k) or local_language(video)
     # Türkçe video (sahip 2026-12-03): çeviri/dublaj yok; yalnız ses sahibinin sesine, yüz Kaggle'da değişir.
@@ -242,7 +254,10 @@ def convert(src, out, source_lang="", k=None):
             else:
                 video = dubbed
     work = Path(tempfile.mkdtemp(prefix="eleven_self_"))
-    speech = isolate_vocals(video, work / "sep") or video
+    vocals = isolate_vocals(video, work / "sep")
+    speech = vocals or video
+    # Müzik her zaman ORİJİNAL videodan gelir (Türkçe dublajda konuşma yeni, müzik aynı).
+    music = music_of(vocals if video == original else isolate_vocals(original, work / "sep_orig"))
     run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))
@@ -257,7 +272,7 @@ def convert(src, out, source_lang="", k=None):
     (work / "list.txt").write_text("".join("file '%s'\n" % o for o in outs))
     voice_track = work / "voice.mp3"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-c", "copy", str(voice_track)])
-    run(mix_cmd(video, voice_track, out / "video_dublaj.mp4"))
+    run(mix_cmd(video, voice_track, out / "video_dublaj.mp4", music=music))
     srt = video.parent / "dublaj_tr.srt"
     if srt.exists() and srt.parent != out:
         (out / "dublaj_tr.srt").write_bytes(srt.read_bytes())

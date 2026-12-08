@@ -1,0 +1,131 @@
+"""APEX Ses: sahibinin ses klonu, sahibin Modal hesabında GPU'da (sahip 2026-12-08: "Klonumuz bir defa kaydedilsin, oradan
+üretsin" + "cevap hızlansın, kalite düşmesin"). Dublajdaki CPU yoluyla AYNI model ve aynı kod: Chatterbox Multilingual
+(MIT) + media/chatterbox_worker.py (Worker, blend_speaker). Ses örneği bir kez POST /voice ile gelir (sahibinin kaydı +
+ElevenLabs'ten saklanan parçalar) ve Modal Dict "apex-ses"te durur; her açılışta yeniden hazırlanır.
+Soru yokken kapanır, en çok 1 GPU. Anahtar Heretic ile aynı Modal secret'ı (apex-heretic-key → HERETIC_API_KEY).
+Kurulum: .github/workflows/voice-modal.yml."""
+import base64
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+
+import modal
+
+app = modal.App("apex-ses")
+store = modal.Dict.from_name("apex-ses", create_if_missing=True)
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg")
+    .uv_pip_install("torch==2.6.0", "torchaudio==2.6.0", "chatterbox-tts==0.1.7", "setuptools<81", "librosa",
+                    "requests", "numpy", "fastapi[standard]==0.118.0")
+    # Ağırlıklar imajın içinde: soğuk açılışta indirme yok, Volume ücreti yok.
+    .run_commands("python -c \"from chatterbox.mtl_tts import ChatterboxMultilingualTTS as M; M.from_pretrained(device='cpu')\"")
+    .add_local_file("media/chatterbox_worker.py", "/app/chatterbox_worker.py")
+    .add_local_file("media/dub_clone.py", "/app/dub_clone.py")
+    .add_local_file("media/dub_pipeline.py", "/app/dub_pipeline.py")
+)
+
+
+def version(rec: bytes, refs: list) -> str:
+    h = hashlib.sha256(rec)
+    for r in refs:
+        h.update(hashlib.sha256(r).digest())
+    return h.hexdigest()[:16]
+
+
+@app.cls(image=image, gpu=os.environ.get("APEX_VOICE_GPU", "L4"), scaledown_window=300, timeout=900, max_containers=1,
+         secrets=[modal.Secret.from_name("apex-heretic-key")])
+class VoiceGen:
+    @modal.enter()
+    def load(self):
+        sys.path.insert(0, "/app")
+        os.chdir("/app")
+        import librosa
+        import chatterbox_worker as cw
+        from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+
+        self.work = tempfile.mkdtemp(prefix="ses_")
+        model = ChatterboxMultilingualTTS.from_pretrained(device="cuda")
+        self.worker = cw.Worker(model, lambda p, r: librosa.load(p, sr=r, mono=True)[0], cw.split_for_chatterbox, self.work)
+        self.lock = threading.Lock()
+        self.ver, self.extra = "", 0
+        try:
+            rec, refs = store.get("rec"), store.get("refs") or []
+            if rec:
+                self.prepare(rec, refs)
+        except Exception as e:  # noqa: BLE001
+            print("Kayıtlı ses hazırlanamadı:", str(e)[:200], flush=True)
+
+    def prepare(self, rec: bytes, refs: list):
+        rp = os.path.join(self.work, "kayit.bin")
+        open(rp, "wb").write(rec)
+        wav = os.path.join(self.work, "kayit.wav")
+        # Dublajdaki assign_self_voice ile aynı: ilk 30 sn, mono 22.05 kHz.
+        subprocess.run(["ffmpeg", "-y", "-t", "30", "-i", rp, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", wav],
+                       check=True, capture_output=True)
+        extra = []
+        for i, r in enumerate(refs):
+            p = os.path.join(self.work, "ek_%d.mp3" % i)
+            open(p, "wb").write(r)
+            extra.append(p)
+        with self.lock:
+            reply = self.worker.handle({"op": "ref", "id": "self", "wavs": [wav], "extra": extra})
+        self.ver, self.extra = version(rec, refs), reply.get("extra", 0)
+
+    def speak(self, text: str, fmt: str) -> bytes:
+        dst = os.path.join(self.work, "cikti.wav")
+        with self.lock:
+            self.worker.handle({"op": "speak", "id": "self", "text": text, "dst": dst})
+        if fmt == "wav":
+            return open(dst, "rb").read()
+        out = subprocess.run(["ffmpeg", "-y", "-i", dst, "-ac", "1", "-ar", "24000", "-b:a", "128k", "-f", "mp3", "-"],
+                             check=True, capture_output=True)
+        return out.stdout
+
+    @modal.asgi_app()
+    def web(self):
+        from fastapi import FastAPI, HTTPException, Request, Response
+
+        api = FastAPI()
+
+        def auth(request: Request):
+            want = os.environ.get("HERETIC_API_KEY", "")
+            got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not want or got != want:
+                raise HTTPException(401, "yetkisiz")
+
+        @api.get("/health")
+        def health():
+            return {"ok": True, "voice": bool(self.ver), "version": self.ver, "extra": self.extra}
+
+        @api.post("/voice")
+        async def voice(request: Request):
+            auth(request)
+            b = await request.json()
+            rec = base64.b64decode(b.get("recording") or "")
+            refs = [base64.b64decode(x) for x in (b.get("refs") or [])][:12]
+            if len(rec) < 4096:
+                raise HTTPException(400, "kayıt yok")
+            self.prepare(rec, refs)
+            store["rec"], store["refs"] = rec, refs
+            return {"ok": True, "version": self.ver, "extra": self.extra}
+
+        @api.post("/speak")
+        async def speak(request: Request):
+            auth(request)
+            b = await request.json()
+            text = " ".join(str(b.get("text") or "").split())[:1500]
+            if not text:
+                raise HTTPException(400, "metin yok")
+            if not self.ver:
+                raise HTTPException(409, "ses kaydı yok")
+            fmt = "wav" if b.get("format") == "wav" else "mp3"
+            data = self.speak(text, fmt)
+            return Response(data, media_type="audio/wav" if fmt == "wav" else "audio/mpeg",
+                            headers={"x-apex-voice-version": self.ver})
+
+        return api

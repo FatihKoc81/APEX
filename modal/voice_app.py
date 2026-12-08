@@ -52,7 +52,7 @@ class VoiceGen:
         model = ChatterboxMultilingualTTS.from_pretrained(device="cuda")
         self.worker = cw.Worker(model, lambda p, r: librosa.load(p, sr=r, mono=True)[0], cw.split_for_chatterbox, self.work)
         self.lock = threading.Lock()
-        self.ver, self.extra = "", 0
+        self.ver, self.extra, self.files, self.ready = "", 0, [], set()
         try:
             rec, refs = store.get("rec"), store.get("refs") or []
             if rec:
@@ -74,12 +74,32 @@ class VoiceGen:
             extra.append(p)
         with self.lock:
             reply = self.worker.handle({"op": "ref", "id": "self", "wavs": [wav], "extra": extra})
+            self.files, self.ready = [wav] + extra, {"self"}
         self.ver, self.extra = version(rec, refs), reply.get("extra", 0)
 
-    def speak(self, text: str, fmt: str) -> bytes:
+    def voice_for(self, ref: int) -> str:
+        """Ton eşleşmesi (sahip 2026-12-08): dublaj videoya en uygun kaydı seçer; tını o kayıttan, imza hepsinin karışımı."""
+        if not ref or ref >= len(self.files):
+            return "self"
+        key = "p%d" % ref
+        if key not in self.ready:
+            wav = os.path.join(self.work, "istem_%d.wav" % ref)
+            subprocess.run(["ffmpeg", "-y", "-t", "30", "-i", self.files[ref], "-vn", "-ac", "1", "-ar", "22050",
+                            "-c:a", "pcm_s16le", wav], check=True, capture_output=True)
+            rest = [p for i, p in enumerate(self.files) if i != ref]
+            self.worker.handle({"op": "ref", "id": key, "wavs": [wav], "extra": rest})
+            self.ready.add(key)
+        return key
+
+    def speak(self, text: str, fmt: str, ref: int = 0) -> bytes:
         dst = os.path.join(self.work, "cikti.wav")
         with self.lock:
-            self.worker.handle({"op": "speak", "id": "self", "text": text, "dst": dst})
+            try:
+                vid = self.voice_for(ref)
+            except Exception as e:  # noqa: BLE001
+                print("Ton örneği hazırlanamadı:", str(e)[:200], flush=True)
+                vid = "self"
+            self.worker.handle({"op": "speak", "id": vid, "text": text, "dst": dst})
         if fmt == "wav":
             return open(dst, "rb").read()
         out = subprocess.run(["ffmpeg", "-y", "-i", dst, "-ac", "1", "-ar", "24000", "-b:a", "128k", "-f", "mp3", "-"],
@@ -124,7 +144,8 @@ class VoiceGen:
             if not self.ver:
                 raise HTTPException(409, "ses kaydı yok")
             fmt = "wav" if b.get("format") == "wav" else "mp3"
-            data = self.speak(text, fmt)
+            ref = b.get("ref") if isinstance(b.get("ref"), int) and b.get("ref") > 0 else 0
+            data = self.speak(text, fmt, ref)
             return Response(data, media_type="audio/wav" if fmt == "wav" else "audio/mpeg",
                             headers={"x-apex-voice-version": self.ver})
 

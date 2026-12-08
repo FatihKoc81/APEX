@@ -49,6 +49,39 @@ class PureTests(unittest.TestCase):
         self.assertEqual(v.latents[0], "ref")
         self.assertIn("/x/voice.bin", runs[0])
 
+    def test_self_voice_picks_the_matching_recording(self):
+        segs = [dp.Segment(0, 1, "a", speaker=3)]
+        runs = []
+        old_run, old_match = dp.run, dc.match_voice
+        dp.run = lambda cmd, **kw: runs.append(cmd)
+        dc.match_voice = lambda cands, w, s, d: 2
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                ex = [Path(d) / "1.bin", Path(d) / "3.bin"]
+                for p in ex:
+                    p.write_bytes(b"x")
+                v = dc.RemoteVoices("https://x/dub/voice/k")
+                dc.assign_self_voice(segs, "/x/voice.bin", v, Path(d) / "refs", extra=ex, match_wav=Path(d) / "v.wav")
+                self.assertIn(str(ex[1]), runs[0])     # timbre prompt = matched recording
+                self.assertEqual(v.prompt, 3)          # GPU gets the server's index from the file name
+        finally:
+            dp.run, dc.match_voice = old_run, old_match
+
+    def test_voice_match_prefers_similar_delivery(self):
+        import numpy as np
+        import voice_match as vm
+        t = np.arange(16000 * 6) / 16000
+
+        def voice(f0, var, amp):
+            f = f0 * 2 ** (var * np.sin(2 * np.pi * 0.7 * t) / 12)
+            ph = 2 * np.pi * np.cumsum(f) / 16000
+            return (amp * (0.6 + 0.4 * np.sin(2 * np.pi * 1.3 * t)) * (np.sin(ph) + 0.5 * np.sin(2 * ph))).astype(np.float32)
+        calm, lively = vm.features(voice(120, 0.5, 0.2)), vm.features(voice(120, 4, 0.3))
+        self.assertEqual(vm.pick(vm.features(voice(210, 4, 0.3)), [calm, lively]), 1)
+        self.assertEqual(vm.pick(vm.features(voice(210, 0.4, 0.1)), [calm, lively]), 0)
+        self.assertEqual(vm.pick(None, [calm, lively]), 0)
+        self.assertIsNone(vm.features(np.zeros(1000, dtype=np.float32)))
+
     def test_face_swap_helpers(self):
         import face_swap as fs
 

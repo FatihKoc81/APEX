@@ -178,6 +178,7 @@ class RemoteVoices:
         self.post = post or (lambda u, body: dp.requests.post(u, json=body, timeout=200))
         self.attempts = attempts
         self.latents = {}
+        self.prompt = 0   # sunucudaki sıra: 0 = asıl kayıt; ton eşleşmesi başka kaydı seçebilir
 
     def embed(self, wav_paths, extra=()):
         return "self"   # ses örneği sunucuda; buradaki dosyalar gönderilmez
@@ -186,7 +187,7 @@ class RemoteVoices:
         err = None
         for _ in range(self.attempts):
             try:
-                r = self.post(self.url, {"text": text})
+                r = self.post(self.url, {"text": text, "ref": self.prompt} if self.prompt else {"text": text})
                 if r.status_code == 200 and len(r.content) > 44:
                     Path(dst).write_bytes(r.content)
                     return
@@ -262,19 +263,53 @@ def assign_speakers(segments, vocals, voices, workdir):
     return len(voices.latents)
 
 
-def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0, extra=()):
+def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0, extra=(), match_wav=None):
     """Sahibinin ses örneği: tüm satırlar tek konuşmacı (0), onun sesiyle (sahip 2026-12-03).
-    extra: ElevenLabs'in ürettiği önceki parçalar (sahip 2026-12-08), konuşmacı imzasını güçlendirir."""
+    extra: sahibinin diğer kayıtları (uygulamadan eklenenler, ElevenLabs örnekleri ve sonuçları); konuşmacı imzasını güçlendirir.
+    match_wav: videonun konuşması (16 kHz); verilirse söyleyişi ona en yakın kayıt tını örneği olur (voice_match, sahip 2026-12-08)."""
     Path(workdir).mkdir(parents=True, exist_ok=True)
+    extra = [p for p in extra if Path(p).exists()]
+    cands = [voice_ref] + extra
+    best = 0
+    if match_wav and extra:
+        try:
+            best = match_voice(cands, match_wav, segments, Path(workdir))
+        except Exception as e:  # noqa: BLE001
+            print("UYARI: ton eşleştirilemedi: %s" % str(e)[:200], flush=True)
     ref = Path(workdir) / "self_voice.wav"
-    dp.run(["ffmpeg", "-y", "-t", "%.1f" % max_seconds, "-i", str(voice_ref), "-vn",
+    dp.run(["ffmpeg", "-y", "-t", "%.1f" % max_seconds, "-i", str(cands[best]), "-vn",
             "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(ref)])
     for s in segments:
         s.speaker = 0
-    extra = [p for p in extra if Path(p).exists()]
-    voices.latents[0] = voices.embed([ref], extra=extra) if extra and getattr(voices, "blends", False) else \
-        voices.embed([ref] + list(extra))
+    rest = [p for i, p in enumerate(cands) if i != best]
+    if hasattr(voices, "prompt"):
+        stem = Path(cands[best]).stem
+        voices.prompt = int(stem) if best and stem.isdigit() else best
+    voices.latents[0] = voices.embed([ref], extra=rest) if rest and getattr(voices, "blends", False) else \
+        voices.embed([ref] + rest)
     return 1
+
+
+def match_voice(cands, match_wav, segments, workdir):
+    """Videodaki konuşmaya söyleyişi en yakın kaydın sırası (0 = asıl kayıt)."""
+    import voice_match as vm
+    x = dp.read_wav16k(match_wav)
+    if x is None:
+        return 0
+    source = vm.features(vm.speech_of(x, segments))
+    feats = []
+    for i, p in enumerate(cands):
+        w = workdir / ("aday_%d.wav" % i)
+        try:
+            dp.run(["ffmpeg", "-y", "-t", "90", "-i", str(p), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(w)])
+            y = dp.read_wav16k(w)
+            feats.append(vm.features(y) if y is not None else None)
+        except Exception:  # noqa: BLE001
+            feats.append(None)
+    best = vm.pick(source, feats)
+    print("    Ton eşleşmesi: %d kayıttan %d. seçildi (video: %s)" % (len(cands), best,
+          {k: round(v, 2) for k, v in (source or {}).items()}), flush=True)
+    return best
 
 
 def face_only(a, video, out, work):
@@ -314,7 +349,7 @@ def main(argv=None):
     ap.add_argument("--voice-ref", default="", help="Sahibinin ses örneği: tüm satırlar bu sesle")
     ap.add_argument("--voice-remote", default="", help="APEX Ses bağlantısı (…/dub/voice/<anahtar>): satırlar GPU'da sahibinin sesiyle")
     ap.add_argument("--voice-extra", action="append", default=[],
-                    help="Sahibinin sesinden ek parçalar (ElevenLabs sonuçları), birden çok verilebilir")
+                    help="Sahibinin diğer kayıtları (kütüphane, ElevenLabs), birden çok verilebilir; ad sunucudaki sıra (1.bin …)")
     ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
     ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz değişir")
     a = ap.parse_args(argv)
@@ -356,7 +391,8 @@ def main(argv=None):
     else:
         voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
     if a.voice_ref:
-        n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs", extra=a.voice_extra)
+        n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs", extra=a.voice_extra,
+                                       match_wav=work / "vocals16k.wav")
     else:
         n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)

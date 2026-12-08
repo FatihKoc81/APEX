@@ -4,9 +4,8 @@
 // spoken replies in /voice/tts and dub lines for the runner through /dub/voice/<link>/speak.
 import { createHash } from "node:crypto";
 import { log } from "./logger.js";
-import { listVoiceRefs, selfVoiceAudio, voiceRefAudio } from "./selfvoice.js";
+import { materialAudio, materialList } from "./voicelib.js";
 
-export const OWN_REFS_SENT = 8;
 const DEFAULT_URL = "https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run";
 
 export function ownVoiceUrl(): string { return (process.env.APEX_VOICE_URL?.trim() || DEFAULT_URL).replace(/\/+$/, ""); }
@@ -24,10 +23,12 @@ export function warmOwnVoice(): void {
 }
 
 async function material(): Promise<{ rec: Buffer; refs: Buffer[]; version: string } | null> {
-  const rec = await selfVoiceAudio();
+  // Same order as GET /dub/voice/<link>/samples (voicelib.materialList): index 0 = recording, then the rest.
+  const list = await materialList();
+  const rec = list.length ? await materialAudio(list[0]) : null;
   if (!rec) return null;
   const refs: Buffer[] = [];
-  for (const r of (await listVoiceRefs()).slice(0, OWN_REFS_SENT)) { const b = await voiceRefAudio(r.slot); if (b) refs.push(b); }
+  for (const it of list.slice(1)) { const b = await materialAudio(it); if (b) refs.push(b); }
   const h = createHash("sha256").update(rec);
   for (const r of refs) h.update(createHash("sha256").update(r).digest());
   return { rec, refs, version: h.digest("hex").slice(0, 16) };
@@ -59,11 +60,11 @@ export function syncOwnVoice(force = false): Promise<boolean> {
 }
 
 /** The owner's voice from the GPU; `format` mp3 (replies) or wav (dub lines). */
-export async function speakOwn(text: string, opts: { format?: "mp3" | "wav"; timeoutMs?: number } = {}): Promise<Buffer> {
+export async function speakOwn(text: string, opts: { format?: "mp3" | "wav"; timeoutMs?: number; ref?: number } = {}): Promise<Buffer> {
   if (!ownVoiceConfigured()) throw new OwnVoiceError(503, "own_voice_off", "Kendi ses servisi ayarlı değil");
   const call = () => fetch(ownVoiceUrl() + "/speak", {
     method: "POST", headers: { ...auth(), "content-type": "application/json" },
-    body: JSON.stringify({ text: text.slice(0, 1500), format: opts.format || "mp3" }),
+    body: JSON.stringify({ text: text.slice(0, 1500), format: opts.format || "mp3", ...(Number.isInteger(opts.ref) ? { ref: opts.ref } : {}) }),
     signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
   });
   let r = await call().catch(() => null);

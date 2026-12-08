@@ -305,6 +305,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     var voiceRef by remember { mutableStateOf(prefs.getString(SELF_VOICE_KEY, null)?.let(Uri::parse)) }
     var faceRef by remember { mutableStateOf(prefs.getString(SELF_FACE_KEY, null)?.let(Uri::parse)) }
     var selfMenu by remember { mutableStateOf(false) }
+    var voiceLib by remember { mutableStateOf(false) }
     var startWhenReady by remember { mutableStateOf(false) }
     val startRef = remember { arrayOf<() -> Unit>({}) }
 
@@ -429,12 +430,16 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 SelfOption("Sesim", selfVoice, { selfVoice = !selfVoice }) { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
                 Spacer(Modifier.height(12.dp))
                 SelfOption("Yüzüm", selfFace, { selfFace = !selfFace }) { selfFace = true; facePicker.launch(arrayOf("image/*")) }
+                Spacer(Modifier.height(12.dp))
+                FramedButton("Ses kayıtlarım", Modifier.fillMaxWidth().height(48.dp)) { voiceLib = true }
                 Spacer(Modifier.height(20.dp))
                 FramedButton("Tamam", Modifier.fillMaxWidth().height(48.dp)) { selfMenu = false }
             }
         },
         confirmButton = {}
     )
+
+    if (voiceLib) VoiceLibraryDialog(token) { voiceLib = false }
 
     fun download(job: DubJob) {
         downloading = job.id

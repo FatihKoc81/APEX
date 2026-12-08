@@ -1,5 +1,6 @@
 import { saveSelfVoiceToKaggle, ensureSelfVoice } from "./selfvoice.js";
 import { ownVoiceConfigured, syncOwnVoice } from "./ownvoice.js";
+import { importAllVoices, listSamples } from "./voicelib.js";
 import dotenv from "dotenv";
 dotenv.config();
 import { createApp, VERSION } from "./app.js";
@@ -13,7 +14,13 @@ const port = Number(process.env.PORT || 8787);
 // …and hand it once to ses-klonu-kaggle.yml, which keeps it as the private Kaggle dataset <user>/apex-ses-klonu.
 if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || process.env.SES_KLONU_KEY)) setTimeout(() => { void saveSelfVoiceToKaggle(); }, 15_000);
 // APEX Ses (Modal GPU): the owner's recording + saved pieces are sent once per version.
-if (process.env.NODE_ENV !== "test" && ownVoiceConfigured()) setTimeout(() => { void ensureSelfVoice().then(() => syncOwnVoice()); }, 20_000);
+// Owner 2026-12-08: every recording of his voice (own file, ElevenLabs samples) goes into the library once; then APEX Ses gets them.
+if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || process.env.SES_KLONU_KEY)) setTimeout(() => {
+  void ensureSelfVoice()
+    .then(async () => { if (!(await listSamples()).some(s => s.source !== "app")) await importAllVoices(); })
+    .catch(() => undefined)
+    .then(() => { if (ownVoiceConfigured()) void syncOwnVoice(); });
+}, 20_000);
 createApp().listen(port, () => {
   const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
   log.info("server.started", { port, version: VERSION, providers: configured, enrollmentConfigured: Boolean(process.env.APEX_ENROLLMENT_CODE?.trim()) });

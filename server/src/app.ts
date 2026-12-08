@@ -19,6 +19,7 @@ import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideoStream, startDub } from "./dubbing.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
+import { addSample, deleteSample, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
@@ -469,6 +470,52 @@ export function createApp() {
     try { return res.json({ saved: await syncSelfVoice() }); }
     catch (e: any) { return res.status(e?.status || 502).json({ error: e?.message || "Ses kaydı alınamadı", code: e?.code || "voice_sync_failed" }); }
   });
+  // The owner's voice library (owner 2026-12-08): recordings from the app, his own file and every ElevenLabs sample.
+  app.get("/voice/samples", requireDevice, async (_req, res) => {
+    try { return res.json({ samples: await listSamples(), used: (await materialList()).length }); }
+    catch { return res.status(502).json({ error: "Ses kayıtları okunamadı", code: "voice_lib_failed" }); }
+  });
+  app.post("/voice/samples", requireDevice, rateLimit({ name: "voice-samples", windowMs: 60 * 60_000, max: 30, key: deviceKey }),
+    express.raw({ type: () => true, limit: "26mb" }), async (req, res) => {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const mimeType = String(req.headers["content-type"] || "audio/mpeg").split(";")[0].trim();
+      let name = "";
+      try { name = decodeURIComponent(String(req.headers["x-apex-name"] || "")); } catch { /* plain */ }
+      try {
+        const { sample, added } = await addSample(body, { name, mimeType, source: "app" });
+        if (added) {
+          void syncOwnVoice();
+          void pushToEleven(body, mimeType, sample.name).then(ok => ok ? markSample(sample.id, { eleven: true }) : undefined).catch(() => undefined);
+        }
+        return res.status(added ? 201 : 200).json({ sample, added });
+      } catch (e: any) {
+        return res.status(e?.status || 507).json({ error: e?.status ? e.message : "Ses kaydı saklanamadı", code: e?.code || "voice_lib_failed" });
+      }
+    });
+  app.delete("/voice/samples/:id", requireDevice, async (req, res) => {
+    const ok = await deleteSample(String(req.params.id)).catch(() => false);
+    if (!ok) return res.status(404).json({ error: "Kayıt bulunamadı", code: "not_found" });
+    void syncOwnVoice();
+    return res.json({ ok: true });
+  });
+  app.post("/voice/samples/import", requireDevice, rateLimit({ name: "voice-import", windowMs: 60 * 60_000, max: 6, key: deviceKey }), async (_req, res) => {
+    try { const r = await importAllVoices(); void syncOwnVoice(); return res.json(r); }
+    catch { return res.status(502).json({ error: "Sesler alınamadı", code: "voice_import_failed" }); }
+  });
+  // The same list for the dub runner (index 0 = voice.bin); it picks the sample that suits the video (media/voice_match.py).
+  app.get("/dub/voice/:key/samples", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    return res.json({ items: (await materialList()).map((m, i) => ({ i, kind: m.kind })) });
+  });
+  app.get("/dub/voice/:key/sample/:i", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    const item = /^[a-f0-9]{32}$/.test(id) && peekVoiceLink(id) ? (await materialList())[Number(req.params.i)] : undefined;
+    const audio = item ? await materialAudio(item) : null;
+    if (!audio) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    res.setHeader("content-type", "application/octet-stream"); res.setHeader("cache-control", "no-store");
+    return res.end(audio);
+  });
   // Voice references from ElevenLabs results (owner 2026-12-08): the runner posts one, APEX's own clone reads them all.
   app.post("/dub/voice/:key/ref", rateLimit({ name: "dub-voice-ref", windowMs: 60_000, max: 10, key: req => String(req.ip) }),
     express.raw({ type: () => true, limit: "8mb" }), async (req, res) => {
@@ -487,11 +534,12 @@ export function createApp() {
   });
   app.post("/dub/voice/:key/speak", rateLimit({ name: "dub-voice-speak-post", windowMs: 60_000, max: 600, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);
+    const ref = Number.isInteger(req.body?.ref) && req.body.ref >= 0 && req.body.ref < 12 ? Number(req.body.ref) : undefined;
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz metin", code: "invalid_request" });
     try {
-      const wav = await speakOwn(text, { format: "wav", timeoutMs: 170_000 });
+      const wav = await speakOwn(text, { format: "wav", timeoutMs: 170_000, ref });
       res.setHeader("content-type", "audio/wav"); res.setHeader("cache-control", "no-store");
       return res.send(wav);
     } catch (e: any) {

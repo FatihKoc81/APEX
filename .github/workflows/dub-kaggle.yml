@@ -167,14 +167,15 @@ jobs:
           if [ -f srcdata/face.img ]; then
             python -m pip install -q insightface onnxruntime opencv-python-headless && FACE=(--face srcdata/face.img)
           fi
-          # ElevenLabs'in önceki sonuçlarından saklanan sesin (sunucu bağlantısıyla gelen kendi ses işlerinde).
+          # Sahibinin ses kütüphanesi (sahip 2026-12-08): uygulamadan eklenen kayıtlar, ElevenLabs örnekleri ve sonuçları.
+          # Sunucudaki sırayla 1.bin, 2.bin …; dub_clone videonun söyleyişine en yakın olanı tını örneği yapar (voice_match).
           EXTRA=()
-          if [ "$SELF_VOICE" = "eleven" ] && [[ "$VOICE_URL" == https://*/dub/voice/* ]]; then
-            mkdir -p srcdata/refs
-            for slot in $(curl -sf --max-time 30 "$VOICE_URL/refs" | python -c "import json,sys; print(' '.join(str(r['slot']) for r in json.load(sys.stdin)['refs']))" 2>/dev/null); do
-              curl -sf --max-time 120 -o "srcdata/refs/$slot.mp3" "$VOICE_URL/ref/$slot" && EXTRA+=(--voice-extra "srcdata/refs/$slot.mp3")
+          if [[ "$VOICE_URL" == https://*/dub/voice/* ]]; then
+            mkdir -p srcdata/lib
+            for i in $(curl -sf --max-time 30 "$VOICE_URL/samples" | python -c "import json,sys; print(' '.join(str(x['i']) for x in json.load(sys.stdin)['items'] if x['i'] > 0))" 2>/dev/null); do
+              curl -sf --max-time 120 -o "srcdata/lib/$i.bin" "$VOICE_URL/sample/$i" && EXTRA+=(--voice-extra "srcdata/lib/$i.bin")
             done
-            echo "Önceki ElevenLabs sonuçlarından ses parçası: $(( ${#EXTRA[@]} / 2 ))"
+            echo "Ses kütüphanesinden kayıt: $(( ${#EXTRA[@]} / 2 ))"
           fi
           LANG_ARG=(); [ -n "$SOURCE_LANG" ] && LANG_ARG=(--source-lang "$SOURCE_LANG")
           dub() {

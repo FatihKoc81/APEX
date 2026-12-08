@@ -460,6 +460,19 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   50 % recording + 50 % mean of the pieces (timbre prompt stays the recording). Unit tests only for the reference path. Real
   improvement beyond this needs fine-tuning on the collected pieces (not done).
 
+- Owner voice library (owner 2026-12-08: "ses kayıtlarımı ekleyeyim, ElevenLabs'teki ve başka yerdeki seslerimi al, her videoya uygun
+  tonu ayarlayan bir sistem yap, APEX'e ekle"): `server/src/voicelib.ts`, R2 `voice/lib/<sha16>` + `voice/lib.json` (≤ `VOICE_LIB_MAX` 40,
+  25 MB each, same audio kept once). Sources: app recordings (`POST /voice/samples`, raw body, `x-apex-name`; also pushed to the owner's
+  ElevenLabs voice via `/voices/<id>/edit`, best effort, `eleven: true` when it worked), the owner file, the saved recording and every
+  sample of his own ElevenLabs voices (`POST /voice/samples/import`; run once at start when the library has none). `GET /voice/samples`,
+  `DELETE /voice/samples/:id`. `materialList` fixes one order (0 = voice.bin, library newest first, then ElevenLabs result pieces, ≤ 12)
+  shared by Modal (`syncOwnVoice`) and the runner (`GET /dub/voice/<link>/samples`, `/sample/<i>` → `srcdata/lib/<i>.bin`).
+  Per video `media/voice_match.py` compares the video's speech (Whisper segments of the Demucs vocals) with every recording —
+  intonation spread, loudness dynamics, brightness, speech density — and the closest one becomes Chatterbox's timbre prompt; the
+  speaker signature stays the blend of all. The GPU path sends that index as `ref` to `/speak` (Modal prepares conds per prompt lazily).
+  App: "Ses kayıtlarım" in the "Benim sesim ve yüzüm" dialog (`VoiceLibrary.kt`: record ≤ 3 min AAC 44.1 kHz, add a file, pull from
+  ElevenLabs, list, delete). Unit tests only; ElevenLabs edit permission and the real matching on a dub not yet verified.
+
 - APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
   idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
   Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest

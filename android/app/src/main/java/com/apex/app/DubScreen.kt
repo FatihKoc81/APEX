@@ -396,19 +396,11 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 Text("Ses: ElevenLabs'teki kaydın" + (voiceRef?.let { " (yedek: " + pickedName(context, it) + ")" } ?: ""), color = TextMuted, fontSize = 13.sp)
                 Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "APEX'teki fotoğrafın"), color = TextMuted, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                    FramedButton((if (selfVoice) "✓ " else "") + "Sesim", Modifier.width(128.dp), selected = selfVoice) { selfVoice = !selfVoice }
-                    FramedButton("Yedek seç", Modifier.width(128.dp)) { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
-                }
+                SelfOption("Sesim", selfVoice, { selfVoice = !selfVoice }) { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
                 Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                    FramedButton((if (selfFace) "✓ " else "") + "Yüzüm", Modifier.width(128.dp), selected = selfFace) { selfFace = !selfFace }
-                    FramedButton("Yedek seç", Modifier.width(128.dp)) { selfFace = true; facePicker.launch(arrayOf("image/*")) }
-                }
+                SelfOption("Yüzüm", selfFace, { selfFace = !selfFace }) { selfFace = true; facePicker.launch(arrayOf("image/*")) }
                 Spacer(Modifier.height(20.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    FramedButton("Tamam", Modifier.width(128.dp)) { selfMenu = false }
-                }
+                FramedButton("Tamam", Modifier.fillMaxWidth().height(48.dp)) { selfMenu = false }
             }
         },
         confirmButton = {}
@@ -579,6 +571,23 @@ internal fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
             Icon(icon, contentDescription = null, tint = if (active) AccentBlue else TextMain, modifier = Modifier.size(26.dp))
             Spacer(Modifier.height(8.dp)); Text(title, color = TextMain, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** Owner 2026-12-08: full-width framed toggle ("✓ Sesim") with its "Yedek seç" button inside on the right. */
+@Composable
+private fun SelfOption(label: String, selected: Boolean, onToggle: () -> Unit, onPick: () -> Unit) {
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).clip(shape)
+            .background(if (selected) AccentBlue.copy(alpha = 0.22f) else Color.Transparent)
+            .border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
+            .clickable(onClick = onToggle).padding(start = 18.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text((if (selected) "✓ " else "") + label, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        FramedButton("Yedek seç", onClick = onPick)
     }
 }
 

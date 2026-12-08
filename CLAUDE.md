@@ -465,7 +465,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest
   ElevenLabs pieces) is posted once per version by `server/src/ownvoice.ts` (`syncOwnVoice`, at start and after every new piece;
   Modal Dict `apex-ses`; 409 from /speak → resend). Auth = `HERETIC_API_KEY` (Modal secret `apex-heretic-key`); URL default
-  `https://fatihkoc7--apex-ses-voicegen-web.modal.run` (`APEX_VOICE_URL`), `APEX_VOICE_OWN=false` turns it off. Uses:
+  `https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run` (`APEX_VOICE_URL`), `APEX_VOICE_OWN=false` turns it off. Uses:
   `/voice/tts` answers in the owner's voice (`x-apex-voice: own`) if the GPU answers within `APEX_VOICE_OWN_TIMEOUT_MS` (7000),
   else OpenAI as before; `/chat {voice:true}` wakes it. Dub: `GET/POST /dub/voice/<link>/speak` (link not used up) → own step
   passes `--voice-remote` (`RemoteVoices`, wav per line) and skips the CPU Chatterbox install; GPU failure → same clone on CPU.

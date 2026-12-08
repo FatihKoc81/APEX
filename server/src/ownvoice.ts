@@ -7,7 +7,7 @@ import { log } from "./logger.js";
 import { listVoiceRefs, selfVoiceAudio, voiceRefAudio } from "./selfvoice.js";
 
 export const OWN_REFS_SENT = 8;
-const DEFAULT_URL = "https://fatihkoc7--apex-ses-voicegen-web.modal.run";
+const DEFAULT_URL = "https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run";
 
 export function ownVoiceUrl(): string { return (process.env.APEX_VOICE_URL?.trim() || DEFAULT_URL).replace(/\/+$/, ""); }
 export function ownVoiceConfigured(): boolean {

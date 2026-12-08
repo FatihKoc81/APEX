@@ -180,7 +180,10 @@ test("GET /dub/:id/video streams a 400 MB artifact from disk instead of refusing
   github = (c: Call) => c.url.includes("/actions/runs/7/artifacts")
     ? json({ artifacts: [{ id: 99, name: `dublaj-${ID}`, expired: false, size_in_bytes: 400 * 1024 * 1024 }] })
     : c.url.endsWith("/actions/artifacts/99/zip") ? new Response(zipOf("video_dublaj.mp4", big, false)) : base(c);
-  const r = await api(`/dub/${ID}/video`);
+  const auto = await api(`/dub/${ID}/video`);
+  assert.equal(auto.status, 410);
+  assert.equal((await auto.json()).code, "dub_skipped");
+  const r = await api(`/dub/${ID}/video?full=1`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("content-length"), String(big.length));
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), big);

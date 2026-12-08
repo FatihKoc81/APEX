@@ -210,11 +210,16 @@ export async function streamArtifactFile(artifactId: number, name: string, notFo
   } catch (err) { drop(); throw err; }
 }
 
-export async function dubVideoStream(id: string): Promise<VideoStream> {
+// Owner 2026-12-08 ("413 MB'lık dublaj indirme takıldı, iptal et, indirmesin"): background saves skip videos above
+// DUB_AUTO_MAX_MB (old pre-720p dubs); only an explicit "İndir" (?full=1) still streams them.
+const autoMaxBytes = () => Number(process.env.DUB_AUTO_MAX_MB || 200) * 1024 * 1024;
+
+export async function dubVideoStream(id: string, full = false): Promise<VideoStream> {
   const run = await findRun(id);
   if (!run || run.status !== "completed" || run.conclusion !== "success") throw new DubError(409, "dub_not_ready", "Dublaj henüz hazır değil.");
   const artifact = await findArtifact(run.id, id);
   if (!artifact) throw new DubError(410, "dub_expired", "Video bulunamadı veya süresi doldu (7 gün saklanır).");
   if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "dub_too_large", "Video 2 GB'tan büyük.");
+  if (!full && artifact.size_in_bytes > autoMaxBytes()) throw new DubError(410, "dub_skipped", "Video çok büyük; otomatik indirilmedi.");
   return streamArtifactFile(artifact.id, "video_dublaj.mp4", new DubError(502, "dub_video_missing", "Artifact içinde video yok."));
 }

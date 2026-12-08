@@ -559,7 +559,7 @@ export function createApp() {
     const id = String(req.params.id);
     if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
     try {
-      const video = await dubVideoStream(id);
+      const video = await dubVideoStream(id, req.query.full === "1");
       res.setHeader("content-type", "video/mp4");
       res.setHeader("content-disposition", `attachment; filename="dublaj-${id}.mp4"`);
       res.setHeader("content-length", String(video.size));

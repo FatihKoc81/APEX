@@ -42,7 +42,8 @@ class DubSaveWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     }
                 }
             } catch (e: ApiException) {
-                if (e.status == 401 || e.status == 404 || e.status == 410) return Result.failure()
+                if (e.status == 410) { markDubSaved(prefs, id); return Result.success() }
+                if (e.status == 401 || e.status == 404) return Result.failure()
                 return Result.retry()
             } catch (_: Exception) { return Result.retry() }
             delay(30_000)

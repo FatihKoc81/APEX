@@ -201,7 +201,8 @@ internal fun pickedName(context: Context, uri: Uri): String =
     }?.replace('/', '_') ?: "video.mp4"
 
 /** Downloads the dubbed video into Movies/APEX and returns its content URI (Android 10+). */
-private fun downloadDub(context: Context, token: String, id: String): Uri = downloadToMovies(context, token, "/dub/$id/video", "APEX-dublaj-$id.mp4")
+private fun downloadDub(context: Context, token: String, id: String, full: Boolean = false): Uri =
+    downloadToMovies(context, token, "/dub/$id/video" + (if (full) "?full=1" else ""), "APEX-dublaj-$id.mp4")
 
 /** Streams an MP4 from the API into Movies/APEX and returns its content URI (Android 10+). */
 internal fun downloadToMovies(context: Context, token: String, path: String, displayName: String): Uri {
@@ -439,7 +440,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         downloading = job.id
         scope.launch {
             try {
-                val uri = withContext(Dispatchers.IO) { autoSaveDub(context, prefs, token, job.id) ?: downloadDub(context, token, job.id) }
+                val uri = withContext(Dispatchers.IO) { downloadDub(context, token, job.id, full = true).also { markDubSaved(prefs, job.id) } }
                 toast("Kaydedildi: Filmler/APEX")
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (e: android.content.ActivityNotFoundException) {

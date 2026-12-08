@@ -49,7 +49,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: |
+            3.11
+            3.12
       - name: Kaggle aracını kur
         env:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -81,10 +83,51 @@ jobs:
           sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
           if [ -n "$YT_COOKIES" ]; then printf '%s\n' "$YT_COOKIES" > "$RUNNER_TEMP/yt-cookies.txt"; export YT_COOKIES_FILE="$RUNNER_TEMP/yt-cookies.txt"; fi
           python scripts/kaggle_job.py stage --out srcdata
+      # Sahip 2026-12-08 ("ElevenLabs'e bağımlı kalmayalım, klonumuz bir defa kaydedilsin, oradan üretsin"): APEX'in kendi
+      # ses klonu. Sahibinin kayıtlı sesi (Render'daki şifreli kayıt → voice.bin) örnek alınır; Whisper + çeviri + Chatterbox
+      # Multilingual (MIT, açık model) bu makinenin CPU'sunda, ücretsiz. Olmazsa ElevenLabs, o da olmazsa Kaggle.
+      # vars.SELF_VOICE_ENGINE=eleven → eski sıra (önce ElevenLabs).
+      - name: Kendi ses klonunla dublaj (APEX, CPU)
+        id: own
+        if: (inputs.voice_url != '' || inputs.self_voice == 'eleven') && vars.SELF_VOICE_ENGINE != 'eleven'
+        timeout-minutes: 200
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_LANG: ${{ inputs.source_lang }}
+          DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
+          SELF_CPU_MAX_SECONDS: ${{ vars.SELF_CPU_MAX_SECONDS || '900' }}
+        run: |
+          [ -f srcdata/voice.bin ] || { echo "Kayıtlı ses örneği yok; ElevenLabs/Kaggle denenecek."; exit 0; }
+          SRC="$SOURCE_URL"; [ -f srcdata/source.mp4 ] && SRC=srcdata/source.mp4
+          if [ -f srcdata/source.mp4 ]; then
+            DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 srcdata/source.mp4 | cut -d. -f1)
+            if [ "${DUR:-0}" -gt "$SELF_CPU_MAX_SECONDS" ]; then echo "Video $DUR sn: CPU için uzun, ElevenLabs/Kaggle denenecek."; exit 0; fi
+          fi
+          set -o pipefail
+          python -m pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu \
+            && python -m pip install -q demucs==4.0.1 soundfile faster-whisper==1.1.1 edge-tts==7.3.1 numpy \
+            && python3.11 -m venv "$RUNNER_TEMP/cb" \
+            && "$RUNNER_TEMP/cb/bin/pip" install -q torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
+            && "$RUNNER_TEMP/cb/bin/pip" install -q chatterbox-tts==0.1.7 requests "setuptools<81" \
+            || { echo "::warning::Ses klonu kurulamadı; ElevenLabs/Kaggle denenecek."; exit 0; }
+          FACE=()
+          if [ -f srcdata/face.img ]; then
+            python -m pip install -q insightface onnxruntime opencv-python-headless && FACE=(--face srcdata/face.img)
+          fi
+          LANG_ARG=(); [ -n "$SOURCE_LANG" ] && LANG_ARG=(--source-lang "$SOURCE_LANG")
+          if DUB_OUTPUT_DIR=kout/output DUB_ORIGINAL_VOLUME=0 python dub_clone.py "$SRC" --izinli --whisper-model small \
+               --voice-engine chatterbox --chatterbox-python "$RUNNER_TEMP/cb/bin/python" --voice-ref srcdata/voice.bin \
+               "${LANG_ARG[@]}" "${FACE[@]}" && [ -f kout/output/video_dublaj.mp4 ]; then
+            echo "Video senin klonlanmış sesinle hazır (APEX ses klonu, ElevenLabs kullanılmadı)."
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -rf kout/output; echo "::warning::APEX ses klonu olmadı; ElevenLabs/Kaggle denenecek."
+          fi
       # İsteğe bağlı (sahip 2026-12-01): ELEVENLABS_API_KEY secret'ı varsa önce ElevenLabs Dubbing denenir (GPU gerekmez);
       # anahtar yoksa, kota dolduysa ya da hata olursa ücretsiz Kaggle GPU dublajına geçilir.
       - name: ElevenLabs ile dublaj (anahtar varsa)
         id: eleven
+        if: steps.own.outputs.ok != 'true'
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           SOURCE_URL: ${{ inputs.source_url }}
@@ -124,7 +167,7 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else cat kout/output/uyari.txt 2>/dev/null || true; rm -rf kout/output; echo "::warning::CPU'da yüz değişmedi, Kaggle deneniyor"; fi
       - name: Kaynağı Kaggle'a yükle (özel veri seti)
-        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.src.outputs.dataset != ''
+        if: steps.own.outputs.ok != 'true' && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.src.outputs.dataset != ''
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -132,7 +175,7 @@ jobs:
           kaggle datasets create -p srcdata -q
           python scripts/kaggle_job.py wait-dataset "${{ steps.src.outputs.dataset }}"
       - name: Kaggle işini hazırla
-        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
+        if: steps.own.outputs.ok != 'true' && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         id: build
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
@@ -157,19 +200,19 @@ jobs:
           fi
           python scripts/kaggle_job.py build --out kernel
       - name: Kaggle GPU'ya gönder
-        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
+        if: steps.own.outputs.ok != 'true' && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: kaggle kernels push -p kernel
       - name: Kaggle GPU'da dublaj (uzun sürer)
-        if: steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
+        if: steps.own.outputs.ok != 'true' && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true'
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: python scripts/kaggle_job.py wait "${{ steps.build.outputs.kernel_id }}"
       - name: Sonucu indir
-        if: always() && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.build.outputs.kernel_id != ''
+        if: always() && steps.own.outputs.ok != 'true' && steps.eleven.outputs.ok != 'true' && steps.face.outputs.ok != 'true' && steps.build.outputs.kernel_id != ''
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}

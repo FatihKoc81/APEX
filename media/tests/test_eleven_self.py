@@ -109,6 +109,28 @@ class ElevenSelfTests(unittest.TestCase):
         self.assertEqual(float(seen["DUB_ORIGINAL_VOLUME"]), 0.0)
         self.assertEqual(seen["DUB_MAX_SPEEDUP"], "1.2")
 
+    def test_local_language_passes_samples_not_a_path(self):
+        import sys as _sys, types, wave
+        from unittest import mock
+        seen = {}
+        class Model:
+            def __init__(self, *a, **k): pass
+            def transcribe(self, audio):
+                seen["audio"] = audio; return [], types.SimpleNamespace(language="tr")
+        def fake_run(cmd):
+            with wave.open(cmd[-1], "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 1600)
+        with mock.patch.dict(_sys.modules, {"faster_whisper": types.SimpleNamespace(WhisperModel=Model)}), \
+                mock.patch.object(es, "run", side_effect=fake_run):
+            self.assertEqual(es.local_language("v.mp4"), "tr")
+        self.assertNotIsInstance(seen["audio"], str)
+
+    def test_runner_language_reads_dublaj_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "dublaj.json").write_text('{"source_language": "tr"}')
+            self.assertEqual(es.runner_language(Path(d, "video_dublaj.mp4")), "tr")
+            self.assertEqual(es.runner_language(Path(d, "yok", "v.mp4")), "")
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

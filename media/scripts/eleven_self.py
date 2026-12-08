@@ -130,8 +130,14 @@ def local_language(video):
     try:
         from faster_whisper import WhisperModel
         tmp = Path(tempfile.mkdtemp(prefix="lang_")) / "a.wav"
-        run(["ffmpeg", "-y", "-t", "30", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", str(tmp)])
-        _, info = WhisperModel("tiny", device="cpu", compute_type="int8").transcribe(str(tmp))
+        run(["ffmpeg", "-y", "-t", "30", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)])
+        # Dosya yolu verilirse faster-whisper PyAV 15 ile çöküyor (metadata_errors): örnekleri kendimiz veriyoruz.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from dub_pipeline import read_wav16k
+        samples = read_wav16k(tmp)
+        if samples is None:
+            raise RuntimeError("ses okunamadı")
+        _, info = WhisperModel("tiny", device="cpu", compute_type="int8").transcribe(samples)
         code = (info.language or "").lower()
         print("Dil (Whisper): %s" % (code or "?"), flush=True)
         return code
@@ -158,6 +164,14 @@ def runner_dub(video, tmp, source_lang="", runner=subprocess.run):
         print("Türkçe dublaj burada olmadı (kod %s)." % r.returncode, flush=True)
         return None
     return out
+
+
+def runner_language(dubbed):
+    """dub_pipeline'ın yazdığı dublaj.json'daki kaynak dil; yoksa ""."""
+    try:
+        return json.loads((Path(dubbed).parent / "dublaj.json").read_text(encoding="utf-8")).get("source_language", "")
+    except (OSError, ValueError):
+        return ""
 
 
 def mix_cmd(video, voice_track, dst, original_volume=None):
@@ -197,9 +211,15 @@ def convert(src, out, source_lang="", k=None):
             # ElevenLabs Dubbing yok (izin/kredi): Türkçe dublaj bu makinede (Whisper + LLM çeviri + edge-tts),
             # ses sonra yine sahibinin sesine çevrilir. Kaggle GPU sırası beklenmez.
             print("ElevenLabs dublajı yok; Türkçe dublaj burada hazırlanıyor (Whisper + çeviri).", flush=True)
-            video = runner_dub(video, out.parent / "runner_tr", source_lang)
-            if video is None:
+            dubbed = runner_dub(video, out.parent / "runner_tr", source_lang)
+            if dubbed is None:
                 return False
+            if runner_language(dubbed) == "tr":
+                # Video aslında Türkçeymiş: yeniden seslendirme yok, sahibinin konuşması aynı hızda yalnız sesine çevrilir.
+                print("Video Türkçe çıktı: dublaj atlanıyor, yalnız ses senin sesine çevriliyor.", flush=True)
+                source_lang = "tr"
+            else:
+                video = dubbed
     work = Path(tempfile.mkdtemp(prefix="eleven_self_"))
     run(["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])

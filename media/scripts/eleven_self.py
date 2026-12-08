@@ -102,8 +102,20 @@ def run(cmd):
     subprocess.run(cmd, check=True, capture_output=True)
 
 
-def speech_to_speech(chunk, dst, voice_id, k, req=None):
-    body, ctype = ed.multipart({"model_id": STS_MODEL, "remove_background_noise": "true"}, "audio", chunk)
+# Sahip 2026-12-08 ("benim sesim ne kadar gür, ne kadar net; dublajdaki ton hiç benzemiyor"): benzerlik en üstte,
+# konuşmacı güçlendirme açık; Demucs'tan geçmiş konuşmaya ikinci kez gürültü temizliği yapılmaz (sesi inceltiyordu).
+STS_SETTINGS = {"stability": float(os.environ.get("SELF_STS_STABILITY", "0.45")),
+                "similarity_boost": float(os.environ.get("SELF_STS_SIMILARITY", "1.0")),
+                "style": 0.0, "use_speaker_boost": True}
+# Gür ve net: hafif sıkıştırma + -14 LUFS (konuşma, müziğin önünde duyulur).
+VOICE_FILTER = os.environ.get("SELF_VOICE_FILTER",
+                              "highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80:makeup=2,"
+                              "loudnorm=I=-14:TP=-1.5:LRA=9")
+
+
+def speech_to_speech(chunk, dst, voice_id, k, req=None, denoise=True):
+    body, ctype = ed.multipart({"model_id": STS_MODEL, "remove_background_noise": "true" if denoise else "false",
+                                "voice_settings": json.dumps(STS_SETTINGS)}, "audio", chunk)
     body = body.replace(b"Content-Type: video/mp4", b"Content-Type: audio/mpeg")
     with (req or ed._req)("POST", "/speech-to-speech/%s?output_format=mp3_44100_128" % voice_id, k, body,
                           {"content-type": ctype}, timeout=900) as r:
@@ -362,7 +374,7 @@ def convert(src, out, source_lang="", k=None):
     speech = vocals or video
     # Müzik her zaman ORİJİNAL videodan gelir (Türkçe dublajda konuşma yeni, müzik aynı).
     music = music_of(vocals if video == original else isolate_vocals(original, work / "sep_orig"))
-    run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
+    run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))
     if not parts:
@@ -371,11 +383,12 @@ def convert(src, out, source_lang="", k=None):
     for i, p in enumerate(parts):
         print("Sesine çevriliyor %d/%d…" % (i + 1, len(parts)), flush=True)
         o = work / ("out_%03d.mp3" % i)
-        speech_to_speech(p, o, voice["voice_id"], k)
+        speech_to_speech(p, o, voice["voice_id"], k, denoise=vocals is None)
         outs.append(o)
     (work / "list.txt").write_text("".join("file '%s'\n" % o for o in outs))
     voice_track = work / "voice.mp3"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-c", "copy", str(voice_track)])
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-af", VOICE_FILTER,
+         "-ar", "48000", "-b:a", "192k", str(voice_track)])
     # Yalnız konuşulan anlar değişir; geri kalan orijinal ses (Türkçe videoda) aynen kalır.
     segments = speech_segments(speech) if video == original else None
     if segments is not None:

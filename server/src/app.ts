@@ -17,7 +17,7 @@ import { AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, S
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
-import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
+import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideoStream, startDub } from "./dubbing.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
@@ -559,11 +559,14 @@ export function createApp() {
     const id = String(req.params.id);
     if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
     try {
-      const video = await dubVideo(id);
+      const video = await dubVideoStream(id);
       res.setHeader("content-type", "video/mp4");
       res.setHeader("content-disposition", `attachment; filename="dublaj-${id}.mp4"`);
-      res.setHeader("content-length", String(video.length));
-      return res.end(video);
+      res.setHeader("content-length", String(video.size));
+      video.stream.on("error", () => res.destroy());
+      res.on("close", () => video.stream.destroy());
+      video.stream.pipe(res);
+      return;
     } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });
 
@@ -607,8 +610,11 @@ export function createApp() {
       const video = await videoFile(id);
       res.setHeader("content-type", "video/mp4");
       res.setHeader("content-disposition", `attachment; filename="video-${id}.mp4"`);
-      res.setHeader("content-length", String(video.length));
-      return res.end(video);
+      res.setHeader("content-length", String(video.size));
+      video.stream.on("error", () => res.destroy());
+      res.on("close", () => video.stream.destroy());
+      video.stream.pipe(res);
+      return;
     } catch (e) { return videoFail(res, e, (req as any).requestId); }
   });
 

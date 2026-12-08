@@ -102,7 +102,7 @@ internal fun isFinalDubState(s: DubJobStatus?) = s?.status == "done" || s?.statu
 internal fun isHttpsUrl(u: String) = Regex("^https://[^\\s/]+\\.[^\\s]+$").matches(u.trim())
 
 private val downloadHttp by lazy {
-    http.newBuilder().readTimeout(5, TimeUnit.MINUTES).callTimeout(20, TimeUnit.MINUTES).build()
+    http.newBuilder().readTimeout(5, TimeUnit.MINUTES).callTimeout(90, TimeUnit.MINUTES).build()
 }
 
 internal fun apiGet(path: String, token: String): JSONObject {
@@ -225,6 +225,45 @@ internal fun downloadToMovies(context: Context, token: String, path: String, dis
             resolver.delete(uri, null, null); throw e
         }
         uri
+    }
+}
+
+private const val DUB_SAVED_KEY = "dub_saved"
+private val dubSaving = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+internal fun isDubSaved(prefs: SharedPreferences, id: String) = prefs.getStringSet(DUB_SAVED_KEY, emptySet())!!.contains(id)
+
+private fun markDubSaved(prefs: SharedPreferences, id: String) {
+    prefs.edit().putStringSet(DUB_SAVED_KEY, prefs.getStringSet(DUB_SAVED_KEY, emptySet())!! + id).apply()
+}
+
+/**
+ * Owner 2026-12-08: "biter bitmez direk galeriye kaydetsin. Sormadan." Saves a finished dub into Movies/APEX
+ * once (pref `dub_saved`); returns the URI, or null when it is not ready, already saved or being saved.
+ */
+internal fun autoSaveDub(context: Context, prefs: SharedPreferences, token: String, id: String): Uri? {
+    if (isDubSaved(prefs, id) || !dubSaving.add(id)) return null
+    try {
+        val uri = downloadDub(context, token, id)
+        markDubSaved(prefs, id)
+        return uri
+    } finally { dubSaving.remove(id) }
+}
+
+/** App-wide watcher (MainActivity): every finished dub of the last 7 days goes to the gallery even with the panel closed. */
+internal suspend fun watchDubsForGallery(context: Context, prefs: SharedPreferences, token: String) {
+    while (true) {
+        val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+        for (job in loadDubJobs(prefs).filter { it.createdAt > week && !isDubSaved(prefs, it.id) }) {
+            try {
+                val o = withContext(Dispatchers.IO) { apiGet("/dub/${job.id}", token) }
+                if (o.optString("status") == "done" && o.optBoolean("videoReady")) {
+                    val uri = withContext(Dispatchers.IO) { autoSaveDub(context, prefs, token, job.id) }
+                    if (uri != null) android.widget.Toast.makeText(context, "Dublaj galeriye kaydedildi: Filmler/APEX", android.widget.Toast.LENGTH_LONG).show()
+                } else if (o.optString("status") == "failed") markDubSaved(prefs, job.id)
+            } catch (_: Exception) { }
+        }
+        delay(DUB_POLL_MS)
     }
 }
 
@@ -410,7 +449,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
         downloading = job.id
         scope.launch {
             try {
-                val uri = withContext(Dispatchers.IO) { downloadDub(context, token, job.id) }
+                val uri = withContext(Dispatchers.IO) { autoSaveDub(context, prefs, token, job.id) ?: downloadDub(context, token, job.id) }
                 toast("Kaydedildi: Filmler/APEX")
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (e: android.content.ActivityNotFoundException) {

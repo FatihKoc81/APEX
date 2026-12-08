@@ -4,14 +4,19 @@
 // from GitHub. Nothing is stored here: Render's disk is ephemeral, so the job id is carried in
 // the workflow run name ("Dublaj <id>") and every lookup asks GitHub.
 import { randomBytes } from "node:crypto";
-import { inflateRawSync } from "node:zlib";
+import { createInflateRaw, inflateRawSync } from "node:zlib";
+import { createReadStream, createWriteStream, promises as fsp } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 export const DUB_ID_RE = /^[a-f0-9]{12}$/;
 const repo = () => (process.env.DUB_GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
 const workflow = () => process.env.DUB_WORKFLOW || "dub-kaggle.yml";
 const ref = () => process.env.DUB_GITHUB_REF || "main";
 const token = () => (process.env.DUB_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
-const maxVideoBytes = () => Number(process.env.DUB_MAX_VIDEO_MB || 150) * 1024 * 1024;
+const maxVideoBytes = () => Number(process.env.DUB_MAX_VIDEO_MB || 2048) * 1024 * 1024;
 
 export class DubError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -142,7 +147,7 @@ export async function dubVideo(id: string): Promise<Buffer> {
   if (!run || run.status !== "completed" || run.conclusion !== "success") throw new DubError(409, "dub_not_ready", "Dublaj henüz hazır değil.");
   const artifact = await findArtifact(run.id, id);
   if (!artifact) throw new DubError(410, "dub_expired", "Video bulunamadı veya süresi doldu (7 gün saklanır).");
-  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "dub_too_large", "Video uygulamaya indirilemeyecek kadar büyük; GitHub Actions sayfasından indir.");
+  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "dub_too_large", "Video 2 GB'tan büyük.");
   // GitHub answers with a redirect to blob storage; fetch drops the Authorization header on the
   // cross-origin hop, so the token never leaves api.github.com.
   const res = await gh(`actions/artifacts/${artifact.id}/zip`);
@@ -151,4 +156,65 @@ export async function dubVideo(id: string): Promise<Buffer> {
   const video = extractFromZip(zip, "video_dublaj.mp4");
   if (!video) throw new DubError(502, "dub_video_missing", "Artifact içinde video yok.");
   return video;
+}
+
+export interface VideoStream { size: number; stream: Readable }
+
+/**
+ * Owner 2026-12-08 ("İndiremiyorum diyor. Demesin."): a dub of a phone video was 413 MB, too big to hold in
+ * Render's 512 MB memory. The artifact ZIP is streamed to the temp disk, the entry is streamed back out and
+ * the file is deleted when the stream ends.
+ */
+export async function streamArtifactFile(artifactId: number, name: string, notFound: DubError): Promise<VideoStream> {
+  const res = await gh(`actions/artifacts/${artifactId}/zip`);
+  if (!res.ok || !res.body) throw new DubError(502, "dub_download_failed", `Video indirilemedi (HTTP ${res.status}).`);
+  const file = join(tmpdir(), `apex-art-${randomBytes(8).toString("hex")}.zip`);
+  const drop = () => { fsp.unlink(file).catch(() => {}); };
+  try {
+    await pipeline(Readable.fromWeb(res.body as any), createWriteStream(file));
+    const fh = await fsp.open(file, "r");
+    try {
+      const { size } = await fh.stat();
+      const tailLen = Math.min(size, 65_557);
+      const tail = Buffer.alloc(tailLen);
+      await fh.read(tail, 0, tailLen, size - tailLen);
+      let e = -1;
+      for (let i = tailLen - 22; i >= 0; i--) if (tail.readUInt32LE(i) === 0x06054b50) { e = i; break; }
+      if (e < 0) throw new Error("Geçersiz ZIP");
+      const count = tail.readUInt16LE(e + 10), dirSize = tail.readUInt32LE(e + 12), dirOff = tail.readUInt32LE(e + 16);
+      const dir = Buffer.alloc(dirSize);
+      await fh.read(dir, 0, dirSize, dirOff);
+      let p = 0;
+      for (let n = 0; n < count; n++) {
+        if (dir.readUInt32LE(p) !== 0x02014b50) throw new Error("Geçersiz ZIP dizini");
+        const method = dir.readUInt16LE(p + 10), compSize = dir.readUInt32LE(p + 20), rawSize = dir.readUInt32LE(p + 24);
+        const nameLen = dir.readUInt16LE(p + 28), extraLen = dir.readUInt16LE(p + 30), commentLen = dir.readUInt16LE(p + 32);
+        const local = dir.readUInt32LE(p + 42);
+        const entryName = dir.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+        if (entryName === name || entryName.endsWith("/" + name)) {
+          const head = Buffer.alloc(30);
+          await fh.read(head, 0, 30, local);
+          if (head.readUInt32LE(0) !== 0x04034b50) throw new Error("Geçersiz ZIP kaydı");
+          const start = local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+          if (method !== 0 && method !== 8) throw new Error("Desteklenmeyen ZIP sıkıştırması");
+          if (compSize === 0) throw notFound;
+          const raw = createReadStream(file, { start, end: start + compSize - 1 });
+          const stream: Readable = method === 0 ? raw : raw.pipe(createInflateRaw());
+          stream.once("close", drop); raw.once("close", drop);
+          return { size: rawSize, stream };
+        }
+        p += 46 + nameLen + extraLen + commentLen;
+      }
+      throw notFound;
+    } finally { await fh.close(); }
+  } catch (err) { drop(); throw err; }
+}
+
+export async function dubVideoStream(id: string): Promise<VideoStream> {
+  const run = await findRun(id);
+  if (!run || run.status !== "completed" || run.conclusion !== "success") throw new DubError(409, "dub_not_ready", "Dublaj henüz hazır değil.");
+  const artifact = await findArtifact(run.id, id);
+  if (!artifact) throw new DubError(410, "dub_expired", "Video bulunamadı veya süresi doldu (7 gün saklanır).");
+  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "dub_too_large", "Video 2 GB'tan büyük.");
+  return streamArtifactFile(artifact.id, "video_dublaj.mp4", new DubError(502, "dub_video_missing", "Artifact içinde video yok."));
 }

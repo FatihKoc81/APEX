@@ -3,12 +3,12 @@
 // GitHub. Stateless like dubbing: the job id lives in the run name "Video <id>", the result in the
 // artifact "video-<id>".
 import { randomBytes } from "node:crypto";
-import { DubError, extractFromZip, gh, ghJson } from "./dubbing.js";
+import { DubError, type VideoStream, extractFromZip, gh, ghJson, streamArtifactFile } from "./dubbing.js";
 
 export const VIDEO_ID_RE = /^[a-f0-9]{12}$/;
 const workflow = () => process.env.VIDEO_WORKFLOW || "generate-video.yml";
 const ref = () => process.env.VIDEO_GITHUB_REF || process.env.DUB_GITHUB_REF || "main";
-const maxVideoBytes = () => Number(process.env.VIDEO_MAX_MB || 150) * 1024 * 1024;
+const maxVideoBytes = () => Number(process.env.VIDEO_MAX_MB || 2048) * 1024 * 1024;
 
 export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" | "kinetic"; imageUrl?: string }
 
@@ -73,18 +73,14 @@ export async function videoStatus(id: string): Promise<VideoStatus> {
   return { ...base, status: "done", videoReady: Boolean(await findArtifact(run.id, id)) };
 }
 
-export async function videoFile(id: string): Promise<Buffer> {
+export async function videoFile(id: string): Promise<VideoStream> {
   const run = await findRun(id);
   const usable = run?.status === "completed" && (run.conclusion === "success" || (run.conclusion === "failure" && await onlyPublishFailed(run.id)));
   if (!usable) throw new DubError(409, "video_not_ready", "Video henüz hazır değil.");
   const artifact = await findArtifact(run.id, id);
   if (!artifact) throw new DubError(410, "video_expired", "Video bulunamadı veya süresi doldu (7 gün saklanır).");
-  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "video_too_large", "Video uygulamaya indirilemeyecek kadar büyük; GitHub Actions sayfasından indir.");
-  const res = await gh(`actions/artifacts/${artifact.id}/zip`);
-  if (!res.ok) throw new DubError(502, "video_download_failed", `Video indirilemedi (HTTP ${res.status}).`);
-  const video = extractFromZip(Buffer.from(await res.arrayBuffer()), "video.mp4");
-  if (!video) throw new DubError(502, "video_missing", "Artifact içinde video yok.");
-  return video;
+  if (artifact.size_in_bytes > maxVideoBytes()) throw new DubError(413, "video_too_large", "Video 2 GB'tan büyük.");
+  return streamArtifactFile(artifact.id, "video.mp4", new DubError(502, "video_missing", "Artifact içinde video yok."));
 }
 
 // Hourly autopilot (APEX autopilot.yml): it makes a video every hour and uploads it to the owner's

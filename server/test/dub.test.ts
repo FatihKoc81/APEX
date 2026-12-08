@@ -174,6 +174,18 @@ test("GET /dub/:id/video streams the mp4 out of the artifact", async () => {
   assert.equal((await busy.json()).code, "dub_not_ready");
 });
 
+test("GET /dub/:id/video streams a 400 MB artifact from disk instead of refusing it", async () => {
+  const big = Buffer.alloc(3 * 1024 * 1024, 7);
+  const base = runs({ status: "completed", conclusion: "success" });
+  github = (c: Call) => c.url.includes("/actions/runs/7/artifacts")
+    ? json({ artifacts: [{ id: 99, name: `dublaj-${ID}`, expired: false, size_in_bytes: 400 * 1024 * 1024 }] })
+    : c.url.endsWith("/actions/artifacts/99/zip") ? new Response(zipOf("video_dublaj.mp4", big, false)) : base(c);
+  const r = await api(`/dub/${ID}/video`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-length"), String(big.length));
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), big);
+});
+
 test("POST /dub/upload stores the phone's video and serves it back for the workflow", async () => {
   const video = Buffer.alloc(50_000, 7);
   assert.equal((await realFetch(`${base}/dub/upload`, { method: "POST", headers: { "content-type": "video/mp4" }, body: video })).status, 401);

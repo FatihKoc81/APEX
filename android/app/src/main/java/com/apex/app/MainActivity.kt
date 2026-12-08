@@ -1113,6 +1113,8 @@ fun ApexHome() {
         if (klavyeYuk > 0 && count > 0) { kotlinx.coroutines.delay(120); listState.scrollToItem(count - 1, Int.MAX_VALUE / 2) }
     }
 
+    LaunchedEffect(deviceToken) { if (deviceToken.isNotBlank()) watchDubsForGallery(activity.applicationContext, prefs, deviceToken) }
+
     LaunchedEffect(deviceToken) {
         if (deviceToken.isNotBlank()) refreshProviders()
         else Thread {

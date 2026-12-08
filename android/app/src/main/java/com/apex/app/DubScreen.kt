@@ -233,7 +233,7 @@ private val dubSaving = java.util.Collections.synchronizedSet(mutableSetOf<Strin
 
 internal fun isDubSaved(prefs: SharedPreferences, id: String) = prefs.getStringSet(DUB_SAVED_KEY, emptySet())!!.contains(id)
 
-private fun markDubSaved(prefs: SharedPreferences, id: String) {
+internal fun markDubSaved(prefs: SharedPreferences, id: String) {
     prefs.edit().putStringSet(DUB_SAVED_KEY, prefs.getStringSet(DUB_SAVED_KEY, emptySet())!! + id).apply()
 }
 
@@ -250,21 +250,11 @@ internal fun autoSaveDub(context: Context, prefs: SharedPreferences, token: Stri
     } finally { dubSaving.remove(id) }
 }
 
-/** App-wide watcher (MainActivity): every finished dub of the last 7 days goes to the gallery even with the panel closed. */
-internal suspend fun watchDubsForGallery(context: Context, prefs: SharedPreferences, token: String) {
-    while (true) {
-        val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
-        for (job in loadDubJobs(prefs).filter { it.createdAt > week && !isDubSaved(prefs, it.id) }) {
-            try {
-                val o = withContext(Dispatchers.IO) { apiGet("/dub/${job.id}", token) }
-                if (o.optString("status") == "done" && o.optBoolean("videoReady")) {
-                    val uri = withContext(Dispatchers.IO) { autoSaveDub(context, prefs, token, job.id) }
-                    if (uri != null) android.widget.Toast.makeText(context, "Dublaj galeriye kaydedildi: Filmler/APEX", android.widget.Toast.LENGTH_LONG).show()
-                } else if (o.optString("status") == "failed") markDubSaved(prefs, job.id)
-            } catch (_: Exception) { }
-        }
-        delay(DUB_POLL_MS)
-    }
+/** App start (MainActivity): every unsaved dub of the last 7 days gets its background saver (`DubSaveWorker`). */
+internal fun watchDubsForGallery(context: Context, prefs: SharedPreferences, token: String) {
+    if (token.isBlank()) return
+    val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+    loadDubJobs(prefs).filter { it.createdAt > week && !isDubSaved(prefs, it.id) }.forEach { DubSaveWorker.enqueue(context, it.id) }
 }
 
 /** Source languages the tile cycles through ("" = detect automatically). */
@@ -402,7 +392,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 }
                 val label = if (file == null) url.trim() else pickedLabel
                 val job = DubJob(id, if (selfVoice || f != null) "🎭 " + label.substringAfterLast('/') else label, System.currentTimeMillis())
-                jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs)
+                jobs = listOf(job) + jobs; saveDubJobs(prefs, jobs); DubSaveWorker.enqueue(context.applicationContext, job.id)
                 statuses[id] = DubJobStatus("pending")
                 url = ""; picked = null; pickedLabel = ""; showJobs = true; toast("Dublaj başladı")
             } catch (e: Exception) { fail(e) } finally { busy = false; phase = null }

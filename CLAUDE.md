@@ -543,7 +543,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   final encode (`eleven_self.mix_cmd`, `dub_clone` face-only, `dub_pipeline` mux) scales the short side to ≤ 720
   (`SCALE_720`) with H.264 CRF 23 veryfast (`VIDEO_720`), AAC 160k. `GET /dub/:id/video` and `/video/:id/file` stream the
   artifact through the temp disk (`streamArtifactFile`, ≤ 2 GB) instead of buffering; the app saves every finished dub to
-  Movies/APEX by itself (`watchDubsForGallery`, pref `dub_saved`).
+  Movies/APEX by itself: one WorkManager `DubSaveWorker` per job (enqueued at start and for unsaved jobs of the last
+  7 days when the app opens; polls every 30 s, works with the app closed, notification "Dublaj galeriye kaydedildi",
+  pref `dub_saved`). The first in-app loop downloaded jobs one by one, so the old 413 MB job held up the new one.
 
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 

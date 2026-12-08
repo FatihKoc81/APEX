@@ -162,3 +162,52 @@ export async function saveSelfVoiceToKaggle(): Promise<boolean> {
     return true;
   } catch (e: any) { log.warn("selfvoice.kaggle_failed", { code: e?.code || "error" }); return false; }
 }
+
+// Owner 2026-12-08 ("ElevenLabs'in ürettiği sesleri de referans olarak sisteme entegre et ki sesimiz gelişsin"): every own-voice
+// dub ElevenLabs makes sends a clean piece of the owner's voice (Turkish, background removed) back here. APEX's own clone
+// (Chatterbox) averages the speaker embedding over the recording and these pieces. Kept in a ring of REFS_MAX slots in the store.
+const REFS_INDEX = "voice/refs.json";
+export const REFS_MAX = Math.max(1, Number(process.env.SELF_VOICE_REFS_MAX) || 12);
+export interface VoiceRef { slot: number; bytes: number; savedAt: string; source: string }
+interface RefsIndex { next: number; items: VoiceRef[] }
+
+async function refsIndex(): Promise<RefsIndex> {
+  const raw = await blobStore().get(REFS_INDEX);
+  try { const j = raw ? JSON.parse(raw.toString("utf8")) : null; if (j && Array.isArray(j.items)) return j; } catch { /* new */ }
+  return { next: 0, items: [] };
+}
+
+/** Newest first. */
+export async function listVoiceRefs(): Promise<VoiceRef[]> {
+  return (await refsIndex()).items.slice().sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+export async function addVoiceRef(audio: Buffer, source = "elevenlabs"): Promise<VoiceRef> {
+  const idx = await refsIndex();
+  const slot = idx.next % REFS_MAX;
+  const ref: VoiceRef = { slot, bytes: audio.length, savedAt: new Date().toISOString(), source };
+  await blobStore().put(`voice/refs/${slot}.mp3`, audio, "audio/mpeg");
+  idx.items = idx.items.filter(r => r.slot !== slot).concat(ref);
+  idx.next = (slot + 1) % REFS_MAX;
+  await blobStore().put(REFS_INDEX, Buffer.from(JSON.stringify(idx)), "application/json");
+  log.info("selfvoice.ref_saved", { slot, bytes: audio.length });
+  return ref;
+}
+
+export async function voiceRefAudio(slot: number): Promise<Buffer | null> {
+  if (!Number.isInteger(slot) || slot < 0 || slot >= REFS_MAX) return null;
+  return blobStore().get(`voice/refs/${slot}.mp3`);
+}
+
+/** A voice link is still valid (not expired), without using one of its downloads. At most `maxRefs` uploads per link. */
+const refUploads = new Map<string, number>();
+export function peekVoiceLink(id: string, forUpload = false, maxRefs = 2): boolean {
+  const own = id === selfVoiceKey();
+  const l = links.get(id);
+  if (!own && (!l || l.kind !== "voice" || l.until < Date.now())) return false;
+  if (!forUpload) return true;
+  const n = refUploads.get(id) || 0;
+  if (n >= maxRefs) return false;
+  refUploads.set(id, n + 1);
+  return true;
+}

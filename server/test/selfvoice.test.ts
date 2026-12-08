@@ -123,3 +123,30 @@ test("own-face dub hands the owner's encrypted photo to the workflow through a s
     assert.equal((await realFetch(link.replace("/face/", "/voice/"))).status, 404);   // a face link is not a voice link
   } finally { delete process.env.YUZ_FILE; delete process.env.SES_KLONU_KEY; }
 });
+
+test("ElevenLabs results are stored as voice references and served to the runner", async () => {
+  const { issueVoiceLink } = await import("../src/selfvoice.js");
+  const link = issueVoiceLink(base, 3600_000, 3);
+  const id = link.split("/").pop()!;
+  const piece = Buffer.alloc(8192, 3);
+  const post = (b: Buffer) => realFetch(`${base}/dub/voice/${id}/ref`, { method: "POST", headers: { "content-type": "audio/mpeg" }, body: b });
+  assert.equal((await post(Buffer.alloc(10))).status, 400);
+  assert.equal((await post(piece)).status, 201);
+  assert.equal((await post(piece)).status, 404);   // at most 2 uploads per link (the 400 counted too)
+  assert.equal((await realFetch(`${base}/dub/voice/${"0".repeat(32)}/ref`, { method: "POST", body: piece })).status, 404);
+  const list = await (await realFetch(`${base}/dub/voice/${id}/refs`)).json();
+  assert.equal(list.refs.length, 1);
+  const got = await realFetch(`${base}/dub/voice/${id}/ref/${list.refs[0].slot}`);
+  assert.equal(got.status, 200);
+  assert.equal(Buffer.from(await got.arrayBuffer()).length, piece.length);
+  // reading refs does not use up the link's downloads
+  for (let i = 0; i < 3; i++) assert.equal((await realFetch(`${base}/dub/voice/${id}`)).status, 200);
+  const me = await (await realFetch(`${base}/voice/self`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.equal(me.refs, 1);
+});
+
+test("voice reference ring keeps REFS_MAX slots", async () => {
+  const { addVoiceRef, listVoiceRefs, REFS_MAX } = await import("../src/selfvoice.js");
+  for (let i = 0; i < REFS_MAX + 3; i++) await addVoiceRef(Buffer.alloc(5000, i));
+  assert.equal((await listVoiceRefs()).length, REFS_MAX);
+});

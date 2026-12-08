@@ -446,6 +446,30 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   video second, frames detection-only, `DUB_FACE_DET`); Kaggle only if that fails; `wait` gives up after `KAGGLE_QUEUE_MINUTES`
   (45) queued. inswapper URL fixed (`models-3.0.0`; the old one was 404). CPU swap verified locally on a 20 s clip.
 
+- APEX's own voice clone (owner 2026-12-08: "ElevenLabs'e bağımlı mı kalacağız? Klonumuz bir defa kaydedilsin, oradan üretsin";
+  same day: "bedava hakkımız bitene kadar ElevenLabs, ürettiği sesler referans olsun ki sesimiz gelişsin"). Order for own-voice dubs
+  in `dub-kaggle.yml`: ElevenLabs first (free quota) → step "Kendi ses klonunla dublaj (APEX, CPU)" when it fails → Kaggle.
+  The own step runs `dub_clone.py --voice-ref srcdata/voice.bin` (the owner's stored recording `ses_klonu.enc`, served by Render)
+  on the GitHub runner CPU — Demucs, Whisper small, `DUB_LLM_API_KEY` translation, Chatterbox Multilingual (MIT) in a Python 3.11
+  venv (`$RUNNER_TEMP/cb`, CPU torch 2.6), face swap too when `face.img` exists. Verified 2026-12-08 on the 15 s fixture (run
+  47995359438, ~4.5 min, voicing 92 s CPU). Videos over `vars.SELF_CPU_MAX_SECONDS` (900) go to Kaggle; `vars.SELF_VOICE_ENGINE=apex`
+  skips ElevenLabs. References: after every successful ElevenLabs own-voice dub `eleven_self.save_reference` cuts ≤ 90 s of the
+  result (`kout/ses_referansi.mp3`) and the workflow posts it to `POST /dub/voice/<link>/ref` (≤ 2 per link) → R2 ring
+  `voice/refs/<0..11>.mp3` + `voice/refs.json` (`SELF_VOICE_REFS_MAX` 12). The own step downloads them (`GET …/refs`,
+  `…/ref/<slot>`, do not use up the link) as `--voice-extra`; `chatterbox_worker.blend_speaker` sets the speaker embedding to
+  50 % recording + 50 % mean of the pieces (timbre prompt stays the recording). Unit tests only for the reference path. Real
+  improvement beyond this needs fine-tuning on the collected pieces (not done).
+
+- APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
+  idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
+  Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest
+  ElevenLabs pieces) is posted once per version by `server/src/ownvoice.ts` (`syncOwnVoice`, at start and after every new piece;
+  Modal Dict `apex-ses`; 409 from /speak → resend). Auth = `HERETIC_API_KEY` (Modal secret `apex-heretic-key`); URL default
+  `https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run` (`APEX_VOICE_URL`), `APEX_VOICE_OWN=false` turns it off. Uses:
+  `/voice/tts` answers in the owner's voice (`x-apex-voice: own`) if the GPU answers within `APEX_VOICE_OWN_TIMEOUT_MS` (7000),
+  else OpenAI as before; `/chat {voice:true}` wakes it. Dub: `GET/POST /dub/voice/<link>/speak` (link not used up) → own step
+  passes `--voice-remote` (`RemoteVoices`, wav per line) and skips the CPU Chatterbox install; GPU failure → same clone on CPU.
+
 - Phone management (owner 2026-12-03: "Samsung telefonun yönetim emrini Termux yöntemiyle Apex'e ver"): `server/src/phone.ts`
   writes `queue/task.json` of the private repo `FatihKoc81/-TERMUX-COMMAND-BRIDGE` (`PHONE_BRIDGE_REPO`, token
   `PHONE_BRIDGE_TOKEN` or `GITHUB_TOKEN`) and waits ≤110 s (`PHONE_WAIT_MS`) for `results/<id>.json`; the phone's `agent.py`

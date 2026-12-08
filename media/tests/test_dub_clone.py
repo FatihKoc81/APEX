@@ -268,3 +268,58 @@ class AssignSpeakersDirTests(unittest.TestCase):
             n = dc.assign_speakers(segs, src, FakeVoices(), refs)
             self.assertEqual(n, 1)
             self.assertTrue(any(refs.glob("sig_*.wav")))
+
+
+class BlendSpeakerTests(unittest.TestCase):
+    def test_extra_refs_average_speaker_embedding(self):
+        import numpy as np
+
+        class T3:
+            speaker_emb = np.array([[3.0, 4.0]], dtype=np.float32)   # norm 5
+
+        class Conds:
+            t3 = T3()
+
+        class M(FakeModel):
+            def prepare_conditionals(self, path):
+                super().prepare_conditionals(path)
+                self.conds = Conds()
+
+        m = M()
+
+        class VE:
+            def embeds_from_wavs(self, wavs, sample_rate):
+                return np.array([[0.0, 5.0]] * len(wavs), dtype=np.float32)
+        m.ve = VE()
+        with tempfile.TemporaryDirectory() as d:
+            w = cw.Worker(m, fake_load, lambda t: [t], d)
+            r = w.handle({"op": "ref", "id": "0", "wavs": ["a_3"], "extra": ["e_2", "f_0.5", "g_3"]})
+            self.assertEqual(r["extra"], 2)   # the 0.5 s piece is too short
+            emb = Conds.t3.speaker_emb
+            self.assertEqual(emb.shape, (1, 2))
+            self.assertAlmostEqual(float(np.linalg.norm(emb)), 5.0, places=4)
+            self.assertGreater(emb[0, 1], 4.0)   # moved towards the extra pieces
+            self.assertEqual(w.handle({"op": "ref", "id": "1", "wavs": ["a_3"]})["extra"], 0)
+
+
+class RemoteVoicesTests(unittest.TestCase):
+    def test_lines_come_from_the_link_with_retries(self):
+        class R:
+            def __init__(self, code, content=b""):
+                self.status_code, self.content = code, content
+        answers = [R(502), R(200, b"RIFF" + b"\0" * 100)]
+        calls = []
+
+        def post(url, body):
+            calls.append((url, body))
+            return answers.pop(0)
+        v = dc.RemoteVoices("https://apex.example/dub/voice/abc/", post=post)
+        self.assertEqual(v.embed(["x.wav"], extra=["y.mp3"]), "self")
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "l.wav"
+            v.speak("Merhaba.", dst, 0)
+            self.assertEqual(dst.read_bytes()[:4], b"RIFF")
+        self.assertEqual(calls[0], ("https://apex.example/dub/voice/abc/speak", {"text": "Merhaba."}))
+        v2 = dc.RemoteVoices("https://x/dub/voice/k", post=lambda u, b: (_ for _ in ()).throw(OSError("ağ")), attempts=2)
+        with self.assertRaises(RuntimeError):
+            v2.speak("a", "/tmp/none.wav", 0)

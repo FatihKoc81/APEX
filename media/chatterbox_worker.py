@@ -5,7 +5,8 @@ sabitler; Demucs ve Whisper'ın ortamını bozmasın diye). Protokol: stdin'den 
 istek, stdout'a "@@" ile başlayan tek satır JSON cevap (kütüphanelerin kendi çıktıları karışmasın).
 
   {"op": "sig", "wav": yol}                      → {"ok": true, "vec": [...]}   konuşmacı imzası
-  {"op": "ref", "id": "0", "wavs": [yollar]}     → {"ok": true}                 ses örneği hazırla
+  {"op": "ref", "id": "0", "wavs": [yollar], "extra": [yollar]?} → {"ok": true, "extra": n}  ses örneği hazırla
+      extra: sahibinin sesinden ek parçalar (ElevenLabs sonuçları); konuşmacı imzası hepsinin ortalaması olur.
   {"op": "speak", "id": "0", "text": t, "dst": y}→ {"ok": true, "seconds": s}   Türkçe seslendir
 
 Model çıktıya Resemble'ın Perth filigranını (duyulmaz) ekler: yapay zekâ ile üretildiği anlaşılır.
@@ -66,8 +67,9 @@ class Worker:
             ref = "%s/ref_%s.wav" % (self.workdir, msg["id"])
             write_wav(ref, join_refs(msg["wavs"], rate, self.load), rate)
             self.model.prepare_conditionals(ref)
+            used = self.blend_speaker(msg.get("extra") or [])
             self.conds[msg["id"]] = self.model.conds
-            return {"ok": True}
+            return {"ok": True, "extra": used}
         if op == "speak":
             import numpy as np
 
@@ -82,6 +84,33 @@ class Worker:
                 audio = [np.zeros(int(rate * 0.2), dtype=np.float32)]
             return {"ok": True, "seconds": write_wav(msg["dst"], np.concatenate(audio), rate)}
         raise ValueError("Bilinmeyen işlem: %s" % op)
+
+    def blend_speaker(self, extra):
+        """Konuşmacı imzası = asıl kayıt %50 + ek parçaların ortalaması %50 (sahip 2026-12-08: "sesimiz gelişsin").
+        Ses tınısı (ilk 10 sn) asıl kayıttan kalır; ek parçalar kimliği sağlamlaştırır. Olmazsa 0 döner, asıl kayıt kalır."""
+        if not extra:
+            return 0
+        import numpy as np
+
+        try:
+            t3 = self.model.conds.t3
+            base = t3.speaker_emb
+            wavs = [x for x in (self.load(p, SIG_SR) for p in extra) if len(x) > SIG_SR]
+            if not wavs:
+                return 0
+            ext = np.asarray(self.model.ve.embeds_from_wavs(wavs, sample_rate=SIG_SR), dtype=np.float32).mean(axis=0)
+            own = base.detach().float().cpu().numpy().reshape(-1) if hasattr(base, "detach") else np.asarray(base).reshape(-1)
+            mix = 0.5 * own + 0.5 * ext
+            mix *= (np.linalg.norm(own) or 1.0) / (np.linalg.norm(mix) or 1.0)
+            if hasattr(base, "detach"):
+                import torch
+                t3.speaker_emb = torch.from_numpy(mix.reshape(base.shape)).to(base.device, base.dtype)
+            else:
+                t3.speaker_emb = mix.reshape(np.asarray(base).shape)
+            return len(wavs)
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write("Ek ses parçaları kullanılamadı: %s\n" % str(e)[:200])
+            return 0
 
 
 def serve(worker, lines, out):

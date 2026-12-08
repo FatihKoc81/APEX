@@ -499,7 +499,13 @@ export function createApp() {
     return res.json({ ok: true });
   });
   app.post("/voice/samples/import", requireDevice, rateLimit({ name: "voice-import", windowMs: 60 * 60_000, max: 6, key: deviceKey }), async (_req, res) => {
-    try { const r = await importAllVoices(); void syncOwnVoice(); return res.json(r); }
+    try {
+      // Owner 2026-12-08: "ElevenLabs'ten al" also makes the tone samples once (older apps have no separate button).
+      const r = await importAllVoices();
+      const tones = await generateToneSamples().catch(() => null);
+      void syncOwnVoice();
+      return res.json({ ...r, added: r.added + (tones?.added || 0), total: tones?.total ?? r.total });
+    }
     catch { return res.status(502).json({ error: "Sesler alınamadı", code: "voice_import_failed" }); }
   });
   app.post("/voice/samples/generate", requireDevice, rateLimit({ name: "voice-generate", windowMs: 60 * 60_000, max: 4, key: deviceKey }), async (_req, res) => {

@@ -113,3 +113,10 @@ test("the owner's recordings from assets join the library and his ElevenLabs voi
   assert.ok(names.includes("Ses kaydı 1") && names.includes("Ses kaydı 2"));
   delete process.env.SES_KLONU_KEY; delete process.env.SES_KAYITLARI_DIR;
 });
+
+test("'ElevenLabs'ten al' in the app also makes missing tone samples", async () => {
+  const r = await (await realFetch(`${base}/voice/samples/import`, { method: "POST", headers: auth() })).json();
+  assert.equal(typeof r.added, "number");
+  const list = await (await realFetch(`${base}/voice/samples`, { headers: auth() })).json();
+  assert.equal(list.samples.filter((s: any) => s.source === "eleven-tts").length, TONE_TEXTS.length);
+});

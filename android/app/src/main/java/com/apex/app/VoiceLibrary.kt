@@ -37,6 +37,7 @@ internal data class VoiceSample(val id: String, val name: String, val bytes: Lon
 private fun sourceLabel(s: VoiceSample) = when (s.source) {
     "app" -> if (s.eleven) "Telefondan · ElevenLabs'e de eklendi" else "Telefondan"
     "elevenlabs" -> "ElevenLabs"
+    "eleven-tts" -> "ElevenLabs'te üretildi"
     "owner-file" -> "Gönderdiğin dosya"
     "saved" -> "Kayıtlı ses"
     else -> s.source
@@ -172,6 +173,18 @@ internal fun VoiceLibraryDialog(token: String, onClose: () -> Unit) {
                                 reload()
                             } catch (e: Exception) { fail(e) } finally { busy = null }
                         }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                FramedButton("ElevenLabs'te farklı tonlar üret", Modifier.fillMaxWidth()) {
+                    if (busy != null || recorder != null) return@FramedButton
+                    busy = "ElevenLabs'te üretiliyor…"
+                    scope.launch {
+                        try {
+                            val r = withContext(Dispatchers.IO) { voiceCall(voiceRequest("/voice/samples/generate", token).post(ByteArray(0).toRequestBody(null)).build()) }
+                            toast(if (r.optInt("added") > 0) "${r.optInt("added")} yeni ton üretildi" else "Tonlar zaten var")
+                            reload()
+                        } catch (e: Exception) { fail(e) } finally { busy = null }
                     }
                 }
                 busy?.let { Spacer(Modifier.height(10.dp)); Text(it, color = AccentBlue, fontSize = 13.sp) }

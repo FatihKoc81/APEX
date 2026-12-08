@@ -14,13 +14,14 @@ delete process.env.HERETIC_API_KEY;
 const { createApp } = await import("../src/app.js");
 const { _setBlobStore } = await import("../src/blobstore.js");
 const { addVoiceRef, issueVoiceLink, SELF_VOICE_BLOB } = await import("../src/selfvoice.js");
-const { importAllVoices, materialList } = await import("../src/voicelib.js");
+const { importAllVoices, materialList, generateToneSamples, TONE_TEXTS } = await import("../src/voicelib.js");
 
 const mem = new Map<string, Buffer>();
 _setBlobStore({ kind: "disk", get: async k => mem.get(k) ?? null, put: async (k, b) => { mem.set(k, b); } });
 const realFetch = globalThis.fetch;
 let server: Server, base = "", token = "";
 const edits: string[] = [];
+const tts: any[] = [];
 
 before(async () => {
   server = createApp().listen(0);
@@ -34,6 +35,7 @@ before(async () => {
     if (url === "https://eleven.example/v1/voices/own1") return Response.json({ samples: [{ sample_id: "s1" }, { sample_id: "s2" }, { sample_id: "gone" }] });
     const m = url.match(/voices\/(\w+)\/samples\/(\w+)\/audio$/);
     if (m) return m[2] === "gone" ? new Response("no", { status: 404 }) : new Response(Buffer.alloc(8000, m[2].charCodeAt(1)));
+    if (url.startsWith("https://eleven.example/v1/text-to-speech/own1")) { tts.push(JSON.parse(init.body)); return new Response(Buffer.alloc(7000, tts.length)); }
     if (url === "https://eleven.example/v1/voices/own1/edit") { edits.push(url); return Response.json({ status: "ok" }); }
     return realFetch(input, init);
   }) as typeof fetch;
@@ -80,4 +82,34 @@ test("runner sees recording first, then library, then ElevenLabs pieces", async 
   assert.equal(Buffer.from(await a.arrayBuffer()).length, 6000);
   assert.equal((await realFetch(`${base}/dub/voice/${id}/sample/9`)).status, 404);
   assert.equal((await realFetch(`${base}/dub/voice/${"0".repeat(32)}/samples`)).status, 404);
+});
+
+test("the owner's ElevenLabs voice reads one sample per tone, once", async () => {
+  const r = await generateToneSamples();
+  assert.equal(r.added, TONE_TEXTS.length);
+  assert.ok(tts.every(b => b.voice_settings.similarity_boost === 1));
+  assert.equal((await generateToneSamples()).added, 0);
+  const list = await (await realFetch(`${base}/voice/samples`, { headers: auth() })).json();
+  assert.equal(list.samples.filter((s: any) => s.source === "eleven-tts").length, TONE_TEXTS.length);
+});
+
+test("the owner's recordings from assets join the library and his ElevenLabs voice", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createCipheriv, randomBytes } = await import("node:crypto");
+  const key = randomBytes(32), dir = mkdtempSync(join(tmpdir(), "ses-"));
+  for (const n of [1, 2]) {
+    const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", key, iv);
+    const ct = Buffer.concat([c.update(Buffer.alloc(9000 + n, 40 + n)), c.final()]);
+    writeFileSync(join(dir, `ses_0${n}.enc`), Buffer.concat([iv, ct, c.getAuthTag()]));
+  }
+  process.env.SES_KLONU_KEY = key.toString("hex"); process.env.SES_KAYITLARI_DIR = dir;
+  const before = edits.length;
+  const r = await importAllVoices();
+  assert.equal(r.added, 2);
+  assert.equal(edits.length, before + 2);
+  const names = (await (await realFetch(`${base}/voice/samples`, { headers: auth() })).json()).samples.map((s: any) => s.name);
+  assert.ok(names.includes("Ses kaydı 1") && names.includes("Ses kaydı 2"));
+  delete process.env.SES_KLONU_KEY; delete process.env.SES_KAYITLARI_DIR;
 });

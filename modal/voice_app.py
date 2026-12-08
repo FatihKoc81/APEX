@@ -127,7 +127,7 @@ class VoiceGen:
             auth(request)
             b = await request.json()
             rec = base64.b64decode(b.get("recording") or "")
-            refs = [base64.b64decode(x) for x in (b.get("refs") or [])][:12]
+            refs = [base64.b64decode(x) for x in (b.get("refs") or [])][:16]
             if len(rec) < 4096:
                 raise HTTPException(400, "kayıt yok")
             self.prepare(rec, refs)

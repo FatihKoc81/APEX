@@ -8,7 +8,19 @@
 import { createHash } from "node:crypto";
 import { blobStore } from "./blobstore.js";
 import { log } from "./logger.js";
-import { listVoiceRefs, ownerRecording, pickOwnVoice, selfVoiceAudio, voiceRefAudio } from "./selfvoice.js";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { decryptAsset, listVoiceRefs, ownerRecording, pickOwnVoice, selfVoiceAudio, voiceRefAudio } from "./selfvoice.js";
+
+/** The owner's recordings sent in chat (owner 2026-12-08, 7 files, "bunları kullan"): `assets/ses_kayitlari/ses_NN.enc`,
+ * same AES-256-GCM key/format as `ses_klonu.enc` (the repo is public). */
+export function ownerRecordings(dir = process.env.SES_KAYITLARI_DIR || join(process.cwd(), "assets", "ses_kayitlari")): { name: string; audio: Buffer }[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter(f => /^ses_\d+\.enc$/.test(f)).sort().flatMap(f => {
+    const audio = decryptAsset(join(dir, f));
+    return audio ? [{ name: "Ses kaydı " + Number(f.match(/\d+/)![0]), audio }] : [];
+  });
+}
 
 const INDEX = "voice/lib.json";
 export const LIB_MAX = Math.max(1, Number(process.env.VOICE_LIB_MAX) || 40);
@@ -83,6 +95,13 @@ export async function importAllVoices(): Promise<{ added: number; total: number;
     try { if ((await addSample(audio, { name, source, mimeType })).added) added++; } catch (e: any) { errors.push(String(e?.code || "store")); }
   };
   await take(ownerRecording(), "Sahibin kaydı", "owner-file");
+  // Real recordings also go to the ElevenLabs clone (more samples = better clone); best effort, needs voices_write.
+  for (const r of ownerRecordings()) {
+    try {
+      const { sample, added: isNew } = await addSample(r.audio, { name: r.name, source: "owner-file", mimeType: "audio/mpeg" });
+      if (isNew) { added++; if (await pushToEleven(r.audio, "audio/mpeg", r.name)) await markSample(sample.id, { eleven: true }); }
+    } catch (e: any) { errors.push(String(e?.code || "store")); }
+  }
   await take(await selfVoiceAudio(), "Kayıtlı ses", "saved");
   const key = process.env.ELEVENLABS_API_KEY?.trim();
   if (key) {
@@ -132,7 +151,7 @@ export async function pushToEleven(audio: Buffer, mimeType: string, name: string
 
 // What APEX's own clone gets, in a fixed order the dub runner and Modal share: 0 = the saved recording (voice.bin),
 // then library samples (newest first, without the recording itself), then ElevenLabs result pieces. At most 12.
-export const MATERIAL_MAX = 12;
+export const MATERIAL_MAX = 16;
 export type MaterialItem = { kind: "rec" } | { kind: "lib"; id: string } | { kind: "ref"; slot: number };
 
 export async function materialList(): Promise<MaterialItem[]> {
@@ -149,4 +168,42 @@ export async function materialAudio(item: MaterialItem): Promise<Buffer | null> 
   if (item.kind === "rec") return selfVoiceAudio();
   if (item.kind === "lib") return sampleAudio(item.id);
   return voiceRefAudio(item.slot);
+}
+
+// Owner 2026-12-08 ("ElevenLabs'te sadece bir sesim var, mevcut sesimle daha fazla ses ürettirelim"): his cloned ElevenLabs voice
+// reads Turkish texts in different moods, so the library has one recording per tone for voice_match to choose from.
+// Kept in APEX only: synthetic audio is not added back to the ElevenLabs clone (it would train the clone on itself).
+export const TONE_TEXTS: { name: string; stability: number; style: number; text: string }[] = [
+  { name: "Sakin anlatım", stability: 0.75, style: 0.0, text: "Bugün size sakin bir şekilde, adım adım anlatmak istiyorum. Acele etmeden, her ayrıntıyı tek tek konuşalım. Önemli olan konuyu gerçekten anlamak." },
+  { name: "Coşkulu", stability: 0.3, style: 0.65, text: "Arkadaşlar, inanılmaz bir haberim var! Bunu gördüğünüzde siz de çok şaşıracaksınız. Hadi hemen başlayalım, kaçırmayın!" },
+  { name: "Gür ve net", stability: 0.45, style: 0.4, text: "Dikkat! Şimdi söyleyeceklerimi iyi dinleyin. Bu iş ciddi, kararlı olacağız ve sonuna kadar gideceğiz. Herkes yerini alsın!" },
+  { name: "Sohbet", stability: 0.5, style: 0.2, text: "Valla ne diyeyim, geçen gün bir arkadaşla oturduk, çay içtik, laflarken aklıma bu geldi. Sen ne düşünüyorsun bu konuda?" },
+  { name: "Ciddi haber", stability: 0.8, style: 0.1, text: "Son dakika gelişmesi. Yetkililerin yaptığı açıklamaya göre çalışmalar planlandığı gibi devam ediyor. Ayrıntılar netleştikçe sizlerle paylaşacağız." },
+  { name: "Duygulu hikâye", stability: 0.35, style: 0.55, text: "Yıllar önce, küçük bir köyde yaşarken annem bana hep aynı şeyi söylerdi: Hayat zor olabilir oğlum, ama sen asla umudunu kaybetme." },
+];
+
+export async function generateToneSamples(): Promise<{ added: number; total: number; errors: string[] }> {
+  const key = process.env.ELEVENLABS_API_KEY?.trim();
+  if (!key) throw Object.assign(new Error("Sunucuda ELEVENLABS_API_KEY yok."), { status: 503, code: "eleven_not_configured" });
+  const voices: any[] = ((await (await fetch(API() + "/voices", { headers: { "xi-api-key": key } })).json()) as any).voices || [];
+  const voice = pickOwnVoice(voices, process.env.ELEVENLABS_SELF_VOICE_ID?.trim() || "");
+  if (!voice?.voice_id) throw Object.assign(new Error("ElevenLabs hesabında kendi sesin bulunamadı."), { status: 404, code: "eleven_no_voice" });
+  const have = new Set((await index()).filter(s => s.source === "eleven-tts").map(s => s.name));
+  let added = 0;
+  const errors: string[] = [];
+  for (const t of TONE_TEXTS) {
+    const name = "ElevenLabs · " + t.name;
+    if (have.has(name)) continue;
+    try {
+      const r = await fetch(`${API()}/text-to-speech/${voice.voice_id}?output_format=mp3_44100_128`, {
+        method: "POST", headers: { "xi-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ text: t.text, model_id: process.env.ELEVENLABS_TTS_MODEL || "eleven_multilingual_v2",
+          voice_settings: { stability: t.stability, similarity_boost: 1.0, style: t.style, use_speaker_boost: true } }),
+      });
+      if (!r.ok) { errors.push(`HTTP ${r.status}`); if (r.status === 401 || r.status === 402 || r.status === 429) break; continue; }
+      if ((await addSample(Buffer.from(await r.arrayBuffer()), { name, source: "eleven-tts", mimeType: "audio/mpeg" })).added) added++;
+    } catch (e: any) { errors.push(String(e?.code || e?.name || "error")); }
+  }
+  log.info("voicelib.tones", { added, errors: errors.length });
+  return { added, total: (await index()).length, errors };
 }

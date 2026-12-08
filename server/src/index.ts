@@ -1,6 +1,6 @@
 import { saveSelfVoiceToKaggle, ensureSelfVoice } from "./selfvoice.js";
 import { ownVoiceConfigured, syncOwnVoice } from "./ownvoice.js";
-import { importAllVoices, listSamples } from "./voicelib.js";
+import { generateToneSamples, importAllVoices, listSamples } from "./voicelib.js";
 import dotenv from "dotenv";
 dotenv.config();
 import { createApp, VERSION } from "./app.js";
@@ -17,7 +17,8 @@ if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || proces
 // Owner 2026-12-08: every recording of his voice (own file, ElevenLabs samples) goes into the library once; then APEX Ses gets them.
 if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || process.env.SES_KLONU_KEY)) setTimeout(() => {
   void ensureSelfVoice()
-    .then(async () => { if (!(await listSamples()).some(s => s.source !== "app")) await importAllVoices(); })
+    .then(() => importAllVoices())   // same audio is kept once, so a restart only adds what is new
+    .then(async () => { if (process.env.ELEVENLABS_API_KEY && !(await listSamples()).some(s => s.source === "eleven-tts")) await generateToneSamples(); })
     .catch(() => undefined)
     .then(() => { if (ownVoiceConfigured()) void syncOwnVoice(); });
 }, 20_000);

@@ -19,7 +19,7 @@ import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideoStream, startDub } from "./dubbing.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
-import { addSample, deleteSample, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
+import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
@@ -502,6 +502,10 @@ export function createApp() {
     try { const r = await importAllVoices(); void syncOwnVoice(); return res.json(r); }
     catch { return res.status(502).json({ error: "Sesler alınamadı", code: "voice_import_failed" }); }
   });
+  app.post("/voice/samples/generate", requireDevice, rateLimit({ name: "voice-generate", windowMs: 60 * 60_000, max: 4, key: deviceKey }), async (_req, res) => {
+    try { const r = await generateToneSamples(); void syncOwnVoice(); return res.json(r); }
+    catch (e: any) { return res.status(e?.status || 502).json({ error: e?.status ? e.message : "Sesler üretilemedi", code: e?.code || "voice_generate_failed" }); }
+  });
   // The same list for the dub runner (index 0 = voice.bin); it picks the sample that suits the video (media/voice_match.py).
   app.get("/dub/voice/:key/samples", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);
@@ -534,7 +538,7 @@ export function createApp() {
   });
   app.post("/dub/voice/:key/speak", rateLimit({ name: "dub-voice-speak-post", windowMs: 60_000, max: 600, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);
-    const ref = Number.isInteger(req.body?.ref) && req.body.ref >= 0 && req.body.ref < 12 ? Number(req.body.ref) : undefined;
+    const ref = Number.isInteger(req.body?.ref) && req.body.ref >= 0 && req.body.ref < 16 ? Number(req.body.ref) : undefined;
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz metin", code: "invalid_request" });

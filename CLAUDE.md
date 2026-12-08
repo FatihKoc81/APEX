@@ -470,6 +470,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Per video `media/voice_match.py` compares the video's speech (Whisper segments of the Demucs vocals) with every recording —
   intonation spread, loudness dynamics, brightness, speech density — and the closest one becomes Chatterbox's timbre prompt; the
   speaker signature stays the blend of all. The GPU path sends that index as `ref` to `/speak` (Modal prepares conds per prompt lazily).
+  Owner's 7 recordings sent in chat (2026-12-08, ~22 min, "bunları kullan"): `server/assets/ses_kayitlari/ses_NN.enc` (same key/format
+  as `ses_klonu.enc`), imported at every start (`ownerRecordings`, deduped) and pushed once to his ElevenLabs clone (best effort).
+  Tones (owner: "ElevenLabs'te tek sesim var, daha fazla ses ürettirelim"): `generateToneSamples` has his ElevenLabs voice read 6
+  Turkish texts (sakin, coşkulu, gür, sohbet, haber, duygulu; own `voice_settings` each) into the library (source `eleven-tts`), once at
+  start and via `POST /voice/samples/generate` / app button; synthetic audio is NOT added back to the ElevenLabs clone. Material ≤ 16.
   App: "Ses kayıtlarım" in the "Benim sesim ve yüzüm" dialog (`VoiceLibrary.kt`: record ≤ 3 min AAC 44.1 kHz, add a file, pull from
   ElevenLabs, list, delete). Unit tests only; ElevenLabs edit permission and the real matching on a dub not yet verified.
 

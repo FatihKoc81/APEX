@@ -28,7 +28,7 @@ export function ownerFace(file = process.env.YUZ_FILE || join(process.cwd(), "as
   return decryptAsset(file);
 }
 
-function decryptAsset(file: string): Buffer | null {
+export function decryptAsset(file: string): Buffer | null {
   const hex = process.env.SES_KLONU_KEY?.trim();
   if (!hex || !existsSync(file)) return null;
   try {

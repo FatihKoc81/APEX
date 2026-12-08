@@ -196,6 +196,77 @@ def music_of(vocals):
     return m if m and m.exists() else None
 
 
+def speech_segments(audio, model="base"):
+    """Sahip 2026-12-08 ("gereksiz sesi benim sesimle yapmaya uğraşmış, müzik de bozulmuş"): yalnız gerçekten
+    konuşulan anlar (Whisper VAD + no_speech filtresi) sahibinin sesine çevrilir. [(başlangıç, bitiş)] ya da None."""
+    try:
+        from faster_whisper import WhisperModel
+        tmp = Path(tempfile.mkdtemp(prefix="vad_")) / "a.wav"
+        run(["ffmpeg", "-y", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)])
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from dub_pipeline import read_wav16k
+        samples = read_wav16k(tmp)
+        if samples is None:
+            return None
+        segs, _ = WhisperModel(model, device="cpu", compute_type="int8").transcribe(
+            samples, language="tr", vad_filter=True, condition_on_previous_text=False)
+        out = [(s.start, s.end) for s in segs
+               if s.no_speech_prob < 0.6 and s.avg_logprob > -1.2 and len(s.text.strip()) > 1]
+        print("Konuşma bölümleri: %d (%.0f sn)" % (len(out), sum(b - a for a, b in out)), flush=True)
+        return out
+    except Exception as e:  # noqa: BLE001
+        print("::warning::Konuşma bölümleri bulunamadı (%s); bütün ses çevriliyor." % str(e)[:120], flush=True)
+        return None
+
+
+GATE_PAD = 0.2   # konuşmanın önüne/arkasına bırakılan pay (sn)
+GATE_RAMP = 0.06  # geçiş yumuşatması (sn)
+
+
+def speech_gate(segments, n, rate=48000, pad=GATE_PAD, ramp=GATE_RAMP):
+    """0..1 kazanç eğrisi: konuşmada 1, dışında 0, kenarlar yumuşak."""
+    import numpy as np
+    g = np.zeros(n, dtype=np.float32)
+    for a, b in segments:
+        g[max(0, int((a - pad) * rate)):min(n, int((b + pad) * rate))] = 1.0
+    k = max(1, int(ramp * rate))
+    if k > 1 and n > k:
+        g = np.convolve(g, np.ones(k, dtype=np.float32) / k, mode="same").astype(np.float32)
+    return g
+
+
+def _pcm(path, rate=48000):
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "2", "-ar", str(rate), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)
+
+
+def gated_mix(original, music, voice, segments, dst, rate=48000):
+    """Konuşma dışında ORİJİNAL ses aynen (müzik bozulmaz, şarkı/bağırış/efekt kendi haliyle), konuşmada
+    müzik/ortam izi + sahibinin sesi. WAV yazar."""
+    import numpy as np
+    import wave
+    a = _pcm(original, rate)
+    n = len(a)
+    def fit(x):
+        x = x[:n]
+        return np.pad(x, ((0, n - len(x)), (0, 0))) if len(x) < n else x
+    m = fit(_pcm(music, rate)) if music else np.zeros_like(a)
+    v = fit(_pcm(voice, rate))
+    g = speech_gate(segments, n, rate)[:, None]
+    y = (1 - g) * a + g * (m + v)
+    peak = float(np.abs(y).max()) if n else 0.0
+    if peak > 0.99:
+        y = y * (0.99 / peak)
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((y * 32767).astype("<i2").tobytes())
+    return Path(dst)
+
+
 def runner_language(dubbed):
     """dub_pipeline'ın yazdığı dublaj.json'daki kaynak dil; yoksa ""."""
     try:
@@ -305,7 +376,13 @@ def convert(src, out, source_lang="", k=None):
     (work / "list.txt").write_text("".join("file '%s'\n" % o for o in outs))
     voice_track = work / "voice.mp3"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-c", "copy", str(voice_track)])
-    run(mix_cmd(video, voice_track, out / "video_dublaj.mp4", music=music))
+    # Yalnız konuşulan anlar değişir; geri kalan orijinal ses (Türkçe videoda) aynen kalır.
+    segments = speech_segments(speech) if video == original else None
+    if segments is not None:
+        mixed = gated_mix(original, music, voice_track, segments, work / "karisim.wav")
+        run(mix_cmd(video, mixed, out / "video_dublaj.mp4"))
+    else:
+        run(mix_cmd(video, voice_track, out / "video_dublaj.mp4", music=music))
     srt = video.parent / "dublaj_tr.srt"
     if srt.exists() and srt.parent != out:
         (out / "dublaj_tr.srt").write_bytes(srt.read_bytes())

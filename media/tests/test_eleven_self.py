@@ -5,6 +5,10 @@ import os
 import sys
 import tempfile
 import unittest
+try:
+    import numpy  # noqa: F401  (önce yüklenmeli; testler sys.modules ile oynuyor)
+except ImportError:
+    numpy = None
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -194,3 +198,32 @@ class SaveReferenceTest(__import__("unittest").TestCase):
         def boom(cmd):
             raise RuntimeError("ffmpeg yok")
         self.assertIsNone(es.save_reference("voice.mp3", "/tmp/x/r.mp3", runner=boom))
+
+
+class GatedMixTest(unittest.TestCase):
+    """Sahip 2026-12-08: yalnız konuşma değişir; konuşma dışında orijinal ses aynen kalır."""
+
+    def test_gate_and_mix(self):
+        import numpy as np, subprocess, tempfile, wave
+        from pathlib import Path
+        d = Path(tempfile.mkdtemp())
+        def tone(name, f):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=%d:d=4:sample_rate=48000" % f,
+                            "-ac", "2", str(d / name)], check=True)
+            return d / name
+        orig, music, voice = tone("o.wav", 300), tone("m.wav", 500), tone("v.wav", 900)
+        out = es.gated_mix(orig, music, voice, [(1.5, 2.5)], d / "x.wav")
+        with wave.open(str(out)) as w:
+            y = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 2)[:, 0] / 32767.0
+        a = es._pcm(orig)[:, 0]
+        self.assertTrue(np.allclose(y[:48000], a[:48000] / max(1.0, 1.0), atol=2e-3))  # 0-1 sn: orijinal aynen
+        mid = slice(int(1.8 * 48000), int(2.2 * 48000))
+        self.assertGreater(float(np.abs(y[mid] - a[mid]).max()), 0.2)  # konuşmada değişmiş
+        g = es.speech_gate([(1.0, 2.0)], 4 * 48000)
+        self.assertEqual(float(g[0]), 0.0)
+        self.assertAlmostEqual(float(g[int(1.5 * 48000)]), 1.0, places=3)
+
+    def test_no_speech_keeps_original(self):
+        import numpy as np
+        g = es.speech_gate([], 1000)
+        self.assertEqual(float(g.max()), 0.0)

@@ -535,6 +535,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   tiny `local_language`, else the runner dub's `dublaj.json`) keep their own words and timing; translated runner dubs speed lines
   up at most 1.2× (`SELF_MAX_SPEEDUP`). The concurrency group is `kaggle-dublaj-2` (the old one stuck after GitHub's startup
   errors on 2026-12-07).
+  Only speech changes (owner 2026-12-08: "gereksiz sesi benim sesimle yapmaya uğraşmış, müzik de bozulmuş"): for Turkish
+  videos `speech_segments` (faster-whisper base, VAD, no_speech < 0.6) finds the spoken parts of the Demucs vocals and
+  `gated_mix` keeps the ORIGINAL audio untouched outside them (no Demucs artifacts, shouts/songs/effects stay), inside them
+  music stem + owner's voice, 0.2 s pad, 60 ms ramps, peak-limited. No segments found → whole track as before.
   Standard output 720p (owner 2026-12-08: a 4-min phone video gave a 413 MB dub because the video stream was copied): every
   final encode (`eleven_self.mix_cmd`, `dub_clone` face-only, `dub_pipeline` mux) scales the short side to ≤ 720
   (`SCALE_720`) with H.264 CRF 23 veryfast (`VIDEO_720`), AAC 160k. `GET /dub/:id/video` and `/video/:id/file` stream the

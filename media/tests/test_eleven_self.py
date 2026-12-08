@@ -131,6 +131,17 @@ class ElevenSelfTests(unittest.TestCase):
             self.assertEqual(es.runner_language(Path(d, "video_dublaj.mp4")), "tr")
             self.assertEqual(es.runner_language(Path(d, "yok", "v.mp4")), "")
 
+    def test_isolate_vocals(self):
+        with tempfile.TemporaryDirectory() as d:
+            def ok(cmd):
+                if "demucs" in cmd:
+                    out = Path(d, "htdemucs", "mix44k"); out.mkdir(parents=True); (out / "vocals.wav").write_bytes(b"v")
+            self.assertEqual(es.isolate_vocals("v.mp4", d, runner=ok).name, "vocals.wav")
+        with tempfile.TemporaryDirectory() as d:
+            def bad(cmd):
+                if "demucs" in cmd: raise RuntimeError("yok")
+            self.assertIsNone(es.isolate_vocals("v.mp4", d, runner=bad))
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

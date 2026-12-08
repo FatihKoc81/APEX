@@ -100,7 +100,7 @@ jobs:
           if [ "$SELF_VOICE" = "eleven" ]; then
             if [ -z "$ELEVENLABS_API_KEY" ]; then echo "ElevenLabs anahtarı yok, Kaggle kullanılacak."; exit 0; fi
             # Dubbing izni/kredisi yoksa Türkçe dublaj bu makinede yapılır (Whisper + çeviri + edge-tts).
-            python -m pip install -q faster-whisper edge-tts
+            python -m pip install -q faster-whisper edge-tts && python -m pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu && python -m pip install -q demucs==4.0.1 soundfile || echo "::warning::Demucs kurulamadı"
             if python scripts/eleven_self.py convert "$SRC" --out kout/eleven --source-lang "$SOURCE_LANG"; then
               if [ -n "$FACE_URL" ]; then cp kout/eleven/video_dublaj.mp4 srcdata/source.mp4; echo "face_only=true" >> "$GITHUB_OUTPUT"
               else mkdir -p kout/output && cp kout/eleven/* kout/output/ && echo "ok=true" >> "$GITHUB_OUTPUT"; fi

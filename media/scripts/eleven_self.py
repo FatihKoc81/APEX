@@ -166,6 +166,27 @@ def runner_dub(video, tmp, source_lang="", runner=subprocess.run):
     return out
 
 
+def isolate_vocals(video, workdir, runner=None):
+    """Müziği ayırır (Demucs htdemucs, CPU): yalnız konuşma sahibinin sesine çevrilir. Olmazsa None.
+    Sahip 2026-12-07: müzikli videoda (müzik baştan sona) ilk yarı bozuk çıktı; müzik de sese çevriliyordu."""
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    mix = workdir / "mix44k.wav"
+    try:
+        (runner or run)(["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(mix)])
+        (runner or run)([sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-d", "cpu",
+                         "-o", str(workdir), str(mix)])
+    except Exception as e:  # noqa: BLE001
+        print("::warning::Müzik ayrılamadı (%s); ses olduğu gibi çevriliyor." % str(e)[:120], flush=True)
+        return None
+    vocals = workdir / "htdemucs" / mix.stem / "vocals.wav"
+    if not vocals.exists():
+        print("::warning::Müzik ayrılamadı (vocals.wav yok); ses olduğu gibi çevriliyor.", flush=True)
+        return None
+    print("Müzik ayrıldı; yalnız konuşma senin sesine çevriliyor.", flush=True)
+    return vocals
+
+
 def runner_language(dubbed):
     """dub_pipeline'ın yazdığı dublaj.json'daki kaynak dil; yoksa ""."""
     try:
@@ -221,7 +242,8 @@ def convert(src, out, source_lang="", k=None):
             else:
                 video = dubbed
     work = Path(tempfile.mkdtemp(prefix="eleven_self_"))
-    run(["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
+    speech = isolate_vocals(video, work / "sep") or video
+    run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))
     if not parts:

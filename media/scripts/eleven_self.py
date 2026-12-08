@@ -231,6 +231,115 @@ def speech_segments(audio, model="base"):
         return None
 
 
+# Sahip 2026-12-08 ("diğer oyuncuların sesi bozuluyor; ben yalnız en çok konuşanı, baş karakteri seslendiriyorum, bundan sonra
+# hep böyle"): konuşmacılar ayrılır (ElevenLabs Speech-to-Text diarize; olmazsa Resemblyzer + kümeleme), yalnız en çok konuşan
+# kişinin bölümleri sahibinin sesine çevrilir; diğer oyuncuların sesi orijinal (ya da Türkçe dublajdaki) haliyle kalır.
+TURN_GAP = 0.6       # aynı kişinin iki kelimesi arasında bu kadar boşluk varsa yeni bölüm
+MAIN_MIN_SHARE = 0.0  # tek konuşmacılı videoda da çalışır
+
+
+def turns_from_words(words, gap=TURN_GAP):
+    """ElevenLabs kelimeleri → [(konuşmacı, başlangıç, bitiş)]."""
+    turns = []
+    for w in words:
+        if w.get("type") not in (None, "word") or w.get("start") is None:
+            continue
+        spk, a, b = str(w.get("speaker_id") or "0"), float(w["start"]), float(w["end"])
+        if turns and turns[-1][0] == spk and a - turns[-1][2] <= gap:
+            turns[-1] = (spk, turns[-1][1], b)
+        else:
+            turns.append((spk, a, b))
+    return turns
+
+
+def main_speaker(turns):
+    """En çok konuşan kişi ve onun bölümleri: (konuşmacı, [(a, b)], {konuşmacı: sn})."""
+    talk = {}
+    for spk, a, b in turns:
+        talk[spk] = talk.get(spk, 0.0) + (b - a)
+    if not talk:
+        return None, [], {}
+    main = max(talk, key=talk.get)
+    return main, [(a, b) for spk, a, b in turns if spk == main], talk
+
+
+def diarize_eleven(audio, k, req=None, lang="tr"):
+    clip = Path(tempfile.mkdtemp(prefix="diar_")) / "konusma.mp3"
+    run(["ffmpeg", "-y", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", str(clip)])
+    fields = {"model_id": "scribe_v1", "diarize": "true", "timestamps_granularity": "word", "tag_audio_events": "false"}
+    if lang:
+        fields["language_code"] = lang
+    body, ctype = ed.multipart(fields, "file", clip)
+    body = body.replace(b"Content-Type: video/mp4", b"Content-Type: audio/mpeg")
+    with (req or ed._req)("POST", "/speech-to-text", k, body, {"content-type": ctype}, timeout=900) as r:
+        return turns_from_words(json.loads(r.read()).get("words") or [])
+
+
+def diarize_local(audio, threshold=0.72):
+    """ElevenLabs olmazsa: Whisper bölümleri + Resemblyzer konuşmacı imzası + kosinüs kümeleme."""
+    import numpy as np
+    from resemblyzer import VoiceEncoder, preprocess_wav
+    tmp = Path(tempfile.mkdtemp(prefix="diarl_")) / "a.wav"
+    run(["ffmpeg", "-y", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)])
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from dub_pipeline import read_wav16k
+    x = read_wav16k(tmp)
+    segs = speech_segments(audio) or []
+    enc, cents, turns = VoiceEncoder("cpu"), [], []
+    for a, b in segs:
+        part = x[int(a * 16000):int(b * 16000)]
+        if len(part) < 16000 * 0.8:
+            turns.append((str(len(cents) - 1 if cents else 0), a, b))
+            continue
+        e = enc.embed_utterance(preprocess_wav(part, source_sr=16000))
+        sims = [float(np.dot(e, c) / (np.linalg.norm(c) or 1)) for c in cents]
+        if sims and max(sims) >= threshold:
+            i = int(np.argmax(sims))
+            cents[i] = cents[i] + e
+        else:
+            cents.append(e)
+            i = len(cents) - 1
+        turns.append((str(i), a, b))
+    return turns
+
+
+def main_speaker_segments(audio, k=None, lang="tr", req=None):
+    """Baş karakterin konuşma bölümleri [(a, b)] ya da None (ayrılamadı)."""
+    turns = None
+    if k:
+        try:
+            turns = diarize_eleven(audio, k, req, lang)
+        except Exception as e:  # noqa: BLE001
+            print("ElevenLabs konuşmacı ayrımı olmadı (%s); yerel ayrım deneniyor." % str(e)[:120], flush=True)
+    if not turns:
+        try:
+            turns = diarize_local(audio)
+        except Exception as e:  # noqa: BLE001
+            print("::warning::Konuşmacılar ayrılamadı (%s)." % str(e)[:120], flush=True)
+            return None
+    main, segs, talk = main_speaker(turns)
+    if not segs:
+        return None
+    print("Konuşmacılar: %s; baş karakter %s (%.0f sn) senin sesine çevriliyor, diğerleri aynen kalıyor."
+          % (", ".join("%s=%.0f sn" % (s, t) for s, t in sorted(talk.items(), key=lambda x: -x[1])), main, talk[main]),
+          flush=True)
+    return segs
+
+
+def gate_audio(src, segments, dst, rate=44100):
+    """Yalnız verilen bölümler duyulur (STS'e diğer oyuncular gitmesin)."""
+    import numpy as np
+    import wave
+    a = _pcm(src, rate).mean(axis=1)
+    y = a * speech_gate(segments, len(a), rate, pad=0.05)
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
+    return Path(dst)
+
+
 GATE_PAD = 0.2   # konuşmanın önüne/arkasına bırakılan pay (sn)
 GATE_RAMP = 0.06  # geçiş yumuşatması (sn)
 
@@ -373,7 +482,12 @@ def convert(src, out, source_lang="", k=None):
     vocals = isolate_vocals(video, work / "sep")
     speech = vocals or video
     # Müzik her zaman ORİJİNAL videodan gelir (Türkçe dublajda konuşma yeni, müzik aynı).
-    music = music_of(vocals if video == original else isolate_vocals(original, work / "sep_orig"))
+    orig_vocals = vocals if video == original else isolate_vocals(original, work / "sep_orig")
+    music = music_of(orig_vocals)
+    # Yalnız baş karakter (en çok konuşan) sahibinin sesine; konuşmacılar orijinal videodan ayrılır (dublaj aynı zamanlamada).
+    main_segs = main_speaker_segments(orig_vocals or original, k, "tr" if source_lang == "tr" else (source_lang or ""))
+    if main_segs:
+        speech = gate_audio(speech, main_segs, work / "bas_karakter.wav")
     run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))
@@ -389,10 +503,10 @@ def convert(src, out, source_lang="", k=None):
     voice_track = work / "voice.mp3"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-af", VOICE_FILTER,
          "-ar", "48000", "-b:a", "192k", str(voice_track)])
-    # Yalnız konuşulan anlar değişir; geri kalan orijinal ses (Türkçe videoda) aynen kalır.
-    segments = speech_segments(speech) if video == original else None
+    # Yalnız konuşulan (baş karakterin) anları değişir; geri kalan ses — diğer oyuncular, müzik, efekt — aynen kalır.
+    segments = main_segs or (speech_segments(speech) if video == original else None)
     if segments is not None:
-        mixed = gated_mix(original, music, voice_track, segments, work / "karisim.wav")
+        mixed = gated_mix(video, music, voice_track, segments, work / "karisim.wav")
         run(mix_cmd(video, mixed, out / "video_dublaj.mp4"))
     else:
         run(mix_cmd(video, voice_track, out / "video_dublaj.mp4", music=music))
@@ -404,6 +518,7 @@ def convert(src, out, source_lang="", k=None):
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": False,
         "elevenlabs_voice": voice.get("name", ""), "source_language": source_lang or "otomatik",
+        "only_main_speaker": bool(main_segs),
     }, ensure_ascii=False), encoding="utf-8")
     print("ElevenLabs: video senin sesinle hazır.", flush=True)
     return True

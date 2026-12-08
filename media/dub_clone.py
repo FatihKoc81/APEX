@@ -312,6 +312,106 @@ def match_voice(cands, match_wav, segments, workdir):
     return best
 
 
+# Sahip 2026-12-08: "ben yalnız en çok konuşanı, baş karakteri seslendiriyorum; bundan sonra hep böyle".
+# Kendi sesli dublajda yalnız baş karakterin satırları sahibinin sesine geçer; Türkçe videoda diğer oyuncular orijinal
+# sesleriyle kalır, çevrilen videoda kendi (ayrı) Türkçe dublaj sesleriyle konuşur.
+OTHER_VOICES = ["tr-TR-AhmetNeural", "tr-TR-EmelNeural"]
+
+
+def spectral_signature(x, rate=16000):
+    """Ses klonu modeli yokken kaba konuşmacı imzası: ortalaması çıkarılmış log mel-benzeri bantlar."""
+    import numpy as np
+    x = np.asarray(x, dtype=float)
+    if len(x) < rate // 2:
+        return None
+    frame = 1024
+    n = len(x) // frame
+    spec = np.abs(np.fft.rfft(x[:n * frame].reshape(n, frame) * np.hanning(frame), axis=1)) ** 2
+    energy = spec.sum(axis=1)
+    spec = spec[energy > np.percentile(energy, 40)] if n > 4 else spec
+    freqs = np.fft.rfftfreq(frame, 1.0 / rate)
+    edges = np.geomspace(100, 5000, 17)
+    bands = np.array([spec[:, (freqs >= a) & (freqs < b)].mean() for a, b in zip(edges[:-1], edges[1:])])
+    v = np.log(bands + 1e-9)
+    return v - v.mean()
+
+
+def _main_from_labels(segments, labels):
+    talk = {}
+    for s, k in zip(segments, labels):
+        talk[k] = talk.get(k, 0.0) + (s.end - s.start)
+    main = max(talk, key=talk.get)
+    return {i for i, k in enumerate(labels) if k == main}, len(talk)
+
+
+def main_speaker_lines(segments, vocals, voices, workdir, key=None):
+    """Baş karakterin (en çok konuşan) satır sıraları. Ayrılamazsa None (o zaman tüm satırlar, eski davranış)."""
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    key = key if key is not None else os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if key:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+            import eleven_self as es
+            turns = es.diarize_eleven(vocals, key)
+            _, segs, talk = es.main_speaker(turns)
+            if segs:
+                main = set()
+                for i, s in enumerate(segments):
+                    ov = sum(max(0.0, min(b, s.end) - max(a, s.start)) for a, b in segs)
+                    if ov >= 0.5 * max(s.end - s.start, 0.01):
+                        main.add(i)
+                if main:
+                    print("    Baş karakter (ElevenLabs ayrımı, %d konuşmacı): %d/%d satır senin sesinle"
+                          % (len(talk), len(main), len(segments)), flush=True)
+                    return main
+        except Exception as e:  # noqa: BLE001
+            print("    ElevenLabs konuşmacı ayrımı olmadı (%s); yerel ayrım." % str(e)[:120], flush=True)
+    try:
+        sigs = []
+        if hasattr(voices, "signature"):
+            for i, s in enumerate(segments):
+                sigs.append(None if s.end - s.start < MIN_EMBED_SECONDS else
+                            voices.signature(cut(vocals, workdir / ("sig_%04d.wav" % i), s.start, s.end)))
+            labels = cluster_speakers(sigs)
+        else:
+            w = dp.extract_wav(vocals, workdir / "ayrim16k.wav")
+            x = dp.read_wav16k(w)
+            for s in segments:
+                sigs.append(spectral_signature(x[int(s.start * 16000):int(s.end * 16000)]) if x is not None else None)
+            labels = cluster_speakers(sigs, threshold=0.9)
+        main, n = _main_from_labels(segments, labels)
+        print("    Baş karakter (yerel ayrım, %d konuşmacı): %d/%d satır senin sesinle" % (n, len(main), len(segments)),
+              flush=True)
+        return main
+    except Exception as e:  # noqa: BLE001
+        print("UYARI: konuşmacılar ayrılamadı, tüm satırlar senin sesinle: %s" % str(e)[:200], flush=True)
+        return None
+
+
+def keep_others(video, background, segments, dst):
+    """Türkçe videoda arka plan: baş karakterin konuşması dışında ORİJİNAL ses (diğer oyuncular, müzik, efekt aynen),
+    onun konuştuğu yerde yalnız konuşmasız iz (Demucs)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+    import eleven_self as es
+    import numpy as np
+    import wave
+    rate = 48000
+    a = es._pcm(video, rate)
+    n = len(a)
+    m = es._pcm(background, rate)[:n] if background else np.zeros_like(a)
+    if len(m) < n:
+        m = np.pad(m, ((0, n - len(m)), (0, 0)))
+    g = es.speech_gate([(s.start, s.end) for s in segments], n, rate)[:, None]
+    y = np.clip((1 - g) * a + g * m, -1, 1)
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((y * 32767).astype("<i2").tobytes())
+    return Path(dst)
+
+
 def face_only(a, video, out, work):
     """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir."""
     import shutil
@@ -390,20 +490,38 @@ def main(argv=None):
         voices = RemoteVoices(a.voice_remote)
     else:
         voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
+    main_lines = None
     if a.voice_ref:
+        main_lines = main_speaker_lines(segments, vocals, voices, work / "ayrim")
         n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs", extra=a.voice_extra,
                                        match_wav=work / "vocals16k.wav")
     else:
         n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)
 
-    print("5/5 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
+    voiced = segments
+    if main_lines is not None:
+        for i, s in enumerate(segments):
+            if i not in main_lines:
+                s.speaker = 1
+        if lang == "tr":
+            voiced = [s for i, s in enumerate(segments) if i in main_lines]
+            background = keep_others(video, background, voiced, work / "diger_oyuncular.wav")
+
+    def speak(text, dst, spk):
+        if spk == 0:
+            voices.speak(text, dst, 0)
+        else:
+            dp.tts_edge(text, dst, OTHER_VOICES[0])
+
+    print("5/5 Türkçe seslendiriliyor (baş karakter senin sesinle)…" if main_lines is not None
+          else "5/5 Oyuncuların sesiyle Türkçe seslendiriliyor…", flush=True)
     track, places, durs = dp.voice_track(
-        segments, total, lambda text, dst, spk: voices.speak(text, dst, spk), None,
+        voiced, total, speak if main_lines is not None else (lambda text, dst, spk: voices.speak(text, dst, spk)), None,
         work / "tts", voice_of=lambda s: s.speaker, ext="wav")
     if hasattr(voices, "close"):
         voices.close()
-    srt = dp.write_srt(segments, places, durs, out / "dublaj_tr.srt")
+    srt = dp.write_srt(voiced, places, durs, out / "dublaj_tr.srt")
 
     picture = video
     face_swapped = False
@@ -423,6 +541,7 @@ def main(argv=None):
         "ai_generated": True, "voice_clone": voices.name,
         "translator": "kaynak Türkçe" if lang == "tr" else dp.TRANSLATOR_NAMES.get(dp.TRANSLATOR_USED, dp.TRANSLATOR_USED),
         "self_voice": bool(a.voice_ref), "face_swap": face_swapped,
+        "only_main_speaker": main_lines is not None,
         "source_language": lang, "speakers": n_speakers, "seconds": round(total, 1),
         "lines": [{"start": round(p, 2), "speaker": s.speaker, "src": s.text, "tr": s.tr}
                   for s, p in zip(segments, places)],

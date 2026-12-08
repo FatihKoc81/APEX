@@ -140,6 +140,7 @@ jobs:
           VOICE_URL: ${{ inputs.voice_url }}
           SELF_VOICE: ${{ inputs.self_voice }}
           DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           SELF_CPU_MAX_SECONDS: ${{ vars.SELF_CPU_MAX_SECONDS || '900' }}
         run: |
           [ -f srcdata/voice.bin ] || { echo "Kayıtlı ses örneği yok; Kaggle denenecek."; exit 0; }

@@ -227,3 +227,67 @@ class GatedMixTest(unittest.TestCase):
         import numpy as np
         g = es.speech_gate([], 1000)
         self.assertEqual(float(g.max()), 0.0)
+
+
+class MainSpeakerTest(unittest.TestCase):
+    WORDS = [
+        {"type": "word", "start": 0.0, "end": 0.4, "speaker_id": "speaker_0"},
+        {"type": "spacing", "start": 0.4, "end": 0.5, "speaker_id": "speaker_0"},
+        {"type": "word", "start": 0.5, "end": 1.0, "speaker_id": "speaker_0"},
+        {"type": "word", "start": 1.2, "end": 1.6, "speaker_id": "speaker_1"},
+        {"type": "word", "start": 3.0, "end": 6.0, "speaker_id": "speaker_1"},
+        {"type": "word", "start": 6.2, "end": 6.5, "speaker_id": "speaker_0"},
+    ]
+
+    def test_turns_and_main_speaker(self):
+        turns = es.turns_from_words(self.WORDS)
+        self.assertEqual(turns, [("speaker_0", 0.0, 1.0), ("speaker_1", 1.2, 1.6), ("speaker_1", 3.0, 6.0),
+                                 ("speaker_0", 6.2, 6.5)])
+        main, segs, talk = es.main_speaker(turns)
+        self.assertEqual(main, "speaker_1")
+        self.assertEqual(segs, [(1.2, 1.6), (3.0, 6.0)])
+        self.assertAlmostEqual(talk["speaker_0"], 1.3)
+        self.assertEqual(es.main_speaker([]), (None, [], {}))
+
+    def test_diarize_eleven_asks_for_speakers(self):
+        from unittest import mock
+        seen = {}
+
+        @contextmanager
+        def req(method, path, key, data=None, headers=None, timeout=120):
+            seen["path"] = path
+            yield io.BytesIO(json.dumps({"words": self.WORDS}).encode())
+
+        def mp(fields, field, path):
+            seen["fields"] = fields
+            return b"x", "multipart/form-data"
+        with mock.patch.object(es, "run"), mock.patch.object(es.ed, "multipart", side_effect=mp):
+            segs = es.main_speaker_segments("v.wav", "k", "tr", req=req)
+        self.assertEqual(seen["path"], "/speech-to-text")
+        self.assertEqual(seen["fields"]["diarize"], "true")
+        self.assertEqual(segs, [(1.2, 1.6), (3.0, 6.0)])
+
+    def test_no_diarization_returns_none(self):
+        from unittest import mock
+        with mock.patch.object(es, "diarize_eleven", side_effect=RuntimeError("401")), \
+                mock.patch.object(es, "diarize_local", side_effect=ImportError("yok")):
+            self.assertIsNone(es.main_speaker_segments("v.wav", "k"))
+
+    def test_convert_sends_only_main_speaker_to_sts(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
+                mock.patch.object(es, "run"), mock.patch.object(es, "speech_to_speech"), \
+                mock.patch.object(es, "isolate_vocals", return_value=Path(d, "vocals.wav")), \
+                mock.patch.object(es, "music_of", return_value=Path(d, "no_vocals.wav")), \
+                mock.patch.object(es, "main_speaker_segments", return_value=[(1.0, 2.0)]), \
+                mock.patch.object(es, "gate_audio", return_value=Path(d, "bas.wav")) as gate, \
+                mock.patch.object(es, "gated_mix", return_value=Path(d, "m.wav")) as gm, \
+                mock.patch.object(es, "speech_segments") as ss:
+            Path(d, "v.mp4").write_bytes(b"x")
+            with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
+                es.convert(Path(d, "v.mp4"), Path(d, "out"), "tr", k="k")
+            gate.assert_called_once()
+            self.assertEqual(gm.call_args[0][3], [(1.0, 2.0)])
+            ss.assert_not_called()
+            info = json.loads(Path(d, "out", "dublaj.json").read_text())
+            self.assertTrue(info["only_main_speaker"])

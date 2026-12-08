@@ -356,3 +356,45 @@ class RemoteVoicesTests(unittest.TestCase):
         v2 = dc.RemoteVoices("https://x/dub/voice/k", post=lambda u, b: (_ for _ in ()).throw(OSError("ağ")), attempts=2)
         with self.assertRaises(RuntimeError):
             v2.speak("a", "/tmp/none.wav", 0)
+
+
+class MainSpeakerLinesTest(unittest.TestCase):
+    def segs(self):
+        return [dp.Segment(0.0, 2.0, "a"), dp.Segment(2.5, 3.0, "b"), dp.Segment(3.5, 8.0, "c"),
+                dp.Segment(9.0, 10.0, "d")]
+
+    def test_eleven_diarization_picks_most_talkative(self):
+        from unittest import mock
+        sys.path.insert(0, str(Path(dc.__file__).resolve().parent / "scripts"))
+        import eleven_self as es
+        turns = [("s0", 0.0, 2.0), ("s1", 2.4, 3.1), ("s1", 3.5, 8.0), ("s0", 9.0, 10.0)]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "diarize_eleven", return_value=turns):
+            self.assertEqual(dc.main_speaker_lines(self.segs(), "v.wav", object(), Path(d), key="k"), {1, 2})
+
+    def test_local_signatures_when_no_key(self):
+        class V:
+            def signature(self, wav):
+                return [1.0, 0.0] if "0000" in str(wav) or "0003" in str(wav) else [0.0, 1.0]
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(dc, "cut", side_effect=lambda v, dst, a, b: dst):
+            got = dc.main_speaker_lines(self.segs(), "v.wav", V(), Path(d), key="")
+        self.assertEqual(got, {2})   # 0.5 sn'lik satır imzasız, öncekine katılır; 2. kişi 4.5 sn ile en çok konuşan
+
+    def test_failure_falls_back_to_all_lines(self):
+        class V:
+            def signature(self, wav):
+                raise RuntimeError("model yok")
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(dc, "cut", side_effect=lambda v, dst, a, b: dst):
+            self.assertIsNone(dc.main_speaker_lines(self.segs(), "v.wav", V(), Path(d), key=""))
+
+    def test_spectral_signature_tells_voices_apart(self):
+        import numpy as np
+        t = np.arange(16000) / 16000
+        low = np.sin(2 * np.pi * 120 * t) + 0.5 * np.sin(2 * np.pi * 240 * t)
+        high = np.sin(2 * np.pi * 900 * t) + 0.5 * np.sin(2 * np.pi * 2000 * t)
+        self.assertIsNone(dc.spectral_signature(low[:4000]))
+        labels = dc.cluster_speakers([dc.spectral_signature(low), dc.spectral_signature(high),
+                                      dc.spectral_signature(low * 0.5)], threshold=0.9)
+        self.assertEqual(labels[0], labels[2])
+        self.assertNotEqual(labels[0], labels[1])

@@ -478,6 +478,16 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   App: "Ses kayıtlarım" in the "Benim sesim ve yüzüm" dialog (`VoiceLibrary.kt`: record ≤ 3 min AAC 44.1 kHz, add a file, pull from
   ElevenLabs, list, delete). Unit tests only; ElevenLabs edit permission and the real matching on a dub not yet verified.
 
+- Main character only (owner 2026-12-08, permanent: "Diğer oyuncuların sesi bozuluyor. Ben sadece en çok konuşması olan …
+  baş karakteri seslendiriyorum. Bundan sonra hep böyle olacak."): every own-voice dub changes ONLY the speaker with the most
+  speech time. `eleven_self.main_speaker_segments` diarizes the original video's Demucs vocals with ElevenLabs Speech-to-Text
+  (`scribe_v1`, `diarize=true`; verified against the real API), groups words into turns (`turns_from_words`, gap 0.6 s), picks the
+  longest talker (`main_speaker`); fallback Resemblyzer clustering (not installed on the runner → old behaviour with a warning).
+  `convert` gates the speech to those turns before STS (`gate_audio`, other actors never reach ElevenLabs) and `gated_mix` changes
+  only them: Turkish videos keep the other actors' original voices, translated ones keep their Turkish dub voices.
+  APEX clone (`dub_clone.py --voice-ref`): `main_speaker_lines` (ElevenLabs diarization, else voice-model signatures, else
+  `spectral_signature`); Turkish video → only the main lines are voiced and `keep_others` keeps the original audio elsewhere;
+  translated → other actors get edge-tts `tr-TR-AhmetNeural`. `dublaj.json` → `only_main_speaker`. Unit tests; no real dub yet.
 - APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
   idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
   Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest

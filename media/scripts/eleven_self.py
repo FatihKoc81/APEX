@@ -217,6 +217,24 @@ def mix_cmd(video, voice_track, dst, original_volume=None, music=None):
                   "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(dst)]
 
 
+# Sahip 2026-12-08: ElevenLabs'in ürettiği ses APEX'in kendi klonuna referans olur (iş akışı sunucuya gönderir).
+REF_NAME = "ses_referansi.mp3"
+REF_SECONDS = float(os.environ.get("SELF_REF_SECONDS", "90"))
+
+
+def save_reference(voice_track, dst, runner=None):
+    """Sahibinin sesindeki sonucun ilk ~90 sn'si (baştaki sessizlik atılır); olmazsa None. Hata dublajı bozmaz."""
+    try:
+        (runner or run)(["ffmpeg", "-y", "-i", str(voice_track), "-af",
+                         "silenceremove=start_periods=1:start_threshold=-45dB,loudnorm",
+                         "-t", "%g" % REF_SECONDS, "-ac", "1", "-ar", "44100", "-b:a", "128k", str(dst)])
+        print("Ses referansı kaydedildi: %s" % Path(dst).name, flush=True)
+        return Path(dst)
+    except Exception as e:  # noqa: BLE001
+        print("Ses referansı kaydedilemedi: %s" % str(e)[:120], flush=True)
+        return None
+
+
 def convert(src, out, source_lang="", k=None):
     k = k or key()
     if not k:

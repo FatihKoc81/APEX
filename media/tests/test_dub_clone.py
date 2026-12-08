@@ -268,3 +268,35 @@ class AssignSpeakersDirTests(unittest.TestCase):
             n = dc.assign_speakers(segs, src, FakeVoices(), refs)
             self.assertEqual(n, 1)
             self.assertTrue(any(refs.glob("sig_*.wav")))
+
+
+class BlendSpeakerTests(unittest.TestCase):
+    def test_extra_refs_average_speaker_embedding(self):
+        import numpy as np
+
+        class T3:
+            speaker_emb = np.array([[3.0, 4.0]], dtype=np.float32)   # norm 5
+
+        class Conds:
+            t3 = T3()
+
+        class M(FakeModel):
+            def prepare_conditionals(self, path):
+                super().prepare_conditionals(path)
+                self.conds = Conds()
+
+        m = M()
+
+        class VE:
+            def embeds_from_wavs(self, wavs, sample_rate):
+                return np.array([[0.0, 5.0]] * len(wavs), dtype=np.float32)
+        m.ve = VE()
+        with tempfile.TemporaryDirectory() as d:
+            w = cw.Worker(m, fake_load, lambda t: [t], d)
+            r = w.handle({"op": "ref", "id": "0", "wavs": ["a_3"], "extra": ["e_2", "f_0.5", "g_3"]})
+            self.assertEqual(r["extra"], 2)   # the 0.5 s piece is too short
+            emb = Conds.t3.speaker_emb
+            self.assertEqual(emb.shape, (1, 2))
+            self.assertAlmostEqual(float(np.linalg.norm(emb)), 5.0, places=4)
+            self.assertGreater(emb[0, 1], 4.0)   # moved towards the extra pieces
+            self.assertEqual(w.handle({"op": "ref", "id": "1", "wavs": ["a_3"]})["extra"], 0)

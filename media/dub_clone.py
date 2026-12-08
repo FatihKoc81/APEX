@@ -148,9 +148,11 @@ class ChatterboxVoices:
     def signature(self, wav_path):
         return self.np.asarray(self.ask(op="sig", wav=str(wav_path))["vec"], dtype=self.np.float32)
 
-    def embed(self, wav_paths):
+    def embed(self, wav_paths, extra=()):
         ref_id = str(len(self.latents))
-        self.ask(op="ref", id=ref_id, wavs=[str(p) for p in wav_paths])
+        r = self.ask(op="ref", id=ref_id, wavs=[str(p) for p in wav_paths], extra=[str(p) for p in extra])
+        if extra:
+            print("    Ek ses parçası: %s/%d kullanıldı" % (r.get("extra", 0), len(extra)), flush=True)
         return ref_id
 
     def speak(self, text, dst, speaker):
@@ -230,15 +232,18 @@ def assign_speakers(segments, vocals, voices, workdir):
     return len(voices.latents)
 
 
-def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0):
-    """Sahibinin ses örneği: tüm satırlar tek konuşmacı (0), onun sesiyle (sahip 2026-12-03)."""
+def assign_self_voice(segments, voice_ref, voices, workdir, max_seconds=30.0, extra=()):
+    """Sahibinin ses örneği: tüm satırlar tek konuşmacı (0), onun sesiyle (sahip 2026-12-03).
+    extra: ElevenLabs'in ürettiği önceki parçalar (sahip 2026-12-08), konuşmacı imzasını güçlendirir."""
     Path(workdir).mkdir(parents=True, exist_ok=True)
     ref = Path(workdir) / "self_voice.wav"
     dp.run(["ffmpeg", "-y", "-t", "%.1f" % max_seconds, "-i", str(voice_ref), "-vn",
             "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(ref)])
     for s in segments:
         s.speaker = 0
-    voices.latents[0] = voices.embed([ref])
+    extra = [p for p in extra if Path(p).exists()]
+    voices.latents[0] = voices.embed([ref], extra=extra) if extra and isinstance(voices, ChatterboxVoices) else \
+        voices.embed([ref] + list(extra))
     return 1
 
 
@@ -280,6 +285,8 @@ def main(argv=None):
     ap.add_argument("--voice-engine", default="", help="chatterbox (MIT, varsayılan) veya xtts (ticari değil)")
     ap.add_argument("--chatterbox-python", default=sys.executable)
     ap.add_argument("--voice-ref", default="", help="Sahibinin ses örneği: tüm satırlar bu sesle")
+    ap.add_argument("--voice-extra", action="append", default=[],
+                    help="Sahibinin sesinden ek parçalar (ElevenLabs sonuçları), birden çok verilebilir")
     ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
     ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz değişir")
     a = ap.parse_args(argv)
@@ -318,7 +325,7 @@ def main(argv=None):
     print("4/5 Konuşmacılar ayrılıyor, ses örnekleri alınıyor (%s)…" % engine, flush=True)
     voices = ChatterboxVoices(a.chatterbox_python, work / "chatterbox") if engine == "chatterbox" else XttsVoices()
     if a.voice_ref:
-        n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs")
+        n_speakers = assign_self_voice(segments, a.voice_ref, voices, work / "refs", extra=a.voice_extra)
     else:
         n_speakers = assign_speakers(segments, vocals, voices, work / "refs")
     print("    %d parça, %d konuşmacı, dil: %s" % (len(segments), n_speakers, lang), flush=True)

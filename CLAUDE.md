@@ -446,13 +446,19 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   video second, frames detection-only, `DUB_FACE_DET`); Kaggle only if that fails; `wait` gives up after `KAGGLE_QUEUE_MINUTES`
   (45) queued. inswapper URL fixed (`models-3.0.0`; the old one was 404). CPU swap verified locally on a 20 s clip.
 
-- APEX's own voice clone (owner 2026-12-08: "ElevenLabs'e bağımlı mı kalacağız? Klonumuz bir defa kaydedilsin, oradan üretsin"):
-  own-voice dubs (`voice_url` or `self_voice`) first run step "Kendi ses klonunla dublaj (APEX, CPU)" in `dub-kaggle.yml`:
-  `dub_clone.py --voice-ref srcdata/voice.bin` (the owner's stored recording `ses_klonu.enc`, served by Render) on the GitHub
-  runner CPU — Demucs, Whisper small, `DUB_LLM_API_KEY` translation, Chatterbox Multilingual (MIT) in a Python 3.11 venv
-  (`$RUNNER_TEMP/cb`, CPU torch 2.6), face swap too when `face.img` exists. No ElevenLabs, no Kaggle, free. Videos longer than
-  `vars.SELF_CPU_MAX_SECONDS` (900) or a failure fall back to ElevenLabs, then Kaggle; `vars.SELF_VOICE_ENGINE=eleven` restores
-  the old order.
+- APEX's own voice clone (owner 2026-12-08: "ElevenLabs'e bağımlı mı kalacağız? Klonumuz bir defa kaydedilsin, oradan üretsin";
+  same day: "bedava hakkımız bitene kadar ElevenLabs, ürettiği sesler referans olsun ki sesimiz gelişsin"). Order for own-voice dubs
+  in `dub-kaggle.yml`: ElevenLabs first (free quota) → step "Kendi ses klonunla dublaj (APEX, CPU)" when it fails → Kaggle.
+  The own step runs `dub_clone.py --voice-ref srcdata/voice.bin` (the owner's stored recording `ses_klonu.enc`, served by Render)
+  on the GitHub runner CPU — Demucs, Whisper small, `DUB_LLM_API_KEY` translation, Chatterbox Multilingual (MIT) in a Python 3.11
+  venv (`$RUNNER_TEMP/cb`, CPU torch 2.6), face swap too when `face.img` exists. Verified 2026-12-08 on the 15 s fixture (run
+  47995359438, ~4.5 min, voicing 92 s CPU). Videos over `vars.SELF_CPU_MAX_SECONDS` (900) go to Kaggle; `vars.SELF_VOICE_ENGINE=apex`
+  skips ElevenLabs. References: after every successful ElevenLabs own-voice dub `eleven_self.save_reference` cuts ≤ 90 s of the
+  result (`kout/ses_referansi.mp3`) and the workflow posts it to `POST /dub/voice/<link>/ref` (≤ 2 per link) → R2 ring
+  `voice/refs/<0..11>.mp3` + `voice/refs.json` (`SELF_VOICE_REFS_MAX` 12). The own step downloads them (`GET …/refs`,
+  `…/ref/<slot>`, do not use up the link) as `--voice-extra`; `chatterbox_worker.blend_speaker` sets the speaker embedding to
+  50 % recording + 50 % mean of the pieces (timbre prompt stays the recording). Unit tests only for the reference path. Real
+  improvement beyond this needs fine-tuning on the collected pieces (not done).
 
 - Phone management (owner 2026-12-03: "Samsung telefonun yönetim emrini Termux yöntemiyle Apex'e ver"): `server/src/phone.ts`
   writes `queue/task.json` of the private repo `FatihKoc81/-TERMUX-COMMAND-BRIDGE` (`PHONE_BRIDGE_REPO`, token

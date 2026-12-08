@@ -177,3 +177,20 @@ class ElevenSelfTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SaveReferenceTest(__import__("unittest").TestCase):
+    def test_reference_cut_from_voice_track(self):
+        import eleven_self as es
+        calls = []
+        out = es.save_reference("voice.mp3", "/tmp/x/ses_referansi.mp3", runner=calls.append)
+        self.assertEqual(out.name, "ses_referansi.mp3")
+        self.assertIn("voice.mp3", calls[0])
+        self.assertIn("%g" % es.REF_SECONDS, calls[0])
+
+    def test_reference_failure_is_harmless(self):
+        import eleven_self as es
+
+        def boom(cmd):
+            raise RuntimeError("ffmpeg yok")
+        self.assertIsNone(es.save_reference("voice.mp3", "/tmp/x/r.mp3", runner=boom))

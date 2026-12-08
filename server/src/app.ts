@@ -18,7 +18,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideo, startDub } from "./dubbing.js";
-import { ensureSelfVoice, issueVoiceLink, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
+import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
 import { extractPhoneAction, isPhoneActionIntent } from "./messageorder.js";
@@ -453,10 +453,32 @@ export function createApp() {
     file.stream.pipe(res);
   });
   // The owner's ElevenLabs voice recording kept by APEX (owner 2026-12-03).
-  app.get("/voice/self", requireDevice, async (_req, res) => res.json({ saved: await selfVoiceMeta() }));
+  app.get("/voice/self", requireDevice, async (_req, res) => res.json({ saved: await selfVoiceMeta(), refs: (await listVoiceRefs()).length }));
   app.post("/voice/self/sync", requireDevice, rateLimit({ name: "voice-sync", windowMs: 60 * 60_000, max: 6, key: deviceKey }), async (_req, res) => {
     try { return res.json({ saved: await syncSelfVoice() }); }
     catch (e: any) { return res.status(e?.status || 502).json({ error: e?.message || "Ses kaydı alınamadı", code: e?.code || "voice_sync_failed" }); }
+  });
+  // Voice references from ElevenLabs results (owner 2026-12-08): the runner posts one, APEX's own clone reads them all.
+  app.post("/dub/voice/:key/ref", rateLimit({ name: "dub-voice-ref", windowMs: 60_000, max: 10, key: req => String(req.ip) }),
+    express.raw({ type: () => true, limit: "8mb" }), async (req, res) => {
+      const id = String(req.params.key);
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id, true)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+      if (body.length < 4096) return res.status(400).json({ error: "Ses örneği boş", code: "empty_ref" });
+      try { return res.status(201).json({ ref: await addVoiceRef(body) }); }
+      catch { return res.status(507).json({ error: "Ses örneği saklanamadı", code: "ref_store_failed" }); }
+    });
+  app.get("/dub/voice/:key/refs", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    return res.json({ refs: (await listVoiceRefs()).map(r => ({ slot: r.slot, bytes: r.bytes, savedAt: r.savedAt })) });
+  });
+  app.get("/dub/voice/:key/ref/:slot", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    const audio = /^[a-f0-9]{32}$/.test(id) && peekVoiceLink(id) ? await voiceRefAudio(Number(req.params.slot)) : null;
+    if (!audio) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
+    return res.end(audio);
   });
   app.get("/dub/voice/:key", rateLimit({ name: "dub-voice", windowMs: 60_000, max: 20, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);

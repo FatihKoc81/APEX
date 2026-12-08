@@ -291,11 +291,8 @@ def face_only(a, video, out, work):
             print("UYARI: yüz değiştirilemedi: %s" % dp.redact(str(e))[:400], flush=True)
             (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
     final = out / "video_dublaj.mp4"
-    if picture == video:
-        shutil.copy(video, final)
-    else:
-        dp.run(["ffmpeg", "-y", "-i", str(picture), "-i", str(video), "-map", "0:v", "-map", "1:a",
-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(final)])
+    dp.run(["ffmpeg", "-y", "-i", str(picture), "-i", str(video), "-map", "0:v", "-map", "1:a?", "-vf", dp.SCALE_720]
+           + dp.VIDEO_720 + ["-c:a", "aac", "-b:a", "160k", "-shortest", str(final)])
     (out / "dublaj_tr.srt").write_text("", encoding="utf-8")
     (out / "dublaj.json").write_text(json.dumps({
         "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": swapped},

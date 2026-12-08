@@ -39,6 +39,12 @@ class Segment:
 
 
 # ---------------------------------------------------------------- yardımcılar
+
+# Sahip 2026-12-08 ("4 dakika video neden 413 MB? 720p yapalım, standart bundan sonra"): her dublaj çıktısı en çok
+# 720p (kısa kenar ≤ 720, oran korunur), H.264 CRF 23 — telefon videosunun 15-20 Mbit/s'lik kopyası yerine ~2-3 Mbit/s.
+SCALE_720 = r"scale=w=if(gt(iw\,ih)\,-2\,min(720\,iw)):h=if(gt(iw\,ih)\,min(720\,ih)\,-2)"
+VIDEO_720 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+
 def run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
@@ -522,13 +528,13 @@ def mix(video, track, srt, dst, original_volume=0.12, burn=False, background=Non
         vf.append("drawtext=%stext='%s':fontcolor=white@0.85:fontsize=h/34:"
                   "box=1:boxcolor=black@0.45:boxborderw=8:x=w*0.03:y=h*0.03" % (font, label))
     if vf:
-        fc += ";[0:v]" + ",".join(vf) + "[v]"
-        cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+        fc += ";[0:v]" + ",".join(vf + [SCALE_720]) + "[v]"
+        cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]"] + VIDEO_720
     else:
         n = 3 if background else 2
-        cmd += ["-i", str(srt), "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
-                "-map", "%d:s:0" % n, "-c:v", "copy", "-c:s", "mov_text",
+        fc += ";[0:v]" + SCALE_720 + "[v]"
+        cmd += ["-i", str(srt), "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+                "-map", "%d:s:0" % n] + VIDEO_720 + ["-c:s", "mov_text",
                 "-metadata:s:s:0", "language=tur"]
     cmd += ["-c:a", "aac", "-b:a", "160k", "-metadata:s:a:0", "language=tur",
             "-metadata", "comment=" + AI_LABEL, "-t", "%.3f" % media_duration(video), "-movflags", "+faststart", str(dst)]

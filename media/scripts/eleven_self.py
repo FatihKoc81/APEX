@@ -27,6 +27,9 @@ FALLBACK = 3
 OWN = ("cloned", "professional", "generated")
 STS_MODEL = os.environ.get("ELEVENLABS_STS_MODEL", "eleven_multilingual_sts_v2")
 CHUNK_SECONDS = 240
+# dub_pipeline.SCALE_720 / VIDEO_720 ile aynı (sahip 2026-12-08: dublajlar standart 720p).
+SCALE_720 = r"scale=w=if(gt(iw\,ih)\,-2\,min(720\,iw)):h=if(gt(iw\,ih)\,min(720\,ih)\,-2)"
+VIDEO_720 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
 
 
 def key():
@@ -201,6 +204,15 @@ def runner_language(dubbed):
         return ""
 
 
+def _video_seconds(video):
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out) if out else None
+    except Exception:
+        return None
+
+
 def mix_cmd(video, voice_track, dst, original_volume=None, music=None):
     """Sahip 2026-12-08: "her videoda sadece ses değişecek" — müzik/ortam (orijinal konuşma olmadan) aynen kalır,
     üstünde sahibinin sesi. Müzik ayrılamazsa orijinal ses SELF_ORIGINAL_VOLUME kadar (varsayılan 0 = hiç)."""
@@ -213,8 +225,11 @@ def mix_cmd(video, voice_track, dst, original_volume=None, music=None):
         audio = "[1:a]aresample=48000,apad[a]"
     else:
         audio = "[0:a]volume=%g[bg];[1:a]aresample=48000[fg];[bg][fg]amix=inputs=2:duration=first:normalize=0[a]" % vol
-    return cmd + ["-filter_complex", audio, "-map", "0:v", "-map", "[a]", "-shortest",
-                  "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(dst)]
+    # Video de filtreden geçtiği için -shortest apad'li sesi kesmez: süre videonunkiyle sınırlanır.
+    secs = _video_seconds(video)
+    return cmd + ["-filter_complex", audio + ";[0:v]" + SCALE_720 + "[v]", "-map", "[v]", "-map", "[a]", "-shortest"] \
+        + (["-t", "%.3f" % secs] if secs else []) \
+        + VIDEO_720 + ["-c:a", "aac", "-b:a", "160k", str(dst)]
 
 
 # Sahip 2026-12-08: ElevenLabs'in ürettiği ses APEX'in kendi klonuna referans olur (iş akışı sunucuya gönderir).

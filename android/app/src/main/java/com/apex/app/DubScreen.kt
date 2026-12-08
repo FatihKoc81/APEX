@@ -395,20 +395,23 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
             Column {
                 Text("Ses: ElevenLabs'teki kaydın" + (voiceRef?.let { " (yedek: " + pickedName(context, it) + ")" } ?: ""), color = TextMuted, fontSize = 13.sp)
                 Text("Yüz fotoğrafı: " + (faceRef?.let { pickedName(context, it) } ?: "APEX'teki fotoğrafın"), color = TextMuted, fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it })
-                    Text("Sesim", color = TextMain); Spacer(Modifier.weight(1f))
-                    FramedButton("Yedek seç") { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    FramedButton((if (selfVoice) "✓ " else "") + "Sesim", Modifier.width(128.dp), selected = selfVoice) { selfVoice = !selfVoice }
+                    FramedButton("Yedek seç", Modifier.width(128.dp)) { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = selfFace, onCheckedChange = { selfFace = it })
-                    Text("Yüzüm", color = TextMain); Spacer(Modifier.weight(1f))
-                    FramedButton("Yedek seç") { selfFace = true; facePicker.launch(arrayOf("image/*")) }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    FramedButton((if (selfFace) "✓ " else "") + "Yüzüm", Modifier.width(128.dp), selected = selfFace) { selfFace = !selfFace }
+                    FramedButton("Yedek seç", Modifier.width(128.dp)) { selfFace = true; facePicker.launch(arrayOf("image/*")) }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    FramedButton("Tamam", Modifier.width(128.dp)) { selfMenu = false }
                 }
             }
         },
-        confirmButton = { FramedButton("Tamam") { selfMenu = false } }
+        confirmButton = {}
     )
 
     fun download(job: DubJob) {
@@ -581,11 +584,11 @@ internal fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 
 /** Owner 2026-12-08: dialog buttons as rounded rectangles with the same gradient frame as the header D | V (`MediaPill`). */
 @Composable
-internal fun FramedButton(text: String, onClick: () -> Unit) {
+internal fun FramedButton(text: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
     val shape = RoundedCornerShape(14.dp)
     Box(
-        Modifier.height(36.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
+        modifier.height(36.dp).clip(shape).background(if (selected) AccentBlue.copy(alpha = 0.22f) else Color.Transparent).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
             .clickable(onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {

@@ -23,6 +23,7 @@ export function ownerRecordings(dir = process.env.SES_KAYITLARI_DIR || join(proc
 }
 
 const INDEX = "voice/lib.json";
+const OWN_FILE_RE = /^Ses_\d+\.mp3$/i;
 export const LIB_MAX = Math.max(1, Number(process.env.VOICE_LIB_MAX) || 40);
 export const SAMPLE_MAX_BYTES = 25 * 1024 * 1024;
 const API = () => (process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io").replace(/\/$/, "") + "/v1";
@@ -119,6 +120,9 @@ export async function importAllVoices(): Promise<{ added: number; total: number;
           if (d.ok) samples = ((await d.json()) as any).samples || samples;
         } catch { /* listed samples */ }
         for (const s of samples) {
+          // The owner's own recordings were added to the clone as Ses_NN.mp3; ElevenLabs returns them re-encoded, so they
+          // would be stored twice and crowd the ≤ 16 sent to the clone. The originals are already in the library.
+          if (OWN_FILE_RE.test(String(s.file_name || ""))) continue;
           const a = await fetch(`${API()}/voices/${v.voice_id}/samples/${s.sample_id}/audio`, { headers: { "xi-api-key": key } }).catch(() => null);
           if (!a?.ok) continue;
           eleven++;
@@ -127,6 +131,9 @@ export async function importAllVoices(): Promise<{ added: number; total: number;
         }
       }
     } catch (e: any) { errors.push("elevenlabs:" + String(e?.message || "error").slice(0, 60)); }
+  }
+  for (const d of (await index()).filter(x => x.source === "elevenlabs" && OWN_FILE_RE.test(x.name.split(" ").pop() || ""))) {
+    await deleteSample(d.id);
   }
   log.info("voicelib.imported", { added, eleven, errors: errors.length });
   return { added, total: (await index()).length, eleven, errors };

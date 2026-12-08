@@ -32,7 +32,7 @@ before(async () => {
     if (url === "https://eleven.example/v1/voices") return Response.json({ voices: [
       { voice_id: "own1", name: "Fatih", category: "cloned", samples: [{ sample_id: "s1" }, { sample_id: "s2" }] },
       { voice_id: "lib", name: "Jessica", category: "premade", samples: [{ sample_id: "x" }] }] });
-    if (url === "https://eleven.example/v1/voices/own1") return Response.json({ samples: [{ sample_id: "s1" }, { sample_id: "s2" }, { sample_id: "gone" }] });
+    if (url === "https://eleven.example/v1/voices/own1") return Response.json({ samples: [{ sample_id: "s1" }, { sample_id: "s2" }, { sample_id: "gone" }, { sample_id: "o7", file_name: "Ses_07.mp3" }] });
     const m = url.match(/voices\/(\w+)\/samples\/(\w+)\/audio$/);
     if (m) return m[2] === "gone" ? new Response("no", { status: 404 }) : new Response(Buffer.alloc(8000, m[2].charCodeAt(1)));
     if (url.startsWith("https://eleven.example/v1/text-to-speech/own1")) { tts.push(JSON.parse(init.body)); return new Response(Buffer.alloc(7000, tts.length)); }

@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -397,16 +399,16 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = selfVoice, onCheckedChange = { selfVoice = it })
                     Text("Sesim", color = TextMain); Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }) { Text("Yedek seç", color = AccentBlue) }
+                    FramedButton("Yedek seç") { selfVoice = true; voicePicker.launch(arrayOf("audio/*", "video/*")) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = selfFace, onCheckedChange = { selfFace = it })
                     Text("Yüzüm", color = TextMain); Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selfFace = true; facePicker.launch(arrayOf("image/*")) }) { Text("Yedek seç", color = AccentBlue) }
+                    FramedButton("Yedek seç") { selfFace = true; facePicker.launch(arrayOf("image/*")) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { selfMenu = false }) { Text("Tamam", color = AccentBlue) } }
+        confirmButton = { FramedButton("Tamam") { selfMenu = false } }
     )
 
     fun download(job: DubJob) {
@@ -574,5 +576,19 @@ internal fun DubTile(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
             Icon(icon, contentDescription = null, tint = if (active) AccentBlue else TextMain, modifier = Modifier.size(26.dp))
             Spacer(Modifier.height(8.dp)); Text(title, color = TextMain, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** Owner 2026-12-08: dialog buttons as rounded rectangles with the same gradient frame as the header D | V (`MediaPill`). */
+@Composable
+internal fun FramedButton(text: String, onClick: () -> Unit) {
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.height(36.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
+            .clickable(onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }

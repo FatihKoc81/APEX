@@ -142,6 +142,18 @@ class ElevenSelfTests(unittest.TestCase):
                 if "demucs" in cmd: raise RuntimeError("yok")
             self.assertIsNone(es.isolate_vocals("v.mp4", d, runner=bad))
 
+    def test_music_stays_under_the_voice(self):
+        cmd = " ".join(es.mix_cmd("v.mp4", "s.mp3", "o.mp4", music="no_vocals.wav"))
+        self.assertIn("-i no_vocals.wav", cmd)
+        self.assertIn("[2:a]", cmd)
+        self.assertNotIn("[0:a]", cmd)
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "vocals.wav").write_bytes(b"v")
+            self.assertIsNone(es.music_of(Path(d, "vocals.wav")))
+            Path(d, "no_vocals.wav").write_bytes(b"m")
+            self.assertEqual(es.music_of(Path(d, "vocals.wav")).name, "no_vocals.wav")
+        self.assertIsNone(es.music_of(None))
+
     def test_no_key_falls_back(self):
         os.environ.pop("ELEVENLABS_API_KEY", None)
         self.assertFalse(es.convert("x.mp4", "out", k=""))

@@ -512,6 +512,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   are off. `freellmapi` needs `FREELLMAPI_ENABLED=true`, phone orders/`/phone` answer 503 `phone_disabled` unless
   `PHONE_BRIDGE_ENABLED=true`. Storage was never on the phone (R2, capped 9 GB → $0).
 
+- Own-voice dubbing (owner 2026-12-07/08, standing rule: "her videoda sadece ses değişecek"): `eleven_self.convert` separates the
+  ORIGINAL video's music with Demucs htdemucs on the runner CPU (`isolate_vocals`, torch 2.5.1 CPU + demucs 4.0.1 in
+  `dub-kaggle.yml`); only speech goes to ElevenLabs speech-to-speech; the music/ambience track (`no_vocals.wav`) stays at full
+  volume under the owner's voice, the original speech is never heard. Turkish videos (language from ElevenLabs STT, else Whisper
+  tiny `local_language`, else the runner dub's `dublaj.json`) keep their own words and timing; translated runner dubs speed lines
+  up at most 1.2× (`SELF_MAX_SPEEDUP`). The concurrency group is `kaggle-dublaj-2` (the old one stuck after GitHub's startup
+  errors on 2026-12-07).
+
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
 ## Open tasks

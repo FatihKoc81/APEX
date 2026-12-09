@@ -4,15 +4,20 @@
 // artifact "video-<id>".
 import { randomBytes } from "node:crypto";
 import { DubError, type VideoStream, extractFromZip, gh, ghJson, streamArtifactFile } from "./dubbing.js";
+import { HAPPYWAN_ID_RE, happyWanFile, happyWanStatus, startHappyWan } from "./happywan.js";
 
-export const VIDEO_ID_RE = /^[a-f0-9]{12}$/;
+const GH_VIDEO_ID_RE = /^[a-f0-9]{12}$/;
+/** GitHub workflow jobs (12 hex) or HappyWan jobs on fal ("hw-" + request id). */
+export const VIDEO_ID_RE = { test: (id: string) => GH_VIDEO_ID_RE.test(id) || HAPPYWAN_ID_RE.test(id) };
 const workflow = () => process.env.VIDEO_WORKFLOW || "generate-video.yml";
 const ref = () => process.env.VIDEO_GITHUB_REF || process.env.DUB_GITHUB_REF || "main";
 const maxVideoBytes = () => Number(process.env.VIDEO_MAX_MB || 2048) * 1024 * 1024;
 
-export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" | "kinetic"; imageUrl?: string }
+export interface VideoRequest { prompt: string; aspect: "9:16" | "16:9"; durationSeconds: number; voice: "erkek" | "kadın"; publish?: boolean; style?: "story" | "shorts" | "explainer" | "kinetic" | "happywan"; imageUrl?: string }
 
 export async function startVideo(req: VideoRequest): Promise<{ id: string }> {
+  // "HappyWan ile …" in a chat order picks it too (owner 2026-12-09).
+  if (req.style === "happywan" || (!req.style && /happy\s*-?wan/i.test(req.prompt || ""))) return startHappyWan(req);
   const id = randomBytes(6).toString("hex");
   const res = await gh(`actions/workflows/${encodeURIComponent(workflow())}/dispatches`, {
     method: "POST",
@@ -52,6 +57,7 @@ async function findArtifact(runId: number, id: string): Promise<any | undefined>
 }
 
 export async function videoStatus(id: string): Promise<VideoStatus> {
+  if (HAPPYWAN_ID_RE.test(id)) return happyWanStatus(id);
   const run = await findRun(id);
   if (!run) return { id, status: "pending" };
   const base = { id, runUrl: run.html_url };
@@ -74,6 +80,7 @@ export async function videoStatus(id: string): Promise<VideoStatus> {
 }
 
 export async function videoFile(id: string): Promise<VideoStream> {
+  if (HAPPYWAN_ID_RE.test(id)) return happyWanFile(id);
   const run = await findRun(id);
   const usable = run?.status === "completed" && (run.conclusion === "success" || (run.conclusion === "failure" && await onlyPublishFailed(run.id)));
   if (!usable) throw new DubError(409, "video_not_ready", "Video henüz hazır değil.");

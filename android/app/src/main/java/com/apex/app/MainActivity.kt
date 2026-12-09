@@ -1744,6 +1744,8 @@ fun ApexHome() {
                                 item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
+                                // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
+                                item(key = "m6") { DrawerRow(Icons.Default.Memory, "EVREN GPU (ücretsiz H200)") { closeDrawer(); try { activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://evren.ssyz.org.tr"))) } catch (_: Exception) {} } }
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }
                                 if (chatMessages.isNotEmpty()) item(key = "current") {
                                     val title = chatMessages.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Şu anki sohbet"

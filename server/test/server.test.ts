@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "GOLAIO_API_KEY", "GOLAIO_BASE_URL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -340,7 +340,7 @@ test("a retired NVIDIA model (HTTP 410) is swapped for one from /models", async 
   } finally { globalThis.fetch = realFetch; delete process.env.NVIDIA_API_KEY; llm.resetResolvedModels(); }
 });
 
-test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free period", () => {
+test("EVREN is wired from FK_EVREN_API_KEY, free with no end date unless EVREN_FREE_UNTIL is set", () => {
   process.env.FK_EVREN_API_KEY = "evren_llm_test";
   const cfg = () => llm.providerConfigs().find(c => c.id === "evren")!;
   process.env.EVREN_FREE_UNTIL = "2999-01-01T00:00:00Z"; // test tarihten bağımsız (ücretsiz dönem 1 Ara 2026'da bitti)
@@ -351,8 +351,7 @@ test("EVREN is wired from FK_EVREN_API_KEY and switches off after its free perio
   process.env.APEX_APPROVED_PAID_PROVIDERS = "evren";
   assert.equal(cfg().configured, true);
   delete process.env.APEX_APPROVED_PAID_PROVIDERS; delete process.env.EVREN_FREE_UNTIL;
-  assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T20:00:00Z")), true);
-  assert.equal(llm.evrenAllowed(Date.parse("2026-11-30T21:00:00Z")), false); // 1 Dec 00:00 Türkiye
+  assert.equal(llm.evrenAllowed(Date.parse("2026-12-09T20:00:00Z")), true); // kredi esaslı, ücretsiz (2026-12-09)
 });
 
 test("an overloaded Gemini model (503) is swapped for another one", async () => {
@@ -1335,4 +1334,16 @@ test("phone orders: call, open app, alarm become actions", async () => {
   assert.deepEqual(mo.parsePhoneAction('{"type":"alarm","hour":7,"minute":30}', "x"), { type: "alarm", hour: 7, minute: 30, label: "" });
   assert.equal(mo.parsePhoneAction('{"type":"alarm","hour":31}', "x"), null);
   assert.equal(mo.parsePhoneAction('{"type":"none"}', "x"), null);
+});
+
+test("Golaio DeepSeek V4.1 Flash needs key + base URL and is an approved paid lane", () => {
+  const cfg = () => llm.providerConfigs().find(c => c.id === "golaio")!;
+  process.env.GOLAIO_API_KEY = "g-test";
+  assert.equal(cfg().configured, false);
+  process.env.GOLAIO_BASE_URL = "https://api.example.test/v1/";
+  assert.equal(cfg().configured, true);
+  assert.equal(cfg().baseUrl, "https://api.example.test/v1");
+  assert.equal(cfg().model, "deepseek-v4.1-flash");
+  assert.ok(llm.approvedPaid().includes("golaio"));
+  delete process.env.GOLAIO_API_KEY; delete process.env.GOLAIO_BASE_URL;
 });

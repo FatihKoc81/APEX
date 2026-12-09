@@ -580,6 +580,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
+- 2026-12-09 (owner: three X screenshots, "Bunları da ekleyelim Apexe"): (1) EVREN is credit-based and free (64 H200 GPU pool,
+  credits by tasks, e-Devlet) → `evrenAllowed` has no end date unless `EVREN_FREE_UNTIL` is set; drawer row "EVREN GPU (ücretsiz H200)"
+  opens evren.ssyz.org.tr (GPU reservation/training is web only, no API). (2) HappyWan (Alibaba Wan 4, ≤45 s single shot with sound)
+  via fal.ai queue: `server/src/happywan.ts` (`FAL_KEY`, `alibaba/happy-wan/text-to-video` or `image-to-video` with `start_image_url`,
+  `HAPPYWAN_RESOLUTION` 720p), V panel Üslup tile "HappyWan" or "happywan" in the prompt; job id `hw-<fal request id>`, status/MP4
+  from fal (paid per second). (3) provider `golaio` (DeepSeek V4.1 Flash reseller from an X ad, $0.1142/1M): `GOLAIO_API_KEY` +
+  `GOLAIO_BASE_URL` (not public; from the Golaio panel), paid, owner-approved. Unit tests only; none called for real.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

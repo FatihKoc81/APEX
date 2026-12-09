@@ -60,7 +60,7 @@ import java.util.Date
 import java.util.Locale
 
 /** A video job this device started (formerly NEXORA). GitHub holds the run; the server keeps nothing. */
-val VIDEO_STYLES = listOf("" to "Oto", "kinetic" to "Kinetik", "explainer" to "3D", "story" to "Hikâye")
+val VIDEO_STYLES = listOf("" to "Oto", "kinetic" to "Kinetik", "explainer" to "3D", "story" to "Hikâye", "happywan" to "HappyWan")
 
 data class VideoJob(val id: String, val prompt: String, val aspect: String, val createdAt: Long, val publish: Boolean = false)
 

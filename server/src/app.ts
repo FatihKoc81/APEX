@@ -69,7 +69,7 @@ const videoSchema = z.object({
   // Upload the finished video to the owner's TikTok, Reels and Shorts (media/scripts/publish.py, public by default).
   publish: z.boolean().default(false),
   // explainer = 3D "nasıl çalışır" anlatımı; prompt "… nasıl çalışır/kurulur" ise pipeline bunu kendisi de seçer.
-  style: z.enum(["story", "shorts", "explainer", "kinetic"]).optional(),
+  style: z.enum(["story", "shorts", "explainer", "kinetic", "happywan"]).optional(),
   // Photo → video (owner 2026-12-03): the app uploads a gallery photo via /dub/upload and sends its https link.
   imageUrl: z.string().url().startsWith("https://").max(500).optional(),
 });
@@ -668,7 +668,7 @@ export function createApp() {
       const video = await videoFile(id);
       res.setHeader("content-type", "video/mp4");
       res.setHeader("content-disposition", `attachment; filename="video-${id}.mp4"`);
-      res.setHeader("content-length", String(video.size));
+      if (video.size > 0) res.setHeader("content-length", String(video.size));
       video.stream.on("error", () => res.destroy());
       res.on("close", () => video.stream.destroy());
       video.stream.pipe(res);

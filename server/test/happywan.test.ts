@@ -34,3 +34,11 @@ test("HappyWan without FAL_KEY answers 503", async () => {
   delete process.env.FAL_KEY;
   await assert.rejects(startVideo({ prompt: "x", aspect: "9:16", durationSeconds: 30, voice: "erkek", style: "happywan" }), (e: any) => e.code === "happywan_unconfigured");
 });
+
+test("fal 403 with an exhausted balance is reported as no credit", async () => {
+  const real = globalThis.fetch; process.env.FAL_KEY = "fal-test";
+  globalThis.fetch = (async () => new Response(JSON.stringify({ detail: "User is locked. Reason: Exhausted balance." }), { status: 403 })) as typeof fetch;
+  try {
+    await assert.rejects(startVideo({ prompt: "x", aspect: "9:16", durationSeconds: 30, voice: "erkek", style: "happywan" }), (e: any) => e.code === "happywan_no_credit");
+  } finally { globalThis.fetch = real; delete process.env.FAL_KEY; }
+});

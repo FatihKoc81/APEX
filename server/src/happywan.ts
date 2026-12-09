@@ -20,8 +20,12 @@ function auth(): Record<string, string> {
 
 async function fal(path: string, init: RequestInit = {}): Promise<any> {
   const res = await fetch(`${base()}/${path}`, { ...init, headers: { ...auth(), ...(init.headers as any) }, signal: AbortSignal.timeout(30_000) });
-  if (res.status === 401 || res.status === 403) throw new DubError(502, "happywan_denied", "fal.ai anahtarı reddedildi (FAL_KEY).");
-  if (res.status === 402) throw new DubError(402, "happywan_no_credit", "fal.ai bakiyesi yetersiz.");
+  if (res.status === 401 || res.status === 402 || res.status === 403) {
+    // fal answers 403 "User is locked. Reason: Exhausted balance" when the account has no credit.
+    const text = (await res.text().catch(() => "")).toLowerCase();
+    if (res.status === 402 || /balance|credit|locked|billing|payment/.test(text)) throw new DubError(402, "happywan_no_credit", "fal.ai bakiyesi yok: fal.ai → Billing'den bakiye yükle.");
+    throw new DubError(502, "happywan_denied", "fal.ai anahtarı reddedildi (FAL_KEY yanlış ya da eksik kopyalanmış).");
+  }
   if (!res.ok) throw new DubError(502, "happywan_failed", `HappyWan hatası (fal HTTP ${res.status}).`);
   return res.json();
 }

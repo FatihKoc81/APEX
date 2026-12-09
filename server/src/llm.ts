@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi" | "golaio";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -61,9 +61,6 @@ const DEFS: Def[] = [
   { id: "amazon_ergo", label: "Amazon Ergo 1.0", kind: "openai", keyEnvs: ["AWS_BEARER_TOKEN_BEDROCK", "OPENROUTER_API_KEY"], baseUrlEnv: "AMAZON_ERGO_BASE_URL", modelEnv: "AMAZON_ERGO_MODEL", defaultModel: "global.amazon.ergo-1.0", paid: true },
   // Kimi K3.1 Pro (Moonshot, OpenAI-compatible, $2/$10 per 1M tokens, 1M context). Paid, owner approved 2026-12-07.
   { id: "kimi", label: "Kimi K3.1 Pro", kind: "openai", keyEnvs: ["KIMI_API_KEY", "MOONSHOT_API_KEY"], baseUrl: "https://api.moonshot.ai/v1", baseUrlEnv: "KIMI_BASE_URL", modelEnv: "KIMI_MODEL", defaultModel: "kimi-k3.1-pro", paid: true },
-  // Golaio (owner 2026-12-09, X ad "DeepSeek V4.1 Flash $0.1142/1M"): OpenAI-compatible reseller of DeepSeek V4.1 Flash.
-  // Its API address is not public (robots block), so GOLAIO_BASE_URL comes from the Golaio panel with the key. Paid, approved.
-  { id: "golaio", label: "DeepSeek V4.1 Flash (Golaio)", kind: "openai", keyEnvs: ["GOLAIO_API_KEY"], baseUrlEnv: "GOLAIO_BASE_URL", modelEnv: "GOLAIO_MODEL", defaultModel: "deepseek-v4.1-flash", paid: true },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -75,7 +72,7 @@ export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
 const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id));
 
 /** Paid providers approved by the owner in chat (2026-12-07: "ikisini de bağla, onaylıyorum"). */
-export const OWNER_APPROVED_PAID: ProviderId[] = ["kimi", "amazon_ergo", "golaio"];
+export const OWNER_APPROVED_PAID: ProviderId[] = ["kimi", "amazon_ergo"];
 
 function env(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -213,7 +210,6 @@ const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   nvidia: [/^openai\/gpt-oss-120b$/, /^deepseek-ai\/deepseek-v[\d.]+/, /^moonshotai\/kimi-k2[\w.-]*instruct/, /^qwen\/qwen3[\w.-]*instruct/,
     /nemotron[\w.-]*super/, /^meta\/llama-[\d.]+-[\w-]*instruct$/, /^mistralai\/mistral-(large|medium)/],
   kimi: [/^kimi-k3\.1-pro$/, /^kimi-k3\.1/, /^kimi-k3/, /^kimi-k2/],
-  golaio: [/^deepseek-v4\.1-flash/, /^deepseek\/deepseek-v4\.1-flash/, /^deepseek-flash$/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).
   gemini: [/^gemini-[\d.]+-flash$/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-pro$/],

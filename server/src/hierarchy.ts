@@ -17,7 +17,7 @@ import { approvedPaid, providerConfigs, providerHealth, type ProviderId } from "
 import { askProvider } from "./providers.js";
 
 /** Pay-per-token providers. DeepSeek bills every call from a prepaid balance. */
-export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek", "kimi", "amazon_ergo", "golaio"];
+export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek", "kimi", "amazon_ergo"];
 /** Free / free-quota providers in the default preference order. */
 export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "evren", "freellmapi", "omniroute", "9router"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */

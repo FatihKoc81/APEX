@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "GOLAIO_API_KEY", "GOLAIO_BASE_URL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -1334,16 +1334,4 @@ test("phone orders: call, open app, alarm become actions", async () => {
   assert.deepEqual(mo.parsePhoneAction('{"type":"alarm","hour":7,"minute":30}', "x"), { type: "alarm", hour: 7, minute: 30, label: "" });
   assert.equal(mo.parsePhoneAction('{"type":"alarm","hour":31}', "x"), null);
   assert.equal(mo.parsePhoneAction('{"type":"none"}', "x"), null);
-});
-
-test("Golaio DeepSeek V4.1 Flash needs key + base URL and is an approved paid lane", () => {
-  const cfg = () => llm.providerConfigs().find(c => c.id === "golaio")!;
-  process.env.GOLAIO_API_KEY = "g-test";
-  assert.equal(cfg().configured, false);
-  process.env.GOLAIO_BASE_URL = "https://api.example.test/v1/";
-  assert.equal(cfg().configured, true);
-  assert.equal(cfg().baseUrl, "https://api.example.test/v1");
-  assert.equal(cfg().model, "deepseek-v4.1-flash");
-  assert.ok(llm.approvedPaid().includes("golaio"));
-  delete process.env.GOLAIO_API_KEY; delete process.env.GOLAIO_BASE_URL;
 });

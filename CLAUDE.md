@@ -585,8 +585,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   opens evren.ssyz.org.tr (GPU reservation/training is web only, no API). (2) HappyWan (Alibaba Wan 4, ≤45 s single shot with sound)
   via fal.ai queue: `server/src/happywan.ts` (`FAL_KEY`, `alibaba/happy-wan/text-to-video` or `image-to-video` with `start_image_url`,
   `HAPPYWAN_RESOLUTION` 720p), V panel Üslup tile "HappyWan" or "happywan" in the prompt; job id `hw-<fal request id>`, status/MP4
-  from fal (paid per second). (3) provider `golaio` (DeepSeek V4.1 Flash reseller from an X ad, $0.1142/1M): `GOLAIO_API_KEY` +
-  `GOLAIO_BASE_URL` (not public; from the Golaio panel), paid, owner-approved. Unit tests only; none called for real.
+  from fal (paid per second). (3) Golaio (DeepSeek V4.1 Flash reseller from an X ad) was added and removed the same
+  evening: unknown company, no public API docs; EVREN serves the same model free. Unit tests only; none called for real.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

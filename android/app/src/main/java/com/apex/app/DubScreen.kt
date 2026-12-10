@@ -294,6 +294,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var jobs by remember { mutableStateOf(loadDubJobs(prefs)) }
     val statuses = remember { mutableStateMapOf<String, DubJobStatus>() }
+    val cancelling = remember { mutableStateListOf<String>() }
     var url by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -585,14 +586,27 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                         if (st != null && st.runUrl.isNotBlank()) IconButton(onClick = {
                             try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
                         }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "GitHub'da gör", tint = TextMuted) }
-                        IconButton(onClick = {
-                            // Bitmemiş iş GitHub'da sürmesin; yoksa sonraki dublajlar "Sırada" bekler.
-                            if (st?.status != "done" && st?.status != "failed") scope.launch(Dispatchers.IO) {
-                                try { apiPost("/dub/${job.id}/cancel", token) } catch (_: Exception) {}
-                            }
+                        if (isFinalDubState(st)) IconButton(onClick = {
                             jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id)
                         }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
+                            Icon(Icons.Outlined.Delete, contentDescription = "Sil", tint = TextMuted)
+                        } else IconButton(onClick = {
+                            // İş sürerken: iptal (GitHub'daki koşu da durur, sonraki dublajlar beklemez).
+                            cancelling.add(job.id)
+                            scope.launch {
+                                try {
+                                    val o = withContext(Dispatchers.IO) { apiPost("/dub/${job.id}/cancel", token) }
+                                    if (o.optBoolean("cancelled") || !o.has("status")) {
+                                        statuses[job.id] = DubJobStatus("failed", conclusion = "cancelled")
+                                        toast("Dublaj iptal edildi.")
+                                    }
+                                } catch (e: Exception) {
+                                    toast("İptal edilemedi: ${e.message ?: "bağlantı hatası"}")
+                                } finally { cancelling.remove(job.id) }
+                            }
+                        }, enabled = job.id !in cancelling) {
+                            if (job.id in cancelling) CircularProgressIndicator(Modifier.size(18.dp), color = TextMuted, strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Close, contentDescription = "İptal et", tint = ErrorRed)
                         }
                     }
                 }

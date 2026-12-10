@@ -20,6 +20,12 @@ def pick_face(faces):
     return max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
 
 
+def fit_size(w, h, limit=720):
+    """Kısa kenarı en çok [limit] olan çift boyutlar (çıktı zaten 720p; büyük kare CPU'da çok yavaş)."""
+    scale = min(1.0, limit / float(max(1, min(w, h))))
+    return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
+
+
 def ensure_model(dst, url=SWAPPER_URL, fetch=urllib.request.urlretrieve):
     dst = Path(dst)
     if not dst.exists() or dst.stat().st_size < 1_000_000:
@@ -54,7 +60,10 @@ def swap_video(video, face_image, dst, workdir, log=print):
                                               providers=providers)
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25
-    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    w0, h0 = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    w, h = fit_size(w0, h0, int(os.environ.get("DUB_FACE_MAX", "720")))
+    # Yalnız baş karakter (karedeki en büyük yüz); DUB_FACE_ALL=true eski davranış: her yüz.
+    every_face = os.environ.get("DUB_FACE_ALL", "").lower() == "true"
     raw = Path(workdir) / "faceswap_raw.mp4"
     out = cv2.VideoWriter(str(raw), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
     n = swapped = 0
@@ -62,7 +71,12 @@ def swap_video(video, face_image, dst, workdir, log=print):
         ok, frame = cap.read()
         if not ok:
             break
-        for f in app.get(frame):
+        if (w, h) != (w0, h0):
+            frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+        faces = app.get(frame)
+        if not every_face:
+            faces = [pick_face(faces)] if faces else []
+        for f in faces:
             frame = swapper.get(frame, f, source, paste_back=True)
             swapped += 1
         out.write(frame)

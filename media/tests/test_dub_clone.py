@@ -90,6 +90,9 @@ class PureTests(unittest.TestCase):
         small, big = F([0, 0, 10, 10]), F([0, 0, 50, 40])
         self.assertIs(fs.pick_face([small, big]), big)
         self.assertIsNone(fs.pick_face([]))
+        self.assertEqual(fs.fit_size(1080, 1920), (720, 1280))
+        self.assertEqual(fs.fit_size(3840, 2160), (1280, 720))
+        self.assertEqual(fs.fit_size(640, 360), (640, 360))
         with tempfile.TemporaryDirectory() as d:
             got = []
             fs.ensure_model(Path(d) / "m.onnx", url="u", fetch=lambda u, dst: (got.append(u), Path(dst).write_bytes(b"0" * 2_000_000)))

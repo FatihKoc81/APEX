@@ -363,6 +363,43 @@ def _pcm(path, rate=48000):
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)
 
 
+# Sahip 2026-12-10 ("benim sesim biraz kısık, çok zor duyuluyor"): sahibinin sesi orijinal sahnenin konuşma anlarındaki
+# seviyesine getirilir + SELF_VOICE_BOOST (varsayılan 1.6 ≈ +4 dB); altındaki müzik biraz kısılır; tepeler bütün karışımı
+# kısmak yerine yumuşak sınırlanır (önceden tek bir yüksek efekt tüm sesi, sahibinin sesi dahil, kısıyordu).
+VOICE_BOOST = float(os.environ.get("SELF_VOICE_BOOST", "1.6"))
+MUSIC_UNDER_VOICE = float(os.environ.get("SELF_MUSIC_UNDER_VOICE", "0.7"))
+
+
+def voice_gain(original, voice, gate, lo=1.0, hi=8.0):
+    """Sesin konuşma anlarındaki RMS'ini orijinalinkine eşitleyip VOICE_BOOST ekleyen kazanç (lo..hi)."""
+    import numpy as np
+    w = gate > 0.5
+    if not w.any():
+        return VOICE_BOOST
+    vs = voice[w]
+    active = np.abs(vs).max(axis=1) > 1e-3  # sesin sustuğu yerler ortalamayı düşürmesin
+    if not active.any():
+        return 1.0
+    rv = float(np.sqrt(np.mean(vs[active] ** 2)))
+    ra = float(np.sqrt(np.mean(original[w] ** 2)))
+    if rv <= 0:
+        return 1.0
+    return float(min(hi, max(lo, ra / rv * VOICE_BOOST)))
+
+
+def soft_limit(y, knee=0.8, ceil=0.99):
+    """knee üstünü tanh ile ceil'e yumuşakça sıkıştırır; altı aynen kalır."""
+    import numpy as np
+    a = np.abs(y)
+    over = a > knee
+    if not over.any():
+        return y
+    out = y.copy()
+    r = ceil - knee
+    out[over] = np.sign(y[over]) * (knee + r * np.tanh((a[over] - knee) / r))
+    return out
+
+
 def gated_mix(original, music, voice, segments, dst, rate=48000):
     """Konuşma dışında ORİJİNAL ses aynen (müzik bozulmaz, şarkı/bağırış/efekt kendi haliyle), konuşmada
     müzik/ortam izi + sahibinin sesi. WAV yazar."""
@@ -376,10 +413,9 @@ def gated_mix(original, music, voice, segments, dst, rate=48000):
     m = fit(_pcm(music, rate)) if music else np.zeros_like(a)
     v = fit(_pcm(voice, rate))
     g = speech_gate(segments, n, rate)[:, None]
-    y = (1 - g) * a + g * (m + v)
-    peak = float(np.abs(y).max()) if n else 0.0
-    if peak > 0.99:
-        y = y * (0.99 / peak)
+    v = v * voice_gain(a, v, g[:, 0])
+    y = (1 - g) * a + g * (MUSIC_UNDER_VOICE * m + v)
+    y = soft_limit(y)
     with wave.open(str(dst), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)

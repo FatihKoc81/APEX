@@ -223,6 +223,22 @@ class GatedMixTest(unittest.TestCase):
         self.assertEqual(float(g[0]), 0.0)
         self.assertAlmostEqual(float(g[int(1.5 * 48000)]), 1.0, places=3)
 
+    def test_quiet_voice_is_raised(self):
+        """Sahip 2026-12-10: sahibinin sesi kısıktı → orijinal konuşma seviyesine + boost; tepeler yumuşak sınırlanır."""
+        import numpy as np
+        n = 48000
+        t = np.arange(n) / 48000.0
+        orig = np.stack([0.5 * np.sin(2 * np.pi * 300 * t)] * 2, axis=1)
+        voice = orig * 0.05
+        g = np.ones(n, dtype=np.float32)
+        k = es.voice_gain(orig, voice, g)
+        self.assertAlmostEqual(k, 8.0)  # 20× gerekirdi, üst sınır 8
+        self.assertAlmostEqual(es.voice_gain(orig, orig * 0.5, g), 2 * es.VOICE_BOOST, delta=0.05)
+        self.assertEqual(es.voice_gain(orig, orig * 4, g), 1.0)  # zaten yüksek ses kısılmaz
+        y = es.soft_limit(np.array([0.5, 1.5, -3.0]))
+        self.assertEqual(float(y[0]), 0.5)
+        self.assertLess(float(abs(y).max()), 0.991)
+
     def test_no_speech_keeps_original(self):
         import numpy as np
         g = es.speech_gate([], 1000)

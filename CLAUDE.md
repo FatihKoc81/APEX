@@ -570,6 +570,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Voice tone (owner 2026-12-08: "sesim gür ve net, dublajdaki ton benzemiyor"): STS sends `voice_settings` (`STS_SETTINGS`:
   similarity 1.0, stability 0.45, speaker boost), no second noise removal on Demucs vocals, 192k input, and the voice track gets
   `VOICE_FILTER` (high-pass 70 Hz, 3:1 compressor, loudnorm -14 LUFS). Clone quality itself depends on the ElevenLabs sample.
+  Owner 2026-12-10 ("sesim biraz kısık, zor duyuluyor"): `gated_mix` raises the owner's voice to the original speech level in
+  the main speaker's turns × `SELF_VOICE_BOOST` (1.6 ≈ +4 dB, gain 1–8, `voice_gain`), music under it × `SELF_MUSIC_UNDER_VOICE`
+  (0.7), and `soft_limit` (tanh knee) replaces the whole-mix peak scaling that turned the voice down with every loud effect.
   Standard output 720p (owner 2026-12-08: a 4-min phone video gave a 413 MB dub because the video stream was copied): every
   final encode (`eleven_self.mix_cmd`, `dub_clone` face-only, `dub_pipeline` mux) scales the short side to ≤ 720
   (`SCALE_720`) with H.264 CRF 23 veryfast (`VIDEO_720`), AAC 160k. `GET /dub/:id/video` and `/video/:id/file` stream the

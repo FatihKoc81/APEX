@@ -37,6 +37,21 @@ export async function cloneStatus(timeoutMs = 150_000): Promise<CloneStatus> {
   return (await r.json()) as CloneStatus;
 }
 
+let watching: NodeJS.Timeout | null = null;
+/** While a training runs, logs its state every 10 minutes (proclone.status) until it is ready or failed. */
+export function watchTraining(everyMs = 10 * 60_000): void {
+  if (watching || process.env.NODE_ENV === "test") return;
+  watching = setInterval(async () => {
+    try {
+      const st = await cloneStatus(60_000);
+      const s = st.status || {};
+      log.info("proclone.status", { state: s.state || "", step: s.step || "", ready: st.ready, epochs: st.epochs, seconds: st.seconds, error: (s.error || "").slice(0, 200) });
+      if (s.state !== "training") { clearInterval(watching!); watching = null; }
+    } catch { /* next tick */ }
+  }, everyMs);
+  watching.unref();
+}
+
 let syncing: Promise<string> | null = null;
 /** Starts training when the model is missing or older than the recordings. Returns what happened; never throws. */
 export function syncProClone(force = false): Promise<string> {
@@ -49,7 +64,7 @@ export function syncProClone(force = false): Promise<string> {
       const version = setVersion(set.map(s => s.id));
       const st = await cloneStatus();
       const s = st.status || {};
-      if (s.state === "training" && Date.now() / 1000 - (s.updated || 0) < 6 * 3600) return "training";
+      if (s.state === "training" && Date.now() / 1000 - (s.updated || 0) < 6 * 3600) { watchTraining(); return "training"; }
       if (!force && st.ready && st.version === version) return "ready";
       // A failed run is not repeated for the same recordings within a day (no GPU money burnt in a loop).
       if (!force && s.state === "failed" && s.version === version && Date.now() / 1000 - (s.updated || 0) < 24 * 3600) return "failed";
@@ -69,6 +84,7 @@ export function syncProClone(force = false): Promise<string> {
         body: JSON.stringify({ ids, version, epochs: CLONE_EPOCHS() }), signal: AbortSignal.timeout(120_000),
       });
       log.info("proclone.train", { status: t.status, samples: ids.length, epochs: CLONE_EPOCHS() });
+      if (t.ok || t.status === 409) watchTraining();
       return t.ok ? "started" : t.status === 409 ? "training" : "train_failed";
     } catch (e: any) { log.warn("proclone.sync_failed", { code: e?.code || e?.name || "error" }); return "error"; }
     finally { syncing = null; }

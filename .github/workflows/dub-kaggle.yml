@@ -204,7 +204,7 @@ jobs:
         run: |
           python -m pip install -q insightface onnxruntime opencv-python-headless || exit 0
           [ -f srcdata/face.img ] || { echo "Yüz fotoğrafı yok"; exit 0; }
-          if DUB_OUTPUT_DIR=kout/output python dub_clone.py srcdata/source.mp4 --izinli --face-only --face srcdata/face.img \
+          if DUB_OUTPUT_DIR=kout/output python dub_clone.py srcdata/source.mp4 --izinli --face-only --face srcdata/face.img --main-turns kout/eleven/dublaj.json \
              && [ -f kout/output/video_dublaj.mp4 ] && [ ! -f kout/output/uyari.txt ]; then
             cp kout/eleven/dublaj_tr.srt kout/output/ 2>/dev/null || true
             echo "ok=true" >> "$GITHUB_OUTPUT"

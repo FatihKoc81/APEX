@@ -82,6 +82,17 @@ class PureTests(unittest.TestCase):
         self.assertEqual(vm.pick(None, [calm, lively]), 0)
         self.assertIsNone(vm.features(np.zeros(1000, dtype=np.float32)))
 
+    def test_load_turns(self):
+        import dub_clone as dc
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "dublaj.json"
+            p.write_text('{"main_turns": [[1, 2.5], [4, 6]]}', encoding="utf-8")
+            self.assertEqual(dc.load_turns(p), [(1.0, 2.5), (4.0, 6.0)])
+            p.write_text('{"main_turns": []}', encoding="utf-8")
+            self.assertIsNone(dc.load_turns(p))
+        self.assertIsNone(dc.load_turns(""))
+        self.assertIsNone(dc.load_turns("/yok/dublaj.json"))
+
     def test_face_swap_helpers(self):
         import face_swap as fs
 
@@ -93,6 +104,25 @@ class PureTests(unittest.TestCase):
         self.assertEqual(fs.fit_size(1080, 1920), (720, 1280))
         self.assertEqual(fs.fit_size(3840, 2160), (1280, 720))
         self.assertEqual(fs.fit_size(640, 360), (640, 360))
+        # Örnek anlar yalnız baş karakterin konuştuğu aralıklardan
+        ts = fs.sample_times([(10, 12), (20, 22)], 60, n=4)
+        self.assertEqual(len(ts), 4)
+        self.assertTrue(all(10 <= t <= 12 or 20 <= t <= 22 for t in ts))
+        self.assertEqual(len(fs.sample_times(None, 30, n=6)), 6)
+        # En çok karede görülen kimlik baş karakter
+        import numpy as np
+        hero, other = np.eye(4)[0], np.eye(4)[1]
+        target = fs.main_identity([[hero, other], [hero], [hero + 0.05], [other]])
+        self.assertGreater(float(np.dot(target, hero)), 0.95)
+        self.assertIsNone(fs.main_identity([[], []]))
+
+        class G:
+            def __init__(self, e): self.normed_embedding = e
+        a, b = G(other), G(hero * 0.9 + other * 0.1)
+        self.assertIs(fs.pick_target([a, b], target), b)
+        self.assertIsNone(fs.pick_target([a], target))
+        self.assertAlmostEqual(fs.iou([0, 0, 10, 10], [0, 0, 10, 10]), 1.0)
+        self.assertEqual(fs.iou([0, 0, 10, 10], [20, 20, 30, 30]), 0.0)
         with tempfile.TemporaryDirectory() as d:
             got = []
             fs.ensure_model(Path(d) / "m.onnx", url="u", fetch=lambda u, dst: (got.append(u), Path(dst).write_bytes(b"0" * 2_000_000)))

@@ -488,6 +488,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   APEX clone (`dub_clone.py --voice-ref`): `main_speaker_lines` (ElevenLabs diarization, else voice-model signatures, else
   `spectral_signature`); Turkish video → only the main lines are voiced and `keep_others` keeps the original audio elsewhere;
   translated → other actors get edge-tts `tr-TR-AhmetNeural`. `dublaj.json` → `only_main_speaker`. Unit tests; no real dub yet.
+- Face = main character only (owner 2026-12-10, permanent: "Sadece baş rol. En çok konuşan. Unutma sakın. Her video için geçerli"):
+  `face_swap.swap_video(turns=…)` swaps ONLY the face of the speaker with the most speech time, never other actors. 48 frames
+  sampled inside the main speaker's turns (`eleven_self` writes `main_turns` into `dublaj.json`, runner step passes
+  `--main-turns kout/eleven/dublaj.json`; the APEX clone path uses `main_speaker_lines`) → InsightFace identities clustered,
+  the one seen in most frames is the hero (`main_identity`); each frame swaps only the face matching it (cos ≥ 0.3,
+  `pick_target`, IoU tracking skips recognition). No turns → most-seen face of the whole video. Frames are scaled to 720p
+  first (`fit_size`, `DUB_FACE_MAX`). CPU swap ≈ 0.8 s/frame here (inswapper dominates; int8 quantization gave no gain).
 - APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
   idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
   Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest

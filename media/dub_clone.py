@@ -412,6 +412,19 @@ def keep_others(video, background, segments, dst):
     return Path(dst)
 
 
+def load_turns(path):
+    """Baş karakterin konuştuğu aralıklar: dublaj.json'daki "main_turns" ya da düz liste. Yoksa None."""
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        data = data.get("main_turns")
+    return [(float(a), float(b)) for a, b in data] if data else None
+
+
 def face_only(a, video, out, work):
     """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir."""
     import shutil
@@ -421,7 +434,8 @@ def face_only(a, video, out, work):
         print("Yüz değiştiriliyor (InsightFace)…", flush=True)
         try:
             import face_swap
-            picture, swapped = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work), True
+            picture, swapped = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work,
+                                                    turns=load_turns(a.main_turns)), True
         except Exception as e:
             print("UYARI: yüz değiştirilemedi: %s" % dp.redact(str(e))[:400], flush=True)
             (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
@@ -451,6 +465,7 @@ def main(argv=None):
     ap.add_argument("--voice-extra", action="append", default=[],
                     help="Sahibinin diğer kayıtları (kütüphane, ElevenLabs), birden çok verilebilir; ad sunucudaki sıra (1.bin …)")
     ap.add_argument("--face", default="", help="Sahibinin yüz fotoğrafı: videodaki yüzler bununla değişir")
+    ap.add_argument("--main-turns", default="", help="Baş karakterin konuştuğu aralıklar (eleven_self dublaj.json)")
     ap.add_argument("--face-only", action="store_true", help="Ses hazır (ElevenLabs): yalnız yüz değişir")
     a = ap.parse_args(argv)
     require_consent(a.izinli)
@@ -529,7 +544,8 @@ def main(argv=None):
         print("    Yüz değiştiriliyor (InsightFace)…", flush=True)
         try:
             import face_swap
-            picture = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work)
+            turns = [(segments[i].start, segments[i].end) for i in sorted(main_lines)] if main_lines else None
+            picture = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work, turns=turns)
             face_swapped = True
         except Exception as e:
             print("UYARI: yüz değiştirilemedi, orijinal yüz kalıyor: %s" % dp.redact(str(e))[:400], flush=True)

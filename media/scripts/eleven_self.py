@@ -671,6 +671,7 @@ def convert(src, out, source_lang="", k=None):
         "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": False,
         "elevenlabs_voice": voice.get("name", ""), "source_language": source_lang or "otomatik",
         "only_main_speaker": bool(main_segs),
+        "main_turns": [[round(a, 2), round(b, 2)] for a, b in (main_segs or [])],
         "voice_engine": engine,
     }, ensure_ascii=False), encoding="utf-8")
     print("ElevenLabs: video senin sesinle hazır.", flush=True)

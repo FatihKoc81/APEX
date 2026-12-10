@@ -393,3 +393,4 @@ class MainSpeakerTest(unittest.TestCase):
             ss.assert_not_called()
             info = json.loads(Path(d, "out", "dublaj.json").read_text())
             self.assertTrue(info["only_main_speaker"])
+            self.assertTrue(info["main_turns"])

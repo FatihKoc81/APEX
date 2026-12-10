@@ -83,6 +83,16 @@ async function findRun(id: string): Promise<any | undefined> {
   return (data.workflow_runs || []).find((r: any) => r.display_title === `Dublaj ${id}`);
 }
 
+/** Uygulamada silinen iş GitHub'da sürmesin: koşu bitmemişse iptal edilir (sıradaki işler kilidi bekler). */
+export async function cancelDub(id: string): Promise<{ id: string; cancelled: boolean; status?: string }> {
+  const run = await findRun(id);
+  if (!run) return { id, cancelled: false };
+  if (run.status === "completed") return { id, cancelled: false, status: "completed" };
+  const res = await gh(`actions/runs/${run.id}/cancel`, { method: "POST" });
+  if (!res.ok && res.status !== 409) throw new DubError(502, "dub_cancel_failed", `Dublaj durdurulamadı (GitHub HTTP ${res.status}).`);
+  return { id, cancelled: true, status: run.status };
+}
+
 async function findArtifact(runId: number, id: string): Promise<any | undefined> {
   const data = await ghJson(`actions/runs/${runId}/artifacts?per_page=20`);
   return (data.artifacts || []).find((a: any) => a.name === `dublaj-${id}` && !a.expired);

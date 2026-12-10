@@ -149,6 +149,21 @@ test("GET /dub/:id maps workflow runs to job states", async () => {
   assert.equal((await api("/dub/NOTANID")).status, 400);
 });
 
+test("POST /dub/:id/cancel stops a deleted job that is still running, leaves finished ones alone", async () => {
+  const base = runs({ status: "in_progress" });
+  github = c => c.url.endsWith("/actions/runs/7/cancel") && c.method === "POST" ? json({}, 202) : base(c);
+  let r = await api(`/dub/${ID}/cancel`, { method: "POST" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { id: ID, cancelled: true, status: "in_progress" });
+  assert.ok(calls.some(c => c.url.endsWith("/actions/runs/7/cancel")));
+  calls = [];
+  github = runs({ status: "completed", conclusion: "success" });
+  r = await api(`/dub/${ID}/cancel`, { method: "POST" });
+  assert.equal((await r.json()).cancelled, false);
+  assert.ok(!calls.some(c => c.url.includes("/cancel")));
+  assert.equal((await api("/dub/NOTANID/cancel", { method: "POST" })).status, 400);
+});
+
 test("GET /dub/:id names the failed step in Turkish", async () => {
   const base = runs({ status: "completed", conclusion: "failure" });
   github = (c: Call) => c.url.endsWith("/actions/runs/7/jobs")

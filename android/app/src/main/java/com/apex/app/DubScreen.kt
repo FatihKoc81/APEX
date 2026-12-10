@@ -105,6 +105,16 @@ private val downloadHttp by lazy {
     http.newBuilder().readTimeout(5, TimeUnit.MINUTES).callTimeout(90, TimeUnit.MINUTES).build()
 }
 
+internal fun apiPost(path: String, token: String): JSONObject {
+    val req = Request.Builder().url(apiUrl(path)).header("Authorization", "Bearer $token")
+        .post("{}".toRequestBody(JSON_TYPE)).build()
+    return http.newCall(req).execute().use { r ->
+        val raw = r.body?.string() ?: "{}"
+        if (!r.isSuccessful) throw readError(r.code, raw)
+        JSONObject(raw)
+    }
+}
+
 internal fun apiGet(path: String, token: String): JSONObject {
     val req = Request.Builder().url(apiUrl(path)).header("Authorization", "Bearer $token").get().build()
     return http.newCall(req).execute().use { r ->
@@ -575,7 +585,13 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                         if (st != null && st.runUrl.isNotBlank()) IconButton(onClick = {
                             try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.runUrl))) } catch (_: Exception) {}
                         }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "GitHub'da gör", tint = TextMuted) }
-                        IconButton(onClick = { jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id) }) {
+                        IconButton(onClick = {
+                            // Bitmemiş iş GitHub'da sürmesin; yoksa sonraki dublajlar "Sırada" bekler.
+                            if (st?.status != "done" && st?.status != "failed") scope.launch(Dispatchers.IO) {
+                                try { apiPost("/dub/${job.id}/cancel", token) } catch (_: Exception) {}
+                            }
+                            jobs = jobs - job; saveDubJobs(prefs, jobs); statuses.remove(job.id)
+                        }) {
                             Icon(Icons.Outlined.Delete, contentDescription = "Listeden kaldır", tint = TextMuted)
                         }
                     }

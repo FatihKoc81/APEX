@@ -1,0 +1,15 @@
+name: APEX Klon durumu
+
+# Profesyonel ses klonu eğitiminin durumunu yazar (GPU açmaz; yalnız /health).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl -s --max-time 120 https://fatihkoc7--apex-klon-web.us-east.modal.run/health; echo

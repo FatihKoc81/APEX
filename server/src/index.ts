@@ -1,5 +1,6 @@
 import { saveSelfVoiceToKaggle, ensureSelfVoice } from "./selfvoice.js";
 import { ownVoiceConfigured, syncOwnVoice } from "./ownvoice.js";
+import { syncProClone } from "./proclone.js";
 import { generateToneSamples, importAllVoices, listSamples } from "./voicelib.js";
 import dotenv from "dotenv";
 dotenv.config();
@@ -20,7 +21,9 @@ if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || proces
     .then(() => importAllVoices())   // same audio is kept once, so a restart only adds what is new
     .then(async () => { if (process.env.ELEVENLABS_API_KEY && !(await listSamples()).some(s => s.source === "eleven-tts")) await generateToneSamples(); })
     .catch(() => undefined)
-    .then(() => { if (ownVoiceConfigured()) void syncOwnVoice(); });
+    .then(() => { if (ownVoiceConfigured()) void syncOwnVoice(); })
+    // APEX Klon (owner 2026-12-10): trains the professional clone once per set of real recordings.
+    .then(() => syncProClone());
 }, 20_000);
 createApp().listen(port, () => {
   const configured = providerConfigs().filter(c => c.configured).map(c => c.id);

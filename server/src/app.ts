@@ -19,6 +19,7 @@ import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, dubVideoStream, startDub } from "./dubbing.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
+import { CloneError, cloneConfigured, cloneStatus, convertWithClone, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
@@ -484,7 +485,7 @@ export function createApp() {
       try {
         const { sample, added } = await addSample(body, { name, mimeType, source: "app" });
         if (added) {
-          void syncOwnVoice();
+          void syncOwnVoice(); void syncProClone();
           void pushToEleven(body, mimeType, sample.name).then(ok => ok ? markSample(sample.id, { eleven: true }) : undefined).catch(() => undefined);
         }
         return res.status(added ? 201 : 200).json({ sample, added });
@@ -512,6 +513,37 @@ export function createApp() {
     try { const r = await generateToneSamples(); void syncOwnVoice(); return res.json(r); }
     catch (e: any) { return res.status(e?.status || 502).json({ error: e?.status ? e.message : "Sesler üretilemedi", code: e?.code || "voice_generate_failed" }); }
   });
+  // APEX Klon (owner 2026-12-10): professional clone trained on all his real recordings (proclone.ts, modal/clone_app.py).
+  app.get("/voice/clone", requireDevice, async (_req, res) => {
+    if (!cloneConfigured()) return res.json({ configured: false, ready: false });
+    try { return res.json({ configured: true, ...(await cloneStatus(30_000)) }); }
+    catch { return res.status(502).json({ error: "Klon servisine ulaşılamadı", code: "clone_unreachable" }); }
+  });
+  app.post("/voice/clone/train", requireDevice, rateLimit({ name: "voice-clone-train", windowMs: 60 * 60_000, max: 3, key: deviceKey }), async (req, res) => {
+    if (!cloneConfigured()) return res.status(503).json({ error: "Profesyonel klon ayarlı değil", code: "clone_off" });
+    return res.json({ result: await syncProClone(req.body?.force === true) });
+  });
+  app.get("/dub/voice/:key/clone", rateLimit({ name: "dub-voice-clone", windowMs: 60_000, max: 30, key: req => String(req.ip) }), async (req, res) => {
+    const id = String(req.params.key);
+    if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id) || !cloneConfigured()) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    try { const st = await cloneStatus(); return res.json({ ready: st.ready, version: st.version }); }
+    catch { return res.json({ ready: false }); }
+  });
+  app.post("/dub/voice/:key/convert", rateLimit({ name: "dub-voice-convert", windowMs: 60_000, max: 120, key: req => String(req.ip) }),
+    express.raw({ type: () => true, limit: "40mb" }), async (req, res) => {
+      const id = String(req.params.key);
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!/^[a-f0-9]{32}$/.test(id) || !peekVoiceLink(id)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+      if (body.length < 1024) return res.status(400).json({ error: "Ses yok", code: "invalid_request" });
+      try {
+        const wav = await convertWithClone(body, { pitch: Number(req.query.pitch) });
+        res.setHeader("content-type", "audio/wav"); res.setHeader("cache-control", "no-store");
+        return res.send(wav);
+      } catch (e: any) {
+        const err = e instanceof CloneError ? e : new CloneError(502, "clone_failed", "Profesyonel klon çalışmadı");
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+    });
   // The same list for the dub runner (index 0 = voice.bin); it picks the sample that suits the video (media/voice_match.py).
   app.get("/dub/voice/:key/samples", rateLimit({ name: "dub-voice-refs", windowMs: 60_000, max: 60, key: req => String(req.ip) }), async (req, res) => {
     const id = String(req.params.key);

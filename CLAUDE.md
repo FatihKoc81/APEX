@@ -498,6 +498,19 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   else OpenAI as before; `/chat {voice:true}` wakes it. Dub: `GET/POST /dub/voice/<link>/speak` (link not used up) → own step
   passes `--voice-remote` (`RemoteVoices`, wav per line) and skips the CPU Chatterbox install; GPU failure → same clone on CPU.
 
+- APEX Klon — professional voice clone (owner 2026-12-10: "Profesyonel ses klonu teknolojisini Apex'in içine koy. Benim yüklediğim
+  seslerden profesyonel ses klonunu sen yap. Eleven ne yapsın, yaptığı kadar iyi olsun"): a model TRAINED on all his real recordings
+  (like ElevenLabs PVC, not an instant clone). `modal/clone_app.py` (app `apex-klon`, L4, Volume `apex-klon` ~70 MB for the model,
+  Dict `apex-klon` for status): RVC v2 via Applio (MIT, pinned commit), ContentVec + RMVPE + HiFi-GAN 40 kHz pretrained, 250 epochs
+  (`APEX_KLON_EPOCHS`), `/upload` (raw sample), `/train {ids, version, epochs}` (spawns `train`, ≤ 5 h), `/health`, `/convert?pitch=`
+  (WAV). Deployed by `clone-modal.yml` on push to it; auth = `HERETIC_API_KEY`; URL default
+  `https://fatihkoc7--apex-klon-klon-web.us-east.modal.run` (`APEX_KLON_URL`, `APEX_KLON=false` off). `server/src/proclone.ts`
+  (`syncProClone`, at start and after every new app recording): training set = voice library without `eleven-tts` (synthetic),
+  version = hash of the ids; a new set retrains, a failed set waits 24 h. `GET /voice/clone`, `POST /voice/clone/train {force}`;
+  runner: `GET /dub/voice/<link>/clone` → `{ready}`, `POST /dub/voice/<link>/convert?pitch=` (raw ≤ 40 MB → WAV).
+  `eleven_self.convert` asks `clone_url()` (VOICE_URL link) and, when ready, converts every main-speaker chunk with the clone
+  (`clone_convert`, 3 tries; pitch moved by RVC to his median F0 instead of rubberband), else ElevenLabs STS per chunk;
+  `dublaj.json` → `voice_engine`. Unit tests only; first real training/deploy not yet verified when written.
 - Phone management (owner 2026-12-03: "Samsung telefonun yönetim emrini Termux yöntemiyle Apex'e ver"): `server/src/phone.ts`
   writes `queue/task.json` of the private repo `FatihKoc81/-TERMUX-COMMAND-BRIDGE` (`PHONE_BRIDGE_REPO`, token
   `PHONE_BRIDGE_TOKEN` or `GITHUB_TOKEN`) and waits ≤110 s (`PHONE_WAIT_MS`) for `results/<id>.json`; the phone's `agent.py`

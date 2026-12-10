@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -540,6 +541,41 @@ def match_pitch(speech, ref, dst, runner=None):
         return Path(speech)
 
 
+# APEX Klon (sahip 2026-12-10: "profesyonel ses klonunu Apex'in içine koy … Eleven ne yapsın"): sahibinin bütün gerçek
+# kayıtlarıyla eğitilen model (modal/clone_app.py, RVC v2). Hazırsa konuşma ona gider; olmazsa ElevenLabs STS.
+def clone_url(voice_url=None, opener=None):
+    """Eğitilmiş klonun dönüştürme adresi (sunucunun /dub/voice/<link>/convert) ya da ""."""
+    v = (os.environ.get("VOICE_URL", "") if voice_url is None else voice_url).rstrip("/")
+    if os.environ.get("SELF_CLONE", "true").lower() == "false" or "/dub/voice/" not in v:
+        return ""
+    try:
+        with (opener or urllib.request.urlopen)(v + "/clone", timeout=200) as r:
+            ok = bool(json.loads(r.read().decode() or "{}").get("ready"))
+    except Exception as e:  # noqa: BLE001
+        print("Profesyonel klon sorulamadı: %s" % str(e)[:120], flush=True)
+        return ""
+    print("Profesyonel klon %s." % ("hazır, ses onunla çevrilecek" if ok else "henüz eğitilmedi, ElevenLabs kullanılacak"), flush=True)
+    return v + "/convert" if ok else ""
+
+
+def clone_convert(src, dst, url, pitch=0, opener=None, tries=3):
+    """Bir parçayı klonla sahibinin sesine çevirir (WAV). Başarısızsa False."""
+    data = Path(src).read_bytes()
+    for t in range(tries):
+        try:
+            req = urllib.request.Request("%s?pitch=%d" % (url, pitch), data=data, method="POST",
+                                         headers={"content-type": "application/octet-stream"})
+            with (opener or urllib.request.urlopen)(req, timeout=900) as r:
+                out = r.read()
+            if len(out) > 1024:
+                Path(dst).write_bytes(out)
+                return True
+        except Exception as e:  # noqa: BLE001
+            print("Profesyonel klon parçayı çeviremedi (%d/%d): %s" % (t + 1, tries, str(e)[:120]), flush=True)
+            time.sleep(5 * (t + 1))
+    return False
+
+
 def convert(src, out, source_lang="", k=None):
     k = k or key()
     if not k:
@@ -586,10 +622,16 @@ def convert(src, out, source_lang="", k=None):
     main_segs = main_speaker_segments(orig_vocals or original, k, "tr" if source_lang == "tr" else (source_lang or ""))
     if main_segs:
         speech = gate_audio(speech, main_segs, work / "bas_karakter.wav")
+    clone = clone_url()
+    pitch_st = 0
     if os.environ.get("SELF_PITCH_MATCH", "true").lower() != "false":
         try:
             ref = download_sample(work / "sahip_ornek.bin", k)
-            speech = match_pitch(speech, ref, work / "perde.wav")
+            if clone:  # profesyonel klon perdeyi kendisi taşır (rubberband sesi bozmasın)
+                pitch_st = int(round(pitch_semitones(median_f0(speech), median_f0(ref))))
+                print("Profesyonel klon perdesi: %+d yarım ton." % pitch_st, flush=True)
+            else:
+                speech = match_pitch(speech, ref, work / "perde.wav")
         except Exception as e:  # noqa: BLE001
             print("Sahip örneği alınamadı, perde eşleme atlandı: %s" % str(e)[:120], flush=True)
     run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k",
@@ -598,10 +640,16 @@ def convert(src, out, source_lang="", k=None):
     if not parts:
         raise RuntimeError("Videoda ses yok.")
     outs = []
+    engine = "apex-klon" if clone else "elevenlabs"
     for i, p in enumerate(parts):
-        print("Sesine çevriliyor %d/%d…" % (i + 1, len(parts)), flush=True)
-        o = work / ("out_%03d.mp3" % i)
-        speech_to_speech(p, o, voice["voice_id"], k, denoise=vocals is None)
+        print("Sesine çevriliyor %d/%d (%s)…" % (i + 1, len(parts), engine), flush=True)
+        o = work / ("out_%03d.wav" % i)
+        if not (clone and clone_convert(p, o, clone, pitch_st)):
+            m = work / ("out_%03d.mp3" % i)
+            speech_to_speech(p, m, voice["voice_id"], k, denoise=vocals is None)
+            run(["ffmpeg", "-y", "-i", str(m), "-ac", "1", "-ar", "44100", str(o)])
+            if clone:
+                engine = "elevenlabs"
         outs.append(o)
     (work / "list.txt").write_text("".join("file '%s'\n" % o for o in outs))
     voice_track = work / "voice.mp3"
@@ -623,6 +671,7 @@ def convert(src, out, source_lang="", k=None):
         "ai_generated": True, "voice_clone": "elevenlabs_sts", "self_voice": True, "face_swap": False,
         "elevenlabs_voice": voice.get("name", ""), "source_language": source_lang or "otomatik",
         "only_main_speaker": bool(main_segs),
+        "voice_engine": engine,
     }, ensure_ascii=False), encoding="utf-8")
     print("ElevenLabs: video senin sesinle hazır.", flush=True)
     return True

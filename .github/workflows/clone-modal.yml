@@ -1,0 +1,52 @@
+name: APEX Klon (profesyonel ses klonu, Modal GPU) kur
+
+# Sahip 2026-12-10: sahibinin bütün gerçek kayıtlarıyla EĞİTİLEN ses klonu (RVC v2 / Applio, MIT). Secret'lar: MODAL_TOKEN_ID,
+# MODAL_TOKEN_SECRET. Anahtar Heretic'in Modal secret'ı apex-heretic-key (Render'da HERETIC_API_KEY). Eğitimi sunucu başlatır
+# (server/src/proclone.ts: kayıtları /upload, sonra /train).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [modal/clone_app.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clone-modal
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "modal>=1.1,<2"
+      - name: Kur (modal deploy)
+        run: |
+          modal deploy modal/clone_app.py 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9-]+--apex-klon-klon-web[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
+          test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
+          echo "APEX_KLON_URL=$URL"
+          echo "URL=$URL" >> "$GITHUB_ENV"
+      - name: Uyandır
+        run: |
+          start=$(date +%s)
+          for i in $(seq 1 30); do
+            code=$(curl -s -o health.json -w '%{http_code}' --max-time 60 "$URL/health" || true)
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          echo "Soğuk başlangıç: $(( $(date +%s) - start )) sn (HTTP $code) $(cat health.json 2>/dev/null)"
+          [ "$code" = "200" ] || { echo "::error::Servis açılmadı"; exit 1; }
+          echo "Anahtarsız istek: HTTP $(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/train" -H 'content-type: application/json' -d '{}')"
+      - name: Modal günlüğü (hata olursa)
+        if: failure()
+        run: timeout 90 modal app logs apex-klon 2>&1 | grep -iE "error|exception|memory|cuda|raise " | grep -v "^\s*File " | tail -40 || true

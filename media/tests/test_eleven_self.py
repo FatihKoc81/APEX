@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 try:
     import numpy  # noqa: F401  (önce yüklenmeli; testler sys.modules ile oynuyor)
 except ImportError:
@@ -267,6 +268,64 @@ class PitchMatchTest(unittest.TestCase):
         self.assertEqual(out, d / "o.wav")
         self.assertAlmostEqual(es.median_f0(out), 220 * 2 ** -0.5, delta=6)  # en çok 6 yarım ton
         self.assertEqual(es.match_pitch(hi, d / "yok.wav", d / "x.wav"), hi)  # hata → kaynak aynen
+
+
+class ProCloneTest(unittest.TestCase):
+    """Sahip 2026-12-10: eğitilmiş profesyonel klon hazırsa konuşma ona gider, değilse ElevenLabs."""
+
+    def test_clone_url_and_convert(self):
+        from contextlib import contextmanager
+        seen = []
+
+        def opener(ready=True, body=b"RIFF" + b"x" * 2000, fail=0):
+            n = {"fail": fail}
+
+            @contextmanager
+            def op(req, timeout=0):
+                url = req if isinstance(req, str) else req.full_url
+                seen.append(url)
+                if url.endswith("/clone"):
+                    yield io.BytesIO(json.dumps({"ready": ready}).encode())
+                    return
+                if n["fail"]:
+                    n["fail"] -= 1
+                    raise OSError("ağ")
+                yield io.BytesIO(body)
+            return op
+        link = "https://apex.example/dub/voice/" + "a" * 32
+        self.assertEqual(es.clone_url(link, opener()), link + "/convert")
+        self.assertEqual(es.clone_url(link, opener(ready=False)), "")
+        self.assertEqual(es.clone_url("https://x.example/v.mp3", opener()), "")  # telefondan örnek: klon yok
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "in.mp3").write_bytes(b"ses")
+            with mock.patch.object(es.time, "sleep"):
+                self.assertTrue(es.clone_convert(Path(d, "in.mp3"), Path(d, "o.wav"), link + "/convert", -3, opener(fail=1)))
+                self.assertTrue(Path(d, "o.wav").read_bytes().startswith(b"RIFF"))
+                self.assertIn("pitch=-3", seen[-1])
+                self.assertFalse(es.clone_convert(Path(d, "in.mp3"), Path(d, "x.wav"), link + "/convert", 0, opener(fail=9)))
+
+
+class ProCloneConvertTest(unittest.TestCase):
+    def test_convert_uses_trained_clone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
+                mock.patch.object(es, "run"), mock.patch.object(es, "speech_to_speech") as sts, \
+                mock.patch.object(es, "isolate_vocals", return_value=Path(d, "vocals.wav")), \
+                mock.patch.object(es, "music_of", return_value=None), \
+                mock.patch.object(es, "main_speaker_segments", return_value=[(1.0, 2.0)]), \
+                mock.patch.object(es, "gate_audio", return_value=Path(d, "bas.wav")), \
+                mock.patch.object(es, "gated_mix", return_value=Path(d, "m.wav")), \
+                mock.patch.object(es, "download_sample", return_value=Path(d, "ref.bin")), \
+                mock.patch.object(es, "median_f0", side_effect=[200.0, 110.0]), \
+                mock.patch.object(es, "match_pitch") as mp, \
+                mock.patch.object(es, "clone_url", return_value="https://a/convert"), \
+                mock.patch.object(es, "clone_convert", return_value=True) as cc:
+            Path(d, "v.mp4").write_bytes(b"x")
+            with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
+                es.convert(Path(d, "v.mp4"), Path(d, "out"), "tr", k="k")
+            sts.assert_not_called()
+            mp.assert_not_called()  # perdeyi klon taşır
+            self.assertEqual(cc.call_args[0][3], -6)
+            self.assertEqual(json.loads(Path(d, "out", "dublaj.json").read_text())["voice_engine"], "apex-klon")
 
 
 class MainSpeakerTest(unittest.TestCase):

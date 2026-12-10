@@ -1,0 +1,91 @@
+// APEX Klon (owner 2026-12-10: "Profesyonel ses klonu teknolojisini Apex'in içine koy. Benim yüklediğim seslerden profesyonel ses
+// klonunu sen yap. Eleven ne yapsın, yaptığı kadar iyi olsun"): a voice model TRAINED on all of the owner's real recordings
+// (modal/clone_app.py: RVC v2 via Applio on the owner's Modal account), like ElevenLabs' Professional Voice Clone instead of an
+// instant clone. The dub's speech-to-speech uses it first (media/scripts/eleven_self.py → /dub/voice/<link>/convert).
+// The training set is the voice library without synthetic audio (ElevenLabs tone readings); a new set retrains once.
+import { createHash } from "node:crypto";
+import { log } from "./logger.js";
+import { listSamples, sampleAudio } from "./voicelib.js";
+
+const DEFAULT_URL = "https://fatihkoc7--apex-klon-klon-web.us-east.modal.run";
+export const CLONE_EPOCHS = () => Math.max(50, Math.min(600, Number(process.env.APEX_KLON_EPOCHS) || 250));
+
+export function cloneUrl(): string { return (process.env.APEX_KLON_URL?.trim() || DEFAULT_URL).replace(/\/+$/, ""); }
+export function cloneConfigured(): boolean {
+  return process.env.APEX_KLON !== "false" && Boolean(process.env.HERETIC_API_KEY?.trim());
+}
+const auth = () => ({ authorization: `Bearer ${process.env.HERETIC_API_KEY!.trim()}` });
+
+export class CloneError extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
+
+/** Real recordings only (synthetic ElevenLabs readings would teach the model a copy of a copy). */
+export async function trainingSet(): Promise<{ id: string; name: string }[]> {
+  return (await listSamples()).filter(s => s.source !== "eleven-tts").map(s => ({ id: s.id, name: s.name }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+export function setVersion(ids: string[]): string {
+  return createHash("sha256").update(ids.slice().sort().join(",")).digest("hex").slice(0, 16);
+}
+
+export interface CloneStatus {
+  ready: boolean; version: string; epochs?: number; seconds?: number;
+  status?: { state?: string; step?: string; version?: string; error?: string; updated?: number };
+}
+export async function cloneStatus(timeoutMs = 150_000): Promise<CloneStatus> {
+  const r = await fetch(cloneUrl() + "/health", { signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new CloneError(502, "clone_unreachable", `Klon servisi HTTP ${r.status}`);
+  return (await r.json()) as CloneStatus;
+}
+
+let syncing: Promise<string> | null = null;
+/** Starts training when the model is missing or older than the recordings. Returns what happened; never throws. */
+export function syncProClone(force = false): Promise<string> {
+  if (!cloneConfigured()) return Promise.resolve("off");
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try {
+      const set = await trainingSet();
+      if (!set.length) return "no_samples";
+      const version = setVersion(set.map(s => s.id));
+      const st = await cloneStatus();
+      const s = st.status || {};
+      if (s.state === "training" && Date.now() / 1000 - (s.updated || 0) < 6 * 3600) return "training";
+      if (!force && st.ready && st.version === version) return "ready";
+      // A failed run is not repeated for the same recordings within a day (no GPU money burnt in a loop).
+      if (!force && s.state === "failed" && s.version === version && Date.now() / 1000 - (s.updated || 0) < 24 * 3600) return "failed";
+      const ids: string[] = [];
+      for (const it of set) {
+        const audio = await sampleAudio(it.id);
+        if (!audio) continue;
+        const r = await fetch(cloneUrl() + "/upload", {
+          method: "POST", headers: { ...auth(), "content-type": "application/octet-stream" }, body: new Uint8Array(audio),
+          signal: AbortSignal.timeout(300_000),
+        });
+        if (!r.ok) throw new CloneError(502, "clone_upload_failed", `Kayıt yüklenemedi (HTTP ${r.status})`);
+        ids.push(String(((await r.json()) as any).id));
+      }
+      const t = await fetch(cloneUrl() + "/train", {
+        method: "POST", headers: { ...auth(), "content-type": "application/json" },
+        body: JSON.stringify({ ids, version, epochs: CLONE_EPOCHS() }), signal: AbortSignal.timeout(120_000),
+      });
+      log.info("proclone.train", { status: t.status, samples: ids.length, epochs: CLONE_EPOCHS() });
+      return t.ok ? "started" : t.status === 409 ? "training" : "train_failed";
+    } catch (e: any) { log.warn("proclone.sync_failed", { code: e?.code || e?.name || "error" }); return "error"; }
+    finally { syncing = null; }
+  })();
+  return syncing;
+}
+
+/** Speech → the owner's voice with the trained model (WAV). `pitch` in semitones. */
+export async function convertWithClone(audio: Buffer, opts: { pitch?: number; timeoutMs?: number } = {}): Promise<Buffer> {
+  if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Profesyonel klon ayarlı değil");
+  const pitch = Math.max(-12, Math.min(12, Math.round(Number(opts.pitch) || 0)));
+  const r = await fetch(`${cloneUrl()}/convert?pitch=${pitch}`, {
+    method: "POST", headers: { ...auth(), "content-type": "application/octet-stream" }, body: new Uint8Array(audio),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 600_000),
+  }).catch(() => null);
+  if (!r) throw new CloneError(504, "clone_timeout", "Profesyonel klon yetişmedi");
+  if (r.status === 409) throw new CloneError(409, "clone_not_trained", "Profesyonel klon henüz eğitilmedi");
+  if (!r.ok) throw new CloneError(502, "clone_failed", `Profesyonel klon HTTP ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}

@@ -33,13 +33,54 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
-concurrency:
-  group: kaggle-dublaj-2   # Kaggle'da aynı anda tek GPU işi
-  cancel-in-progress: false
-
+# Sıra (2026-12-10): GitHub'ın concurrency grubu yalnız BİR bekleyen iş tutar, yenisi eskisini iptal ederdi; bekleyen
+# işin telefondan yüklenen videosu da Render yeniden başlayınca siliniyordu. Artık video hemen GitHub'a kopyalanır
+# (kaynak) ve işler sırayla, birbirini iptal etmeden bekler (sira).
 jobs:
+  kaynak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Telefondan yüklenen videoyu hemen sakla
+        id: dl
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+        run: |
+          case "$SOURCE_URL" in
+            http*://*/dub/source/*.mp4) ;;
+            *) echo "Yüklenen dosya değil, atlanıyor."; exit 0;;
+          esac
+          mkdir -p kaynak
+          curl -sfL --retry 3 --max-time 3000 -o kaynak/source.mp4 "$SOURCE_URL" || { echo "::error::Yüklenen video sunucuda bulunamadı; tekrar yükleyin."; exit 1; }
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.dl.outputs.ok == 'true'
+        with:
+          name: kaynak-${{ inputs.job_id }}
+          path: kaynak/source.mp4
+          retention-days: 1
+          compression-level: 0
+  sira:
+    needs: kaynak
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Sırayı bekle (önceki dublaj bitince başlar)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Kaggle'da aynı anda tek GPU işi: bu koşudan önce başlamış ve bitmemiş dublaj varsa bekle (FIFO).
+          while true; do
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/dub-kaggle.yml/runs?per_page=50" \
+                --jq "[.workflow_runs[] | select(.id < $RUN_ID and .status != \"completed\")] | length")
+            [ "${n:-0}" = "0" ] && break
+            echo "Önce başlayan $n dublaj var, bekleniyor…"; sleep 60
+          done
   dub:
+    needs: [kaynak, sira]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -52,6 +93,11 @@ jobs:
           python-version: |
             3.11
             3.12
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: kaynak-${{ inputs.job_id }}
+          path: ${{ runner.temp }}/kaynak
       - name: Kaggle aracını kur
         env:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -82,7 +128,7 @@ jobs:
           python -m pip install -q requests "yt-dlp[default]" deno
           sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
           if [ -n "$YT_COOKIES" ]; then printf '%s\n' "$YT_COOKIES" > "$RUNNER_TEMP/yt-cookies.txt"; export YT_COOKIES_FILE="$RUNNER_TEMP/yt-cookies.txt"; fi
-          python scripts/kaggle_job.py stage --out srcdata
+          python scripts/kaggle_job.py stage --out srcdata --staged "$RUNNER_TEMP/kaynak/source.mp4"
       # İsteğe bağlı (sahip 2026-12-01): ELEVENLABS_API_KEY secret'ı varsa önce ElevenLabs Dubbing denenir (GPU gerekmez);
       # anahtar yoksa, kota dolduysa ya da hata olursa ücretsiz Kaggle GPU dublajına geçilir.
       - name: ElevenLabs ile dublaj (anahtar varsa)

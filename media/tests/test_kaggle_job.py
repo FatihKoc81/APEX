@@ -122,6 +122,16 @@ class KaggleJobTests(unittest.TestCase):
             self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
             self.assertEqual(got, [up])
             self.assertTrue((Path(d) / "source.mp4").exists())
+        # Sırada beklerken Render videoyu silse de iş başında GitHub'a kopyalanan dosya kullanılır.
+        with tempfile.TemporaryDirectory() as d:
+            staged = Path(d) / "kaynak.mp4"
+            staged.write_bytes(b"x" * 4096)
+
+            def gone(url, dst):
+                raise RuntimeError("404")
+            ds = kj.stage(Path(d) / "src", "fatih", OK["job_id"], up, fetch=gone, staged=str(staged))
+            self.assertEqual(ds, "fatih/dublaj-kaynak-0123456789ab")
+            self.assertEqual((Path(d) / "src" / "source.mp4").read_bytes(), b"x" * 4096)
 
     def test_stage_self_voice_and_face(self):
         v = "https://apex-oknl.onrender.com/dub/source/" + "b" * 32 + ".mp4"

@@ -149,6 +149,15 @@ test("GET /dub/:id maps workflow runs to job states", async () => {
   assert.equal((await api("/dub/NOTANID")).status, 400);
 });
 
+test("GET /dub/:id shows the running step of a later job (kaynak → sira → dub)", async () => {
+  const base = runs({ status: "in_progress" });
+  github = c => c.url.endsWith("/actions/runs/7/jobs")
+    ? json({ jobs: [{ steps: [{ name: "Telefondan yüklenen videoyu hemen sakla", status: "completed" }] }, { steps: [{ name: "Sırayı bekle (önceki dublaj bitince başlar)", status: "in_progress" }] }] })
+    : base(c);
+  const body = await (await api(`/dub/${ID}`)).json();
+  assert.equal(body.step, "Sırayı bekle (önceki dublaj bitince başlar)");
+});
+
 test("POST /dub/:id/cancel stops a deleted job that is still running, leaves finished ones alone", async () => {
   const base = runs({ status: "in_progress" });
   github = c => c.url.endsWith("/actions/runs/7/cancel") && c.method === "POST" ? json({}, 202) : base(c);

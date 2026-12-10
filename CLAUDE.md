@@ -581,8 +581,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `dub-kaggle.yml`); only speech goes to ElevenLabs speech-to-speech; the music/ambience track (`no_vocals.wav`) stays at full
   volume under the owner's voice, the original speech is never heard. Turkish videos (language from ElevenLabs STT, else Whisper
   tiny `local_language`, else the runner dub's `dublaj.json`) keep their own words and timing; translated runner dubs speed lines
-  up at most 1.2× (`SELF_MAX_SPEEDUP`). The concurrency group is `kaggle-dublaj-2` (the old one stuck after GitHub's startup
-  errors on 2026-12-07).
+  up at most 1.2× (`SELF_MAX_SPEEDUP`). Queue (2026-12-10, owner: a queued job lost its phone video when Render restarted, and
+  GitHub's concurrency group cancelled older pending jobs): no `concurrency` any more; job `kaynak` copies a `/dub/source/` upload
+  to artifact `kaynak-<id>` at once, job `sira` waits (FIFO, `actions: read`) while an older dub run is unfinished, job `dub`
+  uses the artifact (`kaggle_job.py stage --staged`). App "İşlerim": while a job runs its button is "İptal" (`POST /dub/:id/cancel`
+  cancels the GitHub run too), when it ended it is "Sil".
   Only speech changes (owner 2026-12-08: "gereksiz sesi benim sesimle yapmaya uğraşmış, müzik de bozulmuş"): for Turkish
   videos `speech_segments` (faster-whisper base, VAD, no_speech < 0.6) finds the spoken parts of the Demucs vocals and
   `gated_mix` keeps the ORIGINAL audio untouched outside them (no Demucs artifacts, shouts/songs/effects stay), inside them

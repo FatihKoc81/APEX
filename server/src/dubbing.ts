@@ -72,6 +72,7 @@ export interface DubStatus { id: string; status: DubState; step?: string; conclu
 /** Turns the failed workflow step into a short Turkish reason for the app. */
 export function failureReason(stepName: string | undefined): string | undefined {
   if (!stepName) return undefined;
+  if (stepName.startsWith("Telefondan yüklenen videoyu")) return "Yüklenen video sunucuda bulunamadı; videoyu tekrar seçip başlatın.";
   if (stepName.startsWith("Kaynak videoyu indir")) return "Video bağlantıdan indirilemedi (YouTube sunucuyu bot sanıp engelliyor; videoyu telefondan seçip yükleyin ya da doğrudan MP4 bağlantısı verin).";
   if (stepName.startsWith("Kaggle GPU'da dublaj")) return "Kaggle'daki dublaj adımı hata verdi.";
   if (stepName.startsWith("Kaggle GPU'ya gönder")) return "Kaggle'a gönderilemedi (KAGGLE_USERNAME/KAGGLE_KEY?).";
@@ -107,7 +108,8 @@ export async function dubStatus(id: string): Promise<DubStatus> {
     let step: string | undefined;
     try {
       const jobs = await ghJson(`actions/runs/${run.id}/jobs`);
-      step = jobs.jobs?.[0]?.steps?.find((s: any) => s.status === "in_progress")?.name;
+      // İş akışı birkaç işten oluşur (kaynak, sira, dub): o an süren adım hangisindeyse.
+      step = (jobs.jobs || []).flatMap((j: any) => j.steps || []).find((s: any) => s.status === "in_progress")?.name;
     } catch { /* step is a nicety */ }
     return { ...base, status: "running", step };
   }
@@ -115,7 +117,7 @@ export async function dubStatus(id: string): Promise<DubStatus> {
     let reason: string | undefined;
     try {
       const jobs = await ghJson(`actions/runs/${run.id}/jobs`);
-      reason = failureReason(jobs.jobs?.[0]?.steps?.find((s: any) => s.conclusion === "failure")?.name);
+      reason = failureReason((jobs.jobs || []).flatMap((j: any) => j.steps || []).find((s: any) => s.conclusion === "failure")?.name);
     } catch { /* reason is a nicety */ }
     return { ...base, status: "failed", conclusion: run.conclusion, reason };
   }

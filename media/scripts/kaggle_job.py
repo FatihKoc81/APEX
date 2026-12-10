@@ -176,7 +176,8 @@ def download_file(url, dst, limit=2048 * 1024 * 1024):
     return Path(dst)
 
 
-def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url="", fetch_extra=None, voice_file=""):
+def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url="", fetch_extra=None, voice_file="",
+          staged=""):
     """YouTube gibi sayfa bağlantılarını ve telefondan yüklenen videoları GitHub makinesinde indirir ve özel bir Kaggle veri seti klasörü
     hazırlar. Doğrudan dosya bağlantısında "" döndürür; sayfa indirilemezse SystemExit."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -192,6 +193,10 @@ def stage(out, username, job_id, source_url, fetch=None, voice_url="", face_url=
         raise ValueError("job_id veya KAGGLE_USERNAME geçersiz.")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    if upload and staged and Path(staged).is_file() and Path(staged).stat().st_size >= 1024:
+        import shutil  # iş başlar başlamaz GitHub'a kopyalanmış video (sırada beklerken Render silebilir)
+        shutil.copy(staged, out / "source.mp4")
+        page = False
     if page:
         try:
             (fetch or (download_file if upload else dp.fetch_with_ytdlp))(source_url, out / "source.mp4")
@@ -268,6 +273,7 @@ def main(argv=None):
     w.add_argument("kernel_id")
     st = sub.add_parser("stage")
     st.add_argument("--out", default="srcdata")
+    st.add_argument("--staged", default="", help="İş başında GitHub'a kopyalanmış kaynak video")
     wd = sub.add_parser("wait-dataset")
     wd.add_argument("dataset")
     a = ap.parse_args(argv)
@@ -275,7 +281,7 @@ def main(argv=None):
     gh = e.get("GITHUB_OUTPUT")
     if a.cmd == "stage":
         ds = stage(a.out, e.get("KAGGLE_USERNAME", ""), e.get("JOB_ID", ""), e.get("SOURCE_URL", ""),
-                   voice_url=e.get("VOICE_URL", ""), face_url=e.get("FACE_URL", ""), voice_file=e.get("VOICE_FILE", ""))
+                   voice_url=e.get("VOICE_URL", ""), face_url=e.get("FACE_URL", ""), voice_file=e.get("VOICE_FILE", ""), staged=a.staged)
         print("Veri seti:", ds or "yok")
         if gh:
             with open(gh, "a") as f:

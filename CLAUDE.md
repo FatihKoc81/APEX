@@ -573,6 +573,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner 2026-12-10 ("sesim biraz kısık, zor duyuluyor"): `gated_mix` raises the owner's voice to the original speech level in
   the main speaker's turns × `SELF_VOICE_BOOST` (1.6 ≈ +4 dB, gain 1–8, `voice_gain`), music under it × `SELF_MUSIC_UNDER_VOICE`
   (0.7), and `soft_limit` (tanh knee) replaces the whole-mix peak scaling that turned the voice down with every loud effect.
+  Same day ("sesime yeterince benzemiyor"; his clone "Fatih – Turkish Natural" is an instant clone, 8 samples): STS kept the
+  source actor's pitch, so the main speaker's speech is first shifted to the median F0 of his own ElevenLabs sample
+  (`median_f0`, `match_pitch`: ffmpeg rubberband, formants preserved, ≤ `SELF_PITCH_MAX_ST` 6 semitones, `SELF_PITCH_MATCH=false`
+  turns it off); STS stability 0.45 → 0.6. A Professional Voice Clone (Creator plan) would be the next real step.
   Standard output 720p (owner 2026-12-08: a 4-min phone video gave a 413 MB dub because the video stream was copied): every
   final encode (`eleven_self.mix_cmd`, `dub_clone` face-only, `dub_pipeline` mux) scales the short side to ≤ 720
   (`SCALE_720`) with H.264 CRF 23 veryfast (`VIDEO_720`), AAC 160k. `GET /dub/:id/video` and `/video/:id/file` stream the

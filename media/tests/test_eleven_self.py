@@ -75,6 +75,7 @@ class ElevenSelfTests(unittest.TestCase):
         self.assertEqual(stt, ["/speech-to-text"])
         with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
                 mock.patch.object(es, "detect_language", return_value="tr"), mock.patch.object(es.ed, "dub") as dub, \
+                mock.patch.object(es, "download_sample", side_effect=RuntimeError("ağ yok")), \
                 mock.patch.object(es, "run"), mock.patch.object(es, "speech_to_speech"):
             Path(d, "v.mp4").write_bytes(b"x")
             with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
@@ -245,6 +246,29 @@ class GatedMixTest(unittest.TestCase):
         self.assertEqual(float(g.max()), 0.0)
 
 
+class PitchMatchTest(unittest.TestCase):
+    """Sahip 2026-12-10: kaynak konuşma sahibinin perdesine kaydırılır, sonra STS."""
+
+    def test_median_f0_and_shift(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        d = Path(tempfile.mkdtemp())
+        def tone(name, f):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=%d:d=2:sample_rate=16000" % f,
+                            str(d / name)], check=True)
+            return d / name
+        hi, lo = tone("hi.wav", 220), tone("lo.wav", 110)
+        self.assertAlmostEqual(es.median_f0(hi), 220, delta=6)
+        self.assertAlmostEqual(es.pitch_semitones(220, 110), -6.0, places=3)
+        self.assertEqual(es.pitch_semitones(220, 55), -es.PITCH_MAX_ST)
+        self.assertEqual(es.pitch_semitones(110, 112), 0.0)
+        self.assertEqual(es.pitch_semitones(None, 110), 0.0)
+        out = es.match_pitch(hi, lo, d / "o.wav")
+        self.assertEqual(out, d / "o.wav")
+        self.assertAlmostEqual(es.median_f0(out), 220 * 2 ** -0.5, delta=6)  # en çok 6 yarım ton
+        self.assertEqual(es.match_pitch(hi, d / "yok.wav", d / "x.wav"), hi)  # hata → kaynak aynen
+
+
 class MainSpeakerTest(unittest.TestCase):
     WORDS = [
         {"type": "word", "start": 0.0, "end": 0.4, "speaker_id": "speaker_0"},
@@ -298,11 +322,14 @@ class MainSpeakerTest(unittest.TestCase):
                 mock.patch.object(es, "main_speaker_segments", return_value=[(1.0, 2.0)]), \
                 mock.patch.object(es, "gate_audio", return_value=Path(d, "bas.wav")) as gate, \
                 mock.patch.object(es, "gated_mix", return_value=Path(d, "m.wav")) as gm, \
+                mock.patch.object(es, "download_sample", return_value=Path(d, "ref.bin")), \
+                mock.patch.object(es, "match_pitch", return_value=Path(d, "perde.wav")) as mp, \
                 mock.patch.object(es, "speech_segments") as ss:
             Path(d, "v.mp4").write_bytes(b"x")
             with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
                 es.convert(Path(d, "v.mp4"), Path(d, "out"), "tr", k="k")
             gate.assert_called_once()
+            self.assertEqual(mp.call_args[0][0], Path(d, "bas.wav"))  # yalnız baş karakter perdelenir
             self.assertEqual(gm.call_args[0][3], [(1.0, 2.0)])
             ss.assert_not_called()
             info = json.loads(Path(d, "out", "dublaj.json").read_text())

@@ -104,7 +104,8 @@ def run(cmd):
 
 # Sahip 2026-12-08 ("benim sesim ne kadar gür, ne kadar net; dublajdaki ton hiç benzemiyor"): benzerlik en üstte,
 # konuşmacı güçlendirme açık; Demucs'tan geçmiş konuşmaya ikinci kez gürültü temizliği yapılmaz (sesi inceltiyordu).
-STS_SETTINGS = {"stability": float(os.environ.get("SELF_STS_STABILITY", "0.45")),
+# 2026-12-10 ("sesime yeterince benzemiyor"): stabilite 0.45 → 0.6, klonun tınısı daha tutarlı kalır.
+STS_SETTINGS = {"stability": float(os.environ.get("SELF_STS_STABILITY", "0.6")),
                 "similarity_boost": float(os.environ.get("SELF_STS_SIMILARITY", "1.0")),
                 "style": 0.0, "use_speaker_boost": True}
 # Gür ve net: hafif sıkıştırma + -14 LUFS (konuşma, müziğin önünde duyulur).
@@ -478,6 +479,67 @@ def save_reference(voice_track, dst, runner=None):
         return None
 
 
+# Sahip 2026-12-10 ("benim sesime yeterince benzemiyor"): speech-to-speech kaynak oyuncunun perde/tonlamasını korur;
+# klon (anlık klon) kaynağın perdesine çekilince sahibine az benziyor. Baş karakterin konuşması önce sahibinin kendi
+# kaydının ortalama perdesine kaydırılır (rubberband, en çok ±SELF_PITCH_MAX_ST yarım ton), sonra STS'e gider.
+PITCH_MAX_ST = float(os.environ.get("SELF_PITCH_MAX_ST", "6"))
+PITCH_MIN_ST = 0.5
+
+
+def median_f0(path, rate=16000, lo=70.0, hi=350.0):
+    """Sesli karelerin ortanca temel frekansı (Hz), otokorelasyonla; bulunamazsa None."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(rate), "-t", "600",
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, dtype=np.float32)
+    n = int(0.04 * rate)
+    hop = int(0.02 * rate)
+    if len(x) < n:
+        return None
+    lag_lo, lag_hi = int(rate / hi), int(rate / lo)
+    frames = np.lib.stride_tricks.sliding_window_view(x, n)[::hop]
+    rms = np.sqrt((frames ** 2).mean(axis=1))
+    thr = max(1e-3, float(np.percentile(rms, 60)) * 0.5)
+    f0s = []
+    for f in frames[rms > thr]:
+        f = f - f.mean()
+        ac = np.correlate(f, f, "full")[n - 1:]
+        if ac[0] <= 0:
+            continue
+        seg = ac[lag_lo:lag_hi]
+        i = int(seg.argmax())
+        if seg[i] / ac[0] > 0.45:
+            f0s.append(rate / (lag_lo + i))
+    return float(np.median(f0s)) if len(f0s) >= 10 else None
+
+
+def pitch_semitones(src_f0, ref_f0, limit=None):
+    """Kaynak perdeyi sahibininkine taşıyan yarım ton (sınırlı); küçükse 0."""
+    import math
+    if not src_f0 or not ref_f0:
+        return 0.0
+    st = 12 * math.log2(ref_f0 / src_f0)
+    lim = PITCH_MAX_ST if limit is None else limit
+    st = max(-lim, min(lim, st))
+    return 0.0 if abs(st) < PITCH_MIN_ST else st
+
+
+def match_pitch(speech, ref, dst, runner=None):
+    """speech'i ref'in perdesine kaydırır; yapılamazsa speech'i döndürür."""
+    try:
+        st = pitch_semitones(median_f0(speech), median_f0(ref))
+        if not st:
+            print("Perde zaten yakın; kaydırma yok.", flush=True)
+            return Path(speech)
+        (runner or run)(["ffmpeg", "-y", "-i", str(speech), "-af",
+                         "rubberband=pitch=%.5f:formant=preserved:pitchq=quality" % (2 ** (st / 12)), str(dst)])
+        print("Konuşma perdesi senin sesine göre %+.1f yarım ton kaydırıldı." % st, flush=True)
+        return Path(dst)
+    except Exception as e:  # noqa: BLE001
+        print("Perde eşlenemedi: %s" % str(e)[:120], flush=True)
+        return Path(speech)
+
+
 def convert(src, out, source_lang="", k=None):
     k = k or key()
     if not k:
@@ -524,6 +586,12 @@ def convert(src, out, source_lang="", k=None):
     main_segs = main_speaker_segments(orig_vocals or original, k, "tr" if source_lang == "tr" else (source_lang or ""))
     if main_segs:
         speech = gate_audio(speech, main_segs, work / "bas_karakter.wav")
+    if os.environ.get("SELF_PITCH_MATCH", "true").lower() != "false":
+        try:
+            ref = download_sample(work / "sahip_ornek.bin", k)
+            speech = match_pitch(speech, ref, work / "perde.wav")
+        except Exception as e:  # noqa: BLE001
+            print("Sahip örneği alınamadı, perde eşleme atlandı: %s" % str(e)[:120], flush=True)
     run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))

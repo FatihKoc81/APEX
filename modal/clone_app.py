@@ -16,7 +16,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 import modal
@@ -119,103 +118,109 @@ def train(ids: list, version: str, epochs: int = 250, batch_size: int = 8):
         raise
 
 
-@app.cls(image=image, gpu=GPU, scaledown_window=300, timeout=900, max_containers=1, volumes={"/data": vol},
-         secrets=[modal.Secret.from_name("apex-heretic-key")])
+@app.cls(image=image, gpu=GPU, scaledown_window=300, timeout=900, max_containers=1, volumes={"/data": vol})
 class Klon:
+    """Yalnız dönüştürme GPU'da; durum/yükleme/eğitim başlatma GPU'suz web işlevinde (sağlık sorusu GPU açmaz)."""
+
     @modal.enter()
     def load(self):
-        self.lock = threading.Lock()
         self.vc = None
-        self.meta = {}
-        self.refresh()
 
-    def refresh(self):
-        vol.reload()
-        p = os.path.join(MODEL_DIR, "meta.json")
-        self.meta = json.load(open(p)) if os.path.exists(p) else {}
-
+    @modal.method()
     def convert(self, data: bytes, pitch: int, index_rate: float, protect: float) -> bytes:
+        vol.reload()
+        if not os.path.exists(os.path.join(MODEL_DIR, "model.pth")):
+            raise RuntimeError("model yok")
         work = tempfile.mkdtemp(prefix="cevir_")
         src, inp, out = (os.path.join(work, n) for n in ("girdi.bin", "girdi.wav", "cikti.wav"))
         open(src, "wb").write(data)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "44100", inp], check=True)
-        with self.lock:
-            core = _applio()
-            if self.vc is None:
-                self.vc = core.import_voice_converter()
-            kw = core._base_infer_kwargs(pitch=pitch, index_rate=index_rate, volume_envelope=1.0, protect=protect,
-                                         f0_method="rmvpe", pth_path=os.path.join(MODEL_DIR, "model.pth"),
-                                         index_path=os.path.join(MODEL_DIR, "model.index"), export_format="WAV",
-                                         embedder_model="contentvec")
-            kw["audio_input_path"], kw["audio_output_path"] = inp, out
-            self.vc.convert_audio(**kw)
+        core = _applio()
+        if self.vc is None:
+            self.vc = core.import_voice_converter()
+        kw = core._base_infer_kwargs(pitch=pitch, index_rate=index_rate, volume_envelope=1.0, protect=protect,
+                                     f0_method="rmvpe", pth_path=os.path.join(MODEL_DIR, "model.pth"),
+                                     index_path=os.path.join(MODEL_DIR, "model.index"), export_format="WAV",
+                                     embedder_model="contentvec")
+        kw["audio_input_path"], kw["audio_output_path"] = inp, out
+        self.vc.convert_audio(**kw)
         return open(out, "rb").read()
 
-    @modal.asgi_app()
-    def web(self):
-        import hashlib
 
-        from fastapi import FastAPI, HTTPException, Request, Response
+web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]==0.118.0")
 
-        api = FastAPI()
 
-        def auth(request: Request):
-            want = os.environ.get("HERETIC_API_KEY", "")
-            got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not want or got != want:
-                raise HTTPException(401, "yetkisiz")
+@app.function(image=web_image, volumes={"/data": vol}, secrets=[modal.Secret.from_name("apex-heretic-key")],
+              scaledown_window=120, timeout=900)
+@modal.asgi_app()
+def web():
+    import hashlib
 
-        @api.get("/health")
-        def health():
-            self.refresh()
-            st = dict(state.get("status") or {})
-            return {"ok": True, "ready": bool(self.meta), "version": self.meta.get("version", ""),
-                    "epochs": self.meta.get("epochs"), "seconds": self.meta.get("seconds"), "status": st}
+    from fastapi import FastAPI, HTTPException, Request, Response
 
-        @api.post("/upload")
-        async def upload(request: Request):
-            auth(request)
-            data = await request.body()
-            if len(data) < 4096:
-                raise HTTPException(400, "kayıt boş")
-            sid = hashlib.sha256(data).hexdigest()[:16]
-            os.makedirs(SAMPLES_DIR, exist_ok=True)
-            p = os.path.join(SAMPLES_DIR, sid)
-            if not os.path.exists(p):
-                open(p, "wb").write(data)
-                vol.commit()
-            return {"id": sid}
+    api = FastAPI()
 
-        @api.post("/train")
-        async def start(request: Request):
-            auth(request)
-            b = await request.json()
-            ids = [str(x) for x in (b.get("ids") or []) if str(x).isalnum()][:60]
-            version = str(b.get("version") or "")[:32]
-            if not ids or not version:
-                raise HTTPException(400, "kayıt yok")
-            st = state.get("status") or {}
-            if st.get("state") == "training" and time.time() - st.get("updated", 0) < 6 * 3600:
-                raise HTTPException(409, "eğitim sürüyor")
-            epochs = max(50, min(600, int(b.get("epochs") or 250)))
-            _status(state="training", version=version, step="sırada", epochs=epochs, error="")
-            call = train.spawn(ids, version, epochs)
-            state["call"] = call.object_id
-            return {"ok": True, "version": version, "epochs": epochs}
+    def auth(request: Request):
+        want = os.environ.get("HERETIC_API_KEY", "")
+        got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not want or got != want:
+            raise HTTPException(401, "yetkisiz")
 
-        @api.post("/convert")
-        async def convert(request: Request):
-            auth(request)
-            if not self.meta:
-                self.refresh()
-            if not self.meta:
-                raise HTTPException(409, "model henüz eğitilmedi")
-            q = request.query_params
-            data = await request.body()
-            if len(data) < 1024:
-                raise HTTPException(400, "ses yok")
-            pitch = max(-12, min(12, int(float(q.get("pitch", "0")))))
-            wav = self.convert(data, pitch, float(q.get("index_rate", "0.75")), float(q.get("protect", "0.33")))
-            return Response(wav, media_type="audio/wav", headers={"x-apex-klon-version": self.meta.get("version", "")})
+    def meta():
+        vol.reload()
+        p = os.path.join(MODEL_DIR, "meta.json")
+        return json.load(open(p)) if os.path.exists(p) else {}
 
-        return api
+    @api.get("/health")
+    def health():
+        m = meta()
+        st = dict(state.get("status") or {})
+        return {"ok": True, "ready": bool(m), "version": m.get("version", ""), "epochs": m.get("epochs"),
+                "seconds": m.get("seconds"), "status": st}
+
+    @api.post("/upload")
+    async def upload(request: Request):
+        auth(request)
+        data = await request.body()
+        if len(data) < 4096:
+            raise HTTPException(400, "kayıt boş")
+        sid = hashlib.sha256(data).hexdigest()[:16]
+        os.makedirs(SAMPLES_DIR, exist_ok=True)
+        p = os.path.join(SAMPLES_DIR, sid)
+        if not os.path.exists(p):
+            open(p, "wb").write(data)
+            vol.commit()
+        return {"id": sid}
+
+    @api.post("/train")
+    async def start(request: Request):
+        auth(request)
+        b = await request.json()
+        ids = [str(x) for x in (b.get("ids") or []) if str(x).isalnum()][:60]
+        version = str(b.get("version") or "")[:32]
+        if not ids or not version:
+            raise HTTPException(400, "kayıt yok")
+        st = state.get("status") or {}
+        if st.get("state") == "training" and time.time() - st.get("updated", 0) < 6 * 3600:
+            raise HTTPException(409, "eğitim sürüyor")
+        epochs = max(50, min(600, int(b.get("epochs") or 250)))
+        _status(state="training", version=version, step="sırada", epochs=epochs, error="")
+        call = train.spawn(ids, version, epochs)
+        state["call"] = call.object_id
+        return {"ok": True, "version": version, "epochs": epochs}
+
+    @api.post("/convert")
+    async def convert(request: Request):
+        auth(request)
+        m = meta()
+        if not m:
+            raise HTTPException(409, "model henüz eğitilmedi")
+        q = request.query_params
+        data = await request.body()
+        if len(data) < 1024:
+            raise HTTPException(400, "ses yok")
+        pitch = max(-12, min(12, int(float(q.get("pitch", "0")))))
+        wav = await Klon().convert.remote.aio(data, pitch, float(q.get("index_rate", "0.75")), float(q.get("protect", "0.33")))
+        return Response(wav, media_type="audio/wav", headers={"x-apex-klon-version": m.get("version", "")})
+
+    return api

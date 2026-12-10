@@ -25,6 +25,8 @@ if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || proces
     // APEX Klon (owner 2026-12-10): trains the professional clone once per set of real recordings.
     .then(() => syncProClone());
 }, 20_000);
+// The clone service may come up after this server (first deploy) and training sets change: check again every 6 hours (no GPU for /health).
+if (process.env.NODE_ENV !== "test") setInterval(() => { void syncProClone(); }, 6 * 3600_000).unref();
 createApp().listen(port, () => {
   const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
   log.info("server.started", { port, version: VERSION, providers: configured, enrollmentConfigured: Boolean(process.env.APEX_ENROLLMENT_CODE?.trim()) });

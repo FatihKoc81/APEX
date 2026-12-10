@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { log } from "./logger.js";
 import { listSamples, sampleAudio } from "./voicelib.js";
 
-const DEFAULT_URL = "https://fatihkoc7--apex-klon-klon-web.us-east.modal.run";
+const DEFAULT_URL = "https://fatihkoc7--apex-klon-web.us-east.modal.run";
 export const CLONE_EPOCHS = () => Math.max(50, Math.min(600, Number(process.env.APEX_KLON_EPOCHS) || 250));
 
 export function cloneUrl(): string { return (process.env.APEX_KLON_URL?.trim() || DEFAULT_URL).replace(/\/+$/, ""); }

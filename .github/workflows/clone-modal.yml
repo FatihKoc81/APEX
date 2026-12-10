@@ -32,7 +32,7 @@ jobs:
       - name: Kur (modal deploy)
         run: |
           modal deploy modal/clone_app.py 2>&1 | tee deploy.log
-          URL=$(grep -oE 'https://[a-z0-9-]+--apex-klon-klon-web[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
+          URL=$(grep -oE 'https://[a-z0-9-]+--apex-klon-web[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
           test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
           echo "APEX_KLON_URL=$URL"
           echo "URL=$URL" >> "$GITHUB_ENV"

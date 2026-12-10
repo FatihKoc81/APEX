@@ -75,7 +75,7 @@ jobs:
           # Kaggle'da aynı anda tek GPU işi: bu koşudan önce başlamış ve bitmemiş dublaj varsa bekle (FIFO).
           while true; do
             n=$(gh api "repos/${{ github.repository }}/actions/workflows/dub-kaggle.yml/runs?per_page=50" \
-                --jq "[.workflow_runs[] | select(.id < $RUN_ID and .status != \"completed\")] | length")
+                --jq '[.workflow_runs[] | select(.id < (env.RUN_ID|tonumber) and .status != "completed" and ((now - (.created_at|fromdateiso8601)) < 21600))] | length' || echo 0)
             [ "${n:-0}" = "0" ] && break
             echo "Önce başlayan $n dublaj var, bekleniyor…"; sleep 60
           done

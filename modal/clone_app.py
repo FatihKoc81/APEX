@@ -35,7 +35,7 @@ image = (
     .run_commands(f"git clone https://github.com/IAHispano/Applio {APPLIO} && cd {APPLIO} && git checkout {APPLIO_COMMIT}")
     .run_commands(f"cd {APPLIO} && pip install -q -r requirements-engine.txt")
     .pip_install("fastapi[standard]==0.118.0")
-    .env({"APPLIO_LOGS_DIR": "/tmp/applio-logs", "APPLIO_CONFIG_DIR": "/tmp/applio-config"})
+    .env({"APPLIO_LOGS_DIR": "/tmp/applio-logs", "APPLIO_CONFIG_DIR": "/tmp/applio-config", "PYTHONPATH": APPLIO})
     # İçerik/perde modelleri ve 40 kHz HiFi-GAN hazır ağırlıkları imajın içinde (her açılışta indirme yok).
     .run_commands(f"cd {APPLIO} && python rvc/lib/tools/prerequisites_download.py --models",
                   f"cd {APPLIO} && python rvc/lib/tools/prerequisites_download.py --vocoder HiFi-GAN --sample-rate {SR}")

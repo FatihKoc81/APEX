@@ -46,10 +46,11 @@ export type Agent = {
   keywords?: RegExp;       // tier 2: when the CEO plan does not name a team
 };
 
+// Owner 2026-12-12: "Claude çok kredi harcıyor. Kimi olsun bundan sonra." Claude only when an order names it.
 export const CEO: Agent = {
-  id: "ceo", tier: 0, title: "Claude Code — Baş Yönetici / CEO",
+  id: "ceo", tier: 0, title: "Kimi — Baş Yönetici / CEO",
   duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
-  providers: ["anthropic"], paid: true,
+  providers: ["kimi"], paid: true,
 };
 
 export const MANAGERS: Agent[] = [
@@ -98,12 +99,13 @@ function configuredIds(): ProviderId[] {
  */
 export function candidatesFor(agent: Agent, configured: ProviderId[] = configuredIds(), offset = 0, prefer: ProviderId[] = []): ProviderId[] {
   const allowed = (p: ProviderId) => configured.includes(p) && paidAllowed(p, agent);
-  const pool = [...FREE_PROVIDERS, ...approvedPaidProviders()];
-  const rotated = pool.map((_, i) => pool[(i + offset) % pool.length]);
-  const list = [...new Set([...agent.providers, ...rotated])].filter(allowed);
+  // Free lanes (rotated so parallel agents spread the load) always before approved paid ones.
+  const rotated = FREE_PROVIDERS.map((_, i) => FREE_PROVIDERS[(i + offset) % FREE_PROVIDERS.length]);
+  const list = [...new Set([...agent.providers, ...rotated, ...approvedPaidProviders()])].filter(allowed);
   const sorted = [...list.filter(p => providerHealth(p).healthy), ...list.filter(p => !providerHealth(p).healthy)];
   // The owner named this lane in the order: it goes first, whatever its health.
-  const named = prefer.filter(allowed);
+  // Naming a paid lane in the order is the owner's approval for this task ("Claude yönetsin").
+  const named = prefer.filter(p => configured.includes(p));
   return [...new Set([...named, ...sorted])];
 }
 
@@ -180,8 +182,8 @@ export function orgChart() {
   };
   return {
     rules: [
-      "Claude Code her zaman en üst otoritedir.",
-      "Claude Code hariç tüm servisler ücretsizdir; DeepSeek gibi ücretli servisler onaysız kullanılmaz.",
+      "Kimi Baş Yöneticidir ve en üst otoritedir.",
+      "Önce ücretsiz servisler çalışır; Kimi/Ergo gibi onaylı ücretli servisler ancak onlar yapamazsa ya da emirde adı geçerse kullanılır.",
       "Kotalar dolarsa otomatik alternatif modele geçilir.",
       "Ücretli işleme, sahibin onayı olmadan geçilmez.",
     ],

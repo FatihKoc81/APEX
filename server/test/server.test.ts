@@ -657,7 +657,7 @@ test("APEX merges its own PRs only when checks are green, and only on the owner'
 test("a completed task merges its PRs itself only after green checks, the Ship label and Claude's ONAY", async () => {
   const worker = await import("../src/worker.js");
   const { db } = await import("../src/db.js");
-  process.env.GITHUB_TOKEN = "t"; process.env.ANTHROPIC_API_KEY = "k";
+  process.env.GITHUB_TOKEN = "t"; process.env.ANTHROPIC_API_KEY = "k"; process.env.KIMI_API_KEY = "k";
   const realFetch = globalThis.fetch;
   const merged: string[] = [];
   const reviewed: string[] = [];
@@ -680,7 +680,7 @@ test("a completed task merges its PRs itself only after green checks, the Ship l
   const list = [1, 2, 3, 4, 5].map(n => ({ repo: "FatihKoc81/APEX", number: n, url: `u${n}`, branch }));
   db.prepare("UPDATE tasks SET result=? WHERE id=?").run(JSON.stringify({ notes: "", transcript: ["bitti"], prs: list }), id);
   llm.transport.call = async (cfg, input) => {
-    assert.equal(cfg.id, "anthropic", "only Claude reviews");
+    assert.equal(cfg.id, "kimi", "Kimi reviews (owner 2026-12-12)");
     const n = /PR: FatihKoc81\/APEX #(\d+)/.exec(input.messages[0].content)![1];
     reviewed.push(n);
     assert.match(input.messages[0].content, /V ile D'nin yerini/);
@@ -701,16 +701,16 @@ test("a completed task merges its PRs itself only after green checks, the Ship l
     assert.deepEqual(r.map(x => x.merged), [true, false, false, false, false]);
     assert.match(r[1].reason!, /başarısız/);
     assert.match(r[2].reason!, /Ship onayı yok/);
-    assert.match(r[3].reason!, /Claude onaylamadı: Dosya yarım kalmış/);
+    assert.match(r[3].reason!, /Kimi onaylamadı: Dosya yarım kalmış/);
     assert.match(r[4].reason!, /hâlâ çalışıyor/, "no forced merge after the wait any more");
     assert.deepEqual(merged, ["1"]);
     assert.deepEqual([...new Set(reviewed)].sort(), ["1", "4"], "Claude only sees PRs that passed checks and Ship");
     assert.deepEqual(worker.getTask(id).merges.map((x: any) => x.merged), [true, false, false, false, false]);
     // Claude unreachable → nothing merges.
     prs[1].merged = false; merged.length = 0;
-    llm.transport.call = async () => { throw new llm.ProviderError("anthropic", "quota", "no credits", 400); };
+    llm.transport.call = async () => { throw new llm.ProviderError("kimi", "quota", "no credits", 400); };
     const down = await worker.autoMergeTask(id, { firstDelayMs: 0, waitMs: 0 });
-    assert.equal(down[0].merged, false); assert.match(down[0].reason!, /Claude incelemesi yapılamadı/);
+    assert.equal(down[0].merged, false); assert.match(down[0].reason!, /Kimi incelemesi yapılamadı/);
     assert.deepEqual(merged, []);
     process.env.APEX_AUTO_MERGE = "false";
     assert.deepEqual(await worker.autoMergeTask(id, { firstDelayMs: 0 }), []);
@@ -907,9 +907,12 @@ test("Anthropic adapter sends a valid Messages request and handles refusal", asy
 const hierarchy = await import("../src/hierarchy.js");
 const worker = await import("../src/worker.js");
 
-test("only the CEO may use the paid provider; others fall back to free providers", () => {
-  const configured = ["anthropic", "groq", "gemini"] as const;
-  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 1), ["anthropic"]);
+test("Kimi is the CEO; Claude is used by no lane unless the order names it", () => {
+  const configured = ["anthropic", "kimi", "groq", "gemini"] as const;
+  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 1), ["kimi"]);
+  assert.ok(!hierarchy.candidatesFor(hierarchy.CEO, [...configured]).includes("anthropic"));
+  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured], 0, ["anthropic"])[0], "anthropic", "\"Claude yönetsin\"");
+  for (let i = 0; i < 12; i++) assert.notEqual(hierarchy.candidatesFor(hierarchy.SPECIALISTS[0], [...configured], i)[0], "kimi", "free lanes before paid ones");
   for (const a of [...hierarchy.MANAGERS, ...hierarchy.SPECIALISTS, ...hierarchy.WORKERS])
     assert.ok(!hierarchy.candidatesFor(a, [...configured]).includes("anthropic"), `${a.id} must not use anthropic`);
   // Software manager prefers Groq/DeepSeek, GPT manager prefers OpenAI but falls back when it is missing.
@@ -953,12 +956,12 @@ test("runAgent moves to the next model when the quota runs out", async () => {
 });
 
 test("a hierarchy turn runs CEO → managers → executor → audit → CEO decision", async () => {
-  process.env.ANTHROPIC_API_KEY = "a"; process.env.GROQ_API_KEY = "g"; process.env.GEMINI_API_KEY = "m";
+  process.env.KIMI_API_KEY = "a"; process.env.GROQ_API_KEY = "g"; process.env.GEMINI_API_KEY = "m";
   const lanes: { provider: string; system: string }[] = [];
   llm.transport.call = async (cfg, input) => {
     lanes.push({ provider: cfg.id, system: input.system });
-    if (cfg.id === "anthropic" && /nihai karar/.test(input.system)) return { text: "Notlar.\nTASK_STATUS: COMPLETE", model: cfg.model };
-    if (cfg.id === "anthropic") return { text: "1. Paket...\nEKİP: backend", model: cfg.model };
+    if (cfg.id === "kimi" && /nihai karar/.test(input.system)) return { text: "Notlar.\nTASK_STATUS: COMPLETE", model: cfg.model };
+    if (cfg.id === "kimi") return { text: "1. Paket...\nEKİP: backend", model: cfg.model };
     return { text: `rapor ${cfg.id}`, model: cfg.model };
   };
   const realFetch = globalThis.fetch;
@@ -972,11 +975,11 @@ test("a hierarchy turn runs CEO → managers → executor → audit → CEO deci
   }) as typeof fetch;
   try {
     const cp = { notes: "", transcript: [] as string[] };
-    const r = await worker.runHierarchyTurn("t-1", "Sunucuya endpoint ekle", cp, 1, ["anthropic", "groq", "gemini"]);
+    const r = await worker.runHierarchyTurn("t-1", "Sunucuya endpoint ekle", cp, 1, ["kimi", "groq", "gemini"]);
     assert.equal(r.status, "COMPLETE");
     assert.match(toolProvider, /api\.groq\.com/, "Software manager executes on Groq");
-    const anthropicCalls = lanes.filter(l => l.provider === "anthropic");
-    assert.equal(anthropicCalls.length, 2, "Claude is used only for the CEO plan and decision");
+    const kimiCalls = lanes.filter(l => l.provider === "kimi");
+    assert.equal(kimiCalls.length, 2, "Kimi is used only for the CEO plan and decision");
     assert.ok(lanes.some(l => /Gemini Yöneticisi/.test(l.system) && l.provider === "gemini"));
     assert.ok(lanes.some(l => /Backend Geliştirme/.test(l.system)));
     assert.ok(cp.transcript.some(t => t.includes("CEO PLANI")) && cp.transcript.some(t => t.includes("CEO KARARI")));
@@ -984,20 +987,20 @@ test("a hierarchy turn runs CEO → managers → executor → audit → CEO deci
 });
 
 test("GET /agents returns the org chart without keys", async () => {
-  process.env.ANTHROPIC_API_KEY = "secret-a"; process.env.GROQ_API_KEY = "secret-g";
+  process.env.KIMI_API_KEY = "secret-a"; process.env.GROQ_API_KEY = "secret-g";
   const token = await enroll();
   const r = await fetch(`${base}/agents`, { headers: { authorization: `Bearer ${token}` } });
   assert.equal(r.status, 200);
   const text = await r.text();
   assert.ok(!text.includes("secret-"));
   const body = JSON.parse(text);
-  assert.equal(body.ceo.activeProvider, "anthropic");
+  assert.equal(body.ceo.activeProvider, "kimi");
   assert.equal(body.managers.length, 6);
   assert.equal(body.specialists.length, 8);
   assert.equal(body.workers.length, 9);
   assert.ok(body.workers.some((w: any) => w.id === "opencode" && w.parent === "yazilim"));
   assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "groq");
-  assert.ok(body.specialists.every((s: any) => s.activeProvider !== "anthropic"));
+  assert.ok(body.specialists.every((s: any) => s.activeProvider === "groq"));
 });
 
 test("POST /chat voice mode uses the short spoken prompt and a fast provider first", async () => {

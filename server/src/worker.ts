@@ -57,12 +57,14 @@ export async function mergeTask(id:string,force=false):Promise<MergeResult[]|nul
 }
 export const SHIP_LABEL = "apex-onaylı";
 const CLAUDE_REVIEW_PROMPT =
-  "Sen Claude Code'sun ve APEX'in son kod denetçisisin. Ücretsiz modellerin yazdığı bir pull request'i, sahibin emrine göre " +
+  "Sen APEX'in Baş Yöneticisi ve son kod denetçisisin. Ücretsiz modellerin yazdığı bir pull request'i, sahibin emrine göre " +
   "inceliyorsun. Onay verirsen PR hemen main'e birleştirilir ve canlıya çıkar. Şunlara bak: emir gerçekten yerine getirilmiş mi, " +
   "kod derlenir ve çalışır görünüyor mu (sözdizimi, eksik import, yarım dosya, silinmiş kod), emirle ilgisiz veya bozucu değişiklik, " +
   "sır/anahtar sızıntısı. Kısa Türkçe gerekçe yaz; son satır tam olarak \"KARAR: ONAY\" ya da \"KARAR: RET\" olsun.";
 const MAX_REVIEW_DIFF = 120_000;
 
+const reviewProvider=()=>(process.env.APEX_REVIEW_PROVIDER?.trim().toLowerCase()||"kimi") as any;
+const reviewLabel=()=>reviewProvider()==="kimi"?"Kimi":reviewProvider()==="anthropic"?"Claude":reviewProvider();
 /** Ship must have approved (label) and Claude must say ONAY before APEX merges on its own. */
 export function shipAndClaudeGate(order:string):MergeGate {
   return async pr => {
@@ -71,14 +73,15 @@ export function shipAndClaudeGate(order:string):MergeGate {
     try { diff=await pullRequestDiff(pr.repo,pr.number); } catch(e) { return { ok:false, reason:errText(e) }; }
     const cut=diff.length>MAX_REVIEW_DIFF;
     try {
-      const r=await chat({ provider:"anthropic", strict:true, system:CLAUDE_REVIEW_PROMPT, maxTokens:900, timeoutMs:90_000, budgetMs:100_000,
+      // Owner 2026-12-12 ("Claude çok kredi harcıyor, Kimi olsun"): Kimi reviews; APEX_REVIEW_PROVIDER overrides.
+      const r=await chat({ provider:reviewProvider(), strict:true, system:CLAUDE_REVIEW_PROMPT, maxTokens:900, timeoutMs:90_000, budgetMs:100_000,
         messages:[{ role:"user", content:`SAHİBİN EMRİ:\n${order}\n\nPR: ${pr.repo} #${pr.number} • ${pr.title}\n${pr.body.slice(0,2000)}\n\nFARK${cut?` (çok büyük, ilk ${MAX_REVIEW_DIFF} karakter)`:""}:\n${diff.slice(0,MAX_REVIEW_DIFF)}` }] });
       const verdict=/KARAR:\s*(ONAY|RET)/i.exec(r.reply)?.[1]?.toUpperCase();
       const why=r.reply.replace(/KARAR:\s*(ONAY|RET)\s*$/i,"").trim().slice(0,400);
       if (verdict==="ONAY") return { ok:true };
-      return { ok:false, reason:`Claude onaylamadı: ${why||"karar yok"}` };
+      return { ok:false, reason:`${reviewLabel()} onaylamadı: ${why||"karar yok"}` };
     } catch(e) {
-      return { ok:false, reason:`Claude incelemesi yapılamadı: ${errText(e).slice(0,200)}` };
+      return { ok:false, reason:`${reviewLabel()} incelemesi yapılamadı: ${errText(e).slice(0,200)}` };
     }
   };
 }
@@ -97,13 +100,13 @@ export async function autoMergeTask(id:string,opts:{firstDelayMs?:number;waitMs?
   if(!prs.length || process.env.APEX_AUTO_MERGE==="false") return [];
   const gate=opts.gate??shipAndClaudeGate(unpackInstruction(row.instruction).instruction);
   const firstDelay=opts.firstDelayMs??60_000, wait=opts.waitMs??Number(process.env.APEX_AUTO_MERGE_WAIT_MIN||30)*60_000, poll=opts.pollMs??20_000;
-  event(id,"merge","running","Görev bitti; testler, APEX Ship ve Claude onayı bekleniyor");
+  event(id,"merge","running","Görev bitti; testler, APEX Ship ve Kimi onayı bekleniyor");
   await sleep(firstDelay); // let CI and Ship register before the first look
   const deadline=Date.now()+wait;
   const isWaiting=(r:MergeResult)=>!r.merged && /çalışıyor|Ship onayı yok/.test(r.reason||"");
   let results=await mergeTaskPullRequests(id,prs,false,gate);
   while(results.some(isWaiting) && Date.now()<deadline) { await sleep(poll); results=await mergeTaskPullRequests(id,prs,false,gate); }
-  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR otomatik birleştirildi (Ship + Claude onayı): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
+  for(const r of results) event(id,"merge",r.merged?"ok":"warning",r.merged?`PR otomatik birleştirildi (Ship + Kimi onayı): ${r.url}`:`PR birleştirilmedi: ${r.url} • ${r.reason}`);
   cp.merges=results;
   db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
   return results;
@@ -184,7 +187,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");
   const plan=await runAgent(CEO,
-    `Sen APEX'in Baş Yöneticisi (CEO) Claude Code'sun ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
+    `Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
     `${context}\n\nSON TUR KAYITLARI:\n${history}`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.transcript.push(`TUR ${step} • CEO PLANI (${plan.provider})\n${plan.text}`);
   event(taskId,"ceo_plan","ok",`Baş Yönetici görevi analiz etti ve planladı${fallbackNote(plan)}`,plan.provider);
@@ -234,7 +237,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 5. CEO decision
   const decision=await runAgent(CEO,
-    "Sen APEX'in Baş Yöneticisi (CEO) Claude Code'sun ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç.",
+    "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç.",
     `${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME (${execProvider??"yok"}):\n${execution}\n\nDENETİM RAPORLARI:\n${audits.join("\n\n")}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim, insan kararı veya ücretli işlem onayı olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`,{configured});
   cp.notes=decision.text;
   cp.transcript.push(`TUR ${step} • CEO KARARI (${decision.provider})\n${decision.text}`);
@@ -255,7 +258,7 @@ export async function workerLoop() {
       const cp=readCheckpoint(task.result);
       const taskInput=unpackInstruction(task.instruction);
       db.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
-      event(task.id,"orchestrator","running","Baş Yönetici (Claude Code) görevi devraldı; komuta zinciri hazırlanıyor");
+      event(task.id,"orchestrator","running","Baş Yönetici (Kimi) görevi devraldı; komuta zinciri hazırlanıyor");
       try {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
         if(!configured.length) throw new Error("Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok");

@@ -627,6 +627,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   workflow), returns the newest release `.apk` (GitHub link) or the run artifact's APK via `GET /apk/<32 hex>.apk` (no auth, random key,
   3 days, in memory); `apks` in `GET /tasks/:id`; the app shows "📦 Güncel APK hazır" and the ARENA-style update card per APK.
   `APEX_TASK_APK=false` turns it off. Tests written but not run here (npm registry blocked in this session); CI runs them.
+  Same night (owner: "Baş yönetici Claude yapmıştık. Sen çok kredi harcıyorsun. Gerek yok. Kimi olsun bundan sonra."): CEO = `kimi`
+  (`CEO.providers`), no lane uses `anthropic` unless the order names Claude (`prefer` skips the paid check: naming it is approval);
+  the auto-merge review is Kimi too (`APEX_REVIEW_PROVIDER`, default kimi; "Kimi onaylamadı"); `candidatesFor` always puts free lanes
+  before approved paid ones (the rotation used to put Kimi before Groq for some specialists).
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
 - 2026-12-09 (owner: three X screenshots, "Bunları da ekleyelim Apexe"): (1) EVREN is credit-based and free (64 H200 GPU pool,

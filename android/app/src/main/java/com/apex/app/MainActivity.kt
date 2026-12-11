@@ -1692,7 +1692,17 @@ fun ApexHome() {
 
         if (nameDialog) {
             AlertDialog(onDismissRequest = { nameDialog = false }, title = { Text("Sana nasıl hitap edeyim?") },
-                text = { OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) },
+                text = {
+                    Column {
+                        OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
+                        // Owner 2026-12-12: NoMask web chat shortcut inside Özelleştir (opens the browser; not an APEX lane, no API).
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedButton(onClick = {
+                            nameDialog = false
+                            runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://nomask.ai/chat"))) }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("NoMask (sansürsüz sohbet)") }
+                    }
+                },
                 confirmButton = { TextButton(onClick = { prefs.edit().putString("user_name", nameInput.trim()).apply(); nameDialog = false }) { Text("Kaydet") } },
                 dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("İptal") } })
         }

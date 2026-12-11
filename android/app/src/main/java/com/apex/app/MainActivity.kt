@@ -1673,8 +1673,6 @@ fun ApexHome() {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
-        var noMaskOpen by remember { mutableStateOf(false) }
-        if (noMaskOpen) WebPage("NoMask", "https://nomask.ai/chat") { noMaskOpen = false }
         var drawerSearchOpen by remember { mutableStateOf(false) }
         var drawerQuery by remember { mutableStateOf("") }
         var showAllChats by remember { mutableStateOf(false) }
@@ -1697,11 +1695,15 @@ fun ApexHome() {
                 text = {
                     Column {
                         OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
-                        // Owner 2026-12-12: NoMask web chat inside Özelleştir, opened in APEX (WebPage.kt); not an APEX lane, no API.
+                        // Owner 2026-12-12: NoMask shortcut inside Özelleştir selects the NoMask lane (server provider `nomask`).
                         Spacer(Modifier.height(14.dp))
                         OutlinedButton(onClick = {
                             nameDialog = false
-                            noMaskOpen = true
+                            // Owner 2026-12-12 ("Apex'in kendi sayfası gibi olsun"): NoMask is an APEX lane, the chat stays APEX's own.
+                            if (providers.any { it.id == "nomask" && it.configured }) {
+                                selectedProvider = "nomask"; prefs.edit().putString("selected_provider", "nomask").apply()
+                                android.widget.Toast.makeText(activity, "NoMask seçildi", android.widget.Toast.LENGTH_SHORT).show()
+                            } else android.widget.Toast.makeText(activity, "NoMask anahtarı yok (Render: NOMASK_API_KEY)", android.widget.Toast.LENGTH_LONG).show()
                         }, modifier = Modifier.fillMaxWidth()) { Text("NoMask (sansürsüz sohbet)") }
                     }
                 },
@@ -2418,7 +2420,7 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
                     }
                     val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
                     ctx.contentResolver.openOutputStream(uri)!!.use { pikselle().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                    android.widget.Toast.makeText(ctx, "Galeriye kaydedildi (Resimler/APEX)", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(ctx, "Galeriye kaydedildi (Resimler/APEX)", android.widget.android.widget.Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) { android.widget.Toast.makeText(ctx, "Kaydedilemedi", android.widget.Toast.LENGTH_SHORT).show() }
             }
             val yakinlastir = Modifier
@@ -2530,7 +2532,7 @@ private fun FileCard(file: OutFile, onDownload: () -> Unit) {
 }
 
 private fun toast(context: android.content.Context, text: String) =
-    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+    android.widget.Toast.makeText(context, text, android.widget.android.widget.Toast.LENGTH_SHORT).show()
 
 private val ThinkingOrange = Color(0xFFD97757)
 private val ThinkingWords = listOf("Düşünüyor", "Tartıyor", "Araştırıyor", "Bağlantı kuruyor", "Yanıtı hazırlıyor", "Gözden geçiriyor")

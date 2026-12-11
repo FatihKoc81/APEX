@@ -2420,7 +2420,7 @@ private fun GeneratedImage(file: OutFile, onDownload: () -> Unit): Boolean {
                     }
                     val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
                     ctx.contentResolver.openOutputStream(uri)!!.use { pikselle().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                    android.widget.Toast.makeText(ctx, "Galeriye kaydedildi (Resimler/APEX)", android.widget.android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(ctx, "Galeriye kaydedildi (Resimler/APEX)", android.widget.Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) { android.widget.Toast.makeText(ctx, "Kaydedilemedi", android.widget.Toast.LENGTH_SHORT).show() }
             }
             val yakinlastir = Modifier
@@ -2532,7 +2532,7 @@ private fun FileCard(file: OutFile, onDownload: () -> Unit) {
 }
 
 private fun toast(context: android.content.Context, text: String) =
-    android.widget.Toast.makeText(context, text, android.widget.android.widget.Toast.LENGTH_SHORT).show()
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
 
 private val ThinkingOrange = Color(0xFFD97757)
 private val ThinkingWords = listOf("Düşünüyor", "Tartıyor", "Araştırıyor", "Bağlantı kuruyor", "Yanıtı hazırlıyor", "Gözden geçiriyor")

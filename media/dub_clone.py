@@ -425,6 +425,17 @@ def load_turns(path):
     return [(float(a), float(b)) for a, b in data] if data else None
 
 
+def swap_face(face_swap, video, face, work, turns):
+    """Önce sahibin Modal GPU'su (dakikalar), olmazsa runner/Kaggle'da yerel (CPU'da saatler; sahip 2026-12-11:
+    "Bi saat oldu ama."). DUB_FACE_GPU=0 Modal'ı atlar."""
+    if os.environ.get("MODAL_TOKEN_ID") and os.environ.get("DUB_FACE_GPU", "1") != "0":
+        try:
+            return face_swap.swap_remote(video, face, work / "faceswap.mp4", turns=turns)
+        except Exception as e:
+            print("UYARI: Modal GPU'da yüz değişmedi, yerelde deneniyor: %s" % dp.redact(str(e))[:300], flush=True)
+    return face_swap.swap_video(video, face, work / "faceswap.mp4", work, turns=turns)
+
+
 def face_only(a, video, out, work):
     """Ses ElevenLabs'te sahibinin sesine çevrildi; burada yalnız yüz değişir."""
     import shutil
@@ -434,8 +445,7 @@ def face_only(a, video, out, work):
         print("Yüz değiştiriliyor (InsightFace)…", flush=True)
         try:
             import face_swap
-            picture, swapped = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work,
-                                                    turns=load_turns(a.main_turns)), True
+            picture, swapped = swap_face(face_swap, video, a.face, work, load_turns(a.main_turns)), True
         except Exception as e:
             print("UYARI: yüz değiştirilemedi: %s" % dp.redact(str(e))[:400], flush=True)
             (out / "uyari.txt").write_text("Yüz değiştirilemedi: %s" % str(e)[:400], encoding="utf-8")
@@ -545,7 +555,7 @@ def main(argv=None):
         try:
             import face_swap
             turns = [(segments[i].start, segments[i].end) for i in sorted(main_lines)] if main_lines else None
-            picture = face_swap.swap_video(video, a.face, work / "faceswap.mp4", work, turns=turns)
+            picture = swap_face(face_swap, video, a.face, work, turns)
             face_swapped = True
         except Exception as e:
             print("UYARI: yüz değiştirilemedi, orijinal yüz kalıyor: %s" % dp.redact(str(e))[:400], flush=True)

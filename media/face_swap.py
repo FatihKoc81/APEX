@@ -257,3 +257,17 @@ def swap_video(video, face_image, dst, workdir, log=print, turns=None):
                     "-pix_fmt", "yuv420p", "-an", str(dst)], check=True)
     log("    %d karede %d yüz değiştirildi" % (n, swapped), flush=True)
     return Path(dst)
+
+
+def swap_remote(video, face_image, dst, turns=None, log=print):
+    """Aynı yüz değiştirme sahibin Modal hesabında GPU'da (modal/face_app.py, uygulama apex-yuz). Runner'da
+    MODAL_TOKEN_ID/MODAL_TOKEN_SECRET gerekir; her hata çağırana gider (o da CPU yoluna düşer)."""
+    import modal
+    fn = modal.Function.from_name(os.environ.get("DUB_FACE_MODAL_APP", "apex-yuz"), "swap")
+    log("    yüz değiştirme Modal GPU'da…", flush=True)
+    data = fn.remote(Path(video).read_bytes(), Path(face_image).read_bytes(),
+                     [[float(a), float(b)] for a, b in (turns or [])] or None)
+    if not data or len(data) < 1024:
+        raise RuntimeError("Modal boş video döndürdü.")
+    Path(dst).write_bytes(data)
+    return Path(dst)

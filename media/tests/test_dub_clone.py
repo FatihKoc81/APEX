@@ -93,6 +93,39 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(dc.load_turns(""))
         self.assertIsNone(dc.load_turns("/yok/dublaj.json"))
 
+    def test_swap_face_prefers_modal_then_cpu(self):
+        import os
+        calls = []
+
+        class FS:
+            fail = False
+
+            @staticmethod
+            def swap_remote(video, face, dst, turns=None):
+                calls.append("gpu")
+                if FS.fail:
+                    raise RuntimeError("modal yok")
+                return dst
+
+            @staticmethod
+            def swap_video(video, face, dst, work, turns=None):
+                calls.append("cpu")
+                return dst
+
+        work = Path(tempfile.mkdtemp())
+        old = os.environ.get("MODAL_TOKEN_ID")
+        try:
+            os.environ["MODAL_TOKEN_ID"] = "x"
+            dc.swap_face(FS, "v.mp4", "f.jpg", work, None)
+            FS.fail = True
+            dc.swap_face(FS, "v.mp4", "f.jpg", work, None)
+            del os.environ["MODAL_TOKEN_ID"]
+            dc.swap_face(FS, "v.mp4", "f.jpg", work, None)
+        finally:
+            if old is not None:
+                os.environ["MODAL_TOKEN_ID"] = old
+        self.assertEqual(calls, ["gpu", "gpu", "cpu", "cpu"])
+
     def test_face_swap_helpers(self):
         import face_swap as fs
 

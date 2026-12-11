@@ -1,0 +1,40 @@
+name: APEX Yüz (yüz değiştirme, Modal GPU) kur
+
+# Sahip 2026-12-11 ("Bi saat oldu ama."): dublajda yüz değiştirme runner CPU'su yerine Modal L4'te. Secret'lar: MODAL_TOKEN_ID,
+# MODAL_TOKEN_SECRET (dub-kaggle.yml de aynılarıyla çağırır).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [modal/face_app.py, media/face_swap.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: face-modal
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "modal>=1.1,<2"
+      - name: Kur (modal deploy)
+        run: modal deploy modal/face_app.py
+      - name: GPU denetimi
+        run: |
+          python - <<'PY'
+          import json, modal
+          r = modal.Function.from_name("apex-yuz", "check").remote()
+          print(json.dumps(r, indent=1))
+          assert "CUDAExecutionProvider" in r["swapper"], "inswapper GPU'da değil"
+          PY

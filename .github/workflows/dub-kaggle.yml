@@ -181,6 +181,8 @@ jobs:
         if: (inputs.voice_url != '' || inputs.self_voice == 'eleven') && steps.eleven.outputs.ok != 'true' && steps.eleven.outputs.face_only != 'true'
         timeout-minutes: 200
         env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           SOURCE_URL: ${{ inputs.source_url }}
           SOURCE_LANG: ${{ inputs.source_lang }}
           VOICE_URL: ${{ inputs.voice_url }}
@@ -212,7 +214,7 @@ jobs:
           [ -n "$REMOTE" ] || cpu_clone || { echo "::warning::Ses klonu kurulamadı; Kaggle denenecek."; exit 0; }
           FACE=()
           if [ -f srcdata/face.img ]; then
-            python -m pip install -q insightface onnxruntime opencv-python-headless && FACE=(--face srcdata/face.img)
+            python -m pip install -q insightface onnxruntime opencv-python-headless "modal>=1.1,<2" && FACE=(--face srcdata/face.img)
           fi
           # Sahibinin ses kütüphanesi (sahip 2026-12-08): uygulamadan eklenen kayıtlar, ElevenLabs örnekleri ve sonuçları.
           # Sunucudaki sırayla 1.bin, 2.bin …; dub_clone videonun söyleyişine en yakın olanı tını örneği yapar (voice_match).
@@ -244,11 +246,14 @@ jobs:
             rm -rf kout/output; echo "::warning::APEX ses klonu olmadı; Kaggle denenecek."
           fi
       # Yüz değiştirme bu makinenin CPU'sunda (Kaggle GPU sırası saatlerce açılmayabiliyor, 2026-12-03).
-      - name: Yüzü değiştir (CPU)
+      - name: Yüzü değiştir (Modal GPU, olmazsa CPU)
         id: face
         if: steps.eleven.outputs.face_only == 'true'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
-          python -m pip install -q insightface onnxruntime opencv-python-headless || exit 0
+          python -m pip install -q insightface onnxruntime opencv-python-headless "modal>=1.1,<2" || exit 0
           [ -f srcdata/face.img ] || { echo "Yüz fotoğrafı yok"; exit 0; }
           if DUB_OUTPUT_DIR=kout/output python dub_clone.py srcdata/source.mp4 --izinli --face-only --face srcdata/face.img --main-turns kout/eleven/dublaj.json \
              && [ -f kout/output/video_dublaj.mp4 ] && [ ! -f kout/output/uyari.txt ]; then

@@ -1673,6 +1673,8 @@ fun ApexHome() {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
+        var noMaskOpen by remember { mutableStateOf(false) }
+        if (noMaskOpen) WebPage("NoMask", "https://nomask.ai/chat") { noMaskOpen = false }
         var drawerSearchOpen by remember { mutableStateOf(false) }
         var drawerQuery by remember { mutableStateOf("") }
         var showAllChats by remember { mutableStateOf(false) }
@@ -1695,11 +1697,11 @@ fun ApexHome() {
                 text = {
                     Column {
                         OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
-                        // Owner 2026-12-12: NoMask web chat shortcut inside Özelleştir (opens the browser; not an APEX lane, no API).
+                        // Owner 2026-12-12: NoMask web chat inside Özelleştir, opened in APEX (WebPage.kt); not an APEX lane, no API.
                         Spacer(Modifier.height(14.dp))
                         OutlinedButton(onClick = {
                             nameDialog = false
-                            runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://nomask.ai/chat"))) }
+                            noMaskOpen = true
                         }, modifier = Modifier.fillMaxWidth()) { Text("NoMask (sansürsüz sohbet)") }
                     }
                 },

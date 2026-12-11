@@ -11,6 +11,14 @@ from pathlib import Path
 SWAPPER_URL = os.environ.get(
     "DUB_SWAPPER_URL",
     "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/inswapper_128.onnx")
+# inswapper yüzü 128×128 üretir; 720p'de bulanık görünür (sahip 2026-12-11: "Yüzü hiç güzel yapmamış").
+# GPEN-BFR-256 değişen yüzü netleştirir (CPU'da ~0.16 sn/kare; GFPGAN 1.4 benzer sonuç için ~1.4 sn).
+# DUB_ENHANCER_URL başka model (ör. gfpgan_1.4.onnx), DUB_FACE_ENHANCE=0 kapatır, oranı 0..1 (varsayılan 0.8).
+ENHANCER_URL = os.environ.get(
+    "DUB_ENHANCER_URL",
+    "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gpen_bfr_256.onnx")
+FFHQ_512 = [[0.37691676, 0.46864664], [0.62285697, 0.46912813], [0.50123859, 0.61331904],
+            [0.39308822, 0.72541100], [0.61150205, 0.72490465]]
 
 
 def pick_face(faces):
@@ -98,6 +106,49 @@ def fit_size(w, h, limit=720):
     return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
 
 
+def blend_mask(size=512, feather=0.12):
+    """Kenarlara doğru yumuşakça sönen kare maske (0..1): netleştirilen yüz dikişsiz yapışır."""
+    import cv2
+    import numpy as np
+    m = np.zeros((size, size), np.float32)
+    pad = int(size * feather)
+    m[pad:size - pad, pad:size - pad] = 1.0
+    k = pad * 2 + 1
+    return cv2.GaussianBlur(m, (k, k), 0)
+
+
+class Enhancer:
+    """Yüz netleştirici (GPEN/GFPGAN onnx): yüzü 5 noktadan FFHQ şablonuna hizalar, netleştirir, geri yapıştırır."""
+
+    def __init__(self, path, providers, strength=0.8):
+        import numpy as np
+        import onnxruntime
+        self.sess = onnxruntime.InferenceSession(str(path), providers=providers)
+        inp = self.sess.get_inputs()[0]
+        self.name = inp.name
+        self.size = int(inp.shape[-1]) if isinstance(inp.shape[-1], int) else 512
+        self.tpl = np.array(FFHQ_512, np.float32) * self.size
+        self.mask = blend_mask(self.size)
+        self.strength = max(0.0, min(1.0, strength))
+
+    def apply(self, frame, kps):
+        import cv2
+        import numpy as np
+        M, _ = cv2.estimateAffinePartial2D(np.asarray(kps, np.float32), self.tpl, method=cv2.LMEDS)
+        if M is None:
+            return frame
+        crop = cv2.warpAffine(frame, M, (self.size, self.size), borderMode=cv2.BORDER_REPLICATE)
+        x = crop[:, :, ::-1].astype(np.float32) / 127.5 - 1.0
+        y = self.sess.run(None, {self.name: x.transpose(2, 0, 1)[None]})[0][0]
+        y = ((np.clip(y, -1, 1) + 1) * 127.5).transpose(1, 2, 0)[:, :, ::-1]
+        y = crop.astype(np.float32) * (1 - self.strength) + y * self.strength
+        h, w = frame.shape[:2]
+        inv = cv2.invertAffineTransform(M)
+        back = cv2.warpAffine(y, inv, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        m = cv2.warpAffine(self.mask, inv, (w, h))[:, :, None]
+        return np.clip(frame.astype(np.float32) * (1 - m) + back * m, 0, 255).astype(np.uint8)
+
+
 def ensure_model(dst, url=SWAPPER_URL, fetch=urllib.request.urlretrieve):
     dst = Path(dst)
     if not dst.exists() or dst.stat().st_size < 1_000_000:
@@ -139,6 +190,13 @@ def swap_video(video, face_image, dst, workdir, log=print, turns=None):
         raise RuntimeError("Fotoğrafta yüz bulunamadı; yüzün net göründüğü bir fotoğraf seç.")
     swapper = insightface.model_zoo.get_model(str(ensure_model(Path(workdir) / "inswapper_128.onnx")),
                                               providers=providers)
+    enhancer = None
+    strength = float(os.environ.get("DUB_FACE_ENHANCE", "0.8") or 0)
+    if strength > 0:
+        try:
+            enhancer = Enhancer(ensure_model(Path(workdir) / ENHANCER_URL.rsplit("/", 1)[-1], ENHANCER_URL), providers, strength)
+        except Exception as exc:  # netleştirici yoksa yüz yine değişir
+            log("    yüz netleştirici yüklenemedi: %s" % exc, flush=True)
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25
     w0, h0 = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -181,6 +239,8 @@ def swap_video(video, face_image, dst, workdir, log=print, turns=None):
         last = f.bbox if f is not None else None
         if f is not None:
             frame = swapper.get(frame, f, source, paste_back=True)
+            if enhancer is not None:
+                frame = enhancer.apply(frame, f.kps)
             swapped += 1
         out.write(frame)
         n += 1

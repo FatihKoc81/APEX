@@ -123,6 +123,15 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(fs.pick_target([a], target))
         self.assertAlmostEqual(fs.iou([0, 0, 10, 10], [0, 0, 10, 10]), 1.0)
         self.assertEqual(fs.iou([0, 0, 10, 10], [20, 20, 30, 30]), 0.0)
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            return
+        m = fs.blend_mask(64)
+        self.assertEqual(m.shape, (64, 64))
+        self.assertGreater(m[32, 32], 0.99)
+        self.assertLess(m[0, 0], 0.01)
+        self.assertTrue(fs.ENHANCER_URL.endswith(".onnx"))
         with tempfile.TemporaryDirectory() as d:
             got = []
             fs.ensure_model(Path(d) / "m.onnx", url="u", fetch=lambda u, dst: (got.append(u), Path(dst).write_bytes(b"0" * 2_000_000)))

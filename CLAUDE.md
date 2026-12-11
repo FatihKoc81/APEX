@@ -495,6 +495,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   the one seen in most frames is the hero (`main_identity`); each frame swaps only the face matching it (cos ≥ 0.3,
   `pick_target`, IoU tracking skips recognition). No turns → most-seen face of the whole video. Frames are scaled to 720p
   first (`fit_size`, `DUB_FACE_MAX`). CPU swap ≈ 0.8 s/frame here (inswapper dominates; int8 quantization gave no gain).
+  Owner 2026-12-11 ("Yüzü hiç güzel yapmamış"): inswapper outputs a 128×128 face (blurry at 720p), so every swapped face is
+  sharpened by GPEN-BFR-256 onnx (`Enhancer`, FFHQ 5-point alignment, feathered paste, 80 % `DUB_FACE_ENHANCE`;
+  `DUB_ENHANCER_URL` = gfpgan_1.4.onnx is similar but ~1.4 s/frame vs 0.16 s). Checked on a test photo + 1.5 s clip here.
 - APEX Ses on GPU (owner 2026-12-08: "cevap hızlanır mı? Yap. Ama kalite düşmesin"): `modal/voice_app.py` (app `apex-ses`, L4,
   idle 300 s, max 1 container, weights baked in, deployed by `voice-modal.yml` on push to it/`chatterbox_worker.py`) runs the SAME
   Chatterbox Multilingual + `chatterbox_worker.Worker` (incl. `blend_speaker`) as the dub; the voice (owner recording + ≤ 8 newest

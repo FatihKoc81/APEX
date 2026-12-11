@@ -70,7 +70,7 @@ export async function waitForApk(repoRaw: string, since: number, opts: { waitMs?
     // Default branch: push/dispatch runs after the merge. Task branch (PR not merged): every run on that branch.
     const q = opts.branch ? `&branch=${encodeURIComponent(opts.branch)}` : "";
     const runs: any[] = ((await json(`repos/${repo}/actions/runs?per_page=30&created=%3E%3D${sinceIso}${q}`)).workflow_runs ?? [])
-      .filter(r => opts.branch || r.event !== "pull_request");
+      .filter((r: any) => opts.branch || r.event !== "pull_request");
     if (!runs.length && !dispatched && Date.now() - since > startWait) {
       dispatched = true;
       for (const w of await apkWorkflows(repo)) {

@@ -81,13 +81,23 @@ test("Kimi K3.1 Pro: Moonshot endpoint, approved paid lane for CEO/Kalite/Güven
   assert.equal(kimi.model, "kimi-k3.1-pro");
   assert.equal(llm.pickModel("kimi", ["kimi-k2-turbo", "kimi-k3.1-pro", "kimi-k3"]), "kimi-k3.1-pro");
   const configured = ["groq", "kimi", "amazon_ergo"] as const;
-  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured])[0], "kimi");
-  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured])[0], "kimi");
-  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["amazon_ergo", "groq", "kimi"]);
+  // Owner 2026-12-12: free lanes first; Kimi/Ergo only after them or when the order names them.
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured])[0], "groq");
+  assert.ok(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).includes("kimi"));
+  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured], 0, ["kimi"])[0], "kimi");
+  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["groq", "amazon_ergo", "kimi"]);
+  assert.deepEqual(hierarchy.executorCandidates([...configured], ["amazon_ergo"]), ["amazon_ergo", "groq", "kimi"]);
   process.env.APEX_REVOKED_PAID_PROVIDERS = "kimi,amazon_ergo";
   assert.deepEqual(hierarchy.executorCandidates([...configured]), ["groq"]);
   assert.ok(!hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("kimi"));
   delete process.env.APEX_REVOKED_PAID_PROVIDERS;
+});
+
+test("the owner names the lanes: Kimi leads, Ergo writes the code", () => {
+  assert.deepEqual(hierarchy.parseLaneOrder("Görevi Kimi yönetsin. Ergoya yazdırsın kodu"), { ceo: "kimi", exec: "amazon_ergo" });
+  assert.deepEqual(hierarchy.parseLaneOrder("Kodu Ergo yazsın, Kimi denetlesin"), { exec: "amazon_ergo", ceo: "kimi" });
+  assert.deepEqual(hierarchy.parseLaneOrder("Kimi zaman kod yazmak zor"), {});
+  assert.deepEqual(hierarchy.parseLaneOrder("Reset Night'a menü ekle"), {});
 });
 
 test("Kimi only accepts temperature 1", () => {
@@ -532,7 +542,7 @@ test("POST /chat returns files and tells the model how to write them", async () 
 
 test("orders to build apps or update APEX become tasks; questions stay chat", async () => {
   const { isTaskOrder } = await import("../src/app.js");
-  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur", "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir.", "Menüdeki Dublaj satırını kaldır", "F-SPEED'e yeni bir pist ekle"])
+  for (const t of ["Bana hava durumu uygulaması yap", "Bu ZIP'i GitHub'a yükle", "Kendini güncelle: sesli sohbete yeni buton ekle", "APEX'i geliştir", "Yeni bir repo oluştur ve web sitesi kur", "Apex ana sayfa, sağ üstteki V ile D nin yerini değiştir.", "Menüdeki Dublaj satırını kaldır", "F-SPEED'e yeni bir pist ekle", "Görevi Kimi yönetsin. Ergoya yazdırsın kodu"])
     assert.equal(isTaskOrder(t), true, t);
   for (const t of ["GitHub nedir?", "Uygulama yapmak zor mu?", "Merhaba", "Bana bir şiir yaz", "/görev bir şey", "Bu metni düzelt", "Cümleyi değiştir", "Ana sayfa nasıl değiştirilir?", "Ekran görüntüsünü açıkla", "APEX için bir şiir yaz"])
     assert.equal(isTaskOrder(t), false, t);
@@ -1334,4 +1344,35 @@ test("phone orders: call, open app, alarm become actions", async () => {
   assert.deepEqual(mo.parsePhoneAction('{"type":"alarm","hour":7,"minute":30}', "x"), { type: "alarm", hour: 7, minute: 30, label: "" });
   assert.equal(mo.parsePhoneAction('{"type":"alarm","hour":31}', "x"), null);
   assert.equal(mo.parsePhoneAction('{"type":"none"}', "x"), null);
+});
+
+test("a finished task hands out the APK of every repo it changed (merged → default branch, open PR → its branch)", async () => {
+  const { db } = await import("../src/db.js");
+  const id = worker.createTask("Reset Night'a menü ekle");
+  db.prepare("UPDATE tasks SET result=? WHERE id=?").run(JSON.stringify({ notes: "", transcript: [], repos: ["fatihkoc81/yeni-oyun"],
+    prs: [{ repo: "FatihKoc81/RESET-NIGHT", number: 3, url: "u", branch: "apex/x" }, { repo: "FatihKoc81/ARENA", number: 9, url: "u2", branch: "apex/x" }],
+    merges: [{ repo: "FatihKoc81/RESET-NIGHT", number: 3, url: "u", merged: true }] }), id);
+  let seen: any[] = [];
+  const apks = await worker.deliverTaskApks(id, Date.now(), async (targets) => { seen = targets; return [{ repo: "FatihKoc81/RESET-NIGHT", name: "a.apk", url: "https://x/a.apk", source: "release" }]; });
+  assert.deepEqual(seen, [{ repo: "fatihkoc81/yeni-oyun" }, { repo: "FatihKoc81/RESET-NIGHT" }, { repo: "FatihKoc81/ARENA", branch: "apex/x" }]);
+  assert.equal(apks.length, 1);
+  assert.equal(worker.getTask(id)!.apks[0].url, "https://x/a.apk");
+});
+
+test("waitForApk returns the new release APK once the build finished", async () => {
+  const apk = await import("../src/apkbuild.js");
+  const saved = globalThis.fetch; process.env.GITHUB_TOKEN = "t";
+  const now = Date.now();
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    const body = u.includes("/actions/runs") ? { workflow_runs: [{ id: 1, name: "Android", event: "push", status: "completed", conclusion: "success" }] }
+      : u.includes("/releases") ? [{ published_at: new Date(now + 1000).toISOString(), assets: [{ name: "oyun.apk", browser_download_url: "https://github.com/o/r/releases/download/v1/oyun.apk", size: 5 }] }]
+      : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  }) as any;
+  try {
+    const got = await apk.waitForApk("RESET-NIGHT", now, { pollMs: 1, waitMs: 1000 });
+    assert.equal(got?.url, "https://github.com/o/r/releases/download/v1/oyun.apk");
+    assert.equal(got?.repo, "FatihKoc81/RESET-NIGHT");
+  } finally { globalThis.fetch = saved; }
 });

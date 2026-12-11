@@ -3,7 +3,8 @@ import { db, event } from "./db.js";
 import { mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
 import { chat } from "./llm.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
-import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
+import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
+import { deliverApks, type ApkLink } from "./apkbuild.js";
 
 const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
@@ -11,7 +12,7 @@ const MAX_STEPS = Number(process.env.MAX_STEPS_PER_TASK || 300);
 const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
-type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[]; merges?: MergeResult[] };
+type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[]; merges?: MergeResult[]; apks?: ApkLink[]; repos?: string[] };
 type TaskAttachment = { name:string; mimeType:string; data:string };
 // attachments: images the models see; uploads: raw files (ZIPs…) the executor can commit with upload_files.
 function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[];uploads:TaskAttachment[]} {
@@ -24,7 +25,7 @@ function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttac
 }
 function readCheckpoint(raw:string|null):Checkpoint {
   if (!raw) return {notes:"",transcript:[]};
-  try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[],prs:Array.isArray(x.prs)?x.prs:[],merges:Array.isArray(x.merges)?x.merges:undefined}; }
+  try { const x=JSON.parse(raw); return {notes:String(x.notes||""),transcript:Array.isArray(x.transcript)?x.transcript:[],prs:Array.isArray(x.prs)?x.prs:[],merges:Array.isArray(x.merges)?x.merges:undefined,apks:Array.isArray(x.apks)?x.apks:undefined,repos:Array.isArray(x.repos)?x.repos:[]}; }
   catch { return {notes:raw,transcript:[]}; }
 }
 function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
@@ -42,7 +43,7 @@ export function getTask(id:string) {
   const task=db.prepare("SELECT * FROM tasks WHERE id=?").get(id) as any;
   if(!task) return null;
   const cp=readCheckpoint(task.result);
-  return {...task,result:cp.transcript.join("\n\n"),workingNotes:cp.notes,pullRequests:cp.prs??[],merges:cp.merges??null,
+  return {...task,result:cp.transcript.join("\n\n"),workingNotes:cp.notes,pullRequests:cp.prs??[],merges:cp.merges??null,apks:cp.apks??[],
     events:db.prepare("SELECT * FROM events WHERE task_id=? ORDER BY id").all(id)};
 }
 /** Owner said "birleştir": merge the PRs this task opened (checks must be green). */
@@ -107,6 +108,21 @@ export async function autoMergeTask(id:string,opts:{firstDelayMs?:number;waitMs?
   db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
   return results;
 }
+/** Owner 2026-12-12: after the code is in, wait for each changed repo's build and give the app the new APK. */
+export async function deliverTaskApks(id:string,since:number,deliver=deliverApks):Promise<ApkLink[]> {
+  if(process.env.APEX_TASK_APK==="false") return [];
+  const row=db.prepare("SELECT instruction,result FROM tasks WHERE id=?").get(id) as any;
+  const cp=readCheckpoint(row?.result??null);
+  // Merged PR or a repo this task created → its default branch; a PR that did not merge → its task branch.
+  const merged=new Set((cp.merges??[]).filter(m=>m.merged).map(m=>`${m.repo}#${m.number}`));
+  const targets=[...(cp.repos??[]).map(repo=>({repo})),...(cp.prs??[]).map(p=>merged.has(`${p.repo}#${p.number}`)?{repo:p.repo}:{repo:p.repo,branch:p.branch})];
+  if(!targets.length) return [];
+  event(id,"apk","running",`Derleme bekleniyor: ${[...new Set(targets.map(t=>t.repo))].join(", ")}`);
+  const apks=await deliver(targets,since,(ok,text)=>event(id,"apk",ok?"ok":"warning",text));
+  cp.apks=apks;
+  db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
+  return apks;
+}
 export function isCancelled(id:string) {
   return (db.prepare("SELECT status FROM tasks WHERE id=?").get(id) as any)?.status==="cancelled";
 }
@@ -161,12 +177,15 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   const history=cp.transcript.slice(-6).join("\n\n").slice(-18000)||"(Yok)";
   const context=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}`;
   const honesty="Yapmadığın işlemi yapılmış gibi söyleme; varsayımlarını belirt; ana emrin dışına çıkma.";
+  // Owner 2026-12-12: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" → those lanes first; otherwise free lanes first.
+  const lanes=parseLaneOrder(instruction);
+  if(step===1&&(lanes.ceo||lanes.exec)) event(taskId,"assign","ok",`Sahibin seçimi: ${[lanes.ceo&&`yönetici ${lanes.ceo}`,lanes.exec&&`kodu yazan ${lanes.exec}`].filter(Boolean).join(", ")}`);
 
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");
   const plan=await runAgent(CEO,
     `Sen APEX'in Baş Yöneticisi (CEO) Claude Code'sun ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
-    `${context}\n\nSON TUR KAYITLARI:\n${history}`,{configured});
+    `${context}\n\nSON TUR KAYITLARI:\n${history}`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.transcript.push(`TUR ${step} • CEO PLANI (${plan.provider})\n${plan.text}`);
   event(taskId,"ceo_plan","ok",`Baş Yönetici görevi analiz etti ve planladı${fallbackNote(plan)}`,plan.provider);
 
@@ -187,10 +206,11 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>(),
     // PRs the task opens are kept with the task so the owner can say "birleştir" in the app.
     onPullRequest:(pr:TaskPullRequest)=>{ cp.prs??=[]; if(!cp.prs.some(x=>x.repo===pr.repo&&x.number===pr.number)) cp.prs.push(pr); }};
+  const repoSeen=(r:string)=>{ cp.repos??=[]; if(!cp.repos.includes(r)) cp.repos.push(r); };
   createdRepos.set(taskId,toolCtx.createdRepos);
   let execution="", execProvider:ProviderName|undefined;
   const execErrors:string[]=[];
-  for(const provider of executorCandidates(configured)) {
+  for(const provider of executorCandidates(configured,lanes.exec?[lanes.exec]:[])) {
     try { execution=await askWithTools(execSystem,execPrompt,provider,toolCtx); execProvider=provider; break; }
     catch(e) {
       execErrors.push(`${provider}: ${errText(e)}`);
@@ -199,6 +219,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
       if(e instanceof ToolLoopError && e.toolsExecuted) break;
     }
   }
+  for(const r of toolCtx.createdRepos) repoSeen(r);
   if(!execProvider) execution=`(Bu tur yürütme yapılamadı: ${execErrors.join("; ")||"araç çağırabilen sağlayıcı yok"})`;
   else event(taskId,"execution","ok",`Yazılım Müdürü ve çalışan ajanlar uygulamayı yürüttü`,execProvider);
   cp.transcript.push(`TUR ${step} • 1. KADEME • YAZILIM MÜDÜRÜ (${execProvider??"yok"})\n${execution}`);
@@ -239,7 +260,7 @@ export async function workerLoop() {
         const configured=providerStatus().filter(x=>x.configured).map(x=>x.provider as ProviderName);
         if(!configured.length) throw new Error("Sunucuda yapılandırılmış yapay zekâ sağlayıcısı yok");
         // Fast path: ordinary questions bypass the multi-agent execution loop.
-        const executionIntent = /(yap|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|kaldır|sil|taşı|ekle|güncelle|yerleştir|düzenle)/i.test(taskInput.instruction);
+        const executionIntent = /(yap|yaz|kod|uygula|geliştir|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|kaldır|sil|taşı|ekle|güncelle|yerleştir|düzenle)/i.test(taskInput.instruction);
         if (!executionIntent) {
           step = 1;
           event(task.id,"fast_chat","running","Hızlı yanıt için yapay zekâ bağlantısı kuruluyor");
@@ -274,6 +295,7 @@ export async function workerLoop() {
             event(task.id,"blocked","warning","Görev erişim/izin bekliyor"); terminal=true;
           } else if(turn.status==="COMPLETE") {
             try { await autoMergeTask(task.id); } catch(e) { event(task.id,"merge","warning",`Otomatik birleştirme yapılamadı: ${errText(e)}`); }
+            try { await deliverTaskApks(task.id,Date.parse(task.created_at)||started); } catch(e) { event(task.id,"apk","warning",`APK alınamadı: ${errText(e)}`); }
             db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
             event(task.id,"completion","ok","Kademeli denetimden sonra Baş Yönetici görevi tamamlandı olarak işaretledi"); terminal=true;
           } else {

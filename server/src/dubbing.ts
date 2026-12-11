@@ -177,8 +177,8 @@ export interface VideoStream { size: number; stream: Readable }
  * Render's 512 MB memory. The artifact ZIP is streamed to the temp disk, the entry is streamed back out and
  * the file is deleted when the stream ends.
  */
-export async function streamArtifactFile(artifactId: number, name: string, notFound: DubError): Promise<VideoStream> {
-  const res = await gh(`actions/artifacts/${artifactId}/zip`);
+export async function streamArtifactFile(artifactId: number, name: string | ((entry: string) => boolean), notFound: DubError, prefetched?: Response): Promise<VideoStream> {
+  const res = prefetched ?? await gh(`actions/artifacts/${artifactId}/zip`);
   if (!res.ok || !res.body) throw new DubError(502, "dub_download_failed", `Video indirilemedi (HTTP ${res.status}).`);
   const file = join(tmpdir(), `apex-art-${randomBytes(8).toString("hex")}.zip`);
   const drop = () => { fsp.unlink(file).catch(() => {}); };
@@ -203,7 +203,7 @@ export async function streamArtifactFile(artifactId: number, name: string, notFo
         const nameLen = dir.readUInt16LE(p + 28), extraLen = dir.readUInt16LE(p + 30), commentLen = dir.readUInt16LE(p + 32);
         const local = dir.readUInt32LE(p + 42);
         const entryName = dir.subarray(p + 46, p + 46 + nameLen).toString("utf8");
-        if (entryName === name || entryName.endsWith("/" + name)) {
+        if (typeof name === "function" ? name(entryName) : entryName === name || entryName.endsWith("/" + name)) {
           const head = Buffer.alloc(30);
           await fh.read(head, 0, 30, local);
           if (head.readUInt32LE(0) !== 0x04034b50) throw new Error("Geçersiz ZIP kaydı");

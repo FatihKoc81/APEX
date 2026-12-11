@@ -762,6 +762,19 @@ fun ApexHome() {
                                 chatMessages.add(ChatMsg("assistant", "Açtığım PR'lar:\n$links\n\nAPEX Ship incelemesi ve testler PR sayfasında. Birleştireyim mi? Onaylıyorsan “birleştir” yaz.", "görev"))
                                 pendingMergeTask = id; prefs.edit().putString("pending_merge_task", id).apply()
                             }
+                            // Owner 2026-12-12: the task builds the changed app and hands over the new APK; one tap installs it.
+                            val apks = task.optJSONArray("apks")
+                            if (apks != null && apks.length() > 0) {
+                                val rows = (0 until apks.length()).map { i -> apks.getJSONObject(i) }
+                                chatMessages.add(ChatMsg("assistant", "📦 Güncel APK hazır:\n" + rows.joinToString("\n") { "• ${it.optString("repo").substringAfter('/')}: ${it.optString("url")}" }, "görev"))
+                                rows.forEachIndexed { i, r ->
+                                    val name = r.optString("repo").substringAfter('/').ifBlank { "Uygulama" }
+                                    mainHandler.postDelayed({
+                                        showUpdateCard(activity, "$name APK", "$name uygulamasının güncel sürümü hazır. İndirilsin ve kurulsun mu?", r.optString("url"),
+                                            "${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}-guncel.apk")
+                                    }, 600L + i * 400L)
+                                }
+                            }
                             taskEvents = emptyList(); persist()
                         }
                         break

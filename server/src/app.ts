@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createTask, getTask, mergeTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
-import { orgChart } from "./hierarchy.js";
+import { orgChart, parseLaneOrder } from "./hierarchy.js";
+import { apkStream } from "./apkbuild.js";
 import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
@@ -93,6 +94,9 @@ export const VOICE_SYSTEM_PROMPT =
 export function isTaskOrder(text: string): boolean {
   const t = text.toLocaleLowerCase("tr").trim();
   if (!t || /\?\s*$/.test(t) || /^(\/görev)/.test(t)) return false;
+  // Owner 2026-12-12: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" — naming who leads / who writes the code is an order.
+  const lanes = parseLaneOrder(t);
+  if ((lanes.ceo || lanes.exec) && /(kod|yaz|görev|yönet|yap|güncelle|apk|uygulama|oyun)/.test(t)) return true;
   if (/\bkendi(ni|n)?\s+(güncelle|geliştir|düzelt|iyileştir)|\bapex'?[iı]?\s+(güncelle|geliştir|düzelt)/.test(t)) return true;
   const verb = /(yap|oluştur|geliştir|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla|değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|yenile|çevir|koy|getir|gizle|göster)/;
   const target = /(github|\bdepo(su|ya|da|yu)?\b|\brepo|uygulama|\bapp\b|\bapk\b|web ?site)/;
@@ -262,7 +266,12 @@ export function createApp() {
       }
       if (isTaskOrder(order)) {
         const uploads = (body.attachments ?? []).filter(a => !a.mimeType.startsWith("image/") && a.data);
-        const id = createTask(messages[messages.length - 1].content, images, uploads);
+        // A follow-up that only names the lanes ("Görevi Kimi yönetsin. Ergoya yazdırsın kodu") carries the previous order with it.
+        const last = messages[messages.length - 1].content;
+        const prev = [...body.messages].slice(0, -1).reverse().find(m => m.role === "user")?.content;
+        const lanesOnly = !!prev && last.length < 240 && (() => { const l = parseLaneOrder(last); return !!(l.ceo || l.exec); })()
+          && !/(github|repo|depo|uygulama|\bapp\b|reset|arena|nova|katip|derbi|f-?speed|f-?trade|iptv)/i.test(last);
+        const id = createTask(lanesOnly ? `${prev}\n\n${last}` : last, images, uploads);
         log.info("chat.task_started", { requestId: (req as any).requestId, taskId: id, uploads: uploads.length });
         return res.json({ reply: "Emrini aldım, görev olarak başlattım. İlerlemeyi burada göreceksin; bitince sonucu ve bağlantıları yazacağım.",
           provider: "apex", providerLabel: "APEX Görev", model: "", latencyMs: 0, fallbackUsed: false, attempts: [], files: [], taskId: id });
@@ -464,6 +473,20 @@ export function createApp() {
     res.setHeader("content-type", "video/mp4");
     res.setHeader("content-length", String(file.bytes));
     file.stream.pipe(res);
+  });
+  // APK built for a task (artifact, no release): random short-lived link, so the phone's download manager needs no token.
+  app.get("/apk/:key", rateLimit({ name: "apk", windowMs: 60_000, max: 10, key: req => String(req.ip) }), async (req, res) => {
+    const key = String(req.params.key).replace(/\.apk$/, "");
+    if (!/^[0-9a-f]{32}$/.test(key)) return res.status(404).json({ error: "Bulunamadı", code: "not_found" });
+    try {
+      const apk = await apkStream(key);
+      if (!apk) return res.status(404).json({ error: "APK bağlantısının süresi doldu", code: "not_found" });
+      res.setHeader("content-type", "application/vnd.android.package-archive");
+      res.setHeader("content-length", String(apk.size));
+      apk.stream.pipe(res);
+    } catch (e: any) {
+      return res.status(e?.status || 502).json({ error: e?.message || "APK indirilemedi", code: e?.code || "apk_failed" });
+    }
   });
   // The owner's ElevenLabs voice recording kept by APEX (owner 2026-12-03).
   app.get("/voice/self", requireDevice, async (_req, res) => res.json({ saved: await selfVoiceMeta(), refs: (await listVoiceRefs()).length }));

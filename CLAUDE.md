@@ -615,6 +615,18 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   7 days when the app opens; polls every 30 s, works with the app closed, notification "Dublaj galeriye kaydedildi",
   pref `dub_saved`). The first in-app loop downloaded jobs one by one, so the old 413 MB job held up the new one.
 
+- Lanes + APK delivery (owner 2026-12-12, screenshot: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" went to chat and the model said
+  it did not know Kimi/Ergo; "Bedava yapamıyorsak ya da ben böyle yapın dediysem … kodu yazıp GitHub'da uygulamayı güncelleyecek, bana
+  güncel APK'yı verecek"): `parseLaneOrder` (hierarchy.ts) reads who leads / who writes ("Kimi yönetsin" → CEO `kimi`, "Ergoya yazdırsın"
+  → executor `amazon_ergo`; also Claude/Gemini/Groq/GPT/DeepSeek/OpenRouter; "kimi zaman" ignored); such an order is a task
+  (`isTaskOrder`) and a lanes-only follow-up carries the previous user message as the order. Named lanes go first (`prefer` in
+  `candidatesFor`/`executorCandidates`/`runAgent`); otherwise free lanes first and Kimi/Ergo only after them (CEO = anthropic, then free,
+  then approved paid; `TOOL_PROVIDERS` groq, openai, openrouter, gemini, amazon_ergo, kimi, deepseek). After COMPLETE + auto-merge,
+  `deliverTaskApks` (worker.ts) → `server/src/apkbuild.ts` waits (≤ `APEX_APK_WAIT_MIN` 40) for the build of every repo the task created or
+  changed (merged PR → default branch; unmerged PR → its task branch; no run after 90 s → dispatches the repo's workflow_dispatch APK
+  workflow), returns the newest release `.apk` (GitHub link) or the run artifact's APK via `GET /apk/<32 hex>.apk` (no auth, random key,
+  3 days, in memory); `apks` in `GET /tasks/:id`; the app shows "📦 Güncel APK hazır" and the ARENA-style update card per APK.
+  `APEX_TASK_APK=false` turns it off. Tests written but not run here (npm registry blocked in this session); CI runs them.
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
 - 2026-12-09 (owner: three X screenshots, "Bunları da ekleyelim Apexe"): (1) EVREN is credit-based and free (64 H200 GPU pool,

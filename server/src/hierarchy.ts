@@ -22,7 +22,8 @@ export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek", "kimi", "a
 export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "evren", "freellmapi", "omniroute", "9router"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
 // Ergo first (owner 2026-12-07: fast, cheap coding model); Kimi after the free lanes.
-export const TOOL_PROVIDERS: ProviderId[] = ["amazon_ergo", "groq", "openai", "openrouter", "gemini", "kimi", "deepseek"];
+// Owner 2026-12-12: free lanes first; Kimi/Ergo only when the free ones fail or the order names them ("Kimi yönetsin, Ergo yazsın").
+export const TOOL_PROVIDERS: ProviderId[] = ["groq", "openai", "openrouter", "gemini", "amazon_ergo", "kimi", "deepseek"];
 
 /** Paid providers the owner approved for every lane, via APEX_APPROVED_PAID_PROVIDERS=deepseek,... */
 export function approvedPaidProviders(): ProviderId[] {
@@ -48,16 +49,16 @@ export type Agent = {
 export const CEO: Agent = {
   id: "ceo", tier: 0, title: "Claude Code — Baş Yönetici / CEO",
   duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
-  providers: ["anthropic", "kimi"], paid: true,
+  providers: ["anthropic"], paid: true,
 };
 
 export const MANAGERS: Agent[] = [
   { id: "gpt", tier: 1, parent: "ceo", title: "GPT Yöneticisi", duty: "Analiz, planlama, mantık ve çözüm.", providers: ["openai"] },
   { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
-  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["amazon_ergo", "groq"] },
+  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq"] },
   { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
-  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["kimi", "evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
-  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["kimi", "evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
+  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
 ];
 
 export const SPECIALISTS: Agent[] = [
@@ -95,26 +96,55 @@ function configuredIds(): ProviderId[] {
  * configured free provider (rotated by `offset` so parallel agents spread the load).
  * Healthy providers come before providers in cooldown. Paid providers need the owner's approval.
  */
-export function candidatesFor(agent: Agent, configured: ProviderId[] = configuredIds(), offset = 0): ProviderId[] {
+export function candidatesFor(agent: Agent, configured: ProviderId[] = configuredIds(), offset = 0, prefer: ProviderId[] = []): ProviderId[] {
   const allowed = (p: ProviderId) => configured.includes(p) && paidAllowed(p, agent);
   const pool = [...FREE_PROVIDERS, ...approvedPaidProviders()];
   const rotated = pool.map((_, i) => pool[(i + offset) % pool.length]);
   const list = [...new Set([...agent.providers, ...rotated])].filter(allowed);
-  return [...list.filter(p => providerHealth(p).healthy), ...list.filter(p => !providerHealth(p).healthy)];
+  const sorted = [...list.filter(p => providerHealth(p).healthy), ...list.filter(p => !providerHealth(p).healthy)];
+  // The owner named this lane in the order: it goes first, whatever its health.
+  const named = prefer.filter(allowed);
+  return [...new Set([...named, ...sorted])];
 }
 
 /** Executor candidates: the Software manager's tool-capable providers. Override with APEX_EXECUTOR_ORDER. */
-export function executorCandidates(configured: ProviderId[] = configuredIds()): ProviderId[] {
+export function executorCandidates(configured: ProviderId[] = configuredIds(), prefer: ProviderId[] = []): ProviderId[] {
   const raw = process.env.APEX_EXECUTOR_ORDER?.trim();
   const custom = raw ? raw.split(",").map(s => s.trim().toLowerCase()).filter((s): s is ProviderId => TOOL_PROVIDERS.includes(s as ProviderId)) : [];
-  return [...new Set([...custom, ...TOOL_PROVIDERS])].filter(p => configured.includes(p) && paidAllowed(p));
+  return [...new Set([...prefer.filter(p => TOOL_PROVIDERS.includes(p)), ...custom, ...TOOL_PROVIDERS])].filter(p => configured.includes(p) && paidAllowed(p));
+}
+
+/** Lanes the owner names in an order: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" → CEO kimi, executor amazon_ergo. */
+export type LaneOrder = { ceo?: ProviderId; exec?: ProviderId };
+const LANE_NAMES: [RegExp, ProviderId][] = [
+  [/kimi/, "kimi"], [/ergo/, "amazon_ergo"], [/claude/, "anthropic"], [/gemini/, "gemini"], [/groq/, "groq"],
+  [/chatgpt|openai|\bgpt/, "openai"], [/deepseek/, "deepseek"], [/openrouter/, "openrouter"],
+];
+const LEAD_RE = /^(yönet|yonet|ceo|başkan|lider|patron|planla|denetle|koordine|komuta|sorumlu)/;
+const CODE_RE = /^(yaz|kodla|kod\b|uygula|geliştir|gelistir|programla|yapsın|yapsin|yaptır|yaptir)/;
+export function parseLaneOrder(text: string): LaneOrder {
+  const t = text.toLocaleLowerCase("tr");
+  const words = t.split(/[^a-zçğıöşü0-9]+/).filter(Boolean);
+  const out: LaneOrder = {};
+  words.forEach((w, i) => {
+    const hit = LANE_NAMES.find(([re]) => re.test(w));
+    if (!hit || (hit[1] === "kimi" && (!/^kimi(ye|ya|nin)?$/.test(w) || /^(zaman|insan|kişi|yer|gün|şey|sefer)/.test(words[i + 1] ?? "")))) return;
+    // The role is the nearest role word within 4 words after (or 2 before) the name.
+    for (const j of [i + 1, i + 2, i + 3, i + 4, i - 1, i - 2]) {
+      const v = words[j];
+      if (!v) continue;
+      if (LEAD_RE.test(v)) { out.ceo ??= hit[1]; return; }
+      if (CODE_RE.test(v) || (v === "kodu" || v === "kodları")) { out.exec ??= hit[1]; return; }
+    }
+  });
+  return out;
 }
 
 export type AgentReply = { agent: Agent; provider: ProviderId; text: string; fallbackUsed: boolean };
 
 /** Run one agent, falling back to its next candidate provider on failure (quota, timeout, ...). */
-export async function runAgent(agent: Agent, system: string, prompt: string, opts: { configured?: ProviderId[]; offset?: number; maxAttempts?: number } = {}): Promise<AgentReply> {
-  const candidates = candidatesFor(agent, opts.configured, opts.offset).slice(0, opts.maxAttempts ?? 3);
+export async function runAgent(agent: Agent, system: string, prompt: string, opts: { configured?: ProviderId[]; offset?: number; maxAttempts?: number; prefer?: ProviderId[] } = {}): Promise<AgentReply> {
+  const candidates = candidatesFor(agent, opts.configured, opts.offset, opts.prefer).slice(0, opts.maxAttempts ?? 3);
   if (!candidates.length) throw new Error(`${agent.title} için yapılandırılmış ücretsiz sağlayıcı yok`);
   const errors: string[] = [];
   for (const provider of candidates) {

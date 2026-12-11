@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
 import { mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
 import { chat } from "./llm.js";
+import { resolveTurnStatus, BLOCK_OVERRIDE_NOTE, type TurnStatus } from "./blockguard.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 import { deliverApks, type ApkLink } from "./apkbuild.js";
@@ -12,7 +13,7 @@ const MAX_STEPS = Number(process.env.MAX_STEPS_PER_TASK || 300);
 const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
-type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[]; merges?: MergeResult[]; apks?: ApkLink[]; repos?: string[] };
+type Checkpoint = { notes: string; transcript: string[]; unprovenBlocks?: number; prs?: TaskPullRequest[]; merges?: MergeResult[]; apks?: ApkLink[]; repos?: string[] };
 type TaskAttachment = { name:string; mimeType:string; data:string };
 // attachments: images the models see; uploads: raw files (ZIPs…) the executor can commit with upload_files.
 function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[];uploads:TaskAttachment[]} {
@@ -237,13 +238,19 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 5. CEO decision
   const decision=await runAgent(CEO,
-    "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç.",
+    "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç. Ancak GitHub erişimi VAR (Yazılım Müdürü sahibin tüm depolarına yazar) ve Kimi/Ergo gibi onaylı modellerin kullanılması onay gerektirmez; bunlar BLOCKED sebebi değildir. Araçlar gerçek bir yetki hatası vermediyse BLOCKED yazma, CONTINUE yaz.",
     `${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME (${execProvider??"yok"}):\n${execution}\n\nDENETİM RAPORLARI:\n${audits.join("\n\n")}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim, insan kararı veya ücretli işlem onayı olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`,{configured});
   cp.notes=decision.text;
   cp.transcript.push(`TUR ${step} • CEO KARARI (${decision.provider})\n${decision.text}`);
   event(taskId,"ceo_decision","ok",`Baş Yönetici turu denetledi ve kararını verdi${fallbackNote(decision)}`,decision.provider);
-  const status=/TASK_STATUS:\s*BLOCKED/i.test(decision.text)?"BLOCKED":/TASK_STATUS:\s*COMPLETE/i.test(decision.text)?"COMPLETE":"CONTINUE";
-  return {decision:decision.text,status};
+  const ceoStatus:TurnStatus=/TASK_STATUS:\s*BLOCKED/i.test(decision.text)?"BLOCKED":/TASK_STATUS:\s*COMPLETE/i.test(decision.text)?"COMPLETE":"CONTINUE";
+  const guard=resolveTurnStatus(ceoStatus,execution,!!execProvider,cp.unprovenBlocks??0);
+  cp.unprovenBlocks=guard.unproven;
+  if(guard.overridden) {
+    cp.notes=`${BLOCK_OVERRIDE_NOTE}\n\n${cp.notes}`;
+    event(taskId,"block_override","warning","Baş Yönetici gerekçesiz durdurmak istedi; erişim hatası yok, görev sürüyor");
+  }
+  return {decision:decision.text,status:guard.status};
 }
 
 let busy=false;

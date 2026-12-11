@@ -631,6 +631,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`CEO.providers`), no lane uses `anthropic` unless the order names Claude (`prefer` skips the paid check: naming it is approval);
   the auto-merge review is Kimi too (`APEX_REVIEW_PROVIDER`, default kimi; "Kimi onaylamadı"); `candidatesFor` always puts free lanes
   before approved paid ones (the rotation used to put Kimi before Groq for some specialists).
+- Unproven BLOCKED (owner 2026-12-12: "Apex yazılım yapamıyor", RESET NIGHT order stopped with "İnsan onayı, ücretli işlem onayı
+  veya harici erişim gerekiyor"): `server/src/blockguard.ts` — the CEO's BLOCKED stands only with evidence (executor access error:
+  GITHUB_TOKEN/Bad credentials/401/403/quota/"ONAY GEREKLİ", or no executor ran); otherwise the turn continues with
+  `BLOCK_OVERRIDE_NOTE` in the notes (event `block_override`); after 3 unproven blocks in a row it is accepted. CEO prompt says GitHub
+  access exists and Kimi/Ergo use is not a paid step. Unit test `test/blockguard.test.ts` (ran here with strip-types; full suite in CI).
 - Drawer (owner 2026-12-06): "Dublaj" and "Sohbeti paylaş" rows removed (dubbing stays on the header D).
 
 - 2026-12-09 (owner: three X screenshots, "Bunları da ekleyelim Apexe"): (1) EVREN is credit-based and free (64 H200 GPU pool,

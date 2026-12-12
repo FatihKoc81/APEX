@@ -819,6 +819,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    every 5 min while a task is queued/running; `GET /tasks/:id` 404 is `task_not_found`; the app restarts a
    lost order once from the beginning (`pollTask(…, instruction)`, attachments not resent). A deploy still kills
    a running task; real fix = persistent store (Render Postgres / external DB).
+   Done 2026-12-12 (owner screenshot: "Sunucu yeniden başladığı için görev kaydı silindi" over and over): `server/src/taskstore.ts`
+   copies every task to the blob store (R2; `stateStore()`, outside the FILMLIB byte cap): `tasks/<id>/input.json` once,
+   `tasks/<id>/state.json` (row + last 300 events) on create/checkpoint and a 10 s sweep, `tasks/active.json` (unfinished ids).
+   At start `restoreActiveTasks` reloads them before the worker starts (running → queued, resumes from the saved turn; the
+   interrupted turn is redone); any `/tasks/:id…` request restores an unknown id first. `APEX_TASK_PERSIST=false` turns it off.
 11. Dubbing/video go-live (after the media/ move): add `KAGGLE_USERNAME`/`KAGGLE_KEY`/`DUB_LLM_API_KEY`/`PIXABAY_API_KEY`
    to APEX's Actions secrets, give Render's `DUB_GITHUB_TOKEN` Actions read/write on APEX (or unset it so `GITHUB_TOKEN`
    is used), run one real dub and one video job, then archive VIDEO-OTOMASYON (after TikTok's app review: its

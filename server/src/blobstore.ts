@@ -78,12 +78,21 @@ export class LimitedStore implements BlobStore {
 export class StoreFullError extends Error { constructor() { super("Depo dolu (FILMLIB_MAX_GB)"); } }
 
 let store: BlobStore | undefined;
+let raw: BlobStore | undefined;
+function innerStore(): BlobStore {
+  if (raw) return raw;
+  const { R2_ACCOUNT_ID: a, R2_ACCESS_KEY_ID: k, R2_SECRET_ACCESS_KEY: s, R2_BUCKET: b } = process.env;
+  raw = a && k && s && b ? new R2Store(a, k, s, b) : new DiskStore(process.env.FILMLIB_DIR || join(process.cwd(), "data", "filmlib"));
+  return raw;
+}
 export function blobStore(): BlobStore {
   if (store) return store;
-  const { R2_ACCOUNT_ID: a, R2_ACCESS_KEY_ID: k, R2_SECRET_ACCESS_KEY: s, R2_BUCKET: b } = process.env;
-  const inner = a && k && s && b ? new R2Store(a, k, s, b) : new DiskStore(process.env.FILMLIB_DIR || join(process.cwd(), "data", "filmlib"));
-  store = new LimitedStore(inner, Number(process.env.FILMLIB_MAX_GB || 9) * 1024 ** 3);
+  store = new LimitedStore(innerStore(), Number(process.env.FILMLIB_MAX_GB || 9) * 1024 ** 3);
   return store;
 }
+/** Küçük, sık yeniden yazılan kayıtlar (görev durumu) için sınırsız depo: aynı anahtarın üzerine yazıldığı için yer büyümez,
+ * LimitedStore'un bayt sayacını şişirmesin. */
+export function stateStore(): BlobStore { return rawOverride ?? innerStore(); }
+let rawOverride: BlobStore | undefined;
 /** Testler için. */
-export function _setBlobStore(s: BlobStore | undefined) { store = s; }
+export function _setBlobStore(s: BlobStore | undefined) { store = s; rawOverride = s; }

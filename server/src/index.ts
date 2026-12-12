@@ -9,6 +9,7 @@ import { workerLoop } from "./worker.js";
 import { providerConfigs } from "./llm.js";
 import { log } from "./logger.js";
 import { startKeepAlive } from "./keepalive.js";
+import { restoreActiveTasks, startTaskBackups } from "./taskstore.js";
 
 const port = Number(process.env.PORT || 8787);
 // Keep a copy of the owner's ElevenLabs voice recording (R2) once at start; best effort.
@@ -33,4 +34,8 @@ createApp().listen(port, () => {
   if (!configured.length) log.warn("server.no_providers", { hint: "Render ortamına en az bir sağlayıcı API anahtarı ekleyin" });
 });
 startKeepAlive();
-workerLoop().catch(e => log.error("worker.stopped", { error: String(e?.message || e) }));
+// Bitmemiş görevler önce kalıcı depodan geri yüklenir, sonra işçi başlar (kaldıkları turdan devam ederler).
+void restoreActiveTasks().finally(() => {
+  startTaskBackups();
+  workerLoop().catch(e => log.error("worker.stopped", { error: String(e?.message || e) }));
+});

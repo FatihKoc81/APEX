@@ -103,6 +103,7 @@ test("the owner names the lanes: Kimi leads, Ergo writes the code", () => {
 test("Kimi only accepts temperature 1", () => {
   assert.equal(llm.openAIBody("kimi", "kimi-k3.1-pro", [], 16).temperature, 1);
   assert.equal(llm.openAIBody("kimi", "kimi-k3.1-pro", [], 16).reasoning_effort, undefined, "Kimi keeps its max default");
+  assert.ok((llm.openAIBody("kimi", "kimi-k3.1-pro", [], 4096).max_tokens as number) >= 16384, "room for Kimi's thinking");
   assert.equal(llm.openAIBody("groq", "x", [], 16).temperature, 0.3);
 });
 

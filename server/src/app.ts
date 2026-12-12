@@ -7,7 +7,7 @@ import { providerStatus } from "./providers.js";
 import { orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
 import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
-import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
+import { finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, openLinkHeader, runWithGithubLink, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
@@ -155,11 +155,12 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: "36mb" })); // 4 attachments: 5 MB files, 8 MB images, as base64
-  // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request.
+  // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request,
+  // scoped to that request's async context — never a server-wide global another request could reuse.
   app.use((req, _res, next) => {
     const blob = req.header("x-apex-github");
-    if (blob && deviceFromRequest(req)) applyLinkHeader(blob);
-    next();
+    const link = blob && deviceFromRequest(req) ? openLinkHeader(blob) : undefined;
+    runWithGithubLink(link, () => next());
   });
 
   app.get("/health", (_req, res) => {

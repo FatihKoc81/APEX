@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { signingSecret } from "./auth.js";
 
 // "GitHub'a Bağlan" (owner request 2026-12-12): the app opens GitHub's OAuth page, GitHub sends the
@@ -11,15 +12,33 @@ import { signingSecret } from "./auth.js";
 const SEAL_PREFIX = "ghl1";
 const SCOPE = "repo workflow";
 const STATE_TTL_MS = 10 * 60_000;
-let linked: { token: string; login: string } | null = null;
 
-/** Token for every GitHub call: the app-linked one first, then Render's GITHUB_TOKEN. */
+export interface GithubLink { token: string; login: string }
+
+/**
+ * The app-linked token lives only in the current request's async context, never in a
+ * module global: overlapping requests (or background workers, which have no store)
+ * can never pick up another device's token — they fall back to the env token.
+ */
+const linkStore = new AsyncLocalStorage<{ link?: GithubLink }>();
+
+/** Runs `fn` (and everything it awaits/spawns) with `link` as that request's GitHub link. */
+export function runWithGithubLink<T>(link: GithubLink | undefined, fn: () => T): T {
+  return linkStore.run({ link }, fn);
+}
+
+export function currentGithubLink(): GithubLink | undefined {
+  return linkStore.getStore()?.link;
+}
+
+/** Token for every GitHub call: this request's app-linked one first, then Render's GITHUB_TOKEN. */
 export function githubToken(): string | undefined {
-  return linked?.token || process.env.GITHUB_TOKEN?.trim() || undefined;
+  return currentGithubLink()?.token || process.env.GITHUB_TOKEN?.trim() || undefined;
 }
 
 export function githubLinkStatus() {
-  if (linked) return { connected: true, source: "app" as const, login: linked.login };
+  const link = currentGithubLink();
+  if (link) return { connected: true, source: "app" as const, login: link.login };
   if (process.env.GITHUB_TOKEN?.trim()) return { connected: true, source: "env" as const, login: null };
   return { connected: false, source: null, login: null };
 }
@@ -55,15 +74,16 @@ export function openSealed(blob: string): { token: string; login: string } | nul
   } catch { return null; }
 }
 
-/** Called for authenticated requests that carry `x-apex-github`. */
-export function applyLinkHeader(blob: string): boolean {
-  const opened = openSealed(blob);
-  if (!opened) return false;
-  linked = opened;
-  return true;
+/** Opens a sealed `x-apex-github` blob; the caller decides the scope (see runWithGithubLink). */
+export function openLinkHeader(blob: string): GithubLink | undefined {
+  return openSealed(blob) ?? undefined;
 }
 
-export function unlinkGithub() { linked = null; }
+/** Drops the link for the current request only; other requests keep their own context. */
+export function unlinkGithub() {
+  const store = linkStore.getStore();
+  if (store) store.link = undefined;
+}
 
 function signState(payload: string) {
   return createHmac("sha256", key() ?? Buffer.alloc(32)).update("state:" + payload).digest("base64url");
@@ -85,7 +105,7 @@ function stateValid(state: string): boolean {
 
 export class GithubLinkError extends Error {}
 
-/** Exchanges the OAuth code, links the token on this server and returns the sealed blob for the app. */
+/** Exchanges the OAuth code and returns the sealed blob for the app (nothing is kept server-side). */
 export async function finishGithubOAuth(code: string, state: string): Promise<{ blob: string; login: string }> {
   if (!githubOAuthConfigured()) throw new GithubLinkError("Sunucuda GitHub bağlantısı ayarlı değil.");
   if (!stateValid(state)) throw new GithubLinkError("Bağlantı isteğinin süresi doldu. APEX'ten tekrar dene.");
@@ -102,6 +122,5 @@ export async function finishGithubOAuth(code: string, state: string): Promise<{ 
   const login = u.ok ? String(((await u.json()) as any).login || "") : "";
   const blob = sealToken(token, login);
   if (!blob) throw new GithubLinkError("Sunucuda APEX_TOKEN_SECRET / APEX_ENROLLMENT_CODE yok.");
-  linked = { token, login };
   return { blob, login };
 }

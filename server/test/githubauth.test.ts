@@ -35,8 +35,7 @@ test("sealed token opens only with the server secret and never shows the token",
   assert.equal(gha.openSealed("junk"), null);
 });
 
-test("link needs OAuth env; callback links the token and redirects to the app", async () => {
-  gha.unlinkGithub();
+test("link needs OAuth env; callback returns a sealed blob and stashes nothing server-side", async () => {
   const token = await enroll();
   const auth = { authorization: `Bearer ${token}` };
   let r = await realFetch(`${base}/auth/github/link`, { method: "POST", headers: auth });
@@ -70,22 +69,75 @@ test("link needs OAuth env; callback links the token and redirects to the app", 
     assert.match(html, /GitHub bağlandı/);
     assert.ok(!html.includes("gho_live"));
     const blob = decodeURIComponent(html.match(/apex:\/\/github\?t=([^"&<]+)/)![1]);
-    assert.equal(gha.githubToken(), "gho_live");
-
-    // After a restart the app's header restores the link.
-    gha.unlinkGithub();
+    assert.deepEqual(gha.openSealed(blob), { token: "gho_live", login: "FatihKoc81" });
+    // The callback must not stash the token in server-wide state (no env token here).
     assert.equal(gha.githubToken(), undefined);
+    assert.equal(gha.githubLinkStatus().connected, false);
+
+    // The app's header restores the link for that request only.
     r = await realFetch(`${base}/auth/github/status`, { headers: { ...auth, "x-apex-github": blob } });
     const st = await r.json();
     assert.equal(st.connected, true); assert.equal(st.source, "app"); assert.equal(st.login, "FatihKoc81");
-    assert.equal(gha.githubToken(), "gho_live");
+    assert.equal(st.oauthConfigured, true);
 
-    // Without a valid device token the header is ignored.
-    gha.unlinkGithub();
-    await realFetch(`${base}/auth/github/status`, { headers: { "x-apex-github": blob } });
+    // The next request without the header sees no link — nothing leaked into a global.
+    r = await realFetch(`${base}/auth/github/status`, { headers: auth });
+    assert.deepEqual(await r.json(), { connected: false, source: null, login: null, oauthConfigured: true });
+
+    // Unlink drops the link for that request (the app discards its blob); stateless after.
+    r = await realFetch(`${base}/auth/github/unlink`, { method: "POST", headers: { ...auth, "x-apex-github": blob } });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).connected, false);
+    r = await realFetch(`${base}/auth/github/status`, { headers: auth });
+    assert.equal((await r.json()).connected, false);
+
+    // Without a valid device token the header is ignored and the routes refuse.
+    r = await realFetch(`${base}/auth/github/status`, { headers: { "x-apex-github": blob } });
+    assert.equal(r.status, 401);
+    r = await realFetch(`${base}/auth/github/link`, { method: "POST", headers: { "x-apex-github": blob } });
+    assert.equal(r.status, 401);
+    r = await realFetch(`${base}/auth/github/unlink`, { method: "POST", headers: { "x-apex-github": blob } });
+    assert.equal(r.status, 401);
     assert.equal(gha.githubToken(), undefined);
   } finally {
-    globalThis.fetch = realFetch; gha.unlinkGithub();
+    globalThis.fetch = realFetch;
     delete process.env.GITHUB_OAUTH_CLIENT_ID; delete process.env.GITHUB_OAUTH_CLIENT_SECRET;
+  }
+});
+
+test("linked token is request-scoped: concurrent contexts keep their own, background gets none", async () => {
+  const linkA = gha.openSealed(gha.sealToken("tok_A", "alice")!)!;
+  const linkB = gha.openSealed(gha.sealToken("tok_B", "bob")!)!;
+  const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+  const [a, b] = await Promise.all([
+    gha.runWithGithubLink(linkA, async () => { await delay(25); return gha.githubToken(); }),
+    gha.runWithGithubLink(linkB, async () => { await delay(5); return gha.githubToken(); }),
+  ]);
+  assert.equal(a, "tok_A");
+  assert.equal(b, "tok_B");
+  assert.equal(gha.githubToken(), undefined); // outside any request: no env token in this file
+
+  // Unlink clears only the current context.
+  await gha.runWithGithubLink(linkA, async () => {
+    gha.unlinkGithub();
+    assert.equal(gha.githubToken(), undefined);
+    assert.equal(gha.githubLinkStatus().connected, false);
+  });
+  await gha.runWithGithubLink(linkB, async () => assert.equal(gha.githubToken(), "tok_B"));
+
+  // Env token is the fallback everywhere, and a request link still wins over it.
+  process.env.GITHUB_TOKEN = "env_tok";
+  try {
+    assert.equal(gha.githubToken(), "env_tok");
+    assert.equal(gha.githubLinkStatus().source, "env");
+    await gha.runWithGithubLink(linkA, async () => {
+      await delay(1);
+      assert.equal(gha.githubToken(), "tok_A");
+      assert.equal(gha.githubLinkStatus().login, "alice");
+    });
+    await gha.runWithGithubLink(undefined, async () => assert.equal(gha.githubToken(), "env_tok"));
+  } finally {
+    delete process.env.GITHUB_TOKEN;
   }
 });

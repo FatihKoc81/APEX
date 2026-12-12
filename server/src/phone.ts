@@ -3,6 +3,7 @@
 // which pulls the private repo every 15 s, runs ONE allow-listed action from queue/task.json and pushes
 // results/<id>.json. No inbound port on the phone, no shell strings: APEX only names an action.
 import { randomBytes } from "node:crypto";
+import { githubToken } from "./githubAuth.js";
 
 export const PHONE_REPO = (process.env.PHONE_BRIDGE_REPO || "FatihKoc81/-TERMUX-COMMAND-BRIDGE").trim();
 export const PHONE_ACTIONS = ["device_status", "services_status", "restart_services", "update_bridge", "pwd", "list_files",
@@ -18,7 +19,7 @@ export class PhoneError extends Error {
 function token() {
   // Owner removed Termux on 2026-12-07 (battery drain): the bridge is off unless re-enabled.
   if (process.env.PHONE_BRIDGE_ENABLED !== "true") throw new PhoneError(503, "phone_disabled", "Telefon köprüsü kapalı (Termux kaldırıldı). Yeniden açmak için Render'da PHONE_BRIDGE_ENABLED=true.");
-  const t = process.env.PHONE_BRIDGE_TOKEN || process.env.GITHUB_TOKEN;
+  const t = process.env.PHONE_BRIDGE_TOKEN || githubToken();
   if (!t) throw new PhoneError(503, "phone_not_configured", "Telefon köprüsü için Render ortamına GITHUB_TOKEN (veya PHONE_BRIDGE_TOKEN) eklenmeli.");
   return t;
 }

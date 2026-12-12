@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { DubError, streamArtifactFile, type VideoStream } from "./dubbing.js";
 import { log, sanitizeError } from "./logger.js";
+import { githubToken } from "./githubAuth.js";
 
 export type ApkLink = { repo: string; name: string; url: string; source: "release" | "artifact"; size?: number };
 
@@ -14,8 +15,8 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const links = new Map<string, { repo: string; artifactId: number; expires: number }>();
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
-  const t = process.env.GITHUB_TOKEN;
-  if (!t) throw new Error("GITHUB_TOKEN yok");
+  const t = githubToken();
+  if (!t) throw new Error("GitHub bağlı değil");
   return fetch(path.startsWith("https://") ? path : `https://api.github.com/${path}`, {
     ...init,
     headers: { authorization: `Bearer ${t}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "apex-server", ...(init.headers || {}) },

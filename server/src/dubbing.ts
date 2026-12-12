@@ -10,12 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { githubToken } from "./githubAuth.js";
 
 export const DUB_ID_RE = /^[a-f0-9]{12}$/;
 const repo = () => (process.env.DUB_GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
 const workflow = () => process.env.DUB_WORKFLOW || "dub-kaggle.yml";
 const ref = () => process.env.DUB_GITHUB_REF || "main";
-const token = () => (process.env.DUB_GITHUB_TOKEN || process.env.GITHUB_TOKEN || "").trim();
+const token = () => (process.env.DUB_GITHUB_TOKEN?.trim() || githubToken() || "").trim();
 const maxVideoBytes = () => Number(process.env.DUB_MAX_VIDEO_MB || 2048) * 1024 * 1024;
 
 export class DubError extends Error {

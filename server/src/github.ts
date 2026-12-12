@@ -6,6 +6,7 @@
 //    owner merges it (merging stays the owner's approval).
 import dotenv from "dotenv";
 import { unzipSync } from "fflate";
+import { githubToken } from "./githubAuth.js";
 dotenv.config();
 
 const SELF = (process.env.GITHUB_REPOSITORY || "FatihKoc81/APEX").trim();
@@ -24,8 +25,8 @@ export type TaskPullRequest = { repo: string; number: number; url: string; branc
 export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string>; onPullRequest?: (pr: TaskPullRequest) => void };
 
 function token() {
-  const t = process.env.GITHUB_TOKEN;
-  if (!t) throw new Error("GitHub erişimi için Render ortamına GITHUB_TOKEN eklenmeli.");
+  const t = githubToken();
+  if (!t) throw new Error("GitHub bağlı değil: APEX menüsünden \"GitHub'a Bağlan\"a dokun.");
   return t;
 }
 async function gh(path: string, init: RequestInit = {}) {

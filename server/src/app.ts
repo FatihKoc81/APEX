@@ -6,7 +6,8 @@ import { createTask, getTask, mergeTask, setTaskControl } from "./worker.js";
 import { providerStatus } from "./providers.js";
 import { orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
-import { enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
+import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
+import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
 import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
@@ -154,6 +155,12 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: "36mb" })); // 4 attachments: 5 MB files, 8 MB images, as base64
+  // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request.
+  app.use((req, _res, next) => {
+    const blob = req.header("x-apex-github");
+    if (blob && deviceFromRequest(req)) applyLinkHeader(blob);
+    next();
+  });
 
   app.get("/health", (_req, res) => {
     const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
@@ -174,6 +181,32 @@ export function createApp() {
     if (!enrolled) return res.status(403).json({ error: "Davet kodu geçersiz veya sunucuda tanımlı değil" });
     log.info("auth.enrolled", { deviceId: enrolled.id });
     return res.status(201).json(enrolled);
+  });
+  app.get("/auth/github/status", requireDevice, (_req, res) => res.json({ ...githubLinkStatus(), oauthConfigured: githubOAuthConfigured() }));
+  app.post("/auth/github/link", requireDevice, rateLimit({ name: "github-link", windowMs: 10 * 60_000, max: 10, key: deviceKey }), (_req, res) => {
+    if (!githubOAuthConfigured()) return res.status(503).json({ error: "Render ortamına GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET eklenmeli.", code: "github_oauth_not_configured" });
+    res.json({ url: githubAuthorizeUrl() });
+  });
+  app.post("/auth/github/unlink", requireDevice, (_req, res) => { unlinkGithub(); res.json(githubLinkStatus()); });
+  app.get("/auth/github/callback", rateLimit({ name: "github-callback", windowMs: 10 * 60_000, max: 20 }), async (req, res) => {
+    const page = (title: string, body: string, link?: string) => {
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      res.setHeader("cache-control", "no-store");
+      res.setHeader("referrer-policy", "no-referrer");
+      const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+      return res.send(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>APEX</title></head>`
+        + `<body style="background:#000;color:#fff;font-family:sans-serif;text-align:center;padding:48px 20px"><h1 style="font-size:28px">${esc(title)}</h1><p style="color:#bbb">${esc(body)}</p>`
+        + (link ? `<p><a href="${esc(link)}" style="display:inline-block;margin-top:24px;padding:14px 28px;border-radius:24px;background:#fff;color:#000;text-decoration:none;font-weight:600">APEX'e dön</a></p><script>location.href=${JSON.stringify(link)}</script>` : "")
+        + `</body></html>`);
+    };
+    try {
+      const { blob, login } = await finishGithubOAuth(String(req.query.code || ""), String(req.query.state || ""));
+      log.info("github_linked", { login });
+      return page("GitHub bağlandı ✓", login ? `Hesap: ${login}` : "", `apex://github?t=${encodeURIComponent(blob)}`);
+    } catch (e: any) {
+      if (!(e instanceof GithubLinkError)) log.warn("github_link_failed", { error: sanitizeError(e) });
+      return page("Bağlanamadı", e instanceof GithubLinkError ? e.message : "GitHub'a ulaşılamadı, tekrar dene.");
+    }
   });
   app.get("/auth/me", requireDevice, (req, res) => res.json({ ok: true, device: (req as any).device }));
 

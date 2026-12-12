@@ -557,6 +557,9 @@ test("project improve orders and 'do it' follow-ups become tasks", async () => {
   assert.equal(followUpOrder(msgs), `${prev}\n\nEmrimi yerine getir. Geliştir tankı.`);
   assert.equal(followUpOrder([{ role: "user", content: "Merhaba" }, { role: "user", content: "Yap" }]), null);
   assert.equal(followUpOrder([{ role: "user", content: prev }, { role: "user", content: "Nasıl yaparsın?" }]), null);
+  const { hasExecutionIntent } = await import("../src/worker.js");
+  assert.equal(hasExecutionIntent("Arena'daki tank oyununu güzelleştir"), true);
+  assert.equal(hasExecutionIntent("Merhaba, nasılsın"), false);
 });
 
 test("POST /chat starts a task for an app order and keeps the uploaded ZIP", async () => {

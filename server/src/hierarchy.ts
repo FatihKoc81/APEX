@@ -50,7 +50,8 @@ export type Agent = {
 export const CEO: Agent = {
   id: "ceo", tier: 0, title: "Kimi — Baş Yönetici / CEO",
   duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
-  providers: ["kimi"], paid: true,
+  // Owner 2026-12-12 (later): Kimi leads; OpenAI is the backup CEO, Claude Code the backup's backup.
+  providers: ["kimi", "openai", "anthropic"], paid: true,
 };
 
 export const MANAGERS: Agent[] = [
@@ -106,7 +107,9 @@ export function candidatesFor(agent: Agent, configured: ProviderId[] = configure
   // The owner named this lane in the order: it goes first, whatever its health.
   // Naming a paid lane in the order is the owner's approval for this task ("Claude yönetsin").
   const named = prefer.filter(p => configured.includes(p));
-  return [...new Set([...named, ...sorted])];
+  // The CEO keeps the owner's fixed chain (Kimi → OpenAI → Claude) whatever their health; free lanes only after.
+  const fixed = agent.id === "ceo" ? agent.providers.filter(allowed) : [];
+  return [...new Set([...named, ...fixed, ...sorted])];
 }
 
 /** Executor candidates: the Software manager's tool-capable providers. Override with APEX_EXECUTOR_ORDER. */
@@ -142,7 +145,7 @@ export function parseLaneOrder(text: string): LaneOrder {
   return out;
 }
 
-export type AgentReply = { agent: Agent; provider: ProviderId; text: string; fallbackUsed: boolean };
+export type AgentReply = { agent: Agent; provider: ProviderId; text: string; fallbackUsed: boolean; skipped?: string[] };
 
 /** Run one agent, falling back to its next candidate provider on failure (quota, timeout, ...). */
 export async function runAgent(agent: Agent, system: string, prompt: string, opts: { configured?: ProviderId[]; offset?: number; maxAttempts?: number; prefer?: ProviderId[] } = {}): Promise<AgentReply> {
@@ -152,7 +155,7 @@ export async function runAgent(agent: Agent, system: string, prompt: string, opt
   for (const provider of candidates) {
     try {
       const r = await askProvider(provider, system, prompt);
-      return { agent, provider, text: r.text, fallbackUsed: provider !== candidates[0] };
+      return { agent, provider, text: r.text, fallbackUsed: provider !== candidates[0], skipped: errors };
     } catch (e: any) {
       errors.push(`${provider}: ${e?.attempts?.[0]?.error ?? e?.message ?? String(e)}`);
     }

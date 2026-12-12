@@ -143,7 +143,8 @@ export function setTaskControl(id:string, action:"pause"|"resume"|"cancel") {
 const manager=(id:string)=>MANAGERS.find(m=>m.id===id)!;
 const workersOf=(id:string)=>WORKERS.filter(w=>w.parent===id).map(w=>w.title).join(", ");
 const errText=(e:unknown)=>e instanceof Error?e.message:String(e);
-const fallbackNote=(r:AgentReply)=>r.fallbackUsed?" (kota/hata nedeniyle alternatif modele geçildi)":"";
+// Shows why the first lane was skipped (e.g. "kimi: 401 …"), so a failing Kimi is visible in the app.
+const fallbackNote=(r:AgentReply)=>r.fallbackUsed?` (${(r.skipped??[]).map(e=>e.slice(0,90)).join("; ")||"kota/hata"} → ${r.provider} devraldı)`:"";
 
 /** Run agents in parallel; failures are reported but never stop the turn. */
 async function runParallel(taskId:string,step:number,cp:Checkpoint,stage:string,jobs:{agent:Agent;system:string;prompt:string;offset?:number}[],configured:ProviderName[]) {
@@ -245,7 +246,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 5. CEO decision
   const decision=await runAgent(CEO,
     "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç.",
-    `${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME (${execProvider??"yok"}):\n${execution}\n\nDENETİM RAPORLARI:\n${audits.join("\n\n")}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim, insan kararı veya ücretli işlem onayı olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`,{configured});
+    `${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME (${execProvider??"yok"}):\n${execution}\n\nDENETİM RAPORLARI:\n${audits.join("\n\n")}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim, insan kararı veya ücretli işlem onayı olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.notes=decision.text;
   cp.transcript.push(`TUR ${step} • CEO KARARI (${decision.provider})\n${decision.text}`);
   event(taskId,"ceo_decision","ok",`Baş Yönetici turu denetledi ve kararını verdi${fallbackNote(decision)}`,decision.provider);

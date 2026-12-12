@@ -921,10 +921,11 @@ test("Anthropic adapter sends a valid Messages request and handles refusal", asy
 const hierarchy = await import("../src/hierarchy.js");
 const worker = await import("../src/worker.js");
 
-test("Kimi is the CEO; Claude is used by no lane unless the order names it", () => {
+test("Kimi is the CEO (OpenAI, then Claude as backups); other lanes never use Claude", () => {
   const configured = ["anthropic", "kimi", "groq", "gemini"] as const;
-  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 1), ["kimi"]);
-  assert.ok(!hierarchy.candidatesFor(hierarchy.CEO, [...configured]).includes("anthropic"));
+  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 2), ["kimi", "anthropic"]);
+  // Owner 2026-12-12: CEO chain Kimi → OpenAI → Claude Code.
+  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, ["openai", "anthropic", "kimi", "groq"]).slice(0, 3), ["kimi", "openai", "anthropic"]);
   assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured], 0, ["anthropic"])[0], "anthropic", "\"Claude yönetsin\"");
   for (let i = 0; i < 12; i++) assert.notEqual(hierarchy.candidatesFor(hierarchy.SPECIALISTS[0], [...configured], i)[0], "kimi", "free lanes before paid ones");
   for (const a of [...hierarchy.MANAGERS, ...hierarchy.SPECIALISTS, ...hierarchy.WORKERS])

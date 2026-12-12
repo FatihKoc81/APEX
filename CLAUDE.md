@@ -651,6 +651,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `githubToken()` (`githubAuth.ts`) = linked token, else Render `GITHUB_TOKEN`. Render needs `GITHUB_OAUTH_CLIENT_ID`/`_SECRET`;
   OAuth App callback `https://apex-oknl.onrender.com/auth/github/callback`.
 
+- Default lanes (owner 2026-12-12, later): every task runs with Kimi as CEO and Amazon Ergo as the code executor even when the
+  order names no lane (`APEX_DEFAULT_CEO` / `APEX_DEFAULT_EXECUTOR`, "none" = free-first); a lane named in the order wins; free
+  lanes remain the fallback. `/chat`: "güzelleştir/iyileştir/tamamla" and "oyun" count as project orders; a short follow-up
+  ("Emrimi yerine getir", "yap dedim") after a project message runs that earlier message as a task (`followUpOrder`).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

@@ -92,6 +92,20 @@ export const VOICE_SYSTEM_PROMPT =
  * owner's projects ("Apex ana sayfa, sağ üstteki V ile D'nin yerini değiştir").
  * Questions ("GitHub nedir?") and plain text requests ("Bu metni düzelt") stay chat.
  */
+// APEX's own UI words and the owner's projects.
+const OWN_RE = /(\bapex|ana ?sayfa|arayüz|buton|düğme|menü|başlık|header|logo|simge|ikon|\btema\b|çekmece|video-otomasyon|reset[ -]?night|\barena\b|f-?speed|f-?trade|\bnova\b|\bkatip\b|omniroute|\bderbi\b|iptv|\boyun)/;
+// Owner 2026-12-12: "Emrimi yerine getir. Geliştir tankı." after an order that went to chat → run the earlier order as a task.
+const FOLLOW_RE = /(yerine getir|(yap|geliştir|düzelt|uygula|yaz)(sana)? dedim|kodu (sen )?yaz|sen yap|^(hadi |haydi )?(yap|uygula|başla|devam et|geliştir|düzelt|güncelle|tamamla|bitir|güzelleştir)\b)/;
+/** A short "do it" follow-up to an earlier project order: returns the combined order, or null. */
+export function followUpOrder(messages: { role: string; content: string }[]): string | null {
+  const last = String(messages[messages.length - 1]?.content ?? "").trim();
+  const t = last.toLocaleLowerCase("tr");
+  if (!last || last.length > 240 || /\?\s*$/.test(t) || !FOLLOW_RE.test(t)) return null;
+  const prev = messages.slice(0, -1).filter(m => m.role === "user").slice(-3).reverse()
+    .find(m => isTaskOrder(m.content) || OWN_RE.test(String(m.content).toLocaleLowerCase("tr")));
+  return prev ? `${prev.content}\n\n${last}` : null;
+}
+
 export function isTaskOrder(text: string): boolean {
   const t = text.toLocaleLowerCase("tr").trim();
   if (!t || /\?\s*$/.test(t) || /^(\/görev)/.test(t)) return false;
@@ -99,12 +113,12 @@ export function isTaskOrder(text: string): boolean {
   const lanes = parseLaneOrder(t);
   if ((lanes.ceo || lanes.exec) && /(kod|yaz|görev|yönet|yap|güncelle|apk|uygulama|oyun)/.test(t)) return true;
   if (/\bkendi(ni|n)?\s+(güncelle|geliştir|düzelt|iyileştir)|\bapex'?[iı]?\s+(güncelle|geliştir|düzelt)/.test(t)) return true;
-  const verb = /(yap|oluştur|geliştir|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla|değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|yenile|çevir|koy|getir|gizle|göster)/;
+  const verb = /(yap|oluştur|geliştir|güzelleştir|iyileştir|tamamla|kur|yaz|yükle|güncelle|ekle|düzelt|aç|hazırla|push|commit|deploy|yayınla|değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|yenile|çevir|koy|getir|gizle|göster)/;
   const target = /(github|\bdepo(su|ya|da|yu)?\b|\brepo|uygulama|\bapp\b|\bapk\b|web ?site)/;
   // APEX's own UI and the owner's other projects: an imperative about them is a code change.
   // A narrower, word-initial verb list here, so "Ekran görüntüsünü açıkla" or "APEX'e şiir yaz" stay chat.
-  const own = /(\bapex|ana ?sayfa|arayüz|buton|düğme|menü|başlık|header|logo|simge|ikon|\btema\b|çekmece|video-otomasyon|reset[ -]?night|\barena\b|f-?speed|f-?trade|\bnova\b|\bkatip\b|omniroute)/;
-  const ownVerb = /(^|[\s,.;:'’])(değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|ekle|düzelt|güncelle|geliştir|yap|oluştur|gizle)/;
+  const own = OWN_RE;
+  const ownVerb = /(^|[\s,.;:'’])(değiştir|degistir|kaldır|sil|taşı|yerleştir|büyüt|küçült|ortala|düzenle|ekle|düzelt|güncelle|geliştir|güzelleştir|iyileştir|tamamla|bitir|yap|oluştur|gizle)/;
   return (target.test(t) && verb.test(t)) || (own.test(t) && ownVerb.test(t));
 }
 
@@ -278,7 +292,9 @@ export function createApp() {
             latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [] });
         }
       }
-      const plan = !body.voice && !images.length && !isTaskOrder(order) ? imagePlan(body.messages) : null;
+      const followUp = !voice && !isTaskOrder(order) ? followUpOrder(body.messages) : null;
+      const taskOrder = isTaskOrder(order) || !!followUp;
+      const plan = !body.voice && !images.length && !taskOrder ? imagePlan(body.messages) : null;
       if (plan) {
         const t0 = Date.now();
         try {
@@ -297,14 +313,14 @@ export function createApp() {
           return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (ücretsiz görsel servisleri yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
         }
       }
-      if (isTaskOrder(order)) {
+      if (taskOrder) {
         const uploads = (body.attachments ?? []).filter(a => !a.mimeType.startsWith("image/") && a.data);
         // A follow-up that only names the lanes ("Görevi Kimi yönetsin. Ergoya yazdırsın kodu") carries the previous order with it.
         const last = messages[messages.length - 1].content;
         const prev = [...body.messages].slice(0, -1).reverse().find(m => m.role === "user")?.content;
         const lanesOnly = !!prev && last.length < 240 && (() => { const l = parseLaneOrder(last); return !!(l.ceo || l.exec); })()
           && !/(github|repo|depo|uygulama|\bapp\b|reset|arena|nova|katip|derbi|f-?speed|f-?trade|iptv)/i.test(last);
-        const id = createTask(lanesOnly ? `${prev}\n\n${last}` : last, images, uploads);
+        const id = createTask(followUp ?? (lanesOnly ? `${prev}\n\n${last}` : last), images, uploads);
         log.info("chat.task_started", { requestId: (req as any).requestId, taskId: id, uploads: uploads.length });
         return res.json({ reply: "Emrini aldım, görev olarak başlattım. İlerlemeyi burada göreceksin; bitince sonucu ve bağlantıları yazacağım.",
           provider: "apex", providerLabel: "APEX Görev", model: "", latencyMs: 0, fallbackUsed: false, attempts: [], files: [], taskId: id });

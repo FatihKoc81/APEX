@@ -560,6 +560,9 @@ test("project improve orders and 'do it' follow-ups become tasks", async () => {
   const { hasExecutionIntent } = await import("../src/worker.js");
   assert.equal(hasExecutionIntent("Arena'daki tank oyununu güzelleştir"), true);
   assert.equal(hasExecutionIntent("Merhaba, nasılsın"), false);
+  const { blockedReason } = await import("../src/worker.js");
+  assert.equal(blockedReason("Notlar…\nNEDEN: read_file ARENA için 404 verdi\nTASK_STATUS: BLOCKED"), "Görev durdu: read_file ARENA için 404 verdi");
+  assert.match(blockedReason("TASK_STATUS: BLOCKED"), /Ayrıntı görev kaydında/);
 });
 
 test("POST /chat starts a task for an app order and keeps the uploaded ZIP", async () => {

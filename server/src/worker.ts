@@ -185,6 +185,8 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   const history=cp.transcript.slice(-6).join("\n\n").slice(-18000)||"(Yok)";
   const context=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}`;
   const honesty="Yapmadığın işlemi yapılmış gibi söyleme; varsayımlarını belirt; ana emrin dışına çıkma.";
+  // Owner 2026-12-12: a task was BLOCKED for "ücretli işlem onayı" although the owner already approved these.
+  const approved="SAHİBİN KALICI ONAYLARI: Kimi, Amazon Ergo, OpenAI ve Claude modellerini kullanmak onaylıdır (ücretli sayılmaz, onay sorma). Sahibin kendi GitHub depolarında (APEX, ARENA, RESET-NIGHT, F-SPEED, F-TRADE, DERBI, IPTV-PLAYER, NOVA, Katip, VIDEO-OTOMASYON) dosya okumak, değiştirmek, dal ve PR açmak onaylıdır. Yalnızca gerçek para harcayan bir satın alma/abonelik ya da eksik bir şifre/anahtar insan onayı gerektirir.";
   // Owner 2026-12-12: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" → those lanes first; otherwise free lanes first.
   // Owner 2026-12-12 (later): "Kimi alsın bütün emirlerimi, Ergoya yazdırsın kodu … onu seçmesem ve belirtmesem bile."
   // So Kimi leads and Ergo writes the code by default; a lane named in the order still wins. Free lanes stay as fallback.
@@ -195,7 +197,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");
   const plan=await runAgent(CEO,
-    `Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
+    `Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${approved} ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
     `${context}\n\nSON TUR KAYITLARI:\n${history}`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.transcript.push(`TUR ${step} • CEO PLANI (${plan.provider})\n${plan.text}`);
   event(taskId,"ceo_plan","ok",`Baş Yönetici görevi analiz etti ve planladı${fallbackNote(plan)}`,plan.provider);
@@ -245,7 +247,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 5. CEO decision
   const decision=await runAgent(CEO,
-    "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç.",
+    "Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve nihai karar sende. Kademelerden gelen raporları denetle. Erken tamamlandı deme. Ücretli bir işlem kullanıcı onayı olmadan yapılamaz; böyle bir adım gerekiyorsa BLOCKED seç. "+approved+" BLOCKED seçersen ilk satırda nedenini tek cümleyle 'NEDEN: …' diye yaz (ör. hangi araç hangi hatayı verdi).",
     `${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME (${execProvider??"yok"}):\n${execution}\n\nDENETİM RAPORLARI:\n${audits.join("\n\n")}\n\nBir sonraki tur için kısa çalışma notlarını güncelle. Tüm isteklerin gerçekten tamamlanıp kontrol edildiğine dair kanıt yoksa TASK_STATUS: CONTINUE yaz. Dış erişim, insan kararı veya ücretli işlem onayı olmadan ilerlemek mümkün değilse TASK_STATUS: BLOCKED yaz. Yalnızca tüm iş tamam ve doğrulanmışsa TASK_STATUS: COMPLETE yaz. Son satırda durum etiketini yaz.`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.notes=decision.text;
   cp.transcript.push(`TUR ${step} • CEO KARARI (${decision.provider})\n${decision.text}`);
@@ -256,6 +258,13 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
 // Owner 2026-12-12: "Arena'daki tank oyununu güzelleştir" fell into the fast path and came back as advice.
 export const hasExecutionIntent = (t:string) => /(yap|yaz|kod|uygula|geliştir|güzelleştir|iyileştir|gerçekçi|tamamla|bitir|yerine getir|oyun|arena|reset|f-?speed|derbi|nova|katip|düzelt|kodla|oluştur|kur|entegre|yayınla|derle|build|deploy|commit|push|apk|repo|github|otomatikleştir|tasarla|değiştir|kaldır|sil|taşı|ekle|güncelle|yerleştir|düzenle)/i.test(t);
+
+/** The CEO's own reason for BLOCKED, shown in the app instead of a generic line. */
+export function blockedReason(decision:string):string {
+  const lines=decision.split("\n").map(l=>l.replace(/[*#>`]/g,"").trim()).filter(l=>l&&!/TASK_STATUS/i.test(l));
+  const why=lines.find(l=>/^NEDEN\s*:/i.test(l))?.replace(/^NEDEN\s*:\s*/i,"") ?? lines.find(l=>/onay|erişim|izin|token|github|hata|yetki|anahtar/i.test(l)) ?? lines[0] ?? "";
+  return why ? `Görev durdu: ${why.slice(0,300)}` : "İnsan onayı, ücretli işlem onayı veya harici erişim gerekiyor. Ayrıntı görev kaydında.";
+}
 
 let busy=false;
 export async function workerLoop() {
@@ -305,7 +314,7 @@ export async function workerLoop() {
           // Stopped from the app (■) while this turn ran: keep it cancelled, never complete or auto-merge it.
           if(isCancelled(task.id)) { terminal=true; break; }
           if(turn.status==="BLOCKED") {
-            db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run("İnsan onayı, ücretli işlem onayı veya harici erişim gerekiyor. Ayrıntı görev kaydında.",new Date().toISOString(),task.id);
+            db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run(blockedReason(turn.decision),new Date().toISOString(),task.id);
             event(task.id,"blocked","warning","Görev erişim/izin bekliyor"); terminal=true;
           } else if(turn.status==="COMPLETE") {
             try { await autoMergeTask(task.id); } catch(e) { event(task.id,"merge","warning",`Otomatik birleştirme yapılamadı: ${errText(e)}`); }

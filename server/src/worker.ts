@@ -5,6 +5,7 @@ import { chat } from "./llm.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 import { deliverApks, type ApkLink } from "./apkbuild.js";
+import { scheduleBackup } from "./taskstore.js";
 
 const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
@@ -31,12 +32,14 @@ function readCheckpoint(raw:string|null):Checkpoint {
 function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
   db.prepare("UPDATE tasks SET step=?,result=?,updated_at=? WHERE id=?")
     .run(step,JSON.stringify(cp),new Date().toISOString(),id);
+  scheduleBackup(id,0);
 }
 export function createTask(instruction:string,attachments:TaskAttachment[] = [],uploads:TaskAttachment[] = []) {
   const id=randomUUID(), now=new Date().toISOString();
   db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES(?,?,?,?,?)")
     .run(id,JSON.stringify({instruction,attachments,uploads}),"queued",now,now);
   event(id,"queued","ok","Görev kuyruğa alındı; otomatik devam motoru başlatıldı");
+  scheduleBackup(id,0);
   return id;
 }
 export function getTask(id:string) {

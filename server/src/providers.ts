@@ -38,7 +38,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
  for(let round=0;round<16;round++) {
    let data:any;
    try {
-     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:cfg.id==="kimi"?1:0.1,messages,tools:githubTools,tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
+     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(cfg.id==="kimi"?providerTimeoutMs("kimi"):120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:cfg.id==="kimi"?1:0.1,messages,tools:githubTools,tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
      let response=await send();
      data=await response.json().catch(()=>({}));
      // Retired model (e.g. Groq dropped llama-3.3-70b-versatile): switch to an available one; safe because nothing ran yet in this round.
@@ -67,9 +67,13 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
 /** Backwards-compatible name. */
 export const askOpenAIWithTools=(system:string,prompt:string)=>askWithTools(system,prompt,"openai");
 
+export const providerTimeoutMs=(p:ProviderName)=>p==="kimi"?Number(process.env.KIMI_TIMEOUT_MS||300_000):90_000;
+
 /** Single-provider call (no fallback) used by the task worker's specialist/reviewer lanes. */
 export async function askProvider(provider:ProviderName,system:string,prompt:string,attachments:Attachment[]=[]):Promise<ProviderReply> {
- const r=await chat({provider,strict:true,system,messages:[{role:"user",content:prompt}],attachments,timeoutMs:90_000,budgetMs:95_000});
+ // Owner 2026-12-12: "kimi: Zaman aşımı → openai devraldı". K3.1 Pro thinks at max effort and needs minutes, not 90 s.
+ const ms=providerTimeoutMs(provider);
+ const r=await chat({provider,strict:true,system,messages:[{role:"user",content:prompt}],attachments,timeoutMs:ms,budgetMs:ms+5_000});
  return {provider,text:r.reply};
 }
 

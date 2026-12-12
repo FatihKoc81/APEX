@@ -659,6 +659,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - CEO chain (owner 2026-12-12, later): Kimi → OpenAI → Claude Code (`anthropic`), fixed order regardless of health, then free
   lanes. Task events show why a lane was skipped ("kimi: … → openai devraldı").
 
+- Kimi timeout (owner 2026-12-12): K3.1 Pro thinks at max effort; lane calls give it `KIMI_TIMEOUT_MS` (default 300 s, was 90 s)
+  and max_tokens ≥ 16384, so the CEO no longer falls to OpenAI on "Zaman aşımı".
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

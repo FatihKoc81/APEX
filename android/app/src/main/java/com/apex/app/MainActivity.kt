@@ -1694,8 +1694,20 @@ fun ApexHome() {
             if (userName.isNotBlank()) ", $userName" else ""
 
         if (nameDialog) {
-            AlertDialog(onDismissRequest = { nameDialog = false }, title = { Text("Sana nasıl hitap edeyim?") },
-                text = { OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) },
+            // Owner 2026-12-12: "Bağlantıları yenile" lives inside Özelleştir.
+            AlertDialog(onDismissRequest = { nameDialog = false }, title = { Text("Özelleştir") },
+                text = {
+                    Column {
+                        Text("Sana nasıl hitap edeyim?", modifier = Modifier.padding(bottom = 8.dp))
+                        OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(onClick = { nameDialog = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Bağlantıları yenile")
+                        }
+                    }
+                },
                 confirmButton = { TextButton(onClick = { prefs.edit().putString("user_name", nameInput.trim()).apply(); nameDialog = false }) { Text("Kaydet") } },
                 dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("İptal") } })
         }
@@ -1757,12 +1769,11 @@ fun ApexHome() {
                                 }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
-                                item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
-                                item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m4g") {
                                     val ghLabel = if (GithubLink.connected.value) "GitHub: bağlı" + (GithubLink.login.value?.let { " ($it)" } ?: "") else "GitHub'a Bağlan"
                                     DrawerRow(Icons.Default.Link, ghLabel) { closeDrawer(); GithubLink.connect(activity, deviceToken) }
                                 }
+                                item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }

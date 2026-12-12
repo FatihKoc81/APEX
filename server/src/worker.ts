@@ -168,6 +168,10 @@ const createdRepos=new Map<string,Set<string>>();
 
 export type TurnResult = { decision:string; status:"CONTINUE"|"COMPLETE"|"BLOCKED" };
 
+function defaultLane(env:string,fallback:ProviderName):ProviderName|undefined {
+  const v=(process.env[env]??fallback).trim().toLowerCase();
+  return v&&v!=="none"?v as ProviderName:undefined;
+}
 /**
  * One turn of the APEX command structure:
  *  1. Claude (CEO) analyses the order, plans it and names the specialist team.
@@ -181,8 +185,11 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   const context=`KULLANICININ DEĞİŞMEZ ANA EMRİ:\n${instruction}\n\nÖNCEKİ ÇALIŞMA NOTLARI:\n${cp.notes||"(İlk tur)"}`;
   const honesty="Yapmadığın işlemi yapılmış gibi söyleme; varsayımlarını belirt; ana emrin dışına çıkma.";
   // Owner 2026-12-12: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" → those lanes first; otherwise free lanes first.
-  const lanes=parseLaneOrder(instruction);
-  if(step===1&&(lanes.ceo||lanes.exec)) event(taskId,"assign","ok",`Sahibin seçimi: ${[lanes.ceo&&`yönetici ${lanes.ceo}`,lanes.exec&&`kodu yazan ${lanes.exec}`].filter(Boolean).join(", ")}`);
+  // Owner 2026-12-12 (later): "Kimi alsın bütün emirlerimi, Ergoya yazdırsın kodu … onu seçmesem ve belirtmesem bile."
+  // So Kimi leads and Ergo writes the code by default; a lane named in the order still wins. Free lanes stay as fallback.
+  const named=parseLaneOrder(instruction);
+  const lanes={ceo:named.ceo??defaultLane("APEX_DEFAULT_CEO","kimi"),exec:named.exec??defaultLane("APEX_DEFAULT_EXECUTOR","amazon_ergo")};
+  if(step===1) event(taskId,"assign","ok",`${named.ceo||named.exec?"Sahibin seçimi":"Varsayılan"}: yönetici ${lanes.ceo??"ücretsiz"}, kodu yazan ${lanes.exec??"ücretsiz"}`);
 
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");

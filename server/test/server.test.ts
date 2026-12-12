@@ -548,6 +548,17 @@ test("orders to build apps or update APEX become tasks; questions stay chat", as
     assert.equal(isTaskOrder(t), false, t);
 });
 
+test("project improve orders and 'do it' follow-ups become tasks", async () => {
+  const { isTaskOrder, followUpOrder } = await import("../src/app.js");
+  assert.equal(isTaskOrder("Arena'daki tank oyununu daha gerçekçi yap, güzelleştir onu."), true);
+  assert.equal(isTaskOrder("Oyunu güzelleştir"), true);
+  const prev = "Arena'daki tank oyunu bana biraz basit geldi.";
+  const msgs = [{ role: "user", content: prev }, { role: "assistant", content: "Şunları önerebilirim…" }, { role: "user", content: "Emrimi yerine getir. Geliştir tankı." }];
+  assert.equal(followUpOrder(msgs), `${prev}\n\nEmrimi yerine getir. Geliştir tankı.`);
+  assert.equal(followUpOrder([{ role: "user", content: "Merhaba" }, { role: "user", content: "Yap" }]), null);
+  assert.equal(followUpOrder([{ role: "user", content: prev }, { role: "user", content: "Nasıl yaparsın?" }]), null);
+});
+
 test("POST /chat starts a task for an app order and keeps the uploaded ZIP", async () => {
   const { zipSync, strToU8 } = await import("fflate");
   const worker = await import("../src/worker.js");

@@ -656,6 +656,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   lanes remain the fallback. `/chat`: "güzelleştir/iyileştir/tamamla" and "oyun" count as project orders; a short follow-up
   ("Emrimi yerine getir", "yap dedim") after a project message runs that earlier message as a task (`followUpOrder`).
 
+- CEO chain (owner 2026-12-12, later): Kimi → OpenAI → Claude Code (`anthropic`), fixed order regardless of health, then free
+  lanes. Task events show why a lane was skipped ("kimi: … → openai devraldı").
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

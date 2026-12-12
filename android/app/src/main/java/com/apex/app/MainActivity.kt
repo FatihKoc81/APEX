@@ -1692,21 +1692,7 @@ fun ApexHome() {
 
         if (nameDialog) {
             AlertDialog(onDismissRequest = { nameDialog = false }, title = { Text("Sana nasıl hitap edeyim?") },
-                text = {
-                    Column {
-                        OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
-                        // Owner 2026-12-12: NoMask shortcut inside Özelleştir selects the NoMask lane (server provider `nomask`).
-                        Spacer(Modifier.height(14.dp))
-                        OutlinedButton(onClick = {
-                            nameDialog = false
-                            // Owner 2026-12-12 ("Apex'in kendi sayfası gibi olsun"): NoMask is an APEX lane, the chat stays APEX's own.
-                            if (providers.any { it.id == "nomask" && it.configured }) {
-                                selectedProvider = "nomask"; prefs.edit().putString("selected_provider", "nomask").apply()
-                                android.widget.Toast.makeText(activity, "NoMask seçildi", android.widget.Toast.LENGTH_SHORT).show()
-                            } else android.widget.Toast.makeText(activity, "NoMask anahtarı yok (Render: NOMASK_API_KEY)", android.widget.Toast.LENGTH_LONG).show()
-                        }, modifier = Modifier.fillMaxWidth()) { Text("NoMask (sansürsüz sohbet)") }
-                    }
-                },
+                text = { OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) },
                 confirmButton = { TextButton(onClick = { prefs.edit().putString("user_name", nameInput.trim()).apply(); nameDialog = false }) { Text("Kaydet") } },
                 dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("İptal") } })
         }

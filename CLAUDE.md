@@ -642,12 +642,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   from fal (paid per second). (3) Golaio (DeepSeek V4.1 Flash reseller from an X ad) was added and removed the same
   evening: unknown company, no public API docs; EVREN serves the same model free. Unit tests only; none called for real.
 
-- NoMask (owner 2026-12-12, X post "Qwen4 35B uncensored, runs in your phone's browser" — it runs on NoMask's servers): provider
-  `nomask` ("NoMask (sansürsüz)", explicit-only), `https://api.nomask.ai/v1` (OpenAI-compatible, docs.nomask.ai), key `NOMASK_API_KEY`
-  (nomask.ai/api/keys, prepaid balance — the API is paid even though the web chat is free), default `qwen4-35b-a3b-uncensored`
-  (guessed; `/models` picks the uncensored Qwen4/DeepSeek id on 404, `NOMASK_MODEL` pins it). App: Özelleştir → "NoMask (sansürsüz
-  sohbet)" selects that lane, the chat stays APEX's own. A WebView of nomask.ai/chat was tried first and stayed blank on the
-  owner's phone (removed). Unit test only; no key yet.
+- NoMask (owner 2026-12-12): added as provider `nomask` + Özelleştir button, then removed the same morning at the owner's request
+  (ScamAdviser trust score 0, flagged by DNSFilter, 3 Product Hunt followers, unknown company). Lebrel/Heretic cover the same need.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

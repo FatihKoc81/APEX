@@ -283,7 +283,7 @@ test("Heretic (Modal) stays out of auto fallback and answers only when chosen", 
     assert.equal(cfg.configured, true);
     assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
     assert.equal(llm.providerOrder().includes("heretic"), false);
-    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel", "nomask"]);
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel"]);
     globalThis.fetch = (async (url: any, init: any) => {
       seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
       return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });
@@ -316,30 +316,6 @@ test("Lebrel is explicit-only and sends its uncensored model", async () => {
     assert.equal(seen.at(-1)!.url, "https://attested.lebrel.ai/v1/chat/completions");
     assert.equal(seen.at(-1)!.model, "lebrel/deepseek-v4.1-flash-uncensored");
   } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
-});
-
-test("NoMask is explicit-only and finds its uncensored model in /models", async () => {
-  process.env.NOMASK_API_KEY = "nm_test";
-  llm.resetResolvedModels();
-  const realFetch = globalThis.fetch;
-  const seen: { url: string; model?: string }[] = [];
-  try {
-    const cfg = llm.providerConfigs().find(c => c.id === "nomask")!;
-    assert.equal(cfg.configured, true);
-    assert.equal(llm.providerOrder().includes("nomask"), false);
-    globalThis.fetch = (async (url: any, init: any) => {
-      const u = String(url);
-      if (u.endsWith("/models")) { seen.push({ url: u }); return new Response(JSON.stringify({ data: [{ id: "llama-3-8b" }, { id: "qwen4-35b-a3b-abliterated-uncensored" }] }), { status: 200 }); }
-      const model = JSON.parse(init.body).model;
-      seen.push({ url: u, model });
-      if (model === "qwen4-35b-a3b-uncensored") return new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 });
-      return new Response(JSON.stringify({ choices: [{ message: { content: "selam" } }] }), { status: 200 });
-    }) as any;
-    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "nomask", strict: true });
-    assert.equal(r.provider, "nomask");
-    assert.equal(seen.at(-1)!.url, "https://api.nomask.ai/v1/chat/completions");
-    assert.equal(seen.at(-1)!.model, "qwen4-35b-a3b-abliterated-uncensored");
-  } finally { globalThis.fetch = realFetch; delete process.env.NOMASK_API_KEY; llm.resetResolvedModels(); }
 });
 
 test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {

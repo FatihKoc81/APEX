@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi" | "nomask";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -53,9 +53,6 @@ const DEFS: Def[] = [
   // Lebrel (owner request 2026-11-27): OpenAI-compatible gateway, uncensored DeepSeek V4.1 Flash. Balance $0 → only its
   // free daily window (18:00-22:00 Türkiye) answers. Explicit-only like Heretic: never in auto fallback or agent lanes.
   { id: "lebrel", label: "Lebrel (sansürsüz)", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
-  // NoMask (owner 2026-12-12, X post "Qwen4 35B uncensored"): OpenAI-compatible, prepaid balance (docs.nomask.ai). Explicit-only;
-  // the model id comes from /models when the default is not there (MODEL_PREFERENCES.nomask).
-  { id: "nomask", label: "NoMask (sansürsüz)", kind: "openai", keyEnvs: ["NOMASK_API_KEY"], baseUrl: "https://api.nomask.ai/v1", baseUrlEnv: "NOMASK_BASE_URL", modelEnv: "NOMASK_MODEL", defaultModel: "qwen4-35b-a3b-uncensored", explicitOnly: true },
   // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
   // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
   { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
@@ -212,7 +209,6 @@ const MODEL_PREFERENCES: Partial<Record<ProviderId, RegExp[]>> = {
   // 2026-11-28: the list has many non-chat models (starcoder2, gliner2-pii…); the old fallback picked those.
   nvidia: [/^openai\/gpt-oss-120b$/, /^deepseek-ai\/deepseek-v[\d.]+/, /^moonshotai\/kimi-k2[\w.-]*instruct/, /^qwen\/qwen3[\w.-]*instruct/,
     /nemotron[\w.-]*super/, /^meta\/llama-[\d.]+-[\w-]*instruct$/, /^mistralai\/mistral-(large|medium)/],
-  nomask: [/qwen-?4[\w.-]*35b[\w.-]*uncensored/i, /deepseek[\w.-]*v4\.1[\w.-]*flash[\w.-]*uncensored/i, /uncensored/i, /qwen-?4/i],
   kimi: [/^kimi-k3\.1-pro$/, /^kimi-k3\.1/, /^kimi-k3/, /^kimi-k2/],
   evren: [/^deepseek-v4\.1-flash$/, /^glm-5/, /^qwen3\.8-flash/, /^mimo-v2/, /^deepseek-v4-flash$/, /^gemma-4/],
   // Pinned versions before the moving alias: gemini-flash-latest kept answering 503 (2026-11-24).

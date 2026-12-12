@@ -662,6 +662,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Kimi timeout (owner 2026-12-12): K3.1 Pro thinks at max effort; lane calls give it `KIMI_TIMEOUT_MS` (default 300 s, was 90 s)
   and max_tokens ≥ 16384, so the CEO no longer falls to OpenAI on "Zaman aşımı".
 
+- Ş / Şiirler (owner 2026-12-13: "en bilinen şiirlerin listesi, oku deyince benim sesimle kaydedip mp3 olarak telefona kaydetsin;
+  sağ üstte V'nin yanına Ş"): third letter in `MediaPill` → `PoemSheet` (`PoemScreen.kt`, list in `Poems.kt`, only pre-1929 public-domain
+  poems: İstiklal Marşı, Çanakkale Şehitlerine son bölüm, Yunus Emre ×2, Fuzuli, Nedim). "Oku" splits at stanzas (`poemChunks`, ≤ 900),
+  `POST /voice/read {text}` reads each piece ONLY in the owner's clone (APEX Ses, `speakOwn`, `APEX_VOICE_READ_TIMEOUT_MS` 180 s, no
+  OpenAI fallback; 503 `own_voice_off`, 504 `own_voice_timeout`), the app joins the MP3s and saves them to Music/APEX (Android 10+),
+  then plays the file. Server unit test; APK by CI only, not yet run on the device.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

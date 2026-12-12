@@ -533,6 +533,7 @@ fun ApexHome() {
     var archive by remember { mutableStateOf(loadArchive(prefs)) }
     var historyOpen by remember { mutableStateOf(false) }
     var videoOpen by remember { mutableStateOf(false) }
+    var poemOpen by remember { mutableStateOf(false) }
     // A chat order handed to the V / D panel (owner 2026-12-03); consumed when the panel opens.
     var mediaOrder by remember { mutableStateOf<MediaOrder?>(null) }
     var mediaOrderUri by remember { mutableStateOf<Uri?>(null) }
@@ -2005,7 +2006,8 @@ fun ApexHome() {
                     // V (video) and D (dubbing) share one outlined frame (owner request 2026-11-27).
                     MediaPill(
                         onVideo = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true },
-                        onDub = { historyOpen = true }
+                        onDub = { historyOpen = true },
+                        onPoem = { if (deviceToken.isBlank()) enrollmentOpen = true else poemOpen = true }
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -2034,6 +2036,8 @@ fun ApexHome() {
                     }
                 }
             }
+
+            if (poemOpen) PoemSheet(token = deviceToken, onDismiss = { poemOpen = false }, onAuthLoss = { poemOpen = false; handleAuthLoss() })
 
             if (videoOpen) VideoSheet(token = deviceToken, prefs = prefs, onDismiss = { videoOpen = false; mediaOrder = null }, onAuthLoss = { videoOpen = false; handleAuthLoss() },
                 order = mediaOrder as? MediaOrder.Video, orderImage = mediaOrderUri, onOrderTaken = { mediaOrder = null; mediaOrderUri = null })
@@ -2100,7 +2104,7 @@ internal fun LetterBadge(letter: String, accent: Color, description: String?, si
  * LetterBadge's steel-to-accent outline and a thin divider; each half is its own 44 dp touch target.
  */
 @Composable
-internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
+internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Unit) {
     val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -2129,6 +2133,21 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit) {
             // Owner 2026-11-28: "D ve V aynı değil" — V uses exactly the D letter style.
             Text(
                 "V",
+                style = androidx.compose.ui.text.TextStyle(
+                    brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                )
+            )
+        }
+        Box(Modifier.width(1.dp).height(18.dp).background(Color(0xFF5F6368)))
+        // Owner 2026-12-13: "Ş" (şiirler) right next to V, same letter style.
+        Box(
+            Modifier.fillMaxHeight().width(44.dp).clickable(onClick = onPoem)
+                .semantics { contentDescription = "Şiirler" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "Ş",
                 style = androidx.compose.ui.text.TextStyle(
                     brush = brush, fontSize = 19.sp, fontWeight = FontWeight.Black,
                     fontStyle = androidx.compose.ui.text.font.FontStyle.Italic

@@ -1,0 +1,162 @@
+package com.apex.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+
+/**
+ * "Ş" (owner 2026-12-13): list of well-known poems; "Oku" has the server read the poem in the owner's own cloned voice
+ * (`POST /voice/read`, piece by piece), joins the MP3 pieces and saves the file to Music/APEX on the phone, then plays it.
+ */
+private val readHttp by lazy { http.newBuilder().readTimeout(200, TimeUnit.SECONDS).callTimeout(210, TimeUnit.SECONDS).build() }
+
+private fun readPiece(token: String, text: String): ByteArray {
+    val req = Request.Builder().url(apiUrl("/voice/read")).header("Authorization", "Bearer $token")
+        .post(JSONObject().put("text", text).toString().toRequestBody(JSON_TYPE)).build()
+    return readHttp.newCall(req).execute().use { r ->
+        if (!r.isSuccessful) throw readError(r.code, r.body?.string() ?: "")
+        r.body!!.bytes()
+    }
+}
+
+/** MP3 pieces are joined frame-wise; an ID3 tag at the start of a later piece is skipped. */
+private fun stripId3(b: ByteArray): ByteArray {
+    if (b.size < 10 || b[0] != 'I'.code.toByte() || b[1] != 'D'.code.toByte() || b[2] != '3'.code.toByte()) return b
+    val size = ((b[6].toInt() and 0x7f) shl 21) or ((b[7].toInt() and 0x7f) shl 14) or ((b[8].toInt() and 0x7f) shl 7) or (b[9].toInt() and 0x7f)
+    val start = 10 + size
+    return if (start < b.size) b.copyOfRange(start, b.size) else b
+}
+
+private fun saveToMusic(context: Context, name: String, data: ByteArray): Uri {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("Kaydetmek için Android 10 veya üstü gerekli.")
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Audio.Media.DISPLAY_NAME, name)
+        put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+        put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/APEX")
+        put(MediaStore.Audio.Media.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        ?: throw IllegalStateException("Ses dosyası kaydedilemedi.")
+    try {
+        resolver.openOutputStream(uri)?.use { it.write(data) } ?: throw IllegalStateException("Ses dosyası kaydedilemedi.")
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+    return uri
+}
+
+private fun fileName(p: Poem): String {
+    val tr = mapOf('ç' to 'c', 'ğ' to 'g', 'ı' to 'i', 'ö' to 'o', 'ş' to 's', 'ü' to 'u', 'Ç' to 'C', 'Ğ' to 'G', 'İ' to 'I', 'Ö' to 'O', 'Ş' to 'S', 'Ü' to 'U')
+    val base = p.title.map { tr[it] ?: it }.joinToString("").replace(Regex("[^A-Za-z0-9 ]"), "").trim().replace(Regex("\\s+"), "-")
+    return "Siir-$base-${System.currentTimeMillis() / 1000}.mp3"
+}
+
+@Composable
+internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf<Poem?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(Unit) { onDispose { player?.release() } }
+
+    fun read(p: Poem) {
+        if (busy != null) return
+        val pieces = poemChunks(p.text)
+        busy = "Sesinle okunuyor 0/${pieces.size}"
+        scope.launch {
+            try {
+                val audio = withContext(Dispatchers.IO) {
+                    val out = ByteArrayOutputStream()
+                    pieces.forEachIndexed { i, t ->
+                        val b = readPiece(token, t)
+                        out.write(if (i == 0) b else stripId3(b))
+                        withContext(Dispatchers.Main) { busy = "Sesinle okunuyor ${i + 1}/${pieces.size}" }
+                    }
+                    out.toByteArray()
+                }
+                val uri = withContext(Dispatchers.IO) { saveToMusic(context, fileName(p), audio) }
+                Toast.makeText(context, "Kaydedildi: Müzik/APEX", Toast.LENGTH_LONG).show()
+                player?.release()
+                player = MediaPlayer().apply {
+                    setDataSource(context, uri); setOnCompletionListener { it.release(); if (player === it) player = null }
+                    prepare(); start()
+                }
+            } catch (e: ApiException) {
+                if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Okunamadı", Toast.LENGTH_LONG).show()
+            } finally { busy = null }
+        }
+    }
+
+    Dialog(onDismissRequest = { if (open != null) open = null else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(ApexCanvas).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { if (open != null) open = null else onDismiss() }) { Text(if (open != null) "‹ Geri" else "Kapat", color = TextMuted) }
+                Spacer(Modifier.weight(1f))
+                Text(open?.title ?: "Şiirler", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f)); Spacer(Modifier.width(64.dp))
+            }
+            val p = open
+            if (p == null) {
+                LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(POEMS) { poem ->
+                        Row(
+                            Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp)).clickable { open = poem }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(poem.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Text(poem.poet, color = TextMuted, fontSize = 13.sp)
+                            }
+                            Button(onClick = { read(poem) }, enabled = busy == null, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku") }
+                        }
+                    }
+                }
+            } else {
+                Text(p.poet, color = TextMuted, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text(p.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp,
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp))
+                Button(onClick = { read(p) }, enabled = busy == null, modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku ve kaydet", fontSize = 16.sp) }
+            }
+            busy?.let {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = AccentBlue, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp)); Text(it, color = TextMuted, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}

@@ -645,6 +645,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - NoMask (owner 2026-12-12): added as provider `nomask` + Özelleştir button, then removed the same morning at the owner's request
   (ScamAdviser trust score 0, flagged by DNSFilter, 3 Product Hunt followers, unknown company). Lebrel/Heretic cover the same need.
 
+- GitHub'a Bağlan (owner request 2026-12-12): drawer row → `POST /auth/github/link` → GitHub OAuth (scope `repo workflow`) →
+  `GET /auth/github/callback` seals the token (AES-GCM, key from the device-token secret) and redirects to `apex://github?t=…`;
+  the app stores only the sealed blob (`GithubLink.kt`) and sends it as `x-apex-github` on API calls, so the link survives restarts.
+  `githubToken()` (`githubAuth.ts`) = linked token, else Render `GITHUB_TOKEN`. Render needs `GITHUB_OAUTH_CLIENT_ID`/`_SECRET`;
+  OAuth App callback `https://apex-oknl.onrender.com/auth/github/callback`.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

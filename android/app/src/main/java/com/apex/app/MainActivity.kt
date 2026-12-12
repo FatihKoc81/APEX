@@ -285,6 +285,7 @@ internal val http = OkHttpClient.Builder()
     .readTimeout(150, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
     .callTimeout(180, TimeUnit.SECONDS)
+    .addInterceptor(GithubLink.interceptor)
     .build()
 
 internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -394,11 +395,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        GithubLink.load(this)
+        GithubLink.handleIntent(this, intent)
         handleWake(intent)
         setContent { ApexHome() }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleWake(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!GithubLink.handleIntent(this, intent)) handleWake(intent) }
 
     /** "Hey APEX" from [WakeService]: show over the lock screen, turn the screen on, start voice mode. */
     private fun handleWake(i: Intent?) {
@@ -1129,7 +1132,7 @@ fun ApexHome() {
     LaunchedEffect(deviceToken) { watchDubsForGallery(activity.applicationContext, prefs, deviceToken) }
 
     LaunchedEffect(deviceToken) {
-        if (deviceToken.isNotBlank()) refreshProviders()
+        if (deviceToken.isNotBlank()) { refreshProviders(); GithubLink.refreshStatus(activity, deviceToken) }
         else Thread {
             try {
                 val req = Request.Builder().url(apiUrl("/auth/status")).get().build()
@@ -1756,6 +1759,10 @@ fun ApexHome() {
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
                                 item(key = "m3") { DrawerRow(Icons.Default.Refresh, "Bağlantıları yenile") { closeDrawer(); if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() } }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
+                                item(key = "m4g") {
+                                    val ghLabel = if (GithubLink.connected.value) "GitHub: bağlı" + (GithubLink.login.value?.let { " ($it)" } ?: "") else "GitHub'a Bağlan"
+                                    DrawerRow(Icons.Default.Link, ghLabel) { closeDrawer(); GithubLink.connect(activity, deviceToken) }
+                                }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }

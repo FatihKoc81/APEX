@@ -14,7 +14,7 @@ function safeEqual(a: string, b: string) {
 // Rotating the secret (or the enrollment code without a token secret) revokes
 // every device at once. Individual revocations are stored in SQLite.
 const TOKEN_PREFIX = "apx1";
-function signingSecret(): string | null {
+export function signingSecret(): string | null {
   const explicit = process.env.APEX_TOKEN_SECRET?.trim();
   if (explicit) return explicit;
   const code = process.env.APEX_ENROLLMENT_CODE?.trim();

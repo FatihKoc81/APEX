@@ -21,6 +21,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dubVideoStream, startDub } from "./dubbing.js";
+import { PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { CloneError, cloneConfigured, cloneStatus, convertWithClone, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
@@ -446,6 +447,20 @@ export function createApp() {
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
     }
   });
+
+  // Şiir dosyası (owner 2026-12-13): a poem book/list the owner holds (.txt/.pdf/.docx) → separate poems for the Ş list.
+  app.post("/poems/parse", requireDevice, rateLimit({ name: "poems-parse", windowMs: 60 * 60_000, max: 30, key: deviceKey }),
+    express.raw({ type: () => true, limit: "40mb" }), async (req, res) => {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const mimeType = String(req.headers["content-type"] || "").split(";")[0].trim();
+      let name = "";
+      try { name = decodeURIComponent(String(req.headers["x-apex-name"] || "")); } catch { /* plain */ }
+      try { return res.json({ poems: await parsePoemFile(body, name, mimeType) }); }
+      catch (e: any) {
+        if (e instanceof PoemFileError) return res.status(e.status).json({ error: e.message, code: e.code });
+        return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+      }
+    });
 
   // Şiir oku (owner 2026-12-13, header "Ş"): the poem is read ONLY in the owner's own cloned voice (APEX Ses on Modal GPU);
   // no OpenAI fallback, because the point is his voice. Long wait allowed (cold GPU ~1-2 min). The app joins the MP3 pieces.

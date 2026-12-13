@@ -671,6 +671,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   2026-12-13 owner video ("bozuk galiba"): the progress line sat under the full-height list (invisible, buttons just greyed) →
   list is weight(1f), pieces ≤ 450 chars, status says the first read can take 1-2 min; search box; "Kendi şiirini oku" (paste any
   text). Owner asked for 10,000 poems: only public-domain texts ship in the app, so any other poem goes through the paste box.
+  Categories (chips with counts; built-in ones by poet). "＋ Şiir dosyası ekle" (owner: 10,000 poems, he provides the texts): the
+  owner picks a poem book/list (.txt UTF-8/1254, .pdf, .docx ≤ 40 MB) → `POST /poems/parse` (`server/src/poemfile.ts`, raw body,
+  `x-apex-name`) splits it without AI: "# Kategori"/"Kategori: X" headings, separators (***, ---), 2+ blank lines, ALL-CAPS titles
+  after a blank line, "Şair: X"/"— X" poet lines, page numbers dropped; ≤ `POEM_FILE_MAX_POEMS` 20,000. The app keeps them in
+  `filesDir/siirler.json` (`ImportedPoems`, "Temizle" removes them); the file name is the category when the file has none.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

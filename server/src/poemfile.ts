@@ -28,6 +28,35 @@ function docxText(buf: Buffer): string {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n").replace(/<h[1-6][^>]*>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, "&");
+}
+
+/** EPUB (owner's design shows TXT, PDF, EPUB): chapters in spine order, each chapter separated like a new page. */
+function epubText(buf: Buffer): string {
+  let files: Record<string, Uint8Array>;
+  try { files = unzipSync(new Uint8Array(buf)); } catch { throw new PoemFileError(400, "bad_file", "EPUB açılamadı"); }
+  const read = (n: string) => (files[n] ? strFromU8(files[n]) : "");
+  const container = read("META-INF/container.xml");
+  const opfPath = /full-path="([^"]+)"/.exec(container)?.[1] ?? Object.keys(files).find(n => n.endsWith(".opf")) ?? "";
+  const opf = read(opfPath);
+  const dir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
+  const manifest = new Map<string, string>();
+  for (const m of opf.matchAll(/<item\b[^>]*>/g)) {
+    const id = /\bid="([^"]+)"/.exec(m[0])?.[1]; const href = /\bhref="([^"]+)"/.exec(m[0])?.[1];
+    if (id && href) manifest.set(id, dir + decodeURIComponent(href));
+  }
+  let order = [...opf.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g)].map(m => manifest.get(m[1])).filter((x): x is string => !!x);
+  if (!order.length) order = Object.keys(files).filter(n => /\.x?html?$/i.test(n)).sort();
+  const text = order.map(n => htmlToText(read(n))).join("\n\n\n");
+  if (!text.trim()) throw new PoemFileError(400, "bad_file", "EPUB'da metin yok");
+  return text;
+}
+
 async function pdfText(buf: Buffer): Promise<string> {
   try {
     const { extractText, getDocumentProxy } = await import("unpdf");
@@ -40,6 +69,7 @@ async function pdfText(buf: Buffer): Promise<string> {
 export async function fileText(buf: Buffer, name: string, mimeType: string): Promise<string> {
   if (/pdf/i.test(mimeType) || /\.pdf$/i.test(name)) return pdfText(buf);
   if (/wordprocessingml|msword/i.test(mimeType) || /\.docx$/i.test(name)) return docxText(buf);
+  if (/epub/i.test(mimeType) || /\.epub$/i.test(name)) return epubText(buf);
   return decodeText(buf);
 }
 

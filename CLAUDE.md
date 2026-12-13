@@ -676,6 +676,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `x-apex-name`) splits it without AI: "# Kategori"/"Kategori: X" headings, separators (***, ---), 2+ blank lines, ALL-CAPS titles
   after a blank line, "Şair: X"/"— X" poet lines, page numbers dropped; ≤ `POEM_FILE_MAX_POEMS` 20,000. The app keeps them in
   `filesDir/siirler.json` (`ImportedPoems`, "Temizle" removes them); the file name is the category when the file has none.
+  Several files can be picked at once (`OpenMultipleDocuments`, read one after another, owner: "Tek seferde sadece bir").
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

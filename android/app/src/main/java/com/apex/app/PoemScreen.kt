@@ -129,20 +129,30 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var imported by remember { mutableStateOf(ImportedPoems.load(context)) }
     val all = remember(imported) { POEMS + imported }
     val categories = remember(all) { listOf("Tümü") + (POEM_CATEGORIES.drop(1) + all.map { it.category }).distinct().filter { c -> all.any { it.category == c } } }
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || busy != null) return@rememberLauncherForActivityResult
-        busy = "Şiir dosyası okunuyor…"
+    // Owner 2026-12-13 ("Tek seferde sadece bir"): several files at once, read one after another.
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || busy != null) return@rememberLauncherForActivityResult
         scope.launch {
+            var added = 0
+            val failed = mutableListOf<String>()
             try {
-                val got = withContext(Dispatchers.IO) { parsePoemFile(context, token, uri) }
-                val merged = (imported + got).distinctBy { it.title + "|" + it.text.take(80) }
-                withContext(Dispatchers.IO) { ImportedPoems.save(context, merged) }
-                imported = merged
-                Toast.makeText(context, "${got.size} şiir eklendi", Toast.LENGTH_LONG).show()
-            } catch (e: ApiException) {
-                if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "Dosya okunamadı", Toast.LENGTH_LONG).show()
+                uris.forEachIndexed { i, uri ->
+                    busy = "Şiir dosyası okunuyor ${i + 1}/${uris.size}…"
+                    try {
+                        val got = withContext(Dispatchers.IO) { parsePoemFile(context, token, uri) }
+                        val merged = (imported + got).distinctBy { it.title + "|" + it.text.take(80) }
+                        withContext(Dispatchers.IO) { ImportedPoems.save(context, merged) }
+                        added += merged.size - imported.size
+                        imported = merged
+                    } catch (e: ApiException) {
+                        if (e.status == 401) { onAuthLoss(); return@launch }
+                        failed += (e.message ?: "hata")
+                    } catch (e: Exception) {
+                        failed += (e.message ?: "hata")
+                    }
+                }
+                val msg = "$added şiir eklendi" + if (failed.isNotEmpty()) " · ${failed.size} dosya okunamadı: ${failed.first()}" else ""
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             } finally { busy = null }
         }
     }

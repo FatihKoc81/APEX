@@ -31,9 +31,12 @@ import kotlinx.coroutines.delay
  * every model one under the other on a translucent dark card. While the list is still loading it says
  * so and asks the server again, instead of an empty menu.
  */
+private val PICKER_ORDER = listOf("kimi", "amazon_ergo", "anthropic", "openai")
+
 @Composable
 fun ModelListPopup(providers: List<ProviderInfo>, selected: String, onRetry: () -> Unit, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val ready = providers.filter { it.configured }
+    // Owner 2026-12-13: "Sıralama Kimi, Ergo, Claude, OpenAI olsun" — those four first, the rest after in server order.
+    val ready = providers.filter { it.configured }.sortedBy { PICKER_ORDER.indexOf(it.id).let { i -> if (i < 0) PICKER_ORDER.size else i } }
     var waited by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (ready.isEmpty()) onRetry()

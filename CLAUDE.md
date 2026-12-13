@@ -668,6 +668,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   `POST /voice/read {text}` reads each piece ONLY in the owner's clone (APEX Ses, `speakOwn`, `APEX_VOICE_READ_TIMEOUT_MS` 180 s, no
   OpenAI fallback; 503 `own_voice_off`, 504 `own_voice_timeout`), the app joins the MP3s and saves them to Music/APEX (Android 10+),
   then plays the file. Server unit test; APK by CI only, not yet run on the device.
+  2026-12-13 owner video ("bozuk galiba"): the progress line sat under the full-height list (invisible, buttons just greyed) →
+  list is weight(1f), pieces ≤ 450 chars, status says the first read can take 1-2 min; search box; "Kendi şiirini oku" (paste any
+  text). Owner asked for 10,000 poems: only public-domain texts ship in the app, so any other poem goes through the paste box.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

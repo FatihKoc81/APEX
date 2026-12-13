@@ -88,12 +88,15 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var open by remember { mutableStateOf<Poem?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var query by remember { mutableStateOf("") }
+    var ownText by remember { mutableStateOf("") }
+    var writing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
 
     fun read(p: Poem) {
         if (busy != null) return
-        val pieces = poemChunks(p.text)
-        busy = "Sesinle okunuyor 0/${pieces.size}"
+        val pieces = poemChunks(p.text, 450)
+        busy = "Sesin hazırlanıyor… (ilk seferde 1-2 dk sürebilir) 0/${pieces.size}"
         scope.launch {
             try {
                 val audio = withContext(Dispatchers.IO) {
@@ -120,18 +123,44 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
         }
     }
 
-    Dialog(onDismissRequest = { if (open != null) open = null else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val back = { if (writing) writing = false else if (open != null) open = null else onDismiss() }
+    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(ApexCanvas).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { if (open != null) open = null else onDismiss() }) { Text(if (open != null) "‹ Geri" else "Kapat", color = TextMuted) }
+                TextButton(onClick = back) { Text(if (open != null || writing) "‹ Geri" else "Kapat", color = TextMuted) }
                 Spacer(Modifier.weight(1f))
-                Text(open?.title ?: "Şiirler", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(open?.title ?: if (writing) "Kendi metnin" else "Şiirler", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f)); Spacer(Modifier.width(64.dp))
             }
             val p = open
-            if (p == null) {
-                LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(POEMS) { poem ->
+            if (writing) {
+                OutlinedTextField(ownText, { ownText = it }, Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                    placeholder = { Text("Okunacak şiiri buraya yaz ya da yapıştır", color = TextMuted) },
+                    textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 24.sp))
+                Button(onClick = {
+                    val t = ownText.trim()
+                    if (t.isNotEmpty()) read(Poem(t.lineSequence().first().take(40), "Kendi metnin", t))
+                }, enabled = busy == null && ownText.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku ve kaydet", fontSize = 16.sp) }
+            } else if (p == null) {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+                    placeholder = { Text("Şiir ya da şair ara", color = TextMuted) },
+                    textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 15.sp))
+                val tr = java.util.Locale("tr", "TR")
+                val shown = POEMS.filter { query.isBlank() || (it.title + " " + it.poet).lowercase(tr).contains(query.trim().lowercase(tr)) }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp)).clickable { writing = true }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("＋ Kendi şiirini oku", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Text("İstediğin şiiri yapıştır, sesinle kaydedilsin", color = TextMuted, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    items(shown) { poem ->
                         Row(
                             Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp)).clickable { open = poem }.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically

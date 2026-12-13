@@ -37,6 +37,16 @@ def version(rec: bytes, refs: list) -> str:
     return h.hexdigest()[:16]
 
 
+
+def poem_lines(text: str, line_gap: float = 0.8, stanza_gap: float = 1.6):
+    """Şiiri [dize, ardından sessizlik] listesine çevirir; boş satır kıta sonudur."""
+    out = []
+    for stanza in [s for s in text.replace("\r", "").split("\n\n") if s.strip()]:
+        lines = [" ".join(l.split()) for l in stanza.split("\n") if l.strip()]
+        for i, l in enumerate(lines):
+            out.append([l, stanza_gap if i == len(lines) - 1 else line_gap])
+    return out or [[" ".join(text.split()), line_gap]]
+
 @app.cls(image=image, gpu=os.environ.get("APEX_VOICE_GPU", "L4"), scaledown_window=300, timeout=900, max_containers=1,
          secrets=[modal.Secret.from_name("apex-heretic-key")])
 class VoiceGen:
@@ -91,18 +101,28 @@ class VoiceGen:
             self.ready.add(key)
         return key
 
-    def speak(self, text: str, fmt: str, ref: int = 0) -> bytes:
+    def speak(self, text: str, fmt: str, ref: int = 0, style: str = "") -> bytes:
         dst = os.path.join(self.work, "cikti.wav")
+        msg = {"op": "speak", "text": text, "dst": dst}
+        if style == "siir":
+            # Şiir okuma: dize dize, dize sonu 0.8 sn, kıta sonu 1.6 sn; daha duygulu (exaggeration) ve daha ağır (düşük cfg).
+            msg["lines"] = poem_lines(text)
+            msg["style"] = {"exaggeration": 0.8, "cfg_weight": 0.3, "temperature": 0.75}
         with self.lock:
             try:
                 vid = self.voice_for(ref)
             except Exception as e:  # noqa: BLE001
                 print("Ton örneği hazırlanamadı:", str(e)[:200], flush=True)
                 vid = "self"
-            self.worker.handle({"op": "speak", "id": vid, "text": text, "dst": dst})
+            msg["id"] = vid
+            self.worker.handle(msg)
+        tempo = ["-af", "atempo=0.92"] if style == "siir" else []
         if fmt == "wav":
-            return open(dst, "rb").read()
-        out = subprocess.run(["ffmpeg", "-y", "-i", dst, "-ac", "1", "-ar", "24000", "-b:a", "128k", "-f", "mp3", "-"],
+            if not tempo:
+                return open(dst, "rb").read()
+            out = subprocess.run(["ffmpeg", "-y", "-i", dst, *tempo, "-f", "wav", "-"], check=True, capture_output=True)
+            return out.stdout
+        out = subprocess.run(["ffmpeg", "-y", "-i", dst, *tempo, "-ac", "1", "-ar", "24000", "-b:a", "128k", "-f", "mp3", "-"],
                              check=True, capture_output=True)
         return out.stdout
 
@@ -138,14 +158,16 @@ class VoiceGen:
         async def speak(request: Request):
             auth(request)
             b = await request.json()
-            text = " ".join(str(b.get("text") or "").split())[:1500]
+            style = "siir" if b.get("style") == "siir" else ""
+            raw = str(b.get("text") or "")[:1500]
+            text = raw.strip() if style else " ".join(raw.split())   # şiirde satır sonları korunur
             if not text:
                 raise HTTPException(400, "metin yok")
             if not self.ver:
                 raise HTTPException(409, "ses kaydı yok")
             fmt = "wav" if b.get("format") == "wav" else "mp3"
             ref = b.get("ref") if isinstance(b.get("ref"), int) and b.get("ref") > 0 else 0
-            data = self.speak(text, fmt, ref)
+            data = self.speak(text, fmt, ref, style)
             return Response(data, media_type="audio/wav" if fmt == "wav" else "audio/mpeg",
                             headers={"x-apex-voice-version": self.ver})
 

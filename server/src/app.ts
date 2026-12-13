@@ -469,7 +469,7 @@ export function createApp() {
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz okuma isteği", code: "invalid_request" });
     if (!ownVoiceConfigured()) return res.status(503).json({ error: "Kendi ses klonun ayarlı değil", code: "own_voice_off" });
     try {
-      const audio = await speakOwn(text, { timeoutMs: Number(process.env.APEX_VOICE_READ_TIMEOUT_MS) || 180_000 });
+      const audio = await speakOwn(text, { timeoutMs: Number(process.env.APEX_VOICE_READ_TIMEOUT_MS) || 240_000, style: "siir" });
       res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store"); res.setHeader("x-apex-voice", "own");
       return res.send(audio);
     } catch (e: any) {

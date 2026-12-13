@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -236,6 +238,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var tab by remember { mutableStateOf(0) }          // 0 Ana Sayfa, 1 Şairler, 2 Kategoriler, 3 Favoriler, 4 İndirilenler
     var favs by remember { mutableStateOf(PoemFavorites.load(context)) }
     var menuOpen by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
     var seenNote by remember { mutableStateOf<String?>(null) }
     val voiceSearch = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it; tab = 0 }
@@ -249,6 +252,10 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
 
     val back = { if (writing) writing = false else if (open != null) open = null else if (tab != 0) tab = 0 else onDismiss() }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      // Owner: "Aynısı olsun" — the phone's large font scale and system font made everything bigger and wrapped the titles;
+      // this screen uses fixed text sizes (fontScale 1) and its own font (Source Sans 3, OFL) like the design.
+      CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, 1f)) {
+      ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontFamily = SiirFont)) {
         Box(Modifier.fillMaxSize().background(SiirBg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val p = open
@@ -285,29 +292,23 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 } else {
                     val tr = java.util.Locale("tr", "TR")
                     val q = query.trim().lowercase(tr)
+                    val listing = tab == 3 || tab == 4 || category != "Tümü" || q.isNotEmpty() || showAll
                     val base = when (tab) { 3 -> all.filter { PoemFavorites.key(it) in favs }; 4 -> all.filter { SavedPoems.key(it) in savedMap }; else -> all }
-                    val shown = base.filter { (category == "Tümü" || it.category == category) && (q.isEmpty() || (it.title + " " + it.poet).lowercase(tr).contains(q)) }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+                    val shown = base.filter { (category == "Tümü" || it.tile() == category) && (q.isEmpty() || (it.title + " " + it.poet).lowercase(tr).contains(q)) }
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
                         item {
-                            // Banner (owner's picture) with working buttons drawn over its three icons.
-                            BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(841f / 307f)) {
+                            // Banner = the owner's picture; its three icons get invisible buttons on top.
+                            BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(841f / 255f)) {
                                 androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.siir_banner), null,
                                     Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                 val w = maxWidth; val h = maxHeight
-                                @Composable fun TopIcon(x: Float, icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, dot: Boolean = false, onClick: () -> Unit) {
-                                    Box(Modifier.offset(x = w * x, y = h * 0.095f).size(w * 0.092f).background(Color(0xFF232836), RoundedCornerShape(14.dp))
-                                        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-                                        Icon(icon, desc, tint = Color.White, modifier = Modifier.size(w * 0.045f))
-                                        if (dot) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(8.dp).background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape))
-                                    }
-                                }
-                                TopIcon(0.655f, androidx.compose.material.icons.Icons.Outlined.BookmarkBorder, "Favoriler") { tab = 3 }
-                                TopIcon(0.768f, androidx.compose.material.icons.Icons.Outlined.Notifications, "Bildirimler", dot = importNote != null && importNote != seenNote) {
-                                    seenNote = importNote
-                                    Toast.makeText(context, importNote ?: busy ?: "Yeni bildirim yok", Toast.LENGTH_LONG).show()
-                                }
-                                Box(Modifier.offset(x = w * 0.881f, y = h * 0.095f)) {
-                                    TopIcon(0f, androidx.compose.material.icons.Icons.Outlined.Settings, "Ayarlar") { menuOpen = true }
+                                @Composable fun Hot(x: Float, desc: String, onClick: () -> Unit) =
+                                    Box(Modifier.offset(x = w * x, y = h * 0.075f).size(w * 0.087f, h * 0.255f).clip(RoundedCornerShape(14.dp))
+                                        .clickable(onClick = onClick).semantics { contentDescription = desc })
+                                Hot(0.671f, "Favoriler") { tab = 3; category = "Tümü"; query = "" }
+                                Hot(0.778f, "Bildirimler") { seenNote = importNote; Toast.makeText(context, importNote ?: busy ?: "Yeni bildirim yok", Toast.LENGTH_LONG).show() }
+                                Box(Modifier.offset(x = w * 0.885f, y = h * 0.075f)) {
+                                    Box(Modifier.size(w * 0.087f, h * 0.255f).clip(RoundedCornerShape(14.dp)).clickable { menuOpen = true }.semantics { contentDescription = "Ayarlar" })
                                     DropdownMenu(menuOpen, { menuOpen = false }) {
                                         DropdownMenuItem(text = { Text("Eklenen şiirleri temizle (${imported.size})") }, enabled = imported.isNotEmpty() && importing == null, onClick = {
                                             ImportedPoems.save(context, emptyList()); imported = emptyList(); category = "Tümü"; importNote = null; menuOpen = false })
@@ -317,17 +318,16 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             }
                         }
                         item {
-                            // Search pill with voice search.
-                            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(56.dp)
-                                .background(Color(0xFF1A2130), RoundedCornerShape(28.dp))
-                                .border(1.dp, SiirLine, RoundedCornerShape(28.dp)).padding(start = 18.dp, end = 6.dp),
+                            Row(Modifier.padding(horizontal = 16.dp).offset(y = (-2).dp).fillMaxWidth().height(50.dp)
+                                .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF2A2C35), Color(0xFF1B1E27))), RoundedCornerShape(25.dp))
+                                .border(1.dp, Color(0xFF6A5A3C), RoundedCornerShape(25.dp)).padding(start = 16.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMain)
+                                Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMain, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.width(12.dp))
                                 Box(Modifier.weight(1f)) {
-                                    if (query.isEmpty()) Text("Şiir veya şair ara...", color = TextMuted, fontSize = 16.sp)
+                                    if (query.isEmpty()) Text("Şiir veya şair ara...", color = Color(0xFFC9CCD3), fontSize = 16.sp)
                                     androidx.compose.foundation.text.BasicTextField(query, { query = it }, singleLine = true,
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
+                                        textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp, fontFamily = SiirFont),
                                         cursorBrush = androidx.compose.ui.graphics.SolidColor(SiirGold), modifier = Modifier.fillMaxWidth())
                                 }
                                 IconButton(onClick = {
@@ -336,107 +336,93 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                                             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR"))
                                     }
-                                }) { Icon(if (query.isNotEmpty()) androidx.compose.material.icons.Icons.Outlined.Close else androidx.compose.material.icons.Icons.Outlined.Mic, "Sesle ara", tint = TextMain) }
+                                }) { Icon(if (query.isNotEmpty()) androidx.compose.material.icons.Icons.Outlined.Close else androidx.compose.material.icons.Icons.Filled.Mic, "Sesle ara", tint = TextMain) }
                             }
                         }
-                        item {
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                categories.forEach { c ->
-                                    val n = if (c == "Tümü") base.size else base.count { it.category == c }
-                                    val sel = category == c
-                                    Row(Modifier.height(44.dp)
-                                        .background(if (sel) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFF5C76A), Color(0xFFD9982E)))
-                                            else androidx.compose.ui.graphics.SolidColor(Color(0xFF151B27)), RoundedCornerShape(16.dp))
-                                        .border(1.dp, if (sel) Color(0xFFF5C76A) else SiirLine, RoundedCornerShape(16.dp))
-                                        .clickable { category = c }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(categoryIcon(c), null, tint = if (sel) Color(0xFF2A1C05) else TextMain, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("$c ($n)", color = if (sel) Color(0xFF2A1C05) else TextMain, fontSize = 15.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
-                                    }
-                                }
-                            }
-                        }
-                        if (tab == 0) item {
-                            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                ActionCard(Modifier.weight(1f), listOf(Color(0xFF3B2160), Color(0xFF221436)), Color(0xFF8E63D6),
-                                    androidx.compose.material.icons.Icons.Outlined.AutoStories, "Şiir Dosyası Ekle",
-                                    importing ?: importNote ?: "Cihazından şiir dosyası yükle (TXT, PDF, DOCX, EPUB)") {
+                        if (!listing && tab == 0) item {
+                            // The two cards are the owner's own pictures.
+                            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PictureCard(Modifier.weight(1f), R.drawable.siir_kart_dosya, "Şiir Dosyası Ekle") {
                                     if (importing == null) picker.launch(arrayOf("text/plain", "application/pdf", "application/epub+zip",
                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "application/octet-stream"))
                                 }
-                                ActionCard(Modifier.weight(1f), listOf(Color(0xFF0F3566), Color(0xFF0A1D3A)), Color(0xFF2F7DEB),
-                                    androidx.compose.material.icons.Icons.Outlined.Mic, "Kendi Şiirini Oku", "Şiirini seslendir, kaydet ve paylaş") { writing = true }
+                                PictureCard(Modifier.weight(1f), R.drawable.siir_kart_oku, "Kendi Şiirini Oku") { writing = true }
                             }
+                            importing?.let { Text(it, color = SiirGold, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 6.dp)) }
                         }
-                        item {
-                            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(androidx.compose.material.icons.Icons.Outlined.HistoryEdu, null, tint = SiirGold, modifier = Modifier.size(26.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text(when (tab) { 1 -> "Şairler"; 2 -> "Kategoriler"; 3 -> "Favoriler"; 4 -> "İndirilenler"; else -> if (category == "Tümü" && q.isEmpty()) "Son Eklenen Şiirler" else "Şiirler" },
-                                    color = TextMain, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                if (tab == 0 && (category != "Tümü" || q.isNotEmpty())) TextButton(onClick = { category = "Tümü"; query = "" }) { Text("Tümünü Gör ›", color = SiirGold) }
-                            }
-                        }
-                        when (tab) {
-                            1 -> items(shown.groupBy { it.poet }.toList().sortedByDescending { it.second.size }) { (poet, list) ->
+                        if (tab == 1) {
+                            item { SectionTitle("Şairler") }
+                            items(all.groupBy { it.poet }.toList().sortedByDescending { it.second.size }) { (poet, list) ->
                                 SiirRowShell(onClick = { query = poet; tab = 0 }) {
-                                    Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = SiirGold, modifier = Modifier.size(28.dp))
-                                    Spacer(Modifier.width(14.dp))
-                                    Text(poet, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = SiirGold, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(poet, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                     Text("${list.size} şiir", color = TextMuted, fontSize = 14.sp)
                                 }
                             }
-                            2 -> items(categories.drop(1)) { c ->
-                                SiirRowShell(onClick = { category = c; tab = 0 }) {
-                                    Icon(categoryIcon(c), null, tint = SiirGold, modifier = Modifier.size(28.dp))
-                                    Spacer(Modifier.width(14.dp))
-                                    Text(c, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text("${all.count { it.category == c }} şiir", color = TextMuted, fontSize = 14.sp)
+                        } else if (tab == 2) {
+                            item { CategoryTitle() }
+                            item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü"; tab = 0 } }
+                        } else {
+                            item {
+                                val title = when { tab == 3 -> "Favoriler"; tab == 4 -> "İndirilenler"; category != "Tümü" -> category
+                                    q.isNotEmpty() -> "Arama sonuçları"; showAll -> "Tüm Şiirler"; else -> "Son Eklenen Şiirler" }
+                                Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(androidx.compose.material.icons.Icons.Outlined.HistoryEdu, null, tint = SiirGold, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(title, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    if (listing && tab == 0) TextButton(onClick = { category = "Tümü"; query = ""; showAll = false }) { Text("‹ Ana sayfa", color = SiirGold, fontSize = 15.sp) }
+                                    else if (tab == 0) TextButton(onClick = { showAll = true }) { Text("Tümünü Gör  ›", color = SiirGold, fontSize = 15.sp) }
                                 }
                             }
-                            else -> {
-                                if (shown.isEmpty()) item {
-                                    Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
-                                        color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
-                                }
-                                items(shown) { poem ->
-                                    val saved = SavedPoems.key(poem) in savedMap
-                                    SiirRowShell(onClick = { open = poem }, padded = false) {
-                                        PoemThumb(poem)
-                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                            Text(poem.title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 21.sp)
-                                            Spacer(Modifier.height(4.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = TextMuted, modifier = Modifier.size(15.dp))
-                                                Spacer(Modifier.width(5.dp)); Text(poem.poet, color = TextMuted, fontSize = 14.sp, maxLines = 1)
-                                            }
-                                        }
-                                        // ▶ plays the saved recording (gold when there is one).
-                                        Box(Modifier.size(38.dp).border(1.5.dp, if (saved) SiirGold else SiirLine, androidx.compose.foundation.shape.CircleShape)
-                                            .clickable { if (saved) listen(poem) else Toast.makeText(context, "Önce “Oku”ya bas, sesinle kaydedilsin", Toast.LENGTH_SHORT).show() },
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Dinle", tint = if (saved) SiirGold else TextMuted, modifier = Modifier.size(22.dp))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Row(Modifier.height(40.dp)
-                                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1E66D0), Color(0xFF124496))), RoundedCornerShape(20.dp))
-                                            .border(1.dp, Color(0xFF3D8BFF), RoundedCornerShape(20.dp))
-                                            .clickable { read(poem) }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            if (reading == poem) {
-                                                CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                                                Spacer(Modifier.width(6.dp)); Text(readStep, color = Color.White, fontSize = 15.sp)
-                                            } else {
-                                                Icon(androidx.compose.material.icons.Icons.Outlined.MenuBook, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp)); Text("Oku", color = Color.White, fontSize = 15.sp)
-                                            }
-                                        }
-                                        IconButton(onClick = { toggleFav(poem) }) {
-                                            Icon(if (PoemFavorites.key(poem) in favs) androidx.compose.material.icons.Icons.Filled.Bookmark else androidx.compose.material.icons.Icons.Outlined.BookmarkBorder,
-                                                "Favori", tint = if (PoemFavorites.key(poem) in favs) SiirGold else TextMain)
+                            val rows = if (listing) shown else all.take(5)
+                            if (rows.isEmpty()) item {
+                                Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
+                                    color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
+                            }
+                            items(rows) { poem ->
+                                val saved = SavedPoems.key(poem) in savedMap
+                                Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().height(IntrinsicSize.Min)
+                                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF1C222E), Color(0xFF151A24))), RoundedCornerShape(14.dp))
+                                    .border(1.dp, Color(0xFF3A4152), RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
+                                    .clickable { open = poem }.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    PoemThumb(poem)
+                                    Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
+                                        Text(poem.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 18.sp)
+                                        Spacer(Modifier.height(3.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = Color(0xFFC9CCD3), modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(5.dp)); Text(poem.poet, color = Color(0xFFC9CCD3), fontSize = 14.sp, maxLines = 1)
                                         }
                                     }
+                                    Box(Modifier.size(32.dp).background(Color(0xFF2A2418), androidx.compose.foundation.shape.CircleShape)
+                                        .border(1.5.dp, if (saved) SiirGold else Color(0xFF9C7A3C), androidx.compose.foundation.shape.CircleShape)
+                                        .clickable { if (saved) listen(poem) else Toast.makeText(context, "Önce “Oku”ya bas, sesinle kaydedilsin", Toast.LENGTH_SHORT).show() },
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Dinle", tint = SiirGold, modifier = Modifier.size(20.dp))
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Row(Modifier.height(34.dp)
+                                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1C6FE0), Color(0xFF0F4CA8))), RoundedCornerShape(17.dp))
+                                        .border(1.dp, Color(0xFF4A9BFF), RoundedCornerShape(17.dp))
+                                        .clickable { read(poem) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (reading == poem) {
+                                            CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(6.dp)); Text(readStep, color = Color.White, fontSize = 15.sp)
+                                        } else {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.MenuBook, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp)); Text("Oku", color = Color.White, fontSize = 15.sp)
+                                        }
+                                    }
+                                    IconButton(onClick = { toggleFav(poem) }, modifier = Modifier.size(40.dp)) {
+                                        Icon(if (PoemFavorites.key(poem) in favs) androidx.compose.material.icons.Icons.Filled.Bookmark else androidx.compose.material.icons.Icons.Outlined.BookmarkBorder,
+                                            "Favori", tint = if (PoemFavorites.key(poem) in favs) SiirGold else TextMain)
+                                    }
                                 }
+                            }
+                            if (!listing && tab == 0) {
+                                item { CategoryTitle() }
+                                item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü" } }
                             }
                         }
                     }
@@ -493,9 +479,70 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
             }
         }
     }
+      }
+      }
 }
 
-private val SiirBg = Color(0xFF0A0F1A)
+private val SiirBg = Color(0xFF0B101A)
+private val SiirFont = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(R.font.siir_sans_400, FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(R.font.siir_sans_600, FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(R.font.siir_sans_700, FontWeight.Bold),
+)
+
+private val TILE_PICTURES = mapOf(
+    "Tümü" to R.drawable.siir_kat_tum, "Milli" to R.drawable.siir_kat_milli, "Aşk" to R.drawable.siir_kat_ask,
+    "Tasavvuf" to R.drawable.siir_kat_tasavvuf, "Doğa" to R.drawable.siir_kat_doga, "Vatan" to R.drawable.siir_kat_vatan,
+    "Şehir" to R.drawable.siir_kat_sehir, "Ayrılık" to R.drawable.siir_kat_ayrilik, "Hiciv" to R.drawable.siir_kat_hiciv,
+    "Çocuk" to R.drawable.siir_kat_cocuk, "Dini" to R.drawable.siir_kat_dini, "Serbest" to R.drawable.siir_kat_serbest,
+    "Gazel" to R.drawable.siir_kat_gazel, "Rubai" to R.drawable.siir_kat_rubai, "Ağıt" to R.drawable.siir_kat_agit,
+    "Diğer" to R.drawable.siir_kat_diger,
+)
+
+@Composable
+private fun PictureCard(modifier: Modifier, pic: Int, desc: String, onClick: () -> Unit) {
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(pic), desc,
+        modifier.aspectRatio(389f / 198f).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+}
+
+@Composable
+private fun SectionTitle(t: String) {
+    Text(t, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun CategoryTitle() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
+        Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
+        Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SiirGold, Color.Transparent))))
+    }
+}
+
+/** The owner's 16 category pictures (text removed from them; name and real count drawn here). */
+@Composable
+private fun CategoryGrid(all: List<Poem>, onPick: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        POEM_CATEGORIES.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { c ->
+                    val n = if (c == "Tümü") all.size else all.count { it.tile() == c }
+                    Box(Modifier.weight(1f).aspectRatio(191f / 113f).clip(RoundedCornerShape(12.dp)).clickable { onPick(c) }) {
+                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(TILE_PICTURES.getValue(c)), null,
+                            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f)
+                            Text(if (c == "Tümü") "Tüm Şiirler" else c, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                style = androidx.compose.ui.text.TextStyle(shadow = shadow), maxLines = 1)
+                            Text("($n)", color = Color.White, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(shadow = shadow))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 private val SiirGold = Color(0xFFE8B04B)
 private val SiirBlue = Color(0xFF1E66D0)
 private val SiirLine = Color(0xFF2E3647)
@@ -520,18 +567,18 @@ private val POEM_PICTURES = mapOf(
 
 @Composable
 private fun PoemThumb(p: Poem) {
-    val shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+    val shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
     val pic = POEM_PICTURES[p.title]
     if (pic != null) {
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(pic), null,
-            Modifier.width(104.dp).height(86.dp).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Modifier.width(78.dp).fillMaxHeight().heightIn(min = 52.dp).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
     } else {
         // No picture: a gradient tile by category, so every row keeps the same shape.
         val hue = (p.category.hashCode() and 0xFF) / 255f * 360f
-        Box(Modifier.width(104.dp).height(86.dp).clip(shape)
+        Box(Modifier.width(78.dp).fillMaxHeight().heightIn(min = 52.dp).clip(shape)
             .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.45f), Color(0xFF141A26)))),
             contentAlignment = Alignment.Center) {
-            Icon(categoryIcon(p.category), null, tint = Color(0xCCF5E2B8), modifier = Modifier.size(34.dp))
+            Icon(categoryIcon(p.category), null, tint = Color(0xCCF5E2B8), modifier = Modifier.size(26.dp))
         }
     }
 }

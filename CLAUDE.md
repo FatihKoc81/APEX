@@ -689,6 +689,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   picture, `siir_*.jpg`; others a category-coloured tile), gold ▶ (plays the saved MP3), blue "Oku", bookmark (`PoemFavorites`);
   bottom tabs Ana Sayfa / Şairler (grouped, tap filters) / Kategoriler / Favoriler / İndirilenler (saved MP3s). EPUB import added
   (`epubText`: container.xml → OPF spine → XHTML to text).
+  Second mock-up (owner 16:43 "Böyle olsun", "Aynısı olsun. Olmamış tam"): his phone's large font scale + system font made titles wrap
+  letter by letter → the Ş screen pins fontScale 1 (`LocalDensity`) and uses Source Sans 3 (OFL, `res/font/siir_sans_400/600/700`,
+  static instances of the variable font). Banner, both cards and poem pictures are cut from the new mock-up (the banner's own icons
+  get invisible buttons); no chips any more: under "Son Eklenen Şiirler" (5 rows; "Tümünü Gör" lists all) comes a "Kategoriler" grid of
+  16 picture tiles (`siir_kat_*.jpg`, text removed with OpenCV inpaint; name + real count drawn) — Tüm Şiirler, Milli, Aşk, Tasavvuf,
+  Doğa, Vatan, Şehir, Ayrılık, Hiciv, Çocuk, Dini, Serbest, Gazel, Rubai, Ağıt, Diğer (imported categories outside these count as Diğer).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -695,8 +695,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   get invisible buttons); no chips any more: under "Son Eklenen Şiirler" (5 rows; "Tümünü Gör" lists all) comes a "Kategoriler" grid of
   16 picture tiles (`siir_kat_*.jpg`, text removed with OpenCV inpaint; name + real count drawn) — Tüm Şiirler, Milli, Aşk, Tasavvuf,
   Doğa, Vatan, Şehir, Ayrılık, Hiciv, Çocuk, Dini, Serbest, Gazel, Rubai, Ağıt, Diğer (imported categories outside these count as Diğer).
-  Owner 17:54 (video: the grid was below the fold): the home page fits one screen — `homeRows` (1–3) recent poems, computed from the
-  screen size so the whole category grid stays visible; "Tümünü Gör" still lists all.
+  Owner 17:54 (video: the grid was below the fold): the home page fits one screen; 18:54 ("kategorileri bir tık alta al, alttaki boşluğu
+  değerlendir, üste en az bir şiir daha"): `homeRows` (2–8) is measured from the real free height (BoxWithConstraints, rows 74 dp) so the
+  grid ends at the bottom nav; "Tümünü Gör" still lists all.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

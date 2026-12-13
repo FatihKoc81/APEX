@@ -297,11 +297,14 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     val shown = base.filter { (category == "Tümü" || it.tile() == category) && (q.isEmpty() || (it.title + " " + it.poet).lowercase(tr).contains(q)) }
                     // Owner 17:54 ("Tek sayfa yap, kategoriler ekranda olsun. Üsttekileri azalt"): the home page fits one screen —
                     // only as many recent poems as leave room for the whole category grid (≥ 1, ≤ 3).
-                    val conf = androidx.compose.ui.platform.LocalConfiguration.current
-                    val homeRows = (((conf.screenHeightDp - 24 - 86 - 52 - 44 - 44 - 8) - conf.screenWidthDp * 255f / 841f
-                        - ((conf.screenWidthDp - 34) / 2f) * 198f / 389f - 12f - (((conf.screenWidthDp - 38) / 4f) * 113f / 191f) * 4f - 18f) / 66f)
-                        .toInt().coerceIn(1, 3)
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 4.dp)) {
+                    // Owner 18:54 ("Kategorileri bir tık alta al, alttaki boşluğu değerlendir, üste en az bir şiir daha"): the
+                    // number of recent poems is measured from the real free height, so the grid sits at the bottom edge.
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val wDp = maxWidth.value
+                    val fixed = wDp * 255f / 841f + 50f + (12f + ((wDp - 34f) / 2f) * 198f / 389f) + 44f + 40f +
+                        ((wDp - 38f) / 4f * 113f / 191f) * 4f + 18f + 8f
+                    val homeRows = ((maxHeight.value - fixed) / 74f).toInt().coerceIn(2, 8)
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
                         item {
                             // Banner = the owner's picture; its three icons get invisible buttons on top.
                             BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(841f / 255f)) {
@@ -431,6 +434,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü" } }
                             }
                         }
+                    }
                     }
                 }
                 busy?.let {

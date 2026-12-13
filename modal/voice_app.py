@@ -38,6 +38,25 @@ def version(rec: bytes, refs: list) -> str:
 
 
 
+def book_lines(text: str, sentence_gap: float = 0.35, para_gap: float = 0.9, max_len: int = 280):
+    """Düzyazıyı [cümle, sessizlik] listesine çevirir; boş satır paragraf sonudur, uzun cümleler virgülde bölünür."""
+    import re
+    out = []
+    for para in [p for p in text.replace("\r", "").split("\n\n") if p.strip()]:
+        sents = [x.strip() for x in re.split(r"(?<=[.!?…])\s+", " ".join(para.split())) if x.strip()]
+        pieces = []
+        for x in sents:
+            while len(x) > max_len:
+                cut = x.rfind(", ", 0, max_len)
+                cut = cut + 1 if cut > 40 else max_len
+                pieces.append(x[:cut].strip()); x = x[cut:].strip()
+            if x:
+                pieces.append(x)
+        for i, x in enumerate(pieces):
+            out.append([x, para_gap if i == len(pieces) - 1 else sentence_gap])
+    return out or [[" ".join(text.split()), sentence_gap]]
+
+
 def poem_lines(text: str, line_gap: float = 0.8, stanza_gap: float = 1.6):
     """Şiiri [dize, ardından sessizlik] listesine çevirir; boş satır kıta sonudur."""
     out = []
@@ -108,6 +127,10 @@ class VoiceGen:
             # Şiir okuma: dize dize, dize sonu 0.8 sn, kıta sonu 1.6 sn; daha duygulu (exaggeration) ve daha ağır (düşük cfg).
             msg["lines"] = poem_lines(text)
             msg["style"] = {"exaggeration": 0.8, "cfg_weight": 0.3, "temperature": 0.75}
+        elif style == "kitap":
+            # Sesli kitap: cümle cümle, cümle sonu 0.35 sn, paragraf sonu 0.9 sn; anlatıcı tonu (orta duygu, sakin hız).
+            msg["lines"] = book_lines(text)
+            msg["style"] = {"exaggeration": 0.55, "cfg_weight": 0.4, "temperature": 0.75}
         with self.lock:
             try:
                 vid = self.voice_for(ref)
@@ -158,7 +181,7 @@ class VoiceGen:
         async def speak(request: Request):
             auth(request)
             b = await request.json()
-            style = "siir" if b.get("style") == "siir" else ""
+            style = b.get("style") if b.get("style") in ("siir", "kitap") else ""
             raw = str(b.get("text") or "")[:1500]
             text = raw.strip() if style else " ".join(raw.split())   # şiirde satır sonları korunur
             if not text:

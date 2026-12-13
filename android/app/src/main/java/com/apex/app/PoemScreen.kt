@@ -51,9 +51,9 @@ import java.util.concurrent.TimeUnit
 private val uploadHttp by lazy { http.newBuilder().writeTimeout(15, TimeUnit.MINUTES).readTimeout(10, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES).build() }
 private val readHttp by lazy { http.newBuilder().readTimeout(300, TimeUnit.SECONDS).callTimeout(310, TimeUnit.SECONDS).build() }
 
-private fun readPiece(token: String, text: String): ByteArray {
+private fun readPiece(token: String, text: String, style: String = "siir"): ByteArray {
     val req = Request.Builder().url(apiUrl("/voice/read")).header("Authorization", "Bearer $token")
-        .post(JSONObject().put("text", text).toString().toRequestBody(JSON_TYPE)).build()
+        .post(JSONObject().put("text", text).put("style", style).toString().toRequestBody(JSON_TYPE)).build()
     return readHttp.newCall(req).execute().use { r ->
         if (!r.isSuccessful) throw readError(r.code, r.body?.string() ?: "")
         r.body!!.bytes()
@@ -160,7 +160,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Tümü") }
     var imported by remember { mutableStateOf(ImportedPoems.load(context)) }
-    val all = remember(imported) { POEMS + imported }
+    val all = remember(imported) { imported.reversed() + POEMS }   // newest first for "Son Eklenen Şiirler"
     val categories = remember(all) { listOf("Tümü") + (POEM_CATEGORIES.drop(1) + all.map { it.category }).distinct().filter { c -> all.any { it.category == c } } }
     // Owner 2026-12-13 ("Tek seferde sadece bir"): several files at once, read one after another.
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -206,7 +206,9 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
 
     fun read(p: Poem) {
         reading?.let { if (it != p) Toast.makeText(context, "Önce “${it.title}” bitsin", Toast.LENGTH_SHORT).show(); return }
-        val pieces = poemChunks(p.text, 320)
+        // Owner 20:31 ("Kitapsa kitap gibi okusun"): audiobook chapters are read as prose, poems line by line.
+        val book = p.category == "Sesli Kitap"
+        val pieces = poemChunks(p.text, if (book) 700 else 320)
         reading = p
         readStep = "0/${pieces.size}"
         busy = "“${p.title}” · sesin hazırlanıyor (ilk seferde 1-2 dk) 0/${pieces.size}"
@@ -215,7 +217,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 val audio = withContext(Dispatchers.IO) {
                     val out = ByteArrayOutputStream()
                     pieces.forEachIndexed { i, t ->
-                        val b = readPiece(token, t)
+                        val b = readPiece(token, t, if (book) "kitap" else "siir")
                         out.write(if (i == 0) b else stripId3(b))
                         withContext(Dispatchers.Main) { readStep = "${i + 1}/${pieces.size}"; busy = "“${p.title}” · sesinle okunuyor ${i + 1}/${pieces.size}" }
                     }
@@ -304,8 +306,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     val fixed = wDp * 255f / 841f + 50f + (12f + ((wDp - 34f) / 2f) * 198f / 389f) + 44f + 40f +
                         ((wDp - 38f) / 4f * 113f / 191f) * 4f + 18f + 8f
                     val homeRows = ((maxHeight.value - fixed) / 74f).toInt().coerceIn(2, 8)
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
-                        item {
+                    val bannerBlock: @Composable () -> Unit = {
                             // Banner = the owner's picture; its three icons get invisible buttons on top.
                             BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(841f / 255f)) {
                                 androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.siir_banner), null,
@@ -326,7 +327,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 }
                             }
                         }
-                        item {
+                    val searchBlock: @Composable () -> Unit = {
                             Row(Modifier.padding(horizontal = 16.dp).offset(y = (-2).dp).fillMaxWidth().height(50.dp)
                                 .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF2A2C35), Color(0xFF1B1E27))), RoundedCornerShape(25.dp))
                                 .border(1.dp, Color(0xFF6A5A3C), RoundedCornerShape(25.dp)).padding(start = 16.dp, end = 4.dp),
@@ -348,7 +349,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 }) { Icon(if (query.isNotEmpty()) androidx.compose.material.icons.Icons.Outlined.Close else androidx.compose.material.icons.Icons.Filled.Mic, "Sesle ara", tint = TextMain) }
                             }
                         }
-                        if (!listing && tab == 0) item {
+                    val cardsBlock: @Composable () -> Unit = {
                             // The two cards are the owner's own pictures.
                             Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 PictureCard(Modifier.weight(1f), R.drawable.siir_kart_dosya, "Şiir Dosyası Ekle") {
@@ -359,21 +360,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             }
                             importing?.let { Text(it, color = SiirGold, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 6.dp)) }
                         }
-                        if (tab == 1) {
-                            item { SectionTitle("Şairler") }
-                            items(all.groupBy { it.poet }.toList().sortedByDescending { it.second.size }) { (poet, list) ->
-                                SiirRowShell(onClick = { query = poet; tab = 0 }) {
-                                    Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = SiirGold, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(poet, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text("${list.size} şiir", color = TextMuted, fontSize = 14.sp)
-                                }
-                            }
-                        } else if (tab == 2) {
-                            item { CategoryTitle() }
-                            item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü"; tab = 0 } }
-                        } else {
-                            item {
+                    val headerBlock: @Composable () -> Unit = {
                                 val title = when { tab == 3 -> "Favoriler"; tab == 4 -> "İndirilenler"; category != "Tümü" -> category
                                     q.isNotEmpty() -> "Arama sonuçları"; showAll -> "Tüm Şiirler"; else -> "Son Eklenen Şiirler" }
                                 Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -384,12 +371,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                     else if (tab == 0) TextButton(onClick = { showAll = true }) { Text("Tümünü Gör  ›", color = SiirGold, fontSize = 15.sp) }
                                 }
                             }
-                            val rows = if (listing) shown else all.take(homeRows)
-                            if (rows.isEmpty()) item {
-                                Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
-                                    color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
-                            }
-                            items(rows) { poem ->
+                    val poemRow: @Composable (Poem) -> Unit = { poem ->
                                 val saved = SavedPoems.key(poem) in savedMap
                                 Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().height(IntrinsicSize.Min)
                                     .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF1C222E), Color(0xFF151A24))), RoundedCornerShape(14.dp))
@@ -429,6 +411,50 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                     }
                                 }
                             }
+                    if (!listing && tab == 0) {
+                        // Owner 20:27 ("Sığdır"): the home page never scrolls — fixed parts on top, the category grid takes the rest.
+                        Column(Modifier.fillMaxSize()) {
+                            bannerBlock(); searchBlock(); cardsBlock(); headerBlock()
+                            all.take(homeRows).forEach { poemRow(it) }
+                            CategoryTitle(all.count { it.category == BOOK_CATEGORY }) { category = BOOK_CATEGORY }
+                            CategoryGrid(all, Modifier.weight(1f).padding(bottom = 6.dp)) { c -> category = c; showAll = c == "Tümü" }
+                        }
+                    } else
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
+                        item {
+                            bannerBlock()
+                        }
+                        item {
+                            searchBlock()
+                        }
+                        if (!listing && tab == 0) item {
+                            cardsBlock()
+                        }
+                        if (tab == 1) {
+                            item { SectionTitle("Şairler") }
+                            items(all.groupBy { it.poet }.toList().sortedByDescending { it.second.size }) { (poet, list) ->
+                                SiirRowShell(onClick = { query = poet; tab = 0 }) {
+                                    Icon(androidx.compose.material.icons.Icons.Outlined.Person, null, tint = SiirGold, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(poet, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Text("${list.size} şiir", color = TextMuted, fontSize = 14.sp)
+                                }
+                            }
+                        } else if (tab == 2) {
+                            item { CategoryTitle(all.count { it.category == BOOK_CATEGORY }) { category = BOOK_CATEGORY; tab = 0 } }
+                            item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü"; tab = 0 } }
+                        } else {
+                            item {
+                            headerBlock()
+                        }
+                            val rows = if (listing) shown else all.take(homeRows)
+                            if (rows.isEmpty()) item {
+                                Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
+                                    color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
+                            }
+                            items(rows) { poem ->
+                            poemRow(poem)
+                        }
                             if (!listing && tab == 0) {
                                 item { CategoryTitle() }
                                 item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü" } }
@@ -479,7 +505,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             Column(Modifier.weight(1f).fillMaxHeight()
                                 .background(if (sel) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF8A6526), Color(0xFF4A3412)))
                                     else androidx.compose.ui.graphics.SolidColor(Color.Transparent), RoundedCornerShape(18.dp))
-                                .clickable { tab = i }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                .clickable { tab = i; if (i == 0) { category = "Tümü"; query = ""; showAll = false; open = null; writing = false } }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Icon(icon, label, tint = if (sel) Color(0xFFF5C76A) else TextMain, modifier = Modifier.size(24.dp))
                                 Text(label, color = if (sel) Color(0xFFF5E2B8) else TextMain, fontSize = 12.sp, maxLines = 1)
                             }
@@ -522,23 +548,33 @@ private fun SectionTitle(t: String) {
 }
 
 @Composable
-private fun CategoryTitle() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun CategoryTitle(books: Int = 0, onBooks: () -> Unit = {}) {
+    Box(Modifier.fillMaxWidth()) {
+    if (books > 0) Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).height(30.dp)
+        .background(Color(0xFF2A2418), RoundedCornerShape(15.dp)).border(1.dp, SiirGold, RoundedCornerShape(15.dp))
+        .clickable(onClick = onBooks).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(androidx.compose.material.icons.Icons.Outlined.Headphones, null, tint = SiirGold, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp)); Text("Sesli Kitap ($books)", color = SiirGold, fontSize = 13.sp)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (books > 0) 16.dp else 40.dp).padding(end = if (books > 0) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
         Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SiirGold, Color.Transparent))))
+    }
     }
 }
 
 /** The owner's 16 category pictures (text removed from them; name and real count drawn here). */
 @Composable
-private fun CategoryGrid(all: List<Poem>, onPick: (String) -> Unit) {
-    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun CategoryGrid(all: List<Poem>, modifier: Modifier? = null, onPick: (String) -> Unit) {
+    val fill = modifier != null
+    Column((modifier ?: Modifier).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         POEM_CATEGORIES.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(if (fill) Modifier.weight(1f) else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { c ->
                     val n = if (c == "Tümü") all.size else all.count { it.tile() == c }
-                    Box(Modifier.weight(1f).aspectRatio(191f / 113f).clip(RoundedCornerShape(12.dp)).clickable { onPick(c) }) {
+                    Box(Modifier.weight(1f).then(if (fill) Modifier.fillMaxHeight() else Modifier.aspectRatio(191f / 113f))
+                        .clip(RoundedCornerShape(12.dp)).clickable { onPick(c) }) {
                         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(TILE_PICTURES.getValue(c)), null,
                             Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -563,6 +599,7 @@ private fun categoryIcon(c: String): androidx.compose.ui.graphics.vector.ImageVe
     "Tasavvuf" -> androidx.compose.material.icons.Icons.Outlined.SelfImprovement
     "Divan" -> androidx.compose.material.icons.Icons.Outlined.HistoryEdu
     "Aşk", "Aşk ve Doğa" -> androidx.compose.material.icons.Icons.Outlined.FavoriteBorder
+    BOOK_CATEGORY -> androidx.compose.material.icons.Icons.Outlined.Headphones
     else -> androidx.compose.material.icons.Icons.Outlined.AutoStories
 }
 

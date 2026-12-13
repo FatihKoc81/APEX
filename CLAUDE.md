@@ -698,10 +698,18 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner 17:54 (video: the grid was below the fold): the home page fits one screen; 18:54 ("kategorileri bir tık alta al, alttaki boşluğu
   değerlendir, üste en az bir şiir daha"): `homeRows` (2–8) is measured from the real free height (BoxWithConstraints, rows 74 dp) so the
   grid ends at the bottom nav; "Tümünü Gör" still lists all.
+  20:27 (video, "Sığdır": still ~20 dp of scrolling): the home page is a plain Column, not a LazyColumn — banner, search, cards,
+  header and `homeRows` poems on top, `CategoryGrid(fill)` takes the rest (tile rows weighted), so it never scrolls.
   Reading quality (owner 18:57 "Çok kötü olmuş. Hızlı okuyor. Duygusuz."): Modal `/speak` used to join the poem into one line (all line
   breaks lost). Now `/voice/read` sends `style: "siir"` → `voice_app.poem_lines` keeps every line (0.8 s pause after a line, 1.6 s after a
   stanza), `chatterbox_worker` voices each line separately with `exaggeration 0.8, cfg_weight 0.3, temperature 0.75` (more emotion,
   slower pace) and the MP3 gets `atempo=0.92`; app pieces ≤ 320 chars, timeouts 240 s server / 300 s app. Not yet heard on the device.
+  Audiobooks (owner 20:31: "özet sesli kitap … PDF olarak ekleyeceğim. Kitapsa kitap gibi okusun"): `/poems/parse` detects prose
+  (`isProse`: long lines / sentences) → `splitBook` re-flows PDF lines into paragraphs (hyphens, page breaks, page numbers) and splits
+  at headings (Bölüm/Chapter/1./GİRİŞ/ALL-CAPS) or ~6000 chars (`BOOK_PART_CHARS`); items get category "Sesli Kitap", title
+  "<kitap> — <bölüm>". The app reads them in 700-char pieces with `style: "kitap"` → `voice_app.book_lines` (sentence by sentence,
+  0.35 s / 0.9 s after a paragraph, exaggeration 0.55, cfg 0.4, no atempo). Home: newest imports first, gold "Sesli Kitap (N)" pill
+  beside "Kategoriler"; Ana Sayfa tab resets filters/search. No AI summarising (owner brings summary PDFs).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

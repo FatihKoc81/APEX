@@ -5,6 +5,8 @@ import { unzipSync, strFromU8 } from "fflate";
 export type ParsedPoem = { title: string; poet: string; category: string; text: string };
 export class PoemFileError extends Error { constructor(public status: number, public code: string, msg: string) { super(msg); } }
 
+// Owner 2026-12-13: files up to 200 MB. Render free has 512 MB RAM, so a huge PDF may still fail; text files are light.
+export const POEM_FILE_MAX_MB = Number(process.env.POEM_FILE_MAX_MB) || 200;
 export const POEM_FILE_MAX_POEMS = Number(process.env.POEM_FILE_MAX_POEMS) || 20_000;
 
 function decodeText(buf: Buffer): string {

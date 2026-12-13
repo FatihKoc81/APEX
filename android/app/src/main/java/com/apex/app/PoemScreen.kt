@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit
  * "Ş" (owner 2026-12-13): list of well-known poems; "Oku" has the server read the poem in the owner's own cloned voice
  * (`POST /voice/read`, piece by piece), joins the MP3 pieces and saves the file to Music/APEX on the phone, then plays it.
  */
+private val uploadHttp by lazy { http.newBuilder().writeTimeout(15, TimeUnit.MINUTES).readTimeout(10, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES).build() }
 private val readHttp by lazy { http.newBuilder().readTimeout(200, TimeUnit.SECONDS).callTimeout(210, TimeUnit.SECONDS).build() }
 
 private fun readPiece(token: String, text: String): ByteArray {
@@ -84,12 +85,24 @@ private fun parsePoemFile(context: Context, token: String, uri: Uri): List<Poem>
     val mime = resolver.getType(uri) ?: "application/octet-stream"
     var name = "Dosyadan"
     resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) name = c.getString(0) ?: name }
-    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Dosya açılamadı")
-    if (bytes.size > 40 * 1024 * 1024) throw IllegalStateException("Dosya 40 MB'tan büyük")
+    var size = -1L
+    resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) size = c.getLong(0) }
+    if (size > 200L * 1024 * 1024) throw IllegalStateException("Dosya 200 MB'tan büyük")
+    // Streamed, never read whole into memory (owner: files up to 200 MB).
+    val body = object : okhttp3.RequestBody() {
+        override fun contentType() = mime.toMediaType()
+        override fun contentLength() = size
+        override fun writeTo(sink: okio.BufferedSink) {
+            resolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(256 * 1024)
+                while (true) { val n = input.read(buf); if (n < 0) break; sink.write(buf, 0, n) }
+            } ?: throw java.io.IOException("Dosya açılamadı")
+        }
+    }
     val req = Request.Builder().url(apiUrl("/poems/parse")).header("Authorization", "Bearer $token")
         .header("x-apex-name", java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20"))
-        .post(bytes.toRequestBody(mime.toMediaType())).build()
-    return readHttp.newCall(req).execute().use { r ->
+        .post(body).build()
+    return uploadHttp.newCall(req).execute().use { r ->
         val raw = r.body?.string() ?: ""
         if (!r.isSuccessful) throw readError(r.code, raw)
         val arr = JSONObject(raw).optJSONArray("poems") ?: org.json.JSONArray()

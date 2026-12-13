@@ -78,6 +78,17 @@ test("POST /poems/parse reads .txt and .docx", async () => {
   assert.equal(dp[0].category, "kitap");
   assert.match(dp[0].text, /Rüzgâr eser & geçer/);
 
+  const epub = zipSync({
+    "META-INF/container.xml": strToU8('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'),
+    "OEBPS/content.opf": strToU8('<package><manifest><item id="b" href="b.xhtml"/><item id="a" href="a.xhtml"/></manifest>' +
+      '<spine><itemref idref="a"/><itemref idref="b"/></spine></package>'),
+    "OEBPS/a.xhtml": strToU8("<html><body><h2>SABAH</h2><p>Gün doğar</p><p>Kuşlar öter</p></body></html>"),
+    "OEBPS/b.xhtml": strToU8("<html><body><h2>AKŞAM</h2><p>Gün batar<br/>Yıldız çıkar</p></body></html>"),
+  });
+  const e = await post(epub, "kitap.epub", "application/epub+zip");
+  assert.equal(e.status, 200);
+  assert.deepEqual((await e.json()).poems.map((p: any) => p.title), ["SABAH", "AKŞAM"]);
+
   const none = await post("tek", "a.txt", "text/plain");
   assert.equal(none.status, 422);
 });

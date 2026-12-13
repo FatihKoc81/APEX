@@ -682,6 +682,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   importing (`importing`, result kept in `importNote`) are separate; only the poem being read shows a spinner + "2/5" on its button,
   the others stay blue (a tap says "Önce … bitsin"); the status line names the poem; after saving, a bar "✓ <title> · Kaydedildi:
   Müzik/APEX" with Oynat/Durdur and Paylaş; saved poems get "▶ Dinle" in the list (`SavedPoems`, prefs `apex_poems`).
+  Design (owner 2026-12-13 16:26, his mock-up "Böyle yap"): dark navy + gold. Banner = the top of his own picture
+  (`drawable-nodpi/siir_banner.jpg`, baked title) with real buttons drawn over its three icons (Favoriler, bildirim = last
+  import/read note with red dot, ayarlar menu: eklenenleri temizle / kapat); search pill with voice search (RecognizerIntent tr-TR);
+  icon chips (gold selected); two cards "Şiir Dosyası Ekle" (purple) / "Kendi Şiirini Oku" (blue); rows with picture (5 cut from his
+  picture, `siir_*.jpg`; others a category-coloured tile), gold ▶ (plays the saved MP3), blue "Oku", bookmark (`PoemFavorites`);
+  bottom tabs Ana Sayfa / Şairler (grouped, tap filters) / Kategoriler / Favoriler / İndirilenler (saved MP3s). EPUB import added
+  (`epubText`: container.xml → OPF spine → XHTML to text).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

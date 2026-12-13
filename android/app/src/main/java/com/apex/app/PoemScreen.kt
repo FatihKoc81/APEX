@@ -110,6 +110,23 @@ private fun parsePoemFile(context: Context, token: String, uri: Uri): List<Poem>
     }
 }
 
+/** Which poems were already read and saved (title|poet → MediaStore uri), so the list shows "▶ Dinle". */
+internal object SavedPoems {
+    private const val PREF = "apex_poems"
+    fun key(p: Poem) = p.title + "|" + p.poet
+    fun load(ctx: Context): Map<String, Uri> = try {
+        val o = JSONObject(ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("saved", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { Uri.parse(o.getString(it)) }
+    } catch (_: Exception) { emptyMap() }
+    private fun store(ctx: Context, m: Map<String, Uri>): Map<String, Uri> {
+        val o = JSONObject(); m.forEach { (k, v) -> o.put(k, v.toString()) }
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("saved", o.toString()).apply()
+        return m
+    }
+    fun put(ctx: Context, p: Poem, uri: Uri) = store(ctx, load(ctx) + (key(p) to uri))
+    fun remove(ctx: Context, p: Poem) = store(ctx, load(ctx) - key(p))
+}
+
 private fun fileName(p: Poem): String {
     val tr = mapOf('ç' to 'c', 'ğ' to 'g', 'ı' to 'i', 'ö' to 'o', 'ş' to 's', 'ü' to 'u', 'Ç' to 'C', 'Ğ' to 'G', 'İ' to 'I', 'Ö' to 'O', 'Ş' to 'S', 'Ü' to 'U')
     val base = p.title.map { tr[it] ?: it }.joinToString("").replace(Regex("[^A-Za-z0-9 ]"), "").trim().replace(Regex("\\s+"), "-")
@@ -122,38 +139,70 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf<Poem?>(null) }
-    var busy by remember { mutableStateOf<String?>(null) }
+    // Owner 2026-12-13 ("hepsi soluk oluyor", "hangisini okuduğu belli değil", "kaydetme seçeneği çıkmadı"): reading and
+    // importing are separate; only the poem being read shows progress; a bar shows the saved file with play/share.
+    var busy by remember { mutableStateOf<String?>(null) }      // reading status line
+    var reading by remember { mutableStateOf<Poem?>(null) }
+    var readStep by remember { mutableStateOf("") }
+    var importing by remember { mutableStateOf<String?>(null) }
+    var importNote by remember { mutableStateOf<String?>(null) }
+    var lastSaved by remember { mutableStateOf<Pair<String, Uri>?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var savedMap by remember { mutableStateOf(SavedPoems.load(context)) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Tümü") }
     var imported by remember { mutableStateOf(ImportedPoems.load(context)) }
     val all = remember(imported) { POEMS + imported }
     val categories = remember(all) { listOf("Tümü") + (POEM_CATEGORIES.drop(1) + all.map { it.category }).distinct().filter { c -> all.any { it.category == c } } }
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || busy != null) return@rememberLauncherForActivityResult
-        busy = "Şiir dosyası okunuyor…"
+    // Owner 2026-12-13 ("Tek seferde sadece bir"): several files at once, read one after another.
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || importing != null) return@rememberLauncherForActivityResult
         scope.launch {
+            var added = 0
+            val failed = mutableListOf<String>()
             try {
-                val got = withContext(Dispatchers.IO) { parsePoemFile(context, token, uri) }
-                val merged = (imported + got).distinctBy { it.title + "|" + it.text.take(80) }
-                withContext(Dispatchers.IO) { ImportedPoems.save(context, merged) }
-                imported = merged
-                Toast.makeText(context, "${got.size} şiir eklendi", Toast.LENGTH_LONG).show()
-            } catch (e: ApiException) {
-                if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "Dosya okunamadı", Toast.LENGTH_LONG).show()
-            } finally { busy = null }
+                uris.forEachIndexed { i, uri ->
+                    importing = "Şiir dosyası okunuyor ${i + 1}/${uris.size}…"
+                    try {
+                        val got = withContext(Dispatchers.IO) { parsePoemFile(context, token, uri) }
+                        val merged = (imported + got).distinctBy { it.title + "|" + it.text.take(80) }
+                        withContext(Dispatchers.IO) { ImportedPoems.save(context, merged) }
+                        added += merged.size - imported.size
+                        imported = merged
+                    } catch (e: ApiException) {
+                        if (e.status == 401) { onAuthLoss(); return@launch }
+                        failed += (e.message ?: "hata")
+                    } catch (e: Exception) {
+                        failed += (e.message ?: "hata")
+                    }
+                }
+                val msg = "$added şiir eklendi" + if (failed.isNotEmpty()) " · ${failed.size} dosya okunamadı: ${failed.first()}" else ""
+                importNote = msg
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            } finally { importing = null }
         }
     }
     var ownText by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
 
+    fun play(uri: Uri) {
+        player?.release()
+        player = MediaPlayer().apply {
+            setDataSource(context, uri)
+            setOnCompletionListener { playing = false }
+            prepare(); start()
+        }
+        playing = true
+    }
+
     fun read(p: Poem) {
-        if (busy != null) return
+        reading?.let { if (it != p) Toast.makeText(context, "Önce “${it.title}” bitsin", Toast.LENGTH_SHORT).show(); return }
         val pieces = poemChunks(p.text, 450)
-        busy = "Sesin hazırlanıyor… (ilk seferde 1-2 dk sürebilir) 0/${pieces.size}"
+        reading = p
+        readStep = "0/${pieces.size}"
+        busy = "“${p.title}” · sesin hazırlanıyor (ilk seferde 1-2 dk) 0/${pieces.size}"
         scope.launch {
             try {
                 val audio = withContext(Dispatchers.IO) {
@@ -161,22 +210,19 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     pieces.forEachIndexed { i, t ->
                         val b = readPiece(token, t)
                         out.write(if (i == 0) b else stripId3(b))
-                        withContext(Dispatchers.Main) { busy = "Sesinle okunuyor ${i + 1}/${pieces.size}" }
+                        withContext(Dispatchers.Main) { readStep = "${i + 1}/${pieces.size}"; busy = "“${p.title}” · sesinle okunuyor ${i + 1}/${pieces.size}" }
                     }
                     out.toByteArray()
                 }
                 val uri = withContext(Dispatchers.IO) { saveToMusic(context, fileName(p), audio) }
-                Toast.makeText(context, "Kaydedildi: Müzik/APEX", Toast.LENGTH_LONG).show()
-                player?.release()
-                player = MediaPlayer().apply {
-                    setDataSource(context, uri); setOnCompletionListener { it.release(); if (player === it) player = null }
-                    prepare(); start()
-                }
+                savedMap = SavedPoems.put(context, p, uri)
+                lastSaved = p.title to uri
+                play(uri)
             } catch (e: ApiException) {
                 if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Okunamadı", Toast.LENGTH_LONG).show()
-            } finally { busy = null }
+            } finally { busy = null; reading = null; readStep = "" }
         }
     }
 
@@ -197,7 +243,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 Button(onClick = {
                     val t = ownText.trim()
                     if (t.isNotEmpty()) read(Poem(t.lineSequence().first().take(40), "Kendi metnin", t))
-                }, enabled = busy == null && ownText.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+                }, enabled = reading == null && ownText.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku ve kaydet", fontSize = 16.sp) }
             } else if (p == null) {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
@@ -216,18 +262,18 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     item {
                         Row(
                             Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp))
-                                .clickable(enabled = busy == null) { picker.launch(arrayOf("text/plain", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
+                                .clickable(enabled = importing == null) { picker.launch(arrayOf("text/plain", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text("＋ Şiir dosyası ekle", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                Text(if (imported.isEmpty()) "Şiir kitabı ya da listesi: .txt, .pdf, .docx" else "Dosyalardan ${imported.size} şiir eklendi",
+                                Text(importing ?: importNote ?: if (imported.isEmpty()) "Şiir kitabı ya da listesi: .txt, .pdf, .docx (birden fazla seçebilirsin)" else "Dosyalardan ${imported.size} şiir eklendi",
                                     color = TextMuted, fontSize = 13.sp)
                             }
                             if (imported.isNotEmpty()) TextButton(onClick = {
                                 ImportedPoems.save(context, emptyList()); imported = emptyList(); category = "Tümü"
-                            }, enabled = busy == null) { Text("Temizle", color = TextMuted) }
+                            }, enabled = importing == null) { Text("Temizle", color = TextMuted) }
                         }
                     }
                     item {
@@ -250,7 +296,17 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 Text(poem.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 Text(poem.poet, color = TextMuted, fontSize = 13.sp)
                             }
-                            Button(onClick = { read(poem) }, enabled = busy == null, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku") }
+                            val saved = savedMap[SavedPoems.key(poem)]
+                            if (saved != null && reading != poem) TextButton(onClick = { lastSaved = poem.title to saved; runCatching { play(saved) }.onFailure {
+                                savedMap = SavedPoems.remove(context, poem); Toast.makeText(context, "Kayıt bulunamadı, yeniden oku", Toast.LENGTH_SHORT).show() } }) {
+                                Text("▶ Dinle", color = AccentBlue)
+                            }
+                            Button(onClick = { read(poem) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) {
+                                if (reading == poem) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp)); Text(readStep)
+                                } else Text("Oku")
+                            }
                         }
                     }
                 }
@@ -258,13 +314,35 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 Text(p.poet, color = TextMuted, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
                 Text(p.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp,
                     modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp))
-                Button(onClick = { read(p) }, enabled = busy == null, modifier = Modifier.fillMaxWidth().height(52.dp),
+                Button(onClick = { read(p) }, enabled = reading == null, modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku ve kaydet", fontSize = 16.sp) }
             }
             busy?.let {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = AccentBlue, strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp)); Text(it, color = TextMuted, fontSize = 14.sp)
+                }
+            }
+            lastSaved?.let { (title, uri) ->
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp).background(CardColor, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("✓ $title", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("Kaydedildi: Müzik/APEX", color = TextMuted, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        val pl = player
+                        if (playing && pl != null) { pl.pause(); playing = false }
+                        else if (pl != null && !playing && pl.currentPosition > 0 && pl.currentPosition < pl.duration) { pl.start(); playing = true }
+                        else runCatching { play(uri) }
+                    }) { Text(if (playing) "Durdur" else "Oynat", color = AccentBlue) }
+                    TextButton(onClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("audio/mpeg")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(android.content.Intent.createChooser(send, "Şiiri paylaş"))
+                    }) { Text("Paylaş", color = AccentBlue) }
                 }
             }
         }

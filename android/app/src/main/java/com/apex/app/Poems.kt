@@ -5,14 +5,20 @@ internal data class Poem(val title: String, val poet: String, val text: String, 
     val category: String get() = when {
         cat.isNotBlank() -> cat
         poet == "Yunus Emre" -> "Tasavvuf"
-        poet == "Fuzuli" || poet == "Nedim" -> "Divan"
-        poet == "Ahmet Haşim" -> "Aşk ve Doğa"
-        poet == "Kendi metnin" -> "Kendi"
+        title.startsWith("Su Kasidesi") -> "Dini"
+        poet == "Fuzuli" -> "Gazel"
+        poet == "Nedim" -> "Aşk"
+        poet == "Ahmet Haşim" -> "Doğa"
+        title.startsWith("Vatan") -> "Vatan"
+        poet == "Kendi metnin" -> "Diğer"
         else -> "Milli"
     }
 }
 
-internal val POEM_CATEGORIES = listOf("Tümü", "Milli", "Tasavvuf", "Divan", "Aşk ve Doğa")
+// Owner's design 2026-12-13: 16 picture tiles (first = all poems); categories outside the list count as "Diğer".
+internal val POEM_CATEGORIES = listOf("Tümü", "Milli", "Aşk", "Tasavvuf", "Doğa", "Vatan", "Şehir", "Ayrılık",
+    "Hiciv", "Çocuk", "Dini", "Serbest", "Gazel", "Rubai", "Ağıt", "Diğer")
+internal fun Poem.tile(): String = if (category in POEM_CATEGORIES) category else "Diğer"
 
 /** Poems the owner imported from his own files (`POST /poems/parse`), kept in filesDir/siirler.json. */
 internal object ImportedPoems {

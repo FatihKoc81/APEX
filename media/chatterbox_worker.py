@@ -75,11 +75,22 @@ class Worker:
 
             self.model.conds = self.conds[msg["id"]]
             rate, audio = self.model.sr, []
-            for chunk in self.split(msg["text"]):
-                wav = self.model.generate(chunk, language_id="tr")
+            # Şiir (sahip 2026-12-13: "hızlı okuyor, duygusuz"): her dize ayrı, kendi duraklamasıyla ve daha duygulu/yavaş
+            # ayarla seslendirilir. "lines" = [[dize, sonrasındaki sessizlik sn], ...]; "style" = generate ayarları.
+            style = {k: float(v) for k, v in (msg.get("style") or {}).items() if k in ("exaggeration", "cfg_weight", "temperature")}
+            pieces = [(str(t), float(g)) for t, g in msg["lines"]] if msg.get("lines") else \
+                [(c, GAP_SECONDS) for c in self.split(msg["text"])]
+            for chunk, gap in pieces:
+                if not chunk.strip():
+                    audio.append(np.zeros(int(rate * gap), dtype=np.float32))
+                    continue
+                try:
+                    wav = self.model.generate(chunk, language_id="tr", **style)
+                except TypeError:
+                    wav = self.model.generate(chunk, language_id="tr")
                 audio.append(np.asarray(wav.squeeze(0).cpu().numpy() if hasattr(wav, "cpu") else wav,
                                         dtype=np.float32).ravel())
-                audio.append(np.zeros(int(rate * GAP_SECONDS), dtype=np.float32))
+                audio.append(np.zeros(int(rate * gap), dtype=np.float32))
             if not audio:
                 audio = [np.zeros(int(rate * 0.2), dtype=np.float32)]
             return {"ok": True, "seconds": write_wav(msg["dst"], np.concatenate(audio), rate)}

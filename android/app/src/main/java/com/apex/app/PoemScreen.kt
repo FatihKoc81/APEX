@@ -49,7 +49,7 @@ import java.util.concurrent.TimeUnit
  * (`POST /voice/read`, piece by piece), joins the MP3 pieces and saves the file to Music/APEX on the phone, then plays it.
  */
 private val uploadHttp by lazy { http.newBuilder().writeTimeout(15, TimeUnit.MINUTES).readTimeout(10, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES).build() }
-private val readHttp by lazy { http.newBuilder().readTimeout(200, TimeUnit.SECONDS).callTimeout(210, TimeUnit.SECONDS).build() }
+private val readHttp by lazy { http.newBuilder().readTimeout(300, TimeUnit.SECONDS).callTimeout(310, TimeUnit.SECONDS).build() }
 
 private fun readPiece(token: String, text: String): ByteArray {
     val req = Request.Builder().url(apiUrl("/voice/read")).header("Authorization", "Bearer $token")
@@ -206,7 +206,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
 
     fun read(p: Poem) {
         reading?.let { if (it != p) Toast.makeText(context, "Önce “${it.title}” bitsin", Toast.LENGTH_SHORT).show(); return }
-        val pieces = poemChunks(p.text, 450)
+        val pieces = poemChunks(p.text, 320)
         reading = p
         readStep = "0/${pieces.size}"
         busy = "“${p.title}” · sesin hazırlanıyor (ilk seferde 1-2 dk) 0/${pieces.size}"

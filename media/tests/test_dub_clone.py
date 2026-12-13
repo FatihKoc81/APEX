@@ -298,6 +298,12 @@ class ChatterboxWorkerTests(unittest.TestCase):
             with _w.open(dst) as f:
                 self.assertEqual((f.getframerate(), f.getnframes()), (100, 2 * (50 + 12)))
             self.assertAlmostEqual(r["seconds"], 1.24)
+            # Poem mode (owner 2026-12-13 "hızlı okuyor, duygusuz"): one generate per line, own pause after each line.
+            n0 = len(m.spoken)
+            r2 = w.handle({"op": "speak", "id": "0", "text": "x", "dst": dst, "lines": [["Bir dize", 1.0], ["İki dize", 2.0]],
+                           "style": {"exaggeration": 0.8, "cfg_weight": 0.3, "bogus": 9}})
+            self.assertEqual(len(m.spoken) - n0, 2)
+            self.assertAlmostEqual(r2["seconds"], 2 * 0.5 + 3.0)
             out = io.StringIO()
             cw.serve(w, ['{"op":"nope"}', "", '{"op":"sig","wav":"x_1"}'], out)
             lines = out.getvalue().splitlines()

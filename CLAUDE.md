@@ -698,6 +698,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner 17:54 (video: the grid was below the fold): the home page fits one screen; 18:54 ("kategorileri bir tık alta al, alttaki boşluğu
   değerlendir, üste en az bir şiir daha"): `homeRows` (2–8) is measured from the real free height (BoxWithConstraints, rows 74 dp) so the
   grid ends at the bottom nav; "Tümünü Gör" still lists all.
+  Reading quality (owner 18:57 "Çok kötü olmuş. Hızlı okuyor. Duygusuz."): Modal `/speak` used to join the poem into one line (all line
+  breaks lost). Now `/voice/read` sends `style: "siir"` → `voice_app.poem_lines` keeps every line (0.8 s pause after a line, 1.6 s after a
+  stanza), `chatterbox_worker` voices each line separately with `exaggeration 0.8, cfg_weight 0.3, temperature 0.75` (more emotion,
+  slower pace) and the MP3 gets `atempo=0.92`; app pieces ≤ 320 chars, timeouts 240 s server / 300 s app. Not yet heard on the device.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

@@ -43,6 +43,7 @@ before(async () => {
       if (modal.slow) return new Promise((_r, rej) => init.signal.addEventListener("abort", () => rej(new Error("abort"))));
       if (modal.lost) return new Response("yok", { status: 409 });
       const fmt = JSON.parse(init.body).format;
+      (modal as any).lastStyle = JSON.parse(init.body).style;
       return new Response(Buffer.from(fmt === "wav" ? "RIFFwav" : "ID3own"), { headers: { "content-type": "audio/mpeg" } });
     }
     if (url.endsWith("/audio/speech")) return new Response(Buffer.from("ID3openai"));
@@ -99,6 +100,7 @@ test("Ş: poems are read only in the owner's voice, never OpenAI", async () => {
   assert.equal(ok.status, 200);
   assert.equal(ok.headers.get("x-apex-voice"), "own");
   assert.equal(Buffer.from(await ok.arrayBuffer()).toString(), "ID3own");
+  assert.equal((modal as any).lastStyle, "siir");   // poems: line by line, slower, more emotion
   assert.equal((await post("")).status, 400);
   process.env.APEX_VOICE_READ_TIMEOUT_MS = "200";
   modal.slow = true;

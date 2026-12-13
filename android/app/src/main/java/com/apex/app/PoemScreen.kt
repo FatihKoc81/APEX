@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -141,7 +142,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     val t = ownText.trim()
                     if (t.isNotEmpty()) read(Poem(t.lineSequence().first().take(40), "Kendi metnin", t))
                 }, enabled = busy == null && ownText.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku ve kaydet", fontSize = 16.sp) }
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku ve kaydet", fontSize = 16.sp) }
             } else if (p == null) {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
                     placeholder = { Text("Şiir ya da şair ara", color = TextMuted) },
@@ -169,7 +170,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 Text(poem.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 Text(poem.poet, color = TextMuted, fontSize = 13.sp)
                             }
-                            Button(onClick = { read(poem) }, enabled = busy == null, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku") }
+                            Button(onClick = { read(poem) }, enabled = busy == null, colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku") }
                         }
                     }
                 }
@@ -178,7 +179,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 Text(p.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp,
                     modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp))
                 Button(onClick = { read(p) }, enabled = busy == null, modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)) { Text("Oku ve kaydet", fontSize = 16.sp) }
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White)) { Text("Oku ve kaydet", fontSize = 16.sp) }
             }
             busy?.let {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {

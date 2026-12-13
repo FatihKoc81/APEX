@@ -184,6 +184,65 @@ Bir sen ü bir ben ü bir de mutrib-i pakize-eda,
 Gayrı yaranı bu günlük edip ey şuh feda,
 Gidelim serv-i revanım yürü Sadabad'a.
 """),
+    Poem("Çanakkale Şehitlerine (ilk bölüm)", "Mehmet Akif Ersoy", """
+Şu Boğaz harbi nedir? Var mı ki dünyada eşi?
+En kesif orduların yükleniyor dördü beşi,
+Tepeden yol bularak geçmek için Marmara'ya,
+Kaç donanmayla sarılmış ufacık bir karaya.
+
+Ne hayasızca tehaşşüd ki ufuklar kapalı!
+Nerde gösterdiği vahşetle "Bu: Bir Avrupalı!"
+Dedirir yırtıcı, his yoksulu, sırtlan kümesi,
+Varsa gelmiş, açılıp mahbesi, yahud kafesi!
+"""),
+    Poem("Merdiven", "Ahmet Haşim", """
+Ağır ağır çıkacaksın bu merdivenlerden,
+Eteklerinde güneş rengi bir yığın yaprak,
+Ve bir zaman bakacaksın semaya ağlayarak...
+
+Sular sarardı... yüzün perde perde solmakta,
+Kızıl havaları seyret ki akşam olmakta...
+
+Eğilmiş arza, kanar, muttasıl kanar güller;
+Durur alev gibi dallarda kanlı bülbüller,
+Sular mı yandı? Neden tunca benziyor mermer?
+
+Bu bir lisan-ı hafi, belki ruha dolmakta...
+Kızıl havaları seyret ki akşam olmakta...
+"""),
+    Poem("Vatan (ilk kıta)", "Ziya Gökalp", """
+Bir ülke ki camiinde Türkçe ezan okunur,
+Köylü anlar manasını namazdaki duanın;
+Bir ülke ki mektebinde Türkçe Kur'an okunur,
+Küçük büyük herkes bilir buyruğunu Hüda'nın;
+Ey Türkoğlu, işte senin orasıdır vatanın!
+"""),
+    Poem("Cenge Giderken (ilk kıta)", "Mehmet Emin Yurdakul", """
+Ben bir Türk'üm; dinim, cinsim uludur;
+Sinem, özüm ateş ile doludur.
+İnsan olan vatanının kuludur;
+Türk evladı evde durmaz; giderim.
+"""),
+    Poem("Hürriyet Kasidesi (seçme beyitler)", "Namık Kemal", """
+Görüp ahkam-ı asrı münharif sıdk u selametten,
+Çekildik izzet ü ikbal ile bab-ı hükümetten.
+
+Felek her türlü esbab-ı cefasın toplasın gelsin,
+Dönersem kahbeyim millet yolunda bir azimetten.
+
+Ne mümkün zulm ile bidad ile imha-yı hürriyet,
+Çalış idraki kaldır muktedirsen ademiyetten.
+"""),
+    Poem("Su Kasidesi (ilk beyitler)", "Fuzuli", """
+Saçma ey göz eşkden gönlümdeki odlara su,
+Kim bu denlü dutuşan odlara kılmaz çare su.
+
+Ab-gundur günbed-i devvar rengi bilmezem,
+Ya muhit olmuş gözümden günbed-i devvare su.
+
+Zevk-i tiğından aceb yoh olsa gönlüm çak çak,
+Kim mürur ilen bırakır rahneler divare su.
+"""),
 ).map { it.copy(text = it.text.trim()) }
 
 /** Splits a poem at stanza breaks into pieces of at most [max] characters (the server reads ≤ 1500 per call). */

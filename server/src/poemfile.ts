@@ -136,10 +136,80 @@ export function splitPoems(text: string, defaultCategory = "Dosyadan"): ParsedPo
   return out;
 }
 
+export const BOOK_CATEGORY = "Sesli Kitap";
+
+/** Prose (a book or a book summary) rather than verse: most text sits in long lines or long paragraphs. */
+export function isProse(text: string): boolean {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && !PAGE_NO.test(l));
+  if (lines.length < 3) return false;
+  const chars = lines.reduce((n, l) => n + l.length, 0);
+  const long = lines.filter(l => l.length >= 70).reduce((n, l) => n + l.length, 0);
+  const sentences = (text.match(/[.!?…](\s|$)/g) || []).length;
+  return long / chars >= 0.45 || (chars / lines.length >= 60 && sentences >= lines.length * 0.5);
+}
+
+const CHAPTER = /^\s*((\d{1,3}|[IVXLC]{1,6})[.)]\s+\S.{0,60}|(bölüm|kısım|chapter|part)\s*[\d\wİIVX]*[:.\-–]?\s*.{0,60}|(giriş|önsöz|sonsöz|sonuç|özet)\s*[:.]?\s*.{0,40})$/i;
+
+/** Re-flows PDF lines into paragraphs: a line break inside a sentence is a soft wrap, a blank line or a finished
+ *  sentence followed by a capital starts a new paragraph. */
+export function reflow(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const l = raw.trim();
+    // A blank line ends a paragraph only after a finished sentence (PDF page breaks fall mid-sentence).
+    if (!l || PAGE_NO.test(l)) { if (!l && cur && /[.!?…:"”»)]$/.test(cur)) { out.push(cur); cur = ""; } continue; }
+    if (cur && /-$/.test(cur) && /^\p{Ll}/u.test(l)) { cur = cur.slice(0, -1) + l; continue; }   // hyphenated word
+    if (l.length <= 70 && (CHAPTER.test(l) || (isCapsTitle(l) && l.split(" ").length <= 8))) {   // a heading stands alone
+      if (cur) out.push(cur);
+      out.push(l); cur = ""; continue;
+    }
+    cur = cur ? cur + " " + l : l;
+  }
+  if (cur) out.push(cur);
+  return out.map(p => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+/** Splits a book into chapters (headings "Bölüm 3", "1. …", "GİRİŞ" or ALL-CAPS lines); without headings into
+ *  ~6000-character parts at paragraph ends. Text is never rewritten. */
+export function splitBook(text: string, title: string): ParsedPoem[] {
+  const paras = reflow(text);
+  const chapters: { title: string; paras: string[] }[] = [];
+  let cur: { title: string; paras: string[] } | null = null;
+  for (const p of paras) {
+    const heading = p.length <= 70 && (CHAPTER.test(p) || (isCapsTitle(p) && p.split(" ").length <= 8));
+    if (heading) { cur = { title: p.replace(/[.:]$/, ""), paras: [] }; chapters.push(cur); continue; }
+    if (!cur) { cur = { title: "", paras: [] }; chapters.push(cur); }
+    cur.paras.push(p);
+  }
+  const usable = chapters.filter(c => c.paras.join(" ").length >= 200);
+  const MAX = Number(process.env.BOOK_PART_CHARS) || 6000;
+  const parts: { title: string; text: string }[] = [];
+  const src = usable.length >= 2 ? usable : [{ title: "", paras }];
+  for (const c of src) {
+    let buf: string[] = [], n = 0, k = 1;
+    const flush = () => { if (buf.length) parts.push({ title: c.title + (n > 0 && k > 1 ? ` (${k})` : ""), text: buf.join("\n\n") }); buf = []; };
+    for (const p of c.paras) {
+      if (buf.length && buf.join("").length + p.length > MAX) { flush(); k++; n++; }
+      buf.push(p);
+    }
+    flush();
+  }
+  return parts.map((p, i) => ({
+    title: `${title} — ${p.title || `Bölüm ${i + 1}`}`.slice(0, 90),
+    poet: title, category: BOOK_CATEGORY, text: p.text,
+  }));
+}
+
 export async function parsePoemFile(buf: Buffer, name: string, mimeType: string): Promise<ParsedPoem[]> {
   if (!buf.length) throw new PoemFileError(400, "empty", "Dosya boş");
   const text = await fileText(buf, name, mimeType);
   const base = name.replace(/\.[^.]+$/, "").trim().slice(0, 40) || "Dosyadan";
+  // Owner 2026-12-13: "Kitapsa kitap gibi okusun" — prose files become audiobook chapters, not poems.
+  if (isProse(text)) {
+    const book = splitBook(text, base.replace(/[_-]+/g, " ").trim());
+    if (book.length) return book;
+  }
   const poems = splitPoems(text, base);
   if (!poems.length) throw new PoemFileError(422, "no_poems", "Dosyada şiir bulunamadı");
   return poems;

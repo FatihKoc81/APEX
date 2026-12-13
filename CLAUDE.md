@@ -704,6 +704,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   breaks lost). Now `/voice/read` sends `style: "siir"` → `voice_app.poem_lines` keeps every line (0.8 s pause after a line, 1.6 s after a
   stanza), `chatterbox_worker` voices each line separately with `exaggeration 0.8, cfg_weight 0.3, temperature 0.75` (more emotion,
   slower pace) and the MP3 gets `atempo=0.92`; app pieces ≤ 320 chars, timeouts 240 s server / 300 s app. Not yet heard on the device.
+  Audiobooks (owner 20:31: "özet sesli kitap … PDF olarak ekleyeceğim. Kitapsa kitap gibi okusun"): `/poems/parse` detects prose
+  (`isProse`: long lines / sentences) → `splitBook` re-flows PDF lines into paragraphs (hyphens, page breaks, page numbers) and splits
+  at headings (Bölüm/Chapter/1./GİRİŞ/ALL-CAPS) or ~6000 chars (`BOOK_PART_CHARS`); items get category "Sesli Kitap", title
+  "<kitap> — <bölüm>". The app reads them in 700-char pieces with `style: "kitap"` → `voice_app.book_lines` (sentence by sentence,
+  0.35 s / 0.9 s after a paragraph, exaggeration 0.55, cfg 0.4, no atempo). Home: newest imports first, gold "Sesli Kitap (N)" pill
+  beside "Kategoriler"; Ana Sayfa tab resets filters/search. No AI summarising (owner brings summary PDFs).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

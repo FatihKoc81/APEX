@@ -10,7 +10,7 @@ process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
 
 const { createApp } = await import("../src/app.js");
-const { splitPoems } = await import("../src/poemfile.js");
+const { splitPoems, isProse, splitBook, parsePoemFile } = await import("../src/poemfile.js");
 
 const BOOK = `# Aşk
 Şair: Yunus Emre
@@ -91,4 +91,21 @@ test("POST /poems/parse reads .txt and .docx", async () => {
 
   const none = await post("tek", "a.txt", "text/plain");
   assert.equal(none.status, 422);
+});
+
+test("prose files become audiobook chapters, read as a book", async () => {
+  const sentence = "Bu kitap, insanın kendi yolunu bulması üzerine yazılmış kısa ve sade bir özettir ve okura yol gösterir.";
+  const book = ["GİRİŞ", "", `${sentence} ${sentence}`, `${sentence}`, "", "12", "", "Bölüm 1: Yolculuk", "",
+    `${sentence} Yazar burada ilk adımı anlatır ve satır sonunda kelime bölün-`, "mez; cümle sayfa sonunda", "", "devam eder. " + sentence,
+    "", "Bölüm 2: Dönüş", "", `${sentence} ${sentence} ${sentence}`].join("\n");
+  assert.ok(isProse(book));
+  assert.ok(!isProse("Ben yürürüm yane yane\nAşk boyadı beni kane\nNe akilem ne divane\nGel gör beni aşk neyledi"));
+  const parts = splitBook(book, "Yol");
+  assert.deepEqual(parts.map(p => p.title), ["Yol — GİRİŞ", "Yol — Bölüm 1: Yolculuk", "Yol — Bölüm 2: Dönüş"]);
+  assert.ok(parts.every(p => p.category === "Sesli Kitap" && p.poet === "Yol"));
+  assert.match(parts[1].text, /bölünmez; cümle sayfa sonunda devam eder\./);   // hyphen + page break joined
+  assert.ok(!parts.some(p => /\b12\b/.test(p.text)));
+  const viaFile = await parsePoemFile(Buffer.from(book), "Yol_Ozet.txt", "text/plain");
+  assert.equal(viaFile[0].category, "Sesli Kitap");
+  assert.equal(viaFile[0].poet, "Yol Ozet");
 });

@@ -295,7 +295,13 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     val listing = tab == 3 || tab == 4 || category != "Tümü" || q.isNotEmpty() || showAll
                     val base = when (tab) { 3 -> all.filter { PoemFavorites.key(it) in favs }; 4 -> all.filter { SavedPoems.key(it) in savedMap }; else -> all }
                     val shown = base.filter { (category == "Tümü" || it.tile() == category) && (q.isEmpty() || (it.title + " " + it.poet).lowercase(tr).contains(q)) }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
+                    // Owner 17:54 ("Tek sayfa yap, kategoriler ekranda olsun. Üsttekileri azalt"): the home page fits one screen —
+                    // only as many recent poems as leave room for the whole category grid (≥ 1, ≤ 3).
+                    val conf = androidx.compose.ui.platform.LocalConfiguration.current
+                    val homeRows = (((conf.screenHeightDp - 24 - 86 - 52 - 44 - 44 - 8) - conf.screenWidthDp * 255f / 841f
+                        - ((conf.screenWidthDp - 34) / 2f) * 198f / 389f - 12f - (((conf.screenWidthDp - 38) / 4f) * 113f / 191f) * 4f - 18f) / 66f)
+                        .toInt().coerceIn(1, 3)
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 4.dp)) {
                         item {
                             // Banner = the owner's picture; its three icons get invisible buttons on top.
                             BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(841f / 255f)) {
@@ -367,7 +373,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             item {
                                 val title = when { tab == 3 -> "Favoriler"; tab == 4 -> "İndirilenler"; category != "Tümü" -> category
                                     q.isNotEmpty() -> "Arama sonuçları"; showAll -> "Tüm Şiirler"; else -> "Son Eklenen Şiirler" }
-                                Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(androidx.compose.material.icons.Icons.Outlined.HistoryEdu, null, tint = SiirGold, modifier = Modifier.size(28.dp))
                                     Spacer(Modifier.width(10.dp))
                                     Text(title, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -375,7 +381,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                     else if (tab == 0) TextButton(onClick = { showAll = true }) { Text("Tümünü Gör  ›", color = SiirGold, fontSize = 15.sp) }
                                 }
                             }
-                            val rows = if (listing) shown else all.take(5)
+                            val rows = if (listing) shown else all.take(homeRows)
                             if (rows.isEmpty()) item {
                                 Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
                                     color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
@@ -513,7 +519,7 @@ private fun SectionTitle(t: String) {
 
 @Composable
 private fun CategoryTitle() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
         Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SiirGold, Color.Transparent))))

@@ -91,3 +91,19 @@ test("runner gets dub lines in the owner's voice through its link", async () => 
   assert.equal(Buffer.from(await r.arrayBuffer()).toString(), "RIFFwav");
   assert.equal((await realFetch(`${base}/dub/voice/${"0".repeat(32)}/speak`, { method: "POST", headers: { "content-type": "application/json" }, body: "{\"text\":\"x\"}" })).status, 404);
 });
+
+test("Ş: poems are read only in the owner's voice, never OpenAI", async () => {
+  modal.slow = false; modal.lost = false;
+  const post = (text: string) => realFetch(`${base}/voice/read`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ text }) });
+  const ok = await post("Gönlüm hoş gördü.");
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("x-apex-voice"), "own");
+  assert.equal(Buffer.from(await ok.arrayBuffer()).toString(), "ID3own");
+  assert.equal((await post("")).status, 400);
+  process.env.APEX_VOICE_READ_TIMEOUT_MS = "200";
+  modal.slow = true;
+  const cold = await post("Bir dize.");
+  modal.slow = false;
+  assert.equal(cold.status, 504);
+  assert.equal((await cold.json()).code, "own_voice_timeout");
+});

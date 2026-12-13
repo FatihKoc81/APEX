@@ -447,6 +447,23 @@ export function createApp() {
     }
   });
 
+  // Şiir oku (owner 2026-12-13, header "Ş"): the poem is read ONLY in the owner's own cloned voice (APEX Ses on Modal GPU);
+  // no OpenAI fallback, because the point is his voice. Long wait allowed (cold GPU ~1-2 min). The app joins the MP3 pieces.
+  app.post("/voice/read", requireDevice, rateLimit({ name: "voice-read", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz okuma isteği", code: "invalid_request" });
+    if (!ownVoiceConfigured()) return res.status(503).json({ error: "Kendi ses klonun ayarlı değil", code: "own_voice_off" });
+    try {
+      const audio = await speakOwn(text, { timeoutMs: Number(process.env.APEX_VOICE_READ_TIMEOUT_MS) || 180_000 });
+      res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store"); res.setHeader("x-apex-voice", "own");
+      return res.send(audio);
+    } catch (e: any) {
+      warmOwnVoice();
+      if (e instanceof OwnVoiceError) return res.status(e.status).json({ error: "Ses klonun şu an yanıt vermiyor, biraz sonra tekrar dene", code: e.code });
+      return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
+    }
+  });
+
   // Ortak film kütüphanesi: bir kez hazırlanmış filmler herkese açık, ücretsiz (sesleri de depoda).
   app.get("/livedub/library", requireDevice, async (_req, res) => {
     try { return res.json({ films: await listLibrary() }); }

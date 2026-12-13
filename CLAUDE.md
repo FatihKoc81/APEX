@@ -698,6 +698,8 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Owner 17:54 (video: the grid was below the fold): the home page fits one screen; 18:54 ("kategorileri bir tık alta al, alttaki boşluğu
   değerlendir, üste en az bir şiir daha"): `homeRows` (2–8) is measured from the real free height (BoxWithConstraints, rows 74 dp) so the
   grid ends at the bottom nav; "Tümünü Gör" still lists all.
+  20:27 (video, "Sığdır": still ~20 dp of scrolling): the home page is a plain Column, not a LazyColumn — banner, search, cards,
+  header and `homeRows` poems on top, `CategoryGrid(fill)` takes the rest (tile rows weighted), so it never scrolls.
   Reading quality (owner 18:57 "Çok kötü olmuş. Hızlı okuyor. Duygusuz."): Modal `/speak` used to join the poem into one line (all line
   breaks lost). Now `/voice/read` sends `style: "siir"` → `voice_app.poem_lines` keeps every line (0.8 s pause after a line, 1.6 s after a
   stanza), `chatterbox_worker` voices each line separately with `exaggeration 0.8, cfg_weight 0.3, temperature 0.75` (more emotion,

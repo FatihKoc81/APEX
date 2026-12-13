@@ -1,7 +1,17 @@
 package com.apex.app
 
 /** One poem of the "Ş" list. Only works published before 1929 (public domain), so their full text can ship in the app. */
-internal data class Poem(val title: String, val poet: String, val text: String)
+internal data class Poem(val title: String, val poet: String, val text: String) {
+    val category: String get() = when {
+        poet == "Yunus Emre" -> "Tasavvuf"
+        poet == "Fuzuli" || poet == "Nedim" -> "Divan"
+        poet == "Ahmet Haşim" -> "Aşk ve Doğa"
+        poet == "Kendi metnin" -> "Kendi"
+        else -> "Milli"
+    }
+}
+
+internal val POEM_CATEGORIES = listOf("Tümü", "Milli", "Tasavvuf", "Divan", "Aşk ve Doğa")
 
 internal val POEMS = listOf(
     Poem("İstiklal Marşı", "Mehmet Akif Ersoy", """

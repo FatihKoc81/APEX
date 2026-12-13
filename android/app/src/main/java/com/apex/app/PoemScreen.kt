@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -82,6 +83,7 @@ private fun fileName(p: Poem): String {
     return "Siir-$base-${System.currentTimeMillis() / 1000}.mp3"
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> Unit) {
     val context = LocalContext.current
@@ -90,6 +92,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var busy by remember { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("Tümü") }
     var ownText by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
@@ -148,7 +151,14 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     placeholder = { Text("Şiir ya da şair ara", color = TextMuted) },
                     textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 15.sp))
                 val tr = java.util.Locale("tr", "TR")
-                val shown = POEMS.filter { query.isBlank() || (it.title + " " + it.poet).lowercase(tr).contains(query.trim().lowercase(tr)) }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    POEM_CATEGORIES.forEach { c ->
+                        val n = if (c == "Tümü") POEMS.size else POEMS.count { it.category == c }
+                        FilterChip(selected = category == c, onClick = { category = c }, label = { Text("$c ($n)") },
+                            colors = FilterChipDefaults.filterChipColors(labelColor = TextMuted, selectedContainerColor = AccentBlue, selectedLabelColor = Color.White))
+                    }
+                }
+                val shown = POEMS.filter { (category == "Tümü" || it.category == category) && (query.isBlank() || (it.title + " " + it.poet).lowercase(tr).contains(query.trim().lowercase(tr))) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Row(

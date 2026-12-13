@@ -21,7 +21,7 @@ import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dubVideoStream, startDub } from "./dubbing.js";
-import { PoemFileError, parsePoemFile } from "./poemfile.js";
+import { POEM_FILE_MAX_MB, PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { CloneError, cloneConfigured, cloneStatus, convertWithClone, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
@@ -450,7 +450,7 @@ export function createApp() {
 
   // Şiir dosyası (owner 2026-12-13): a poem book/list the owner holds (.txt/.pdf/.docx) → separate poems for the Ş list.
   app.post("/poems/parse", requireDevice, rateLimit({ name: "poems-parse", windowMs: 60 * 60_000, max: 30, key: deviceKey }),
-    express.raw({ type: () => true, limit: "40mb" }), async (req, res) => {
+    express.raw({ type: () => true, limit: `${POEM_FILE_MAX_MB}mb` }), async (req, res) => {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       const mimeType = String(req.headers["content-type"] || "").split(";")[0].trim();
       let name = "";

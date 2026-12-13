@@ -1,8 +1,9 @@
 package com.apex.app
 
 /** One poem of the "Ş" list. Only works published before 1929 (public domain), so their full text can ship in the app. */
-internal data class Poem(val title: String, val poet: String, val text: String) {
+internal data class Poem(val title: String, val poet: String, val text: String, val cat: String = "") {
     val category: String get() = when {
+        cat.isNotBlank() -> cat
         poet == "Yunus Emre" -> "Tasavvuf"
         poet == "Fuzuli" || poet == "Nedim" -> "Divan"
         poet == "Ahmet Haşim" -> "Aşk ve Doğa"
@@ -12,6 +13,20 @@ internal data class Poem(val title: String, val poet: String, val text: String) 
 }
 
 internal val POEM_CATEGORIES = listOf("Tümü", "Milli", "Tasavvuf", "Divan", "Aşk ve Doğa")
+
+/** Poems the owner imported from his own files (`POST /poems/parse`), kept in filesDir/siirler.json. */
+internal object ImportedPoems {
+    private fun file(ctx: android.content.Context) = java.io.File(ctx.filesDir, "siirler.json")
+    fun load(ctx: android.content.Context): List<Poem> = try {
+        val arr = org.json.JSONArray(file(ctx).takeIf { it.exists() }?.readText() ?: "[]")
+        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Poem(it.optString("title"), it.optString("poet"), it.optString("text"), it.optString("category", "Dosyadan")) } }
+    } catch (_: Exception) { emptyList() }
+    fun save(ctx: android.content.Context, poems: List<Poem>) {
+        val arr = org.json.JSONArray()
+        poems.forEach { arr.put(org.json.JSONObject().put("title", it.title).put("poet", it.poet).put("text", it.text).put("category", it.category)) }
+        file(ctx).writeText(arr.toString())
+    }
+}
 
 internal val POEMS = listOf(
     Poem("İstiklal Marşı", "Mehmet Akif Ersoy", """

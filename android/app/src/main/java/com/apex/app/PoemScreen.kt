@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
@@ -77,6 +78,25 @@ private fun saveToMusic(context: Context, name: String, data: ByteArray): Uri {
     return uri
 }
 
+/** Sends a poem file to `POST /poems/parse` and returns its poems. */
+private fun parsePoemFile(context: Context, token: String, uri: Uri): List<Poem> {
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    var name = "Dosyadan"
+    resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) name = c.getString(0) ?: name }
+    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Dosya açılamadı")
+    if (bytes.size > 40 * 1024 * 1024) throw IllegalStateException("Dosya 40 MB'tan büyük")
+    val req = Request.Builder().url(apiUrl("/poems/parse")).header("Authorization", "Bearer $token")
+        .header("x-apex-name", java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20"))
+        .post(bytes.toRequestBody(mime.toMediaType())).build()
+    return readHttp.newCall(req).execute().use { r ->
+        val raw = r.body?.string() ?: ""
+        if (!r.isSuccessful) throw readError(r.code, raw)
+        val arr = JSONObject(raw).optJSONArray("poems") ?: org.json.JSONArray()
+        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Poem(it.optString("title"), it.optString("poet"), it.optString("text"), it.optString("category", "Dosyadan")) } }
+    }
+}
+
 private fun fileName(p: Poem): String {
     val tr = mapOf('ç' to 'c', 'ğ' to 'g', 'ı' to 'i', 'ö' to 'o', 'ş' to 's', 'ü' to 'u', 'Ç' to 'C', 'Ğ' to 'G', 'İ' to 'I', 'Ö' to 'O', 'Ş' to 'S', 'Ü' to 'U')
     val base = p.title.map { tr[it] ?: it }.joinToString("").replace(Regex("[^A-Za-z0-9 ]"), "").trim().replace(Regex("\\s+"), "-")
@@ -93,6 +113,26 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Tümü") }
+    var imported by remember { mutableStateOf(ImportedPoems.load(context)) }
+    val all = remember(imported) { POEMS + imported }
+    val categories = remember(all) { listOf("Tümü") + (POEM_CATEGORIES.drop(1) + all.map { it.category }).distinct().filter { c -> all.any { it.category == c } } }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || busy != null) return@rememberLauncherForActivityResult
+        busy = "Şiir dosyası okunuyor…"
+        scope.launch {
+            try {
+                val got = withContext(Dispatchers.IO) { parsePoemFile(context, token, uri) }
+                val merged = (imported + got).distinctBy { it.title + "|" + it.text.take(80) }
+                withContext(Dispatchers.IO) { ImportedPoems.save(context, merged) }
+                imported = merged
+                Toast.makeText(context, "${got.size} şiir eklendi", Toast.LENGTH_LONG).show()
+            } catch (e: ApiException) {
+                if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Dosya okunamadı", Toast.LENGTH_LONG).show()
+            } finally { busy = null }
+        }
+    }
     var ownText by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
@@ -152,14 +192,31 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 15.sp))
                 val tr = java.util.Locale("tr", "TR")
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    POEM_CATEGORIES.forEach { c ->
-                        val n = if (c == "Tümü") POEMS.size else POEMS.count { it.category == c }
+                    categories.forEach { c ->
+                        val n = if (c == "Tümü") all.size else all.count { it.category == c }
                         FilterChip(selected = category == c, onClick = { category = c }, label = { Text("$c ($n)") },
                             colors = FilterChipDefaults.filterChipColors(labelColor = TextMuted, selectedContainerColor = AccentBlue, selectedLabelColor = Color.White))
                     }
                 }
-                val shown = POEMS.filter { (category == "Tümü" || it.category == category) && (query.isBlank() || (it.title + " " + it.poet).lowercase(tr).contains(query.trim().lowercase(tr))) }
+                val shown = all.filter { (category == "Tümü" || it.category == category) && (query.isBlank() || (it.title + " " + it.poet).lowercase(tr).contains(query.trim().lowercase(tr))) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp))
+                                .clickable(enabled = busy == null) { picker.launch(arrayOf("text/plain", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("＋ Şiir dosyası ekle", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (imported.isEmpty()) "Şiir kitabı ya da listesi: .txt, .pdf, .docx" else "Dosyalardan ${imported.size} şiir eklendi",
+                                    color = TextMuted, fontSize = 13.sp)
+                            }
+                            if (imported.isNotEmpty()) TextButton(onClick = {
+                                ImportedPoems.save(context, emptyList()); imported = emptyList(); category = "Tümü"
+                            }, enabled = busy == null) { Text("Temizle", color = TextMuted) }
+                        }
+                    }
                     item {
                         Row(
                             Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(14.dp)).clickable { writing = true }.padding(14.dp),

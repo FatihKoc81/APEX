@@ -60,7 +60,7 @@ export function syncOwnVoice(force = false): Promise<boolean> {
 }
 
 /** The owner's voice from the GPU; `format` mp3 (replies) or wav (dub lines). */
-export async function speakOwn(text: string, opts: { format?: "mp3" | "wav"; timeoutMs?: number; ref?: number; style?: "siir" | "kitap" } = {}): Promise<Buffer> {
+export async function speakOwn(text: string, opts: { format?: "mp3" | "wav"; timeoutMs?: number; ref?: number; style?: "siir" } = {}): Promise<Buffer> {
   if (!ownVoiceConfigured()) throw new OwnVoiceError(503, "own_voice_off", "Kendi ses servisi ayarlı değil");
   const call = () => fetch(ownVoiceUrl() + "/speak", {
     method: "POST", headers: { ...auth(), "content-type": "application/json" },

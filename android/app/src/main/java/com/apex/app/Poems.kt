@@ -18,9 +18,7 @@ internal data class Poem(val title: String, val poet: String, val text: String, 
 // Owner's design 2026-12-13: 16 picture tiles (first = all poems); categories outside the list count as "Diğer".
 internal val POEM_CATEGORIES = listOf("Tümü", "Milli", "Aşk", "Tasavvuf", "Doğa", "Vatan", "Şehir", "Ayrılık",
     "Hiciv", "Çocuk", "Dini", "Serbest", "Gazel", "Rubai", "Ağıt", "Diğer")
-/** Audiobooks (owner 2026-12-13: "özet sesli kitap … PDF olarak ekleyeceğim, kitapsa kitap gibi okusun"). */
-internal const val BOOK_CATEGORY = "Sesli Kitap"
-internal fun Poem.tile(): String = if (category in POEM_CATEGORIES || category == BOOK_CATEGORY) category else "Diğer"
+internal fun Poem.tile(): String = if (category in POEM_CATEGORIES) category else "Diğer"
 
 /** Poems the owner imported from his own files (`POST /poems/parse`), kept in filesDir/siirler.json. */
 internal object ImportedPoems {

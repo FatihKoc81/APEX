@@ -192,6 +192,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     }
     var ownText by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf(false) }
+    var songsOpen by remember { mutableStateOf(false) }   // owner 2026-12-15: Şarkılar replaces Sesli Kitap
     DisposableEffect(Unit) { onDispose { player?.release() } }
 
     fun play(uri: Uri) {
@@ -206,9 +207,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
 
     fun read(p: Poem) {
         reading?.let { if (it != p) Toast.makeText(context, "Önce “${it.title}” bitsin", Toast.LENGTH_SHORT).show(); return }
-        // Owner 20:31 ("Kitapsa kitap gibi okusun"): audiobook chapters are read as prose, poems line by line.
-        val book = p.category == "Sesli Kitap"
-        val pieces = poemChunks(p.text, if (book) 700 else 320)
+        val pieces = poemChunks(p.text, 320)
         reading = p
         readStep = "0/${pieces.size}"
         busy = "“${p.title}” · sesin hazırlanıyor (ilk seferde 1-2 dk) 0/${pieces.size}"
@@ -217,7 +216,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                 val audio = withContext(Dispatchers.IO) {
                     val out = ByteArrayOutputStream()
                     pieces.forEachIndexed { i, t ->
-                        val b = readPiece(token, t, if (book) "kitap" else "siir")
+                        val b = readPiece(token, t, "siir")
                         out.write(if (i == 0) b else stripId3(b))
                         withContext(Dispatchers.Main) { readStep = "${i + 1}/${pieces.size}"; busy = "“${p.title}” · sesinle okunuyor ${i + 1}/${pieces.size}" }
                     }
@@ -252,7 +251,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
         runCatching { play(saved) }.onFailure { savedMap = SavedPoems.remove(context, p); Toast.makeText(context, "Kayıt bulunamadı, yeniden oku", Toast.LENGTH_SHORT).show() }
     }
 
-    val back = { if (writing) writing = false else if (open != null) open = null else if (tab != 0) tab = 0 else onDismiss() }
+    val back = { if (songsOpen) songsOpen = false else if (writing) writing = false else if (open != null) open = null else if (tab != 0) tab = 0 else onDismiss() }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
       // Owner: "Aynısı olsun" — the phone's large font scale and system font made everything bigger and wrapped the titles;
       // this screen uses fixed text sizes (fontScale 1) and its own font (Source Sans 3, OFL) like the design.
@@ -261,7 +260,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
         Box(Modifier.fillMaxSize().background(SiirBg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val p = open
-                if (writing || p != null) {
+                if (songsOpen) SongList(onBack = back) else if (writing || p != null) {
                     // Detail / own text: simple dark page in the same colours.
                     Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = back) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
@@ -416,7 +415,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                         Column(Modifier.fillMaxSize()) {
                             bannerBlock(); searchBlock(); cardsBlock(); headerBlock()
                             all.take(homeRows).forEach { poemRow(it) }
-                            CategoryTitle(all.count { it.category == BOOK_CATEGORY }) { category = BOOK_CATEGORY }
+                            CategoryTitle(songs = true) { songsOpen = true }
                             CategoryGrid(all, Modifier.weight(1f).padding(bottom = 6.dp)) { c -> category = c; showAll = c == "Tümü" }
                         }
                     } else
@@ -441,7 +440,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 }
                             }
                         } else if (tab == 2) {
-                            item { CategoryTitle(all.count { it.category == BOOK_CATEGORY }) { category = BOOK_CATEGORY; tab = 0 } }
+                            item { CategoryTitle(songs = true) { songsOpen = true } }
                             item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü"; tab = 0 } }
                         } else {
                             item {
@@ -548,15 +547,15 @@ private fun SectionTitle(t: String) {
 }
 
 @Composable
-private fun CategoryTitle(books: Int = 0, onBooks: () -> Unit = {}) {
+private fun CategoryTitle(songs: Boolean = false, onSongs: () -> Unit = {}) {
     Box(Modifier.fillMaxWidth()) {
-    if (books > 0) Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).height(30.dp)
+    if (songs) Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).height(30.dp)
         .background(Color(0xFF2A2418), RoundedCornerShape(15.dp)).border(1.dp, SiirGold, RoundedCornerShape(15.dp))
-        .clickable(onClick = onBooks).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(androidx.compose.material.icons.Icons.Outlined.Headphones, null, tint = SiirGold, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp)); Text("Sesli Kitap ($books)", color = SiirGold, fontSize = 13.sp)
+        .clickable(onClick = onSongs).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(androidx.compose.material.icons.Icons.Outlined.MusicNote, null, tint = SiirGold, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp)); Text("Şarkılar (1000)", color = SiirGold, fontSize = 13.sp)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = if (books > 0) 16.dp else 40.dp).padding(end = if (books > 0) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (songs) 16.dp else 40.dp).padding(end = if (songs) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
         Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SiirGold, Color.Transparent))))
@@ -599,7 +598,6 @@ private fun categoryIcon(c: String): androidx.compose.ui.graphics.vector.ImageVe
     "Tasavvuf" -> androidx.compose.material.icons.Icons.Outlined.SelfImprovement
     "Divan" -> androidx.compose.material.icons.Icons.Outlined.HistoryEdu
     "Aşk", "Aşk ve Doğa" -> androidx.compose.material.icons.Icons.Outlined.FavoriteBorder
-    BOOK_CATEGORY -> androidx.compose.material.icons.Icons.Outlined.Headphones
     else -> androidx.compose.material.icons.Icons.Outlined.AutoStories
 }
 
@@ -660,5 +658,48 @@ internal object PoemFavorites {
         val cur = load(ctx); val next = if (key(p) in cur) cur - key(p) else cur + key(p)
         ctx.getSharedPreferences("apex_poems", Context.MODE_PRIVATE).edit().putStringSet("favs", next).apply()
         return next
+    }
+}
+
+/** Şarkılar (owner 2026-12-15): the 1000 most-streamed Turkish songs (`Songs`), searchable; ▶ opens Spotify, YouTube a search. */
+@Composable
+private fun SongList(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val songs = remember { Songs.load(context) }
+    var q by remember { mutableStateOf("") }
+    val tr = java.util.Locale("tr", "TR")
+    val needle = q.trim().lowercase(tr)
+    val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
+            Text("En Çok Dinlenen 1000 Türkçe Şarkı", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), singleLine = true,
+            placeholder = { Text("Şarkı ya da sanatçı ara", color = TextMuted) },
+            leadingIcon = { Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMuted) },
+            shape = RoundedCornerShape(24.dp), textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SiirGold, unfocusedBorderColor = SiirLine, cursorColor = SiirGold))
+        Text("Spotify Türkiye listelerinde en çok dinlenenler · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
+            items(shown, key = { it.rank }) { s ->
+                Row(Modifier.fillMaxWidth().clickable { Songs.spotify(context, s) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(40.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { Songs.youtube(context, s) }, modifier = Modifier.size(40.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Outlined.OndemandVideo, "YouTube'da aç", tint = Color(0xFFFF4E45))
+                    }
+                    IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da çal", tint = Color(0xFF1DB954), modifier = Modifier.size(32.dp))
+                    }
+                }
+            }
+        }
     }
 }

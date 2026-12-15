@@ -683,6 +683,29 @@ fun ApexHome() {
         }.start()
     }
 
+    /** 8 evenly spaced frames (≤ 1280 px JPEG) of a video, as image attachments with their time in the name. */
+    fun videoFrames(uri: Uri, fileName: String): JSONArray {
+        val out = JSONArray()
+        val mmr = android.media.MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(activity, uri)
+            val durUs = (mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
+            val n = if (durUs <= 0) 1 else 8
+            for (i in 0 until n) {
+                val t = if (n == 1) 0L else durUs * (2 * i + 1) / (2 * n)
+                var bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                val scale = 1280f / maxOf(bmp.width, bmp.height)
+                if (scale < 1f) bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+                val buf = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, buf)
+                val sec = t / 1_000_000
+                out.put(JSONObject().put("name", "${fileName.substringBeforeLast('.')}_kare${i + 1}_${sec / 60}m${sec % 60}s.jpg")
+                    .put("mimeType", "image/jpeg").put("data", android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP)))
+            }
+        } catch (_: Exception) { } finally { try { mmr.release() } catch (_: Exception) { } }
+        if (out.length() == 0) throw Exception("$fileName videosundan kare alınamadı.")
+        return out
+    }
     fun encodeOne(uri: Uri): JSONArray {
         val attachments = JSONArray()
         val resolver = activity.contentResolver
@@ -710,29 +733,6 @@ fun ApexHome() {
         if (bytes.size > limit) throw Exception("$fileName 50 MB sınırını aşıyor.")
         attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
-    }
-    /** 8 evenly spaced frames (≤ 1280 px JPEG) of a video, as image attachments with their time in the name. */
-    fun videoFrames(uri: Uri, fileName: String): JSONArray {
-        val out = JSONArray()
-        val mmr = android.media.MediaMetadataRetriever()
-        try {
-            mmr.setDataSource(activity, uri)
-            val durUs = (mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
-            val n = if (durUs <= 0) 1 else 8
-            for (i in 0 until n) {
-                val t = if (n == 1) 0L else durUs * (2 * i + 1) / (2 * n)
-                var bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
-                val scale = 1280f / maxOf(bmp.width, bmp.height)
-                if (scale < 1f) bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
-                val buf = java.io.ByteArrayOutputStream()
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, buf)
-                val sec = t / 1_000_000
-                out.put(JSONObject().put("name", "${fileName.substringBeforeLast('.')}_kare${i + 1}_${sec / 60}m${sec % 60}s.jpg")
-                    .put("mimeType", "image/jpeg").put("data", android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP)))
-            }
-        } catch (_: Exception) { } finally { try { mmr.release() } catch (_: Exception) { } }
-        if (out.length() == 0) throw Exception("$fileName videosundan kare alınamadı.")
-        return out
     }
     fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
         val all = JSONArray()

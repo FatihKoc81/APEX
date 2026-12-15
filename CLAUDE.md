@@ -739,6 +739,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Second report the same day ("Sesim hala kısık", cover ran on the new code at 14:06): levels are now set by measured loudness
   (`_lufs`, ffmpeg ebur128): processed vocal (compressor 4:1) → −14 LUFS, music `VOCAL_OVER_MUSIC` (6) dB below and ducked by the vocal
   (`sidechaincompress`), final −11 LUFS + limiter. Checked locally with a 24 dB too-quiet test vocal (→ +33.6 dB, final −11.0 LUFS).
+  Third round ("Daha iyi. Ama daha iyi olsun. Müziği fazla kısmışsın"): music 3 dB under the vocal (was 6), lighter ducking (ratio 2,
+  threshold 0.06); RVC follows the singer's dynamics (`volume_envelope` 0.3) with light autotune (0.35); vocal EQ −2 dB @250 Hz,
+  +3 dB @3.2 kHz, de-esser, compressor 3:1.
 
 - Song records (owner 2026-12-15: "Telefondan sildim. Aynı şarkıya yeniden kayıt yapmak istiyorum. İzin vermiyor. Sil olsun"): the
   song list drops saved marks whose MP3 is gone (`SavedSongs.loadExisting`), and every saved song has a red "Sil" (confirm dialog →

@@ -158,7 +158,7 @@ class Klon:
         open(src, "wb").write(data)
         return open(self._convert(src, work, pitch, index_rate, protect), "rb").read()
 
-    def _convert(self, src: str, work: str, pitch: int, index_rate: float, protect: float) -> str:
+    def _convert(self, src: str, work: str, pitch: int, index_rate: float, protect: float, **extra) -> str:
         vol.reload()
         if not os.path.exists(os.path.join(MODEL_DIR, "model.pth")):
             raise RuntimeError("model yok")
@@ -171,6 +171,7 @@ class Klon:
                                      f0_method="rmvpe", pth_path=os.path.join(MODEL_DIR, "model.pth"),
                                      index_path=os.path.join(MODEL_DIR, "model.index"), export_format="WAV",
                                      embedder_model="contentvec")
+        kw.update(extra)
         kw["audio_input_path"], kw["audio_output_path"] = inp, out
         self.vc.convert_audio(**kw)
         return out
@@ -229,22 +230,25 @@ class Klon:
                 print("Perde:", round(float(np.median(voiced))), "Hz şarkıcı, oran", round(ratio, 2), "→", pitch, flush=True)
         except Exception as e:  # noqa: BLE001
             print("Perde ölçülemedi:", e, flush=True)
-        conv = self._convert(vp, work, pitch, 0.9, 0.4)
+        # Sahip "Daha iyi. Ama daha iyi olsun": şarkıcının ses dinamiği korunur (volume_envelope 0.3), hafif perde düzeltme
+        # (autotune 0.35), çıkıştaki gürültü temizlenir.
+        conv = self._convert(vp, work, pitch, 0.9, 0.4, volume_envelope=0.3, f0_autotune=True, f0_autotune_strength=0.35)
 
         # Sahip 2026-12-15 ikinci kez "Sesim hala kısık": seviye artık ölçülen yüksekliğe (EBU R128) göre sabit: vokal
         # -14 LUFS, müzik VOCAL_OVER_MUSIC dB altında; vokal girince müzik ayrıca kısılır (sidechain), sonuç -11 LUFS.
         vproc, mfix, mixed = (os.path.join(work, n) for n in ("vokal_islem.wav", "muzik_ayar.wav", "karisim.wav"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", conv, "-af",
-                        "aresample=44100,highpass=f=80,acompressor=threshold=-24dB:ratio=4:attack=5:release=100:makeup=2,"
+                        "aresample=44100,highpass=f=80,equalizer=f=250:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.2:g=3,deesser=i=0.4,"
+                        "acompressor=threshold=-24dB:ratio=3:attack=5:release=100:makeup=2,"
                         "aecho=0.85:0.6:45|70:0.10|0.06,aformat=channel_layouts=stereo", vproc], check=True)
         lv, lm = _lufs(vproc), _lufs(mp)
-        over = float(os.environ.get("VOCAL_OVER_MUSIC", "6"))
+        over = float(os.environ.get("VOCAL_OVER_MUSIC", "3"))
         gv, gm = -14.0 - lv, -14.0 - over - lm
         print("Yükseklik: vokal", lv, "müzik", lm, "→ kazanç", round(gv, 1), round(gm, 1), "dB", flush=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", vproc, "-filter_complex",
                         f"[1:a]volume={gv:.2f}dB,asplit=2[v][sc];"
                         f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume={gm:.2f}dB[m0];"
-                        "[m0][sc]sidechaincompress=threshold=0.03:ratio=4:attack=20:release=300[m];"
+                        "[m0][sc]sidechaincompress=threshold=0.06:ratio=2:attack=30:release=350[m];"
                         "[m][v]amix=inputs=2:duration=first:normalize=0", mixed], check=True)
         gf = -11.0 - _lufs(mixed)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mixed, "-af", f"volume={gf:.2f}dB,alimiter=limit=0.95:level=false",

@@ -193,7 +193,9 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     }
     var ownText by remember { mutableStateOf("") }
     var writing by remember { mutableStateOf(false) }
-    var songsOpen by remember { mutableStateOf(false) }   // owner 2026-12-15: Şarkılar replaces Sesli Kitap
+    var songsOpen by remember { mutableStateOf(false) }
+    var songGenre by remember { mutableStateOf("Tümü") }
+    var catSongs by remember { mutableStateOf(false) }   // Kategoriler: Şiir / Şarkı   // owner 2026-12-15: Şarkılar replaces Sesli Kitap
     DisposableEffect(Unit) { onDispose { player?.release() } }
 
     fun play(uri: Uri) {
@@ -245,7 +247,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
         Box(Modifier.fillMaxSize().background(SiirBg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val p = open
-                if (songsOpen) SongList(onBack = back) else if (writing || p != null) {
+                if (songsOpen) SongList(songGenre, onBack = back) else if (writing || p != null) {
                     // Detail / own text: simple dark page in the same colours.
                     Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = back) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
@@ -400,12 +402,14 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             }
                     if (!listing && tab == 0) {
                         // Owner 20:27 ("Sığdır"): the home page never scrolls — fixed parts on top, the category grid takes the rest.
-                        // Owner 2026-12-15 ("son eklenen bölümünü kaldır, orası ve daha aşağısı şarkı şiir karışık olsun").
+                        // Owner 2026-12-15: no "Son Eklenen" header, poems and songs mixed on top; ("Böyle değil. Önceki gibi. Kategoriler
+                        // olsun. Şiir için de, şarkı için de.") the page fits one screen again with the category grid at the bottom.
                         Column(Modifier.fillMaxSize()) {
-                            bannerBlock(); searchBlock(); cardsBlock()
-                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp)) {
-                                items(mixed) { item -> if (item is Poem) poemRow(item) else SongRow(item as Song, songUi, card = true) }
-                            }
+                            bannerBlock(); searchBlock(); cardsBlock(); Spacer(Modifier.height(6.dp))
+                            mixed.take(homeRows).forEach { item -> if (item is Poem) poemRow(item) else SongRow(item as Song, songUi, card = true) }
+                            CategoryTitle(catSongs) { catSongs = it }
+                            if (catSongs) SongCategoryGrid(allSongs, songUi.saved.keys, Modifier.weight(1f).padding(bottom = 6.dp)) { g -> songGenre = g; songsOpen = true }
+                            else CategoryGrid(all, Modifier.weight(1f).padding(bottom = 6.dp)) { c -> category = c; showAll = c == "Tümü" }
                         }
                     } else
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
@@ -429,7 +433,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 }
                             }
                         } else if (tab == 2) {
-                            item { CategoryTitle(songs = true) { songsOpen = true } }
+                            item { CategoryTitle(false) { if (it) { songGenre = "Tümü"; songsOpen = true } } }
                             item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü"; tab = 0 } }
                         } else {
                             item {
@@ -446,7 +450,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             poemRow(poem)
                         }
                             if (!listing && tab == 0) {
-                                item { CategoryTitle() }
+                                item { CategoryTitle(false) { if (it) { songGenre = "Tümü"; songsOpen = true } } }
                                 item { CategoryGrid(all) { c -> category = c; showAll = c == "Tümü" } }
                             }
                         }
@@ -495,7 +499,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             Column(Modifier.weight(1f).fillMaxHeight()
                                 .background(if (sel) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF8A6526), Color(0xFF4A3412)))
                                     else androidx.compose.ui.graphics.SolidColor(Color.Transparent), RoundedCornerShape(18.dp))
-                                .clickable { if (i == 2) { songsOpen = true; return@clickable }; tab = i; if (i == 0) { category = "Tümü"; query = ""; showAll = false; open = null; writing = false } }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                .clickable { if (i == 2) { songGenre = "Tümü"; songsOpen = true; return@clickable }; tab = i; if (i == 0) { category = "Tümü"; query = ""; showAll = false; open = null; writing = false } }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Icon(icon, label, tint = if (sel) Color(0xFFF5C76A) else TextMain, modifier = Modifier.size(24.dp))
                                 Text(label, color = if (sel) Color(0xFFF5E2B8) else TextMain, fontSize = 12.sp, maxLines = 1)
                             }
@@ -538,19 +542,53 @@ private fun SectionTitle(t: String) {
 }
 
 @Composable
-private fun CategoryTitle(songs: Boolean = false, onSongs: () -> Unit = {}) {
-    Box(Modifier.fillMaxWidth()) {
-    if (songs) Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).height(30.dp)
-        .background(Color(0xFF2A2418), RoundedCornerShape(15.dp)).border(1.dp, SiirGold, RoundedCornerShape(15.dp))
-        .clickable(onClick = onSongs).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(androidx.compose.material.icons.Icons.Outlined.MusicNote, null, tint = SiirGold, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp)); Text("Şarkılar (2116)", color = SiirGold, fontSize = 13.sp)
-    }
-    Row(Modifier.fillMaxWidth().padding(horizontal = if (songs) 16.dp else 40.dp).padding(end = if (songs) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
-        Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
+private fun CategoryTitle(songs: Boolean, onKind: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(26.dp).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
+        Text("Kategoriler", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp))
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(SiirGold, Color.Transparent))))
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.height(32.dp).border(1.dp, SiirGold, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
+            listOf(false to "Şiir", true to "Şarkı").forEach { (k, t) ->
+                val on = songs == k
+                Row(Modifier.fillMaxHeight().background(if (on) SiirGold else Color(0xFF2A2418)).clickable { onKind(k) }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (k) androidx.compose.material.icons.Icons.Outlined.MusicNote else androidx.compose.material.icons.Icons.Outlined.MenuBook, null,
+                        tint = if (on) Color(0xFF1B1E27) else SiirGold, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp)); Text(t, color = if (on) Color(0xFF1B1E27) else SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
+}
+
+/** Song categories (`SONG_GENRES`) as coloured tiles, 2 per row; a tap opens the song list filtered to that category. */
+@Composable
+private fun SongCategoryGrid(songs: List<Song>, saved: Set<String>, modifier: Modifier, onPick: (String) -> Unit) {
+    val colors = mapOf("Tümü" to listOf(Color(0xFF8A5A1C), Color(0xFF3A2610)), "Pop" to listOf(Color(0xFFB0306A), Color(0xFF4A1230)),
+        "Rap" to listOf(Color(0xFF3E3E46), Color(0xFF141418)), "Rock & Alternatif" to listOf(Color(0xFF8E2A22), Color(0xFF34100C)),
+        "Arabesk & Fantezi" to listOf(Color(0xFF7A4E9A), Color(0xFF2C1840)), "Elektronik" to listOf(Color(0xFF1E7FA8), Color(0xFF0C2C40)),
+        "Kaydettiklerim" to listOf(Color(0xFF2E8A50), Color(0xFF0E3320)), "Diğer" to listOf(Color(0xFF2E4A7A), Color(0xFF101C33)))
+    Column(modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SONG_GENRES.chunked(2).forEach { row ->
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { g ->
+                    val n = when (g) { "Tümü" -> songs.size; "Kaydettiklerim" -> songs.count { it.spotifyId in saved }; else -> songs.count { it.genre() == g } }
+                    Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(colors.getValue(g))).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                        .clickable { onPick(g) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (g == "Kaydettiklerim") androidx.compose.material.icons.Icons.Filled.Download else androidx.compose.material.icons.Icons.Filled.MusicNote,
+                            null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(if (g == "Tümü") "Tüm Şarkılar" else g, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("($n)", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -744,18 +782,19 @@ internal fun mixPoemsSongs(poems: List<Poem>, songs: List<Song>): List<Any> {
  *  `CoverWorker` takes the song's sound from YouTube, Modal sings it in the owner's voice over the song's own music and the MP3 is
  *  saved to Music/APEX/Şarkılar by itself (notification). A saved song plays on tap; the green button opens Spotify. */
 @Composable
-private fun SongList(onBack: () -> Unit) {
+private fun SongList(genre: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val songs = remember { Songs.load(context) }
     var q by remember { mutableStateOf("") }
     val ui = rememberSongUi()
     val tr = java.util.Locale("tr", "TR")
     val needle = q.trim().lowercase(tr)
-    val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
+    val inGenre = when (genre) { "Tümü" -> songs; "Kaydettiklerim" -> songs.filter { it.spotifyId in ui.saved }; else -> songs.filter { it.genre() == genre } }
+    val shown = if (needle.isEmpty()) inGenre else inGenre.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
-            Text("En Çok Dinlenen Türkçe Şarkılar", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(if (genre == "Tümü") "En Çok Dinlenen Türkçe Şarkılar" else genre, color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), singleLine = true,
             placeholder = { Text("Şarkı ya da sanatçı ara", color = TextMuted) },

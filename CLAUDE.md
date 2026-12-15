@@ -751,6 +751,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   şarkı şiir karışık olsun"): search pill "Şiir, şarkı, şair, sanatçı ara..." finds poems and songs (interleaved, `mixPoemsSongs`); the
   home page under the two cards is one scrolling list of poems and songs alternating (no "Son Eklenen", no category grid there). Song
   tap/save/delete logic shared via `SongUi`/`rememberSongUi`/`SongRow`. CI APK only.
+  Same evening ("Böyle değil. Önceki gibi. Kategoriler olsun. Şiir için de, şarkı için de."): one-screen home again — a few mixed
+  rows (`homeRows`), then "Kategoriler" with a Şiir/Şarkı toggle: poem picture grid, or `SongCategoryGrid` (`SONG_GENRES`: Tüm Şarkılar,
+  Pop, Rap, Rock & Alternatif, Arabesk & Fantezi, Elektronik, Kaydettiklerim, Diğer; genre from the first artist via a hand-made list
+  in `Songs.kt`) → `SongList(genre)`.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

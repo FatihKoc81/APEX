@@ -105,3 +105,31 @@ export async function convertWithClone(audio: Buffer, opts: { pitch?: number; ti
   if (!r.ok) throw new CloneError(502, "clone_failed", `Profesyonel klon HTTP ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
 }
+
+/** Owner 2026-12-15 ("şarkıya bir defa dokunacağım, APEX benim sesimle okuyacak, müziği de şarkıdan alacak, telefona kaydedecek"):
+ *  a song (or a poem recitation) the phone fetched goes to Modal, which separates vocals/music (Demucs), converts the vocals with the
+ *  trained clone and mixes them over the music. Stateless: the job id is Modal's call id, so a Render restart loses nothing. */
+export async function startCover(audio: Buffer): Promise<string> {
+  if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Ses klonu ayarlı değil");
+  const r = await fetch(`${cloneUrl()}/cover/start`, {
+    method: "POST", headers: { ...auth(), "content-type": "application/octet-stream" }, body: new Uint8Array(audio),
+    signal: AbortSignal.timeout(180_000),
+  }).catch(() => null);
+  if (!r) throw new CloneError(504, "clone_timeout", "Ses klonu yanıt vermedi");
+  if (r.status === 409) throw new CloneError(409, "clone_not_trained", "Ses klonun henüz eğitilmedi");
+  if (!r.ok) throw new CloneError(502, "clone_failed", `Ses klonu HTTP ${r.status}`);
+  const id = String(((await r.json().catch(() => ({}))) as any).id || "");
+  if (!/^fc-[A-Za-z0-9]+$/.test(id)) throw new CloneError(502, "clone_failed", "Ses klonu iş kimliği vermedi");
+  return id;
+}
+
+/** null while running, the MP3 when ready. */
+export async function coverResult(id: string): Promise<Buffer | null> {
+  if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Ses klonu ayarlı değil");
+  const r = await fetch(`${cloneUrl()}/cover/result?id=${encodeURIComponent(id)}`, { headers: auth(), signal: AbortSignal.timeout(60_000) })
+    .catch(() => null);
+  if (!r) throw new CloneError(504, "clone_timeout", "Ses klonu yanıt vermedi");
+  if (r.status === 202) return null;
+  if (!r.ok) throw new CloneError(502, "cover_failed", "Şarkı senin sesinle hazırlanamadı");
+  return Buffer.from(await r.arrayBuffer());
+}

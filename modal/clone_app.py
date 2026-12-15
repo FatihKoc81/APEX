@@ -10,6 +10,9 @@ ağırlıklardan ince ayar). Konuşmanın kelimesi, zamanlaması ve tonlaması a
 - POST /train {ids, version, epochs}: eğitimi arka planda başlatır (L4, ~1-2 sa). Model Volume'da kalır (~70 MB).
 - GET /health: {ready, version, status}.
 - POST /convert?pitch=N (ham ses): sahibinin sesine çevrilmiş WAV.
+- POST /cover/start (ham şarkı/şiir sesi) → {id}; GET /cover/result?id=… → 202 sürüyor / 200 MP3 (sahip 2026-12-15: "şarkıya bir defa
+  dokunacağım, APEX benim sesimle okuyacak, müziği de şarkıdan alacak"): Demucs htdemucs vokal/müzik ayırır, vokal bu modelle sahibinin
+  sesine çevrilir (kadın sesi otomatik bir oktav aşağı), müziğin üstüne aynı seviyede karıştırılır.
 Anahtar Heretic ile aynı Modal secret'ı (apex-heretic-key → HERETIC_API_KEY). Kurulum: .github/workflows/clone-modal.yml."""
 import json
 import os
@@ -128,12 +131,16 @@ class Klon:
 
     @modal.method()
     def convert(self, data: bytes, pitch: int, index_rate: float, protect: float) -> bytes:
+        work = tempfile.mkdtemp(prefix="cevir_")
+        src = os.path.join(work, "girdi.bin")
+        open(src, "wb").write(data)
+        return open(self._convert(src, work, pitch, index_rate, protect), "rb").read()
+
+    def _convert(self, src: str, work: str, pitch: int, index_rate: float, protect: float) -> str:
         vol.reload()
         if not os.path.exists(os.path.join(MODEL_DIR, "model.pth")):
             raise RuntimeError("model yok")
-        work = tempfile.mkdtemp(prefix="cevir_")
-        src, inp, out = (os.path.join(work, n) for n in ("girdi.bin", "girdi.wav", "cikti.wav"))
-        open(src, "wb").write(data)
+        inp, out = os.path.join(work, "girdi.wav"), os.path.join(work, "cikti.wav")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "44100", inp], check=True)
         core = _applio()
         if self.vc is None:
@@ -144,7 +151,74 @@ class Klon:
                                      embedder_model="contentvec")
         kw["audio_input_path"], kw["audio_output_path"] = inp, out
         self.vc.convert_audio(**kw)
-        return open(out, "rb").read()
+        return out
+
+    @modal.method()
+    def cover(self, vocals: bytes, music: bytes) -> bytes:
+        """Şarkının vokalini sahibinin sesine çevirir, müziğin üstüne koyar → MP3."""
+        import numpy as np
+        import librosa
+        import soundfile as sf
+        work = tempfile.mkdtemp(prefix="cover_")
+        vp, mp, outp = (os.path.join(work, n) for n in ("vokal.flac", "muzik.flac", "sarki.mp3"))
+        open(vp, "wb").write(vocals)
+        open(mp, "wb").write(music)
+        y, sr = librosa.load(vp, sr=16000, mono=True)
+        # Perde: sahibi erkek; kadın şarkıcının (ortanca F0 > 255 Hz) vokali bir oktav aşağı.
+        pitch = 0
+        try:
+            f0 = librosa.yin(y, fmin=65, fmax=1000, sr=sr, frame_length=1024)
+            rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=256)[0][: len(f0)]
+            voiced = f0[: len(rms)][rms > max(0.02, float(np.percentile(rms, 60)))]
+            if len(voiced) > 50 and float(np.median(voiced)) > 255:
+                pitch = -12
+        except Exception:
+            pass
+        conv = self._convert(vp, work, pitch, 0.75, 0.33)
+        a, _ = sf.read(vp, always_2d=True)
+        b, _ = sf.read(conv, always_2d=True)
+        r_orig = float(np.sqrt(np.mean(a ** 2)) + 1e-9)
+        r_conv = float(np.sqrt(np.mean(b ** 2)) + 1e-9)
+        gain = max(0.25, min(4.0, r_orig / r_conv))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", conv, "-filter_complex",
+                        f"[1:a]aresample=44100,highpass=f=70,volume={gain:.3f},aformat=channel_layouts=stereo[v];"
+                        "[0:a]aresample=44100[m];[m][v]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95",
+                        "-c:a", "libmp3lame", "-b:a", "192k", outp], check=True)
+        return open(outp, "rb").read()
+
+
+# Demucs ayrı imajda (Applio torch 2.11 ister; demucs 4.0.1 torch 2.5'le sorunsuz, dublajda doğrulanmış sürümler).
+sep_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg")
+    .pip_install("torch==2.5.1", "torchaudio==2.5.1", extra_index_url="https://download.pytorch.org/whl/cu121")
+    .pip_install("demucs==4.0.1", "soundfile==0.12.1", "numpy<2")
+    .run_commands("python -c \"from demucs.pretrained import get_model; get_model('htdemucs')\"")
+)
+
+
+@app.cls(image=sep_image, gpu=GPU, scaledown_window=120, timeout=900, max_containers=1)
+class Ayirici:
+    @modal.method()
+    def split(self, data: bytes) -> tuple:
+        work = tempfile.mkdtemp(prefix="ayir_")
+        src, inp = os.path.join(work, "sarki.bin"), os.path.join(work, "sarki.wav")
+        open(src, "wb").write(data)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-t", "600", inp], check=True)
+        subprocess.run([sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-d", "cuda", "-o", work, inp],
+                       check=True)
+        outs = []
+        for stem in ("vocals", "no_vocals"):
+            wav, flac = os.path.join(work, "htdemucs", "sarki", stem + ".wav"), os.path.join(work, stem + ".flac")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, flac], check=True)
+            outs.append(open(flac, "rb").read())
+        return outs[0], outs[1]
+
+
+@app.function(image=modal.Image.debian_slim(python_version="3.11"), timeout=1800)
+def cover_job(data: bytes) -> bytes:
+    vocals, music = Ayirici().split.remote(data)
+    return Klon().cover.remote(vocals, music)
 
 
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]==0.118.0")
@@ -222,5 +296,30 @@ def web():
         pitch = max(-12, min(12, int(float(q.get("pitch", "0")))))
         wav = await Klon().convert.remote.aio(data, pitch, float(q.get("index_rate", "0.75")), float(q.get("protect", "0.33")))
         return Response(wav, media_type="audio/wav", headers={"x-apex-klon-version": m.get("version", "")})
+
+    @api.post("/cover/start")
+    async def cover_start(request: Request):
+        auth(request)
+        if not meta():
+            raise HTTPException(409, "model henüz eğitilmedi")
+        data = await request.body()
+        if len(data) < 4096:
+            raise HTTPException(400, "ses yok")
+        call = await cover_job.spawn.aio(data)
+        return {"id": call.object_id}
+
+    @api.get("/cover/result")
+    async def cover_result(request: Request):
+        auth(request)
+        cid = request.query_params.get("id", "")
+        if not cid.startswith("fc-"):
+            raise HTTPException(400, "kimlik yok")
+        try:
+            mp3 = await modal.FunctionCall.from_id(cid).get.aio(timeout=0)
+        except TimeoutError:
+            return Response('{"state":"running"}', status_code=202, media_type="application/json")
+        except Exception as e:
+            raise HTTPException(500, f"şarkı hazırlanamadı: {str(e)[:200]}")
+        return Response(mp3, media_type="audio/mpeg")
 
     return api

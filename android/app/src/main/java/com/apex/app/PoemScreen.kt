@@ -51,7 +51,7 @@ import java.util.concurrent.TimeUnit
 private val uploadHttp by lazy { http.newBuilder().writeTimeout(15, TimeUnit.MINUTES).readTimeout(10, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES).build() }
 private val readHttp by lazy { http.newBuilder().readTimeout(300, TimeUnit.SECONDS).callTimeout(310, TimeUnit.SECONDS).build() }
 
-private fun readPiece(token: String, text: String, style: String = "siir"): ByteArray {
+internal fun readPiece(token: String, text: String, style: String = "siir"): ByteArray {
     val req = Request.Builder().url(apiUrl("/voice/read")).header("Authorization", "Bearer $token")
         .post(JSONObject().put("text", text).put("style", style).toString().toRequestBody(JSON_TYPE)).build()
     return readHttp.newCall(req).execute().use { r ->
@@ -61,20 +61,20 @@ private fun readPiece(token: String, text: String, style: String = "siir"): Byte
 }
 
 /** MP3 pieces are joined frame-wise; an ID3 tag at the start of a later piece is skipped. */
-private fun stripId3(b: ByteArray): ByteArray {
+internal fun stripId3(b: ByteArray): ByteArray {
     if (b.size < 10 || b[0] != 'I'.code.toByte() || b[1] != 'D'.code.toByte() || b[2] != '3'.code.toByte()) return b
     val size = ((b[6].toInt() and 0x7f) shl 21) or ((b[7].toInt() and 0x7f) shl 14) or ((b[8].toInt() and 0x7f) shl 7) or (b[9].toInt() and 0x7f)
     val start = 10 + size
     return if (start < b.size) b.copyOfRange(start, b.size) else b
 }
 
-private fun saveToMusic(context: Context, name: String, data: ByteArray): Uri {
+internal fun saveToMusic(context: Context, name: String, data: ByteArray, folder: String = "Music/APEX"): Uri {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("Kaydetmek için Android 10 veya üstü gerekli.")
     val resolver = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.Audio.Media.DISPLAY_NAME, name)
         put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
-        put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/APEX")
+        put(MediaStore.Audio.Media.RELATIVE_PATH, folder)
         put(MediaStore.Audio.Media.IS_PENDING, 1)
     }
     val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
@@ -131,10 +131,11 @@ internal object SavedPoems {
         return m
     }
     fun put(ctx: Context, p: Poem, uri: Uri) = store(ctx, load(ctx) + (key(p) to uri))
+    fun putKey(ctx: Context, k: String, uri: Uri) = store(ctx, load(ctx) + (k to uri))
     fun remove(ctx: Context, p: Poem) = store(ctx, load(ctx) - key(p))
 }
 
-private fun fileName(p: Poem): String {
+internal fun fileName(p: Poem): String {
     val tr = mapOf('ç' to 'c', 'ğ' to 'g', 'ı' to 'i', 'ö' to 'o', 'ş' to 's', 'ü' to 'u', 'Ç' to 'C', 'Ğ' to 'G', 'İ' to 'I', 'Ö' to 'O', 'Ş' to 'S', 'Ü' to 'U')
     val base = p.title.map { tr[it] ?: it }.joinToString("").replace(Regex("[^A-Za-z0-9 ]"), "").trim().replace(Regex("\\s+"), "-")
     return "Siir-$base-${System.currentTimeMillis() / 1000}.mp3"
@@ -205,33 +206,17 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
         playing = true
     }
 
+    // Owner 2026-12-15 ("Bi defa yap dediğimde yapıp telefona kaydetsin otomatik"): one tap starts a background job
+    // (`CoverWorker`): the poem's YouTube recitation with its music in the owner's voice, else read from the text; saved by itself.
+    val running by remember { androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }
+        .collectAsState(initial = emptyList())
+    val runningKeys = running.filter { !it.state.isFinished }.flatMap { w -> w.tags.filter { it.startsWith(CoverWorker.TAG + ":") }.map { it.removePrefix(CoverWorker.TAG + ":") } }.toSet()
+    LaunchedEffect(running.count { it.state.isFinished }) { savedMap = SavedPoems.load(context) }
     fun read(p: Poem) {
-        reading?.let { if (it != p) Toast.makeText(context, "Önce “${it.title}” bitsin", Toast.LENGTH_SHORT).show(); return }
-        val pieces = poemChunks(p.text, 320)
-        reading = p
-        readStep = "0/${pieces.size}"
-        busy = "“${p.title}” · sesin hazırlanıyor (ilk seferde 1-2 dk) 0/${pieces.size}"
-        scope.launch {
-            try {
-                val audio = withContext(Dispatchers.IO) {
-                    val out = ByteArrayOutputStream()
-                    pieces.forEachIndexed { i, t ->
-                        val b = readPiece(token, t, "siir")
-                        out.write(if (i == 0) b else stripId3(b))
-                        withContext(Dispatchers.Main) { readStep = "${i + 1}/${pieces.size}"; busy = "“${p.title}” · sesinle okunuyor ${i + 1}/${pieces.size}" }
-                    }
-                    out.toByteArray()
-                }
-                val uri = withContext(Dispatchers.IO) { saveToMusic(context, fileName(p), audio) }
-                savedMap = SavedPoems.put(context, p, uri)
-                lastSaved = p.title to uri
-                play(uri)
-            } catch (e: ApiException) {
-                if (e.status == 401) onAuthLoss() else Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "Okunamadı", Toast.LENGTH_LONG).show()
-            } finally { busy = null; reading = null; readStep = "" }
-        }
+        val k = SavedPoems.key(p)
+        if (k in runningKeys) { Toast.makeText(context, "“${p.title}” hazırlanıyor, bitince kendiliğinden kaydedilecek", Toast.LENGTH_SHORT).show(); return }
+        CoverWorker.enqueue(context, if (p.poet == "Kendi metnin") "text" else "poem", k, p.title, p.poet, p.text)
+        Toast.makeText(context, "“${p.title}” senin sesinle hazırlanıyor; bitince Müzik/APEX'e kaydedilecek", Toast.LENGTH_LONG).show()
     }
 
     // ---- Owner 2026-12-13 16:26 (screenshot "Böyle olsun Ş butonu"): dark-navy + gold design with the owner's banner,
@@ -284,10 +269,10 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                         }
                         Button(onClick = {
                             if (p != null) read(p) else ownText.trim().takeIf { it.isNotEmpty() }?.let { t -> read(Poem(t.lineSequence().first().take(40), "Kendi metnin", t)) }
-                        }, enabled = reading == null && (p != null || ownText.isNotBlank()), modifier = Modifier.fillMaxWidth().height(54.dp),
+                        }, enabled = (p == null || SavedPoems.key(p) !in runningKeys) && (p != null || ownText.isNotBlank()), modifier = Modifier.fillMaxWidth().height(54.dp),
                             shape = RoundedCornerShape(27.dp), colors = ButtonDefaults.buttonColors(containerColor = SiirBlue, contentColor = Color.White)) {
                             Icon(androidx.compose.material.icons.Icons.Outlined.RecordVoiceOver, null); Spacer(Modifier.width(8.dp))
-                            Text("Sesimle oku ve kaydet", fontSize = 16.sp)
+                            Text("Sesimle hazırla ve kaydet", fontSize = 16.sp)
                         }
                     }
                 } else {
@@ -396,9 +381,9 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                         .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1C6FE0), Color(0xFF0F4CA8))), RoundedCornerShape(17.dp))
                                         .border(1.dp, Color(0xFF4A9BFF), RoundedCornerShape(17.dp))
                                         .clickable { read(poem) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (reading == poem) {
+                                        if (SavedPoems.key(poem) in runningKeys) {
                                             CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(6.dp)); Text(readStep, color = Color.White, fontSize = 15.sp)
+                                            Spacer(Modifier.width(6.dp)); Text("Hazırlanıyor", color = Color.White, fontSize = 15.sp)
                                         } else {
                                             Icon(androidx.compose.material.icons.Icons.Outlined.MenuBook, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp)); Text("Oku", color = Color.White, fontSize = 15.sp)
@@ -553,7 +538,7 @@ private fun CategoryTitle(songs: Boolean = false, onSongs: () -> Unit = {}) {
         .background(Color(0xFF2A2418), RoundedCornerShape(15.dp)).border(1.dp, SiirGold, RoundedCornerShape(15.dp))
         .clickable(onClick = onSongs).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(androidx.compose.material.icons.Icons.Outlined.MusicNote, null, tint = SiirGold, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp)); Text("Şarkılar (1000)", color = SiirGold, fontSize = 13.sp)
+        Spacer(Modifier.width(4.dp)); Text("Şarkılar (2157)", color = SiirGold, fontSize = 13.sp)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = if (songs) 16.dp else 40.dp).padding(end = if (songs) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))
@@ -661,113 +646,78 @@ internal object PoemFavorites {
     }
 }
 
-/** Şarkılar (owner 2026-12-15): the 1000 most-streamed Turkish songs (`Songs`), searchable. A tap plays the song inside APEX in
- *  YouTube's embedded player (next song follows when it ends); the green button opens Spotify. */
+/** Şarkılar (owner 2026-12-15): the 2157 most-streamed Turkish songs (`Songs`), searchable. One tap and nothing to watch:
+ *  `CoverWorker` takes the song's sound from YouTube, Modal sings it in the owner's voice over the song's own music and the MP3 is
+ *  saved to Music/APEX/Şarkılar by itself (notification). A saved song plays on tap; the green button opens Spotify. */
 @Composable
 private fun SongList(onBack: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val songs = remember { Songs.load(context) }
     var q by remember { mutableStateOf("") }
-    var current by remember { mutableStateOf<Song?>(null) }
-    var videoId by remember { mutableStateOf<String?>(null) }
-    var finding by remember { mutableStateOf(false) }
-    var retried by remember { mutableStateOf<Song?>(null) }
+    var saved by remember { mutableStateOf(SavedSongs.load(context)) }
+    var playing by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(Unit) { onDispose { player?.release() } }
+    val works by remember { androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }.collectAsState(initial = emptyList())
+    val runningKeys = works.filter { !it.state.isFinished }.flatMap { w -> w.tags.filter { it.startsWith(CoverWorker.TAG + ":") }.map { it.removePrefix(CoverWorker.TAG + ":") } }.toSet()
+    LaunchedEffect(works.count { it.state.isFinished }) { saved = SavedSongs.load(context) }
     val tr = java.util.Locale("tr", "TR")
     val needle = q.trim().lowercase(tr)
     val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
 
-    fun play(s: Song, retry: Boolean = false) {
-        current = s; videoId = null; finding = true
-        scope.launch {
-            try {
-                if (retry) withContext(Dispatchers.IO) { Songs.forgetYoutubeId(context, s) }
-                val id = withContext(Dispatchers.IO) { Songs.youtubeId(context, s) }
-                if (current == s) videoId = id
-            } catch (e: Exception) {
-                if (current == s) { Toast.makeText(context, e.message ?: "Şarkı bulunamadı", Toast.LENGTH_LONG).show(); current = null }
-            } finally { if (current == s || current == null) finding = false }
+    fun stop() { player?.release(); player = null; playing = null }
+    fun tap(s: Song) {
+        val uri = saved[s.spotifyId]
+        if (uri != null) {
+            if (playing == s.spotifyId) { stop(); return }
+            stop()
+            runCatching {
+                player = MediaPlayer().apply { setDataSource(context, uri); setOnCompletionListener { stop() }; prepare(); start() }
+                playing = s.spotifyId
+            }.onFailure { SavedSongs.remove(context, s.spotifyId); saved = SavedSongs.load(context); Toast.makeText(context, "Kayıt bulunamadı, yeniden dokun", Toast.LENGTH_SHORT).show() }
+            return
         }
+        if (s.spotifyId in runningKeys) { Toast.makeText(context, "“${s.title}” hazırlanıyor, bitince kendiliğinden kaydedilecek", Toast.LENGTH_SHORT).show(); return }
+        CoverWorker.enqueue(context, "song", s.spotifyId, s.title, s.artist)
+        Toast.makeText(context, "“${s.title}” senin sesinle hazırlanıyor; bitince Müzik/APEX/Şarkılar'a kaydedilecek", Toast.LENGTH_LONG).show()
     }
-    fun next() { current?.let { c -> songs.getOrNull(c.rank)?.let { play(it) } } }   // rank is 1-based → index of the next song
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
-            Text("En Çok Dinlenen 1000 Türkçe Şarkı", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("En Çok Dinlenen Türkçe Şarkılar", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), singleLine = true,
             placeholder = { Text("Şarkı ya da sanatçı ara", color = TextMuted) },
             leadingIcon = { Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMuted) },
             shape = RoundedCornerShape(24.dp), textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SiirGold, unfocusedBorderColor = SiirLine, cursorColor = SiirGold))
-        Text("Dokun: APEX'te çal · ≡ Sözler (YouTube Music) · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
+        Text("Dokun: senin sesinle hazırlanır ve kaydedilir · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(shown, key = { it.rank }) { s ->
-                val on = current == s
-                Row(Modifier.fillMaxWidth().background(if (on) Color(0xFF1E2636) else Color.Transparent).clickable { play(s) }
+                val busy = s.spotifyId in runningKeys
+                val done = s.spotifyId in saved
+                Row(Modifier.fillMaxWidth().background(if (playing == s.spotifyId) Color(0xFF1E2636) else Color.Transparent).clickable { tap(s) }
                     .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (on && finding) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 0.dp), color = SiirGold, strokeWidth = 2.dp)
-                    Text(if (on && finding) "" else "${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(if (on && finding) 22.dp else 40.dp))
+                    Text("${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(s.title, color = if (on) SiirGold else TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        Text(s.title, color = if (done) SiirGold else TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text(s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(if (busy) "Senin sesinle hazırlanıyor…" else s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { Songs.lyrics(context, s) }, modifier = Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Outlined.Lyrics, "Sözler", tint = TextMain)
+                    when {
+                        busy -> CircularProgressIndicator(Modifier.size(22.dp), color = SiirGold, strokeWidth = 2.dp)
+                        done -> Icon(if (playing == s.spotifyId) androidx.compose.material.icons.Icons.Filled.Stop else androidx.compose.material.icons.Icons.Filled.PlayArrow,
+                            "Dinle", tint = SiirGold, modifier = Modifier.size(28.dp))
+                        else -> Icon(androidx.compose.material.icons.Icons.Outlined.RecordVoiceOver, "Sesimle hazırla", tint = TextMuted, modifier = Modifier.size(24.dp))
                     }
                     IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da çal", tint = Color(0xFF1DB954), modifier = Modifier.size(30.dp))
+                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da aç", tint = Color(0xFF1DB954), modifier = Modifier.size(26.dp))
                     }
                 }
             }
         }
-        val cur = current
-        val vid = videoId
-        if (cur != null && vid != null) {
-            Row(Modifier.fillMaxWidth().background(Color(0xFF121826)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(cur.title, color = SiirGold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(cur.artist, color = TextMuted, fontSize = 13.sp, maxLines = 1)
-                }
-                IconButton(onClick = { next() }) { Icon(androidx.compose.material.icons.Icons.Filled.SkipNext, "Sonraki", tint = TextMain) }
-                IconButton(onClick = { current = null; videoId = null }) { Icon(androidx.compose.material.icons.Icons.Filled.Close, "Kapat", tint = TextMain) }
-            }
-            SongPlayer(vid, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onEnded = { next() }, onFailed = {
-                // A video that cannot be embedded: search once more, then skip to the next song.
-                if (retried != cur) { retried = cur; play(cur, retry = true) }
-                else { Toast.makeText(context, "Bu şarkı burada çalınamıyor, sıradakine geçildi", Toast.LENGTH_SHORT).show(); next() }
-            })
-        }
     }
-}
-
-/** YouTube's own embedded player (IFrame API) in a WebView: the legal way to play a full song inside the app. */
-@android.annotation.SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun SongPlayer(videoId: String, modifier: Modifier, onEnded: () -> Unit, onFailed: () -> Unit) {
-    val ended by rememberUpdatedState(onEnded)
-    val failed by rememberUpdatedState(onFailed)
-    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    androidx.compose.ui.viewinterop.AndroidView(modifier = modifier, factory = { ctx ->
-        android.webkit.WebView(ctx).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = android.webkit.WebChromeClient()
-            addJavascriptInterface(object {
-                @android.webkit.JavascriptInterface fun ended() { main.post { ended() } }
-                @android.webkit.JavascriptInterface fun failed(code: String) { main.post { failed() } }
-            }, "APEX")
-        }
-    }, update = { web ->
-        if (web.tag != videoId) {
-            web.tag = videoId
-            // An https base URL gives the embed a referrer (without one YouTube answers "Error 153").
-            web.loadDataWithBaseURL("https://com.nexora.mobile/", Songs.playerHtml(videoId), "text/html", "UTF-8", null)
-        }
-    }, onRelease = { it.destroy() })
 }

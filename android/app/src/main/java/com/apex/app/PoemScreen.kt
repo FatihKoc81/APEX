@@ -285,6 +285,9 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     // only as many recent poems as leave room for the whole category grid (≥ 1, ≤ 3).
                     // Owner 18:54 ("Kategorileri bir tık alta al, alttaki boşluğu değerlendir, üste en az bir şiir daha"): the
                     // number of recent poems is measured from the real free height, so the grid sits at the bottom edge.
+                    val songUi = rememberSongUi()
+                    val allSongs = remember { Songs.load(context) }
+                    val mixed = remember(all, allSongs) { mixPoemsSongs(all, allSongs) }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val wDp = maxWidth.value
                     val fixed = wDp * 255f / 841f + 50f + (12f + ((wDp - 34f) / 2f) * 198f / 389f) + 44f + 40f +
@@ -319,7 +322,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                 Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMain, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.width(12.dp))
                                 Box(Modifier.weight(1f)) {
-                                    if (query.isEmpty()) Text("Şiir veya şair ara...", color = Color(0xFFC9CCD3), fontSize = 16.sp)
+                                    if (query.isEmpty()) Text("Şiir, şarkı, şair, sanatçı ara...", color = Color(0xFFC9CCD3), fontSize = 16.sp)
                                     androidx.compose.foundation.text.BasicTextField(query, { query = it }, singleLine = true,
                                         textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp, fontFamily = SiirFont),
                                         cursorBrush = androidx.compose.ui.graphics.SolidColor(SiirGold), modifier = Modifier.fillMaxWidth())
@@ -346,7 +349,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                         }
                     val headerBlock: @Composable () -> Unit = {
                                 val title = when { tab == 3 -> "Favoriler"; tab == 4 -> "İndirilenler"; category != "Tümü" -> category
-                                    q.isNotEmpty() -> "Arama sonuçları"; showAll -> "Tüm Şiirler"; else -> "Son Eklenen Şiirler" }
+                                    q.isNotEmpty() -> "Arama sonuçları"; else -> "Tüm Şiirler" }
                                 Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(androidx.compose.material.icons.Icons.Outlined.HistoryEdu, null, tint = SiirGold, modifier = Modifier.size(28.dp))
                                     Spacer(Modifier.width(10.dp))
@@ -397,11 +400,12 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             }
                     if (!listing && tab == 0) {
                         // Owner 20:27 ("Sığdır"): the home page never scrolls — fixed parts on top, the category grid takes the rest.
+                        // Owner 2026-12-15 ("son eklenen bölümünü kaldır, orası ve daha aşağısı şarkı şiir karışık olsun").
                         Column(Modifier.fillMaxSize()) {
-                            bannerBlock(); searchBlock(); cardsBlock(); headerBlock()
-                            all.take(homeRows).forEach { poemRow(it) }
-                            CategoryTitle(songs = true) { songsOpen = true }
-                            CategoryGrid(all, Modifier.weight(1f).padding(bottom = 6.dp)) { c -> category = c; showAll = c == "Tümü" }
+                            bannerBlock(); searchBlock(); cardsBlock()
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp)) {
+                                items(mixed) { item -> if (item is Poem) poemRow(item) else SongRow(item as Song, songUi, card = true) }
+                            }
                         }
                     } else
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
@@ -432,11 +436,13 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             headerBlock()
                         }
                             val rows = if (listing) shown else all.take(homeRows)
-                            if (rows.isEmpty()) item {
-                                Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Şiir bulunamadı." },
+                            if (rows.isEmpty() && !(tab == 0 && category == "Tümü" && q.isNotEmpty() && allSongs.any { (it.title + " " + it.artist).lowercase(tr).contains(q) })) item {
+                                Text(when (tab) { 3 -> "Henüz favori yok. Şiirin yanındaki işarete bas."; 4 -> "Henüz kaydedilen şiir yok. Bir şiirde “Oku”ya bas."; else -> "Sonuç bulunamadı." },
                                     color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(24.dp))
                             }
-                            items(rows) { poem ->
+                            if (tab == 0 && category == "Tümü" && q.isNotEmpty()) items(mixPoemsSongs(rows, allSongs.filter { (it.title + " " + it.artist).lowercase(tr).contains(q) })) { item ->
+                                if (item is Poem) poemRow(item) else SongRow(item as Song, songUi, card = true)
+                            } else items(rows) { poem ->
                             poemRow(poem)
                         }
                             if (!listing && tab == 0) {
@@ -646,26 +652,13 @@ internal object PoemFavorites {
     }
 }
 
-/** Şarkılar (owner 2026-12-15): the 2157 most-streamed Turkish songs (`Songs`), searchable. One tap and nothing to watch:
- *  `CoverWorker` takes the song's sound from YouTube, Modal sings it in the owner's voice over the song's own music and the MP3 is
- *  saved to Music/APEX/Şarkılar by itself (notification). A saved song plays on tap; the green button opens Spotify. */
-@Composable
-private fun SongList(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val songs = remember { Songs.load(context) }
-    var q by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(SavedSongs.loadExisting(context)) }
-    var playing by remember { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf<Song?>(null) }
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    DisposableEffect(Unit) { onDispose { player?.release() } }
-    val works by remember { androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }.collectAsState(initial = emptyList())
-    val runningKeys = works.filter { !it.state.isFinished }.flatMap { w -> w.tags.filter { it.startsWith(CoverWorker.TAG + ":") }.map { it.removePrefix(CoverWorker.TAG + ":") } }.toSet()
-    LaunchedEffect(works.count { it.state.isFinished }) { saved = SavedSongs.loadExisting(context) }
-    val tr = java.util.Locale("tr", "TR")
-    val needle = q.trim().lowercase(tr)
-    val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
-
+/** Song tap logic shared by the song list and the mixed home/search list of the Ş screen (owner 2026-12-15: "şarkı şiir karışık"). */
+internal class SongUi(val context: Context) {
+    var saved by mutableStateOf(SavedSongs.loadExisting(context))
+    var playing by mutableStateOf<String?>(null)
+    var confirmDelete by mutableStateOf<Song?>(null)
+    var runningKeys by mutableStateOf<Set<String>>(emptySet())
+    private var player: MediaPlayer? = null
     fun stop() { player?.release(); player = null; playing = null }
     fun tap(s: Song) {
         val uri = saved[s.spotifyId]
@@ -682,18 +675,83 @@ private fun SongList(onBack: () -> Unit) {
         CoverWorker.enqueue(context, "song", s.spotifyId, s.title, s.artist)
         Toast.makeText(context, "“${s.title}” senin sesinle hazırlanıyor; bitince Müzik/APEX/Şarkılar'a kaydedilecek", Toast.LENGTH_LONG).show()
     }
+}
 
-    confirmDelete?.let { s ->
-        AlertDialog(onDismissRequest = { confirmDelete = null },
+@Composable
+internal fun rememberSongUi(): SongUi {
+    val context = LocalContext.current
+    val ui = remember { SongUi(context) }
+    DisposableEffect(Unit) { onDispose { ui.stop() } }
+    val works by remember { androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }.collectAsState(initial = emptyList())
+    ui.runningKeys = works.filter { !it.state.isFinished }.flatMap { w -> w.tags.filter { it.startsWith(CoverWorker.TAG + ":") }.map { it.removePrefix(CoverWorker.TAG + ":") } }.toSet()
+    LaunchedEffect(works.count { it.state.isFinished }) { ui.saved = SavedSongs.loadExisting(context) }
+    ui.confirmDelete?.let { s ->
+        AlertDialog(onDismissRequest = { ui.confirmDelete = null },
             title = { Text("Kaydı sil") },
             text = { Text("“${s.title}” kaydın silinsin mi? Sonra şarkıya dokunup yeniden hazırlatabilirsin.") },
             confirmButton = { TextButton(onClick = {
-                if (playing == s.spotifyId) stop()
-                SavedSongs.delete(context, s.spotifyId); saved = SavedSongs.loadExisting(context); confirmDelete = null
+                if (ui.playing == s.spotifyId) ui.stop()
+                SavedSongs.delete(context, s.spotifyId); ui.saved = SavedSongs.loadExisting(context); ui.confirmDelete = null
                 Toast.makeText(context, "Silindi. Yeniden hazırlamak için şarkıya dokun.", Toast.LENGTH_SHORT).show()
             }) { Text("Sil", color = Color(0xFFFF6B6B)) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Vazgeç") } })
+            dismissButton = { TextButton(onClick = { ui.confirmDelete = null }) { Text("Vazgeç") } })
     }
+    return ui
+}
+
+@Composable
+internal fun SongRow(s: Song, ui: SongUi, card: Boolean = false) {
+    val context = LocalContext.current
+    val busy = s.spotifyId in ui.runningKeys
+    val done = s.spotifyId in ui.saved
+    val mod = if (card) Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth()
+        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF1C222E), Color(0xFF151A24))), RoundedCornerShape(14.dp))
+        .border(1.dp, Color(0xFF3A4152), RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
+    else Modifier.fillMaxWidth().background(if (ui.playing == s.spotifyId) Color(0xFF1E2636) else Color.Transparent)
+    Row(mod.clickable { ui.tap(s) }.padding(horizontal = if (card) 12.dp else 16.dp, vertical = if (card) 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (card) Icon(androidx.compose.material.icons.Icons.Filled.MusicNote, null, tint = SiirGold, modifier = Modifier.size(28.dp).padding(end = 4.dp))
+        else Text("${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp))
+        Column(Modifier.weight(1f).padding(start = if (card) 8.dp else 0.dp)) {
+            Text(s.title, color = if (done) SiirGold else TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(if (busy) "Senin sesinle hazırlanıyor…" else s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        when {
+            busy -> CircularProgressIndicator(Modifier.size(22.dp), color = SiirGold, strokeWidth = 2.dp)
+            done -> Icon(if (ui.playing == s.spotifyId) androidx.compose.material.icons.Icons.Filled.Stop else androidx.compose.material.icons.Icons.Filled.PlayArrow,
+                "Dinle", tint = SiirGold, modifier = Modifier.size(28.dp))
+            else -> Icon(androidx.compose.material.icons.Icons.Outlined.RecordVoiceOver, "Sesimle hazırla", tint = TextMuted, modifier = Modifier.size(24.dp))
+        }
+        if (done && !busy) TextButton(onClick = { ui.confirmDelete = s }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("Sil", color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
+            Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da aç", tint = Color(0xFF1DB954), modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+/** Poems and songs mixed one after another (owner 2026-12-15); leftover songs follow. */
+internal fun mixPoemsSongs(poems: List<Poem>, songs: List<Song>): List<Any> {
+    val out = ArrayList<Any>(poems.size + songs.size)
+    val n = maxOf(poems.size, songs.size)
+    for (i in 0 until n) { if (i < poems.size) out += poems[i]; if (i < songs.size) out += songs[i] }
+    return out
+}
+
+/** Şarkılar (owner 2026-12-15): the most-streamed Turkish songs (`Songs`), searchable. One tap and nothing to watch:
+ *  `CoverWorker` takes the song's sound from YouTube, Modal sings it in the owner's voice over the song's own music and the MP3 is
+ *  saved to Music/APEX/Şarkılar by itself (notification). A saved song plays on tap; the green button opens Spotify. */
+@Composable
+private fun SongList(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val songs = remember { Songs.load(context) }
+    var q by remember { mutableStateOf("") }
+    val ui = rememberSongUi()
+    val tr = java.util.Locale("tr", "TR")
+    val needle = q.trim().lowercase(tr)
+    val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
@@ -707,32 +765,7 @@ private fun SongList(onBack: () -> Unit) {
         Text("Dokun: senin sesinle hazırlanır ve kaydedilir · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
-            items(shown, key = { it.rank }) { s ->
-                val busy = s.spotifyId in runningKeys
-                val done = s.spotifyId in saved
-                Row(Modifier.fillMaxWidth().background(if (playing == s.spotifyId) Color(0xFF1E2636) else Color.Transparent).clickable { tap(s) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(s.title, color = if (done) SiirGold else TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text(if (busy) "Senin sesinle hazırlanıyor…" else s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    when {
-                        busy -> CircularProgressIndicator(Modifier.size(22.dp), color = SiirGold, strokeWidth = 2.dp)
-                        done -> Icon(if (playing == s.spotifyId) androidx.compose.material.icons.Icons.Filled.Stop else androidx.compose.material.icons.Icons.Filled.PlayArrow,
-                            "Dinle", tint = SiirGold, modifier = Modifier.size(28.dp))
-                        else -> Icon(androidx.compose.material.icons.Icons.Outlined.RecordVoiceOver, "Sesimle hazırla", tint = TextMuted, modifier = Modifier.size(24.dp))
-                    }
-                    if (done && !busy) TextButton(onClick = { confirmDelete = s }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Sil", color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da aç", tint = Color(0xFF1DB954), modifier = Modifier.size(26.dp))
-                    }
-                }
-            }
+            items(shown, key = { it.rank }) { s -> SongRow(s, ui) }
         }
     }
 }

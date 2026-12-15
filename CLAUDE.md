@@ -747,6 +747,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   song list drops saved marks whose MP3 is gone (`SavedSongs.loadExisting`), and every saved song has a red "Sil" (confirm dialog →
   `SavedSongs.delete`: MediaStore delete when still owned + mark removed), after which a tap makes it again. CI APK only.
 
+- Ş home mixed (owner 2026-12-15: "Şiir şair ara yerinde şarkı ve şarkıcı da olsun", "son eklenen bölümünü kaldır, orası ve daha aşağısı
+  şarkı şiir karışık olsun"): search pill "Şiir, şarkı, şair, sanatçı ara..." finds poems and songs (interleaved, `mixPoemsSongs`); the
+  home page under the two cards is one scrolling list of poems and songs alternating (no "Son Eklenen", no category grid there). Song
+  tap/save/delete logic shared via `SongUi`/`rememberSongUi`/`SongRow`. CI APK only.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

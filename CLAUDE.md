@@ -707,14 +707,21 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Audiobooks removed (owner 2026-12-15: "sesli kitabı kaldır, yerine şarkı koy, en çok dinlenen 1000 Türk şarkı"): no prose/book
   splitting in `/poems/parse`, no `style: "kitap"`. The gold pill beside "Kategoriler" is now "Şarkılar (1000)" → `SongList`
   (`Songs.kt`, `res/raw/sarkilar.tsv`: title, artist, Spotify track id): the 1000 Turkish songs with the most summed streams in
-  Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, tap/▶ opens
-  Spotify, the red icon a YouTube search. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
-
-- Picture orders (owner 2026-12-15 screenshot: photo sent, then "Burda göster resmi. Apexi bu şekilde güncelle." → task
-  `blocked`, "referans resim belirtilmedi"): (1) the follow-up carried no picture → the app re-sends the last attachment
-  (≤ 30 min) with a message that points back at it (`refersToEarlierAttachment`: resim/fotoğraf/görsel/bu şekilde/buna göre…);
-  (2) only the task fast path saw images → `withImageNote` (worker.ts) has a vision model describe them once per task
-  (`cp.imageNote`) and appends it to the order for the command chain. Unit test + CI APK only.
+  Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, green ▶ opens
+  Spotify. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
+  Owner same day ("2157 şarkının hepsini ekle. Ben görmek istemiyorum. Bir şarkıya bir defa dokunacağım … APEX benim sesimle şarkıyı
+  okuyacak, müziği de alacak, telefona otomatik kaydedecek. Şiirler için de aynısını yap youtube için"): all 2157 songs of that dataset
+  (by summed streams). One tap → `CoverWorker` (WorkManager, runs with the app closed, one unique job per song/poem, tags
+  `apex-cover:<key>`): yt-dlp on the phone searches YouTube (`PhoneDownload.searchYoutube`, `<artist> <title> official audio`) and
+  downloads only the sound (`downloadAudio`, m4a ≤ 60 MB) → `POST /voice/cover` (raw ≤ 60 MB) → Modal `apex-klon` `/cover/start`
+  spawns `cover_job`: `Ayirici.split` (Demucs htdemucs two-stems, own image torch 2.5.1 + demucs 4.0.1, L4) then `Klon.cover` (vocals
+  through the trained RVC clone, −12 st when the singer's median F0 > 255 Hz, level matched to the original vocal, mixed over the
+  music, MP3 192k) → app polls `GET /voice/cover/:id` (202 running / MP3; stateless, Modal call id `fc-…`) → Music/APEX/Şarkılar,
+  notification, row turns gold with ▶. Poems: "Oku" is the same job with `<title> <poet> şiir`; the YouTube video title must carry ≥ 60 %
+  of the poem's title words (`titleMatches`), otherwise or on any failure the poem is read from its text (`/voice/read`, pieces kept on
+  disk so a stopped worker resumes); own pasted text always from the text. No video is shown. Needs the APEX Klon model trained
+  (409 `clone_not_trained` otherwise). Lyrics are never stored or shown. Server unit test; Modal deploy by `clone-modal.yml`; not yet
+  run on the device.
 
 - 50 MB attachments (owner 2026-12-15, "Şu limiti 50 MB yap" after "1000308809.mp4 5 MB sınırını aşıyor"): a message may carry up to
   50 MB of files in total (app `encodeOne`/`encodeAttachment`; server `attachmentSchema` 70M base64 chars, ≤ 12 attachments, JSON body

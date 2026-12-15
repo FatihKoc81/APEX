@@ -71,5 +71,34 @@ internal object PhoneDownload {
             ?: throw IllegalStateException("Video indirilemedi (dosya çok büyük ya da boş olabilir).")
     }
 
+    /** Owner 2026-12-15: the first YouTube result for [query] as (video id, title); search only. */
+    fun searchYoutube(context: Context, prefs: SharedPreferences, query: String): Pair<String, String> {
+        try { ready(context) } catch (e: Exception) { throw IllegalStateException("Arama başlatılamadı: ${e.message}".take(200)) }
+        refresh(context, prefs)
+        val req = YoutubeDLRequest("ytsearch1:$query")
+            .addOption("--flat-playlist").addOption("--no-warnings").addOption("--print", "%(id)s\t%(title)s")
+        val out = try { YoutubeDL.getInstance().execute(req, "apex-song-search").out } catch (e: Exception) {
+            throw IllegalStateException("YouTube'da bulunamadı: " + ytdlpErrorLine(e.message))
+        }
+        val line = out.lineSequence().map { it.trim() }.firstOrNull { Regex("^[A-Za-z0-9_-]{11}\t").containsMatchIn(it) }
+            ?: throw IllegalStateException("YouTube'da bulunamadı")
+        return line.substringBefore('\t') to line.substringAfter('\t')
+    }
+
+    /** Only the sound of a YouTube video (m4a, no ffmpeg needed), into [dir]. */
+    fun downloadAudio(context: Context, prefs: SharedPreferences, videoId: String, dir: File): File {
+        try { ready(context) } catch (e: Exception) { throw IllegalStateException("İndirici başlatılamadı: ${e.message}".take(200)) }
+        refresh(context, prefs)
+        dir.deleteRecursively(); dir.mkdirs()
+        val req = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
+            .addOption("--no-playlist").addOption("-f", "ba[ext=m4a]/ba").addOption("--max-filesize", "60M")
+            .addOption("--retries", "10").addOption("-o", dir.absolutePath + "/ses.%(ext)s")
+        try { YoutubeDL.getInstance().execute(req, "apex-song-audio") } catch (e: Exception) {
+            throw IllegalStateException("Ses indirilemedi: " + ytdlpErrorLine(e.message))
+        }
+        return dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && it.length() > 4096 }?.maxByOrNull { it.length() }
+            ?: throw IllegalStateException("Ses indirilemedi")
+    }
+
     fun cancel() { try { YoutubeDL.getInstance().destroyProcessById(PROCESS_ID) } catch (_: Exception) {} }
 }

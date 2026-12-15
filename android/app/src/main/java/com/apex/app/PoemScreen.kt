@@ -481,7 +481,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                         listOf(
                             Triple("Ana Sayfa", androidx.compose.material.icons.Icons.Outlined.Home, 0),
                             Triple("Şairler", androidx.compose.material.icons.Icons.Outlined.MenuBook, 1),
-                            Triple("Kategoriler", androidx.compose.material.icons.Icons.Outlined.GridView, 2),
+                            Triple("Şarkılar", androidx.compose.material.icons.Icons.Outlined.MusicNote, 2),   // owner 2026-12-15 "Hani şarkılar?"
                             Triple("Favoriler", androidx.compose.material.icons.Icons.Outlined.FavoriteBorder, 3),
                             Triple("İndirilenler", androidx.compose.material.icons.Icons.Outlined.Download, 4),
                         ).forEach { (label, icon, i) ->
@@ -489,7 +489,7 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                             Column(Modifier.weight(1f).fillMaxHeight()
                                 .background(if (sel) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF8A6526), Color(0xFF4A3412)))
                                     else androidx.compose.ui.graphics.SolidColor(Color.Transparent), RoundedCornerShape(18.dp))
-                                .clickable { tab = i; if (i == 0) { category = "Tümü"; query = ""; showAll = false; open = null; writing = false } }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                .clickable { if (i == 2) { songsOpen = true; return@clickable }; tab = i; if (i == 0) { category = "Tümü"; query = ""; showAll = false; open = null; writing = false } }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Icon(icon, label, tint = if (sel) Color(0xFFF5C76A) else TextMain, modifier = Modifier.size(24.dp))
                                 Text(label, color = if (sel) Color(0xFFF5E2B8) else TextMain, fontSize = 12.sp, maxLines = 1)
                             }

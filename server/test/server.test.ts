@@ -448,23 +448,23 @@ test("ZIP, PDF and text attachments are read; secrets and binaries are not", asy
   assert.equal(safePath("./app\\src//Main.kt"), "app/src/Main.kt");
 });
 
-test("files are limited to 5 MB each and a project can come as several ZIP parts", async () => {
+test("files are limited to 50 MB in total and a project can come as several ZIP parts", async () => {
   const { LIMITS, expandAttachments } = await import("../src/files.js");
   const { zipSync, strToU8 } = await import("fflate");
-  assert.ok(LIMITS.zipBytes <= 5_300_000);
+  assert.ok(LIMITS.zipBytes >= 50_000_000 && LIMITS.zipBytes <= 53_000_000);
   const part = (n: number, files: Record<string, string>) => ({ name: `proje.part${n}.zip`, mimeType: "application/zip",
     data: Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))).toString("base64") });
   const r = await expandAttachments([part(1, { "src/A.kt": "class A" }), part(2, { "src/B.kt": "class B" })]);
   assert.match(r.text, /class A/);
   assert.match(r.text, /class B/);
-  const big = await expandAttachments([{ name: "dev.zip", mimeType: "application/zip", data: Buffer.alloc(6_000_000).toString("base64") }]);
-  assert.match(big.text, /en fazla 5 MB/);
-  // Four 5 MB files as base64 fit in one request.
+  const big = await expandAttachments([{ name: "dev.zip", mimeType: "application/zip", data: Buffer.alloc(53_000_000).toString("base64") }]);
+  assert.match(big.text, /en fazla 50 MB/);
+  // One 50 MB file as base64 fits in one request.
   const token = await enroll();
   process.env.OPENAI_API_KEY = "k";
   llm.transport.call = async () => ({ text: "ok", model: "m" });
-  const five = "A".repeat(Math.ceil(5_000_000 / 3) * 4);
-  const att = [1, 2, 3, 4].map(i => ({ name: `p${i}.bin`, mimeType: "application/octet-stream", data: five }));
+  const fifty = "A".repeat(Math.ceil(50_000_000 / 3) * 4);
+  const att = [{ name: "p1.bin", mimeType: "application/octet-stream", data: fifty }];
   const ok = await post("/chat", token, { messages: [{ role: "user", content: "parçalar" }], attachments: att });
   assert.equal(ok.status, 200);
 });

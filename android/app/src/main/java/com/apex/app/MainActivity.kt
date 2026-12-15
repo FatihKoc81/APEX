@@ -694,10 +694,12 @@ fun ApexHome() {
         val mimeType = resolver.getType(uri)?.takeIf { it != "application/octet-stream" }
             ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
             ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
-        // Owner decision (2026-11-24): files up to 5 MB each; bigger projects go as several ZIP parts.
-        val limit = if (mimeType.startsWith("image/")) 8L * 1024 * 1024 else 5L * 1024 * 1024
+        // Owner 2026-12-15 ("Şu limiti 50 MB yap"): up to 50 MB per message. A video becomes still frames (models read
+        // pictures, not video files), so a long video never hits the limit.
+        if (mimeType.startsWith("video/")) return videoFrames(uri, fileName)
+        val limit = 50L * 1024 * 1024
         val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
-        if (size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
+        if (size > limit) throw Exception("$fileName 50 MB sınırını aşıyor.")
         // Before this, non-image files were sent with empty data, so ZIPs never reached the server.
         // Read at most limit + 1 bytes, so an unknown size (-1) can never load a huge file into memory.
         val bytes = resolver.openInputStream(uri)?.use { input ->
@@ -705,13 +707,41 @@ fun ApexHome() {
             while (true) { val n = input.read(buf); if (n < 0) break; total += n; if (total > limit) break; out.write(buf, 0, n) }
             if (total > limit) ByteArray((limit + 1).toInt()) else out.toByteArray()
         } ?: throw Exception("Eklenen dosya okunamadı")
-        if (bytes.size > limit) throw Exception(if (mimeType.startsWith("image/")) "Görsel 8 MB sınırını aşıyor. Daha küçük bir görsel seçin." else "$fileName 5 MB sınırını aşıyor. Projeyi en fazla 4 parça ZIP'e bölüp birlikte gönderin.")
+        if (bytes.size > limit) throw Exception("$fileName 50 MB sınırını aşıyor.")
         attachments.put(JSONObject().put("name", fileName).put("mimeType", mimeType).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
         return attachments
     }
+    /** 8 evenly spaced frames (≤ 1280 px JPEG) of a video, as image attachments with their time in the name. */
+    fun videoFrames(uri: Uri, fileName: String): JSONArray {
+        val out = JSONArray()
+        val mmr = android.media.MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(activity, uri)
+            val durUs = (mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
+            val n = if (durUs <= 0) 1 else 8
+            for (i in 0 until n) {
+                val t = if (n == 1) 0L else durUs * (2 * i + 1) / (2 * n)
+                var bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                val scale = 1280f / maxOf(bmp.width, bmp.height)
+                if (scale < 1f) bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+                val buf = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, buf)
+                val sec = t / 1_000_000
+                out.put(JSONObject().put("name", "${fileName.substringBeforeLast('.')}_kare${i + 1}_${sec / 60}m${sec % 60}s.jpg")
+                    .put("mimeType", "image/jpeg").put("data", android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP)))
+            }
+        } catch (_: Exception) { } finally { try { mmr.release() } catch (_: Exception) { } }
+        if (out.length() == 0) throw Exception("$fileName videosundan kare alınamadı.")
+        return out
+    }
     fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
         val all = JSONArray()
-        for (u in listOfNotNull(uri) + extras) { val one = encodeOne(u); for (i in 0 until one.length()) all.put(one.get(i)) }
+        var b64 = 0L
+        for (u in listOfNotNull(uri) + extras) {
+            val one = encodeOne(u)
+            for (i in 0 until one.length()) { all.put(one.get(i)); b64 += one.getJSONObject(i).optString("data").length }
+            if (b64 / 4 * 3 > 50L * 1024 * 1024) throw Exception("Ekler toplam 50 MB sınırını aşıyor.")
+        }
         return all
     }
 

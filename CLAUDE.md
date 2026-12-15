@@ -716,6 +716,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (2) only the task fast path saw images → `withImageNote` (worker.ts) has a vision model describe them once per task
   (`cp.imageNote`) and appends it to the order for the command chain. Unit test + CI APK only.
 
+- 50 MB attachments (owner 2026-12-15, "Şu limiti 50 MB yap" after "1000308809.mp4 5 MB sınırını aşıyor"): a message may carry up to
+  50 MB of files in total (app `encodeOne`/`encodeAttachment`; server `attachmentSchema` 70M base64 chars, ≤ 12 attachments, JSON body
+  75 MB, ZIPs read up to 50 MB). A video attached in chat is sent as 8 evenly spaced JPEG frames (`videoFrames`, ≤ 1280 px, time in the
+  name), because no provider lane reads video files. Unit tests + CI APK only.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

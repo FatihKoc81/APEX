@@ -37,7 +37,7 @@ const startedAt = Date.now();
 const attachmentSchema = z.object({
   name: z.string().max(200).default("ek-dosya"),
   mimeType: z.string().max(120).default("application/octet-stream"),
-  data: z.string().max(11_500_000).default(""), // base64 of up to 5 MB files / 8 MB images
+  data: z.string().max(70_000_000).default(""), // base64 of up to 50 MB files (owner 2026-12-15)
 });
 const chatSchema = z.object({
   messages: z.array(z.object({
@@ -46,7 +46,7 @@ const chatSchema = z.object({
   })).min(1).max(80),
   provider: z.union([z.literal("auto"), z.enum(PROVIDER_IDS as [ProviderId, ...ProviderId[]])]).optional(),
   strict: z.boolean().optional(),
-  attachments: z.array(attachmentSchema).max(4).optional(),
+  attachments: z.array(attachmentSchema).max(12).optional(),
   conversationId: z.string().max(100).optional(),
   voice: z.boolean().optional(),
   // Live screen sharing: the attachment is the current screen frame of a voice turn.
@@ -170,7 +170,7 @@ export function createApp() {
     });
     next();
   });
-  app.use(express.json({ limit: "36mb" })); // 4 attachments: 5 MB files, 8 MB images, as base64
+  app.use(express.json({ limit: "75mb" })); // 50 MB of attachments in total, as base64
   // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request.
   app.use((req, _res, next) => {
     const blob = req.header("x-apex-github");
@@ -497,7 +497,7 @@ export function createApp() {
   app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), async (req, res) => {
     const instruction = String(req.body?.instruction || "").trim();
     if (!instruction) return res.status(400).json({ error: "instruction zorunlu" });
-    const parsed = z.array(attachmentSchema).max(4).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
+    const parsed = z.array(attachmentSchema).max(12).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
     if (!parsed.success) return res.status(400).json({ error: "Geçersiz ek dosya", code: "invalid_request" });
     const expanded = await expandAttachments(parsed.data);
     const uploads = parsed.data.filter(a => !a.mimeType.startsWith("image/") && a.data);
@@ -871,7 +871,7 @@ export function createApp() {
 
   app.use((_req, res) => res.status(404).json({ error: "Bulunamadı", code: "not_found" }));
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (dosya başına en fazla 5 MB; büyük projeyi parça ZIP'lere bölün)", code: "too_large" });
+    if (err?.type === "entity.too.large") return res.status(413).json({ error: "İstek çok büyük (ekler toplam en fazla 50 MB)", code: "too_large" });
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Geçersiz JSON", code: "invalid_json" });
     log.error("http.unhandled", { requestId: (req as any).requestId, error: sanitizeError(err?.message) });
     res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });

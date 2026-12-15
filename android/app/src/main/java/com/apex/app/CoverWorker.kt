@@ -204,4 +204,20 @@ internal object SavedSongs {
         val o = JSONObject(); (load(ctx) - key).forEach { (k, v) -> o.put(k, v.toString()) }
         prefs(ctx).edit().putString("saved", o.toString()).apply()
     }
+    /** Owner 2026-12-15 ("Telefondan sildim … izin vermiyor"): a recording deleted from the phone no longer counts as saved. */
+    fun loadExisting(ctx: Context): Map<String, android.net.Uri> {
+        val all = load(ctx)
+        val gone = all.filter { (_, u) -> !exists(ctx, u) }.keys
+        gone.forEach { remove(ctx, it) }
+        return all - gone
+    }
+    private fun exists(ctx: Context, u: android.net.Uri): Boolean = try {
+        ctx.contentResolver.openFileDescriptor(u, "r")?.use { true } ?: false
+    } catch (_: Exception) { false }
+    /** "Sil": deletes the MP3 (when the app still owns it) and the saved mark, so the song can be made again. */
+    fun delete(ctx: Context, key: String) {
+        load(ctx)[key]?.let { u -> try { ctx.contentResolver.delete(u, null, null) } catch (_: Exception) { } }
+        remove(ctx, key)
+        WorkManager.getInstance(ctx).pruneWork()
+    }
 }

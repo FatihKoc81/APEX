@@ -740,6 +740,10 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`_lufs`, ffmpeg ebur128): processed vocal (compressor 4:1) → −14 LUFS, music `VOCAL_OVER_MUSIC` (6) dB below and ducked by the vocal
   (`sidechaincompress`), final −11 LUFS + limiter. Checked locally with a 24 dB too-quiet test vocal (→ +33.6 dB, final −11.0 LUFS).
 
+- Song records (owner 2026-12-15: "Telefondan sildim. Aynı şarkıya yeniden kayıt yapmak istiyorum. İzin vermiyor. Sil olsun"): the
+  song list drops saved marks whose MP3 is gone (`SavedSongs.loadExisting`), and every saved song has a red "Sil" (confirm dialog →
+  `SavedSongs.delete`: MediaStore delete when still owned + mark removed), after which a tap makes it again. CI APK only.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

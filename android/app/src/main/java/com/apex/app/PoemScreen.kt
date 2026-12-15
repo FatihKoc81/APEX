@@ -654,13 +654,14 @@ private fun SongList(onBack: () -> Unit) {
     val context = LocalContext.current
     val songs = remember { Songs.load(context) }
     var q by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(SavedSongs.load(context)) }
+    var saved by remember { mutableStateOf(SavedSongs.loadExisting(context)) }
     var playing by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<Song?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
     val works by remember { androidx.work.WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }.collectAsState(initial = emptyList())
     val runningKeys = works.filter { !it.state.isFinished }.flatMap { w -> w.tags.filter { it.startsWith(CoverWorker.TAG + ":") }.map { it.removePrefix(CoverWorker.TAG + ":") } }.toSet()
-    LaunchedEffect(works.count { it.state.isFinished }) { saved = SavedSongs.load(context) }
+    LaunchedEffect(works.count { it.state.isFinished }) { saved = SavedSongs.loadExisting(context) }
     val tr = java.util.Locale("tr", "TR")
     val needle = q.trim().lowercase(tr)
     val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
@@ -682,6 +683,17 @@ private fun SongList(onBack: () -> Unit) {
         Toast.makeText(context, "“${s.title}” senin sesinle hazırlanıyor; bitince Müzik/APEX/Şarkılar'a kaydedilecek", Toast.LENGTH_LONG).show()
     }
 
+    confirmDelete?.let { s ->
+        AlertDialog(onDismissRequest = { confirmDelete = null },
+            title = { Text("Kaydı sil") },
+            text = { Text("“${s.title}” kaydın silinsin mi? Sonra şarkıya dokunup yeniden hazırlatabilirsin.") },
+            confirmButton = { TextButton(onClick = {
+                if (playing == s.spotifyId) stop()
+                SavedSongs.delete(context, s.spotifyId); saved = SavedSongs.loadExisting(context); confirmDelete = null
+                Toast.makeText(context, "Silindi. Yeniden hazırlamak için şarkıya dokun.", Toast.LENGTH_SHORT).show()
+            }) { Text("Sil", color = Color(0xFFFF6B6B)) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Vazgeç") } })
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
@@ -712,6 +724,9 @@ private fun SongList(onBack: () -> Unit) {
                         done -> Icon(if (playing == s.spotifyId) androidx.compose.material.icons.Icons.Filled.Stop else androidx.compose.material.icons.Icons.Filled.PlayArrow,
                             "Dinle", tint = SiirGold, modifier = Modifier.size(28.dp))
                         else -> Icon(androidx.compose.material.icons.Icons.Outlined.RecordVoiceOver, "Sesimle hazırla", tint = TextMuted, modifier = Modifier.size(24.dp))
+                    }
+                    if (done && !busy) TextButton(onClick = { confirmDelete = s }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Sil", color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
                         Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da aç", tint = Color(0xFF1DB954), modifier = Modifier.size(26.dp))

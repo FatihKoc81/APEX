@@ -707,8 +707,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Audiobooks removed (owner 2026-12-15: "sesli kitabı kaldır, yerine şarkı koy, en çok dinlenen 1000 Türk şarkı"): no prose/book
   splitting in `/poems/parse`, no `style: "kitap"`. The gold pill beside "Kategoriler" is now "Şarkılar (1000)" → `SongList`
   (`Songs.kt`, `res/raw/sarkilar.tsv`: title, artist, Spotify track id): the 1000 Turkish songs with the most summed streams in
-  Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, tap/▶ opens
-  Spotify, the red icon a YouTube search. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
+  Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, green ▶ opens
+  Spotify. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
+  In-app playback (owner same day: "Şarkı nerden bulacağız şimdi Apexe? Bul"): a tap finds the song's YouTube id on the phone
+  (`PhoneDownload.findYoutubeId`, yt-dlp `ytsearch1:` search only, nothing downloaded; cached in prefs `apex_songs`) and plays it in
+  YouTube's own embedded player (`SongPlayer`: WebView + IFrame API, base URL `https://com.nexora.mobile/` so the embed has a
+  referrer); next song on end, ⏭ / ✕ bar; a non-embeddable video is searched once more, then skipped. Owner offered his YouTube
+  Premium to pull 5-10k lyrics: declined (lyrics licensed for display in YouTube only); the "Sözler" icon opens the song in
+  YouTube Music, where his Premium shows the lyrics.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

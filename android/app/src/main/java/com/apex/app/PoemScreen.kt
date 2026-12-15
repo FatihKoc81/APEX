@@ -661,15 +661,36 @@ internal object PoemFavorites {
     }
 }
 
-/** Şarkılar (owner 2026-12-15): the 1000 most-streamed Turkish songs (`Songs`), searchable; ▶ opens Spotify, YouTube a search. */
+/** Şarkılar (owner 2026-12-15): the 1000 most-streamed Turkish songs (`Songs`), searchable. A tap plays the song inside APEX in
+ *  YouTube's embedded player (next song follows when it ends); the green button opens Spotify. */
 @Composable
 private fun SongList(onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val songs = remember { Songs.load(context) }
     var q by remember { mutableStateOf("") }
+    var current by remember { mutableStateOf<Song?>(null) }
+    var videoId by remember { mutableStateOf<String?>(null) }
+    var finding by remember { mutableStateOf(false) }
+    var retried by remember { mutableStateOf<Song?>(null) }
     val tr = java.util.Locale("tr", "TR")
     val needle = q.trim().lowercase(tr)
     val shown = if (needle.isEmpty()) songs else songs.filter { (it.title + " " + it.artist).lowercase(tr).contains(needle) }
+
+    fun play(s: Song, retry: Boolean = false) {
+        current = s; videoId = null; finding = true
+        scope.launch {
+            try {
+                if (retry) withContext(Dispatchers.IO) { Songs.forgetYoutubeId(context, s) }
+                val id = withContext(Dispatchers.IO) { Songs.youtubeId(context, s) }
+                if (current == s) videoId = id
+            } catch (e: Exception) {
+                if (current == s) { Toast.makeText(context, e.message ?: "Şarkı bulunamadı", Toast.LENGTH_LONG).show(); current = null }
+            } finally { if (current == s || current == null) finding = false }
+        }
+    }
+    fun next() { current?.let { c -> songs.getOrNull(c.rank)?.let { play(it) } } }   // rank is 1-based → index of the next song
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Geri", tint = SiirGold) }
@@ -680,26 +701,73 @@ private fun SongList(onBack: () -> Unit) {
             leadingIcon = { Icon(androidx.compose.material.icons.Icons.Outlined.Search, null, tint = TextMuted) },
             shape = RoundedCornerShape(24.dp), textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 16.sp),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SiirGold, unfocusedBorderColor = SiirLine, cursorColor = SiirGold))
-        Text("Spotify Türkiye listelerinde en çok dinlenenler · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
+        Text("Dokun: APEX'te çal · ≡ Sözler (YouTube Music) · ${shown.size} şarkı", color = TextMuted, fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(shown, key = { it.rank }) { s ->
-                Row(Modifier.fillMaxWidth().clickable { Songs.spotify(context, s) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(40.dp))
+                val on = current == s
+                Row(Modifier.fillMaxWidth().background(if (on) Color(0xFF1E2636) else Color.Transparent).clickable { play(s) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (on && finding) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 0.dp), color = SiirGold, strokeWidth = 2.dp)
+                    Text(if (on && finding) "" else "${s.rank}", color = SiirGold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(if (on && finding) 22.dp else 40.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(s.title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        Text(s.title, color = if (on) SiirGold else TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text(s.artist, color = TextMuted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { Songs.youtube(context, s) }, modifier = Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Outlined.OndemandVideo, "YouTube'da aç", tint = Color(0xFFFF4E45))
+                    IconButton(onClick = { Songs.lyrics(context, s) }, modifier = Modifier.size(40.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Outlined.Lyrics, "Sözler", tint = TextMain)
                     }
                     IconButton(onClick = { Songs.spotify(context, s) }, modifier = Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da çal", tint = Color(0xFF1DB954), modifier = Modifier.size(32.dp))
+                        Icon(androidx.compose.material.icons.Icons.Filled.PlayCircle, "Spotify'da çal", tint = Color(0xFF1DB954), modifier = Modifier.size(30.dp))
                     }
                 }
             }
         }
+        val cur = current
+        val vid = videoId
+        if (cur != null && vid != null) {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF121826)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(cur.title, color = SiirGold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(cur.artist, color = TextMuted, fontSize = 13.sp, maxLines = 1)
+                }
+                IconButton(onClick = { next() }) { Icon(androidx.compose.material.icons.Icons.Filled.SkipNext, "Sonraki", tint = TextMain) }
+                IconButton(onClick = { current = null; videoId = null }) { Icon(androidx.compose.material.icons.Icons.Filled.Close, "Kapat", tint = TextMain) }
+            }
+            SongPlayer(vid, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onEnded = { next() }, onFailed = {
+                // A video that cannot be embedded: search once more, then skip to the next song.
+                if (retried != cur) { retried = cur; play(cur, retry = true) }
+                else { Toast.makeText(context, "Bu şarkı burada çalınamıyor, sıradakine geçildi", Toast.LENGTH_SHORT).show(); next() }
+            })
+        }
     }
+}
+
+/** YouTube's own embedded player (IFrame API) in a WebView: the legal way to play a full song inside the app. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SongPlayer(videoId: String, modifier: Modifier, onEnded: () -> Unit, onFailed: () -> Unit) {
+    val ended by rememberUpdatedState(onEnded)
+    val failed by rememberUpdatedState(onFailed)
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    androidx.compose.ui.viewinterop.AndroidView(modifier = modifier, factory = { ctx ->
+        android.webkit.WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            webChromeClient = android.webkit.WebChromeClient()
+            addJavascriptInterface(object {
+                @android.webkit.JavascriptInterface fun ended() { main.post { ended() } }
+                @android.webkit.JavascriptInterface fun failed(code: String) { main.post { failed() } }
+            }, "APEX")
+        }
+    }, update = { web ->
+        if (web.tag != videoId) {
+            web.tag = videoId
+            // An https base URL gives the embed a referrer (without one YouTube answers "Error 153").
+            web.loadDataWithBaseURL("https://com.nexora.mobile/", Songs.playerHtml(videoId), "text/html", "UTF-8", null)
+        }
+    }, onRelease = { it.destroy() })
 }

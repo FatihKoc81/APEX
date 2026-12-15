@@ -71,5 +71,19 @@ internal object PhoneDownload {
             ?: throw IllegalStateException("Video indirilemedi (dosya çok büyük ya da boş olabilir).")
     }
 
+    /** Owner 2026-12-15 ("Şarkı nerden bulacağız"): finds the YouTube video id of a song (search only, nothing is downloaded);
+     *  the song is then played by YouTube's own embedded player inside APEX. */
+    fun findYoutubeId(context: Context, prefs: SharedPreferences, query: String): String {
+        try { ready(context) } catch (e: Exception) { throw IllegalStateException("Arama başlatılamadı: ${e.message}".take(200)) }
+        refresh(context, prefs)
+        val req = YoutubeDLRequest("ytsearch1:$query")
+            .addOption("--flat-playlist").addOption("--get-id").addOption("--no-warnings")
+        val out = try { YoutubeDL.getInstance().execute(req, "apex-song-search").out } catch (e: Exception) {
+            throw IllegalStateException("Şarkı bulunamadı: " + ytdlpErrorLine(e.message))
+        }
+        return out.lineSequence().map { it.trim() }.firstOrNull { Regex("^[A-Za-z0-9_-]{11}$").matches(it) }
+            ?: throw IllegalStateException("Şarkı YouTube'da bulunamadı")
+    }
+
     fun cancel() { try { YoutubeDL.getInstance().destroyProcessById(PROCESS_ID) } catch (_: Exception) {} }
 }

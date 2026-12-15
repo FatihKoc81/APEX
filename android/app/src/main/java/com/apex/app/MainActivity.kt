@@ -683,18 +683,18 @@ fun ApexHome() {
         }.start()
     }
 
-    /** 8 evenly spaced frames (≤ 1280 px JPEG) of a video, as image attachments with their time in the name. */
+    /** 24 evenly spaced frames (≤ 1024 px JPEG) of a video, as image attachments with their time in the name. */
     fun videoFrames(uri: Uri, fileName: String): JSONArray {
         val out = JSONArray()
         val mmr = android.media.MediaMetadataRetriever()
         try {
             mmr.setDataSource(activity, uri)
             val durUs = (mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
-            val n = if (durUs <= 0) 1 else 8
+            val n = if (durUs <= 0) 1 else 24
             for (i in 0 until n) {
                 val t = if (n == 1) 0L else durUs * (2 * i + 1) / (2 * n)
                 var bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
-                val scale = 1280f / maxOf(bmp.width, bmp.height)
+                val scale = 1024f / maxOf(bmp.width, bmp.height)
                 if (scale < 1f) bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
                 val buf = java.io.ByteArrayOutputStream()
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, buf)

@@ -12,7 +12,7 @@ ağırlıklardan ince ayar). Konuşmanın kelimesi, zamanlaması ve tonlaması a
 - POST /convert?pitch=N (ham ses): sahibinin sesine çevrilmiş WAV.
 - POST /cover/start (ham şarkı/şiir sesi) → {id}; GET /cover/result?id=… → 202 sürüyor / 200 MP3 (sahip 2026-12-15: "şarkıya bir defa
   dokunacağım, APEX benim sesimle okuyacak, müziği de şarkıdan alacak"): Demucs htdemucs vokal/müzik ayırır, vokal bu modelle sahibinin
-  sesine çevrilir (kadın sesi otomatik bir oktav aşağı), müziğin üstüne aynı seviyede karıştırılır.
+  sesine çevrilir (perde sahibinin perdesine oktav oktav taşınır), müziğin ~3 dB önünde karıştırılır, -12 LUFS.
 Anahtar Heretic ile aynı Modal secret'ı (apex-heretic-key → HERETIC_API_KEY). Kurulum: .github/workflows/clone-modal.yml."""
 import json
 import os
@@ -62,6 +62,18 @@ def _status(**kw):
     cur.update(kw, updated=time.time())
     state["status"] = cur
     print("Durum:", json.dumps({k: v for k, v in cur.items() if k != "updated"}, ensure_ascii=False), flush=True)
+
+
+def _voiced_f0(y, sr, fmin, fmax):
+    """YIN perdesi, yalnız sesli ve yeterince yüksek kareler (pyin bir şarkı için fazla yavaş)."""
+    import numpy as np
+    import librosa
+    f0 = librosa.yin(y, fmin=fmin, fmax=fmax, sr=sr, frame_length=1024, hop_length=256)
+    rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=256)[0]
+    n = min(len(f0), len(rms))
+    f0, rms = f0[:n], rms[:n]
+    keep = (rms > max(0.01, float(np.percentile(rms, 60)))) & (f0 > fmin * 1.05) & (f0 < fmax * 0.95)
+    return f0[keep]
 
 
 def _ok(msg) -> bool:
@@ -153,9 +165,42 @@ class Klon:
         self.vc.convert_audio(**kw)
         return out
 
+    def _owner_f0(self) -> float:
+        """Sahibinin kayıtlarından ortanca konuşma perdesi (Hz); model sürümü başına bir kez hesaplanıp saklanır."""
+        import numpy as np
+        import librosa
+        meta = {}
+        try:
+            meta = json.loads(open(os.path.join(MODEL_DIR, "meta.json")).read())
+        except Exception:
+            pass
+        key = "owner_f0:" + str(meta.get("version", ""))
+        try:
+            if state.get(key):
+                return float(state[key])
+        except Exception:
+            pass
+        vals = []
+        for f in sorted(os.listdir(SAMPLES_DIR))[:12] if os.path.isdir(SAMPLES_DIR) else []:
+            try:
+                y, sr = librosa.load(os.path.join(SAMPLES_DIR, f), sr=16000, mono=True, duration=90)
+                vals.extend(_voiced_f0(y, sr, 60, 500).tolist())
+            except Exception:
+                continue
+        f0 = float(np.median(vals)) if len(vals) > 200 else 120.0
+        try:
+            state[key] = f0
+        except Exception:
+            pass
+        return f0
+
     @modal.method()
     def cover(self, vocals: bytes, music: bytes) -> bytes:
-        """Şarkının vokalini sahibinin sesine çevirir, müziğin üstüne koyar → MP3."""
+        """Şarkının vokalini sahibinin sesine çevirir, müziğin üstüne koyar → MP3.
+
+        Sahip 2026-12-15 ("Müzik güzel. Ama ses kısık ve çok kötü. Benle alakası yok"): seviye artık yalnız şarkı söylenen
+        yerlerden ölçülür ve vokal orijinalden ~3 dB önde durur, sonuç -12 LUFS'a çekilir; perde sahibinin kendi ortanca
+        perdesine göre oktav oktav taşınır (müzikle ton uyumu bozulmaz); klon benzerliği için index 0.9."""
         import numpy as np
         import librosa
         import soundfile as sf
@@ -164,26 +209,37 @@ class Klon:
         open(vp, "wb").write(vocals)
         open(mp, "wb").write(music)
         y, sr = librosa.load(vp, sr=16000, mono=True)
-        # Perde: sahibi erkek; kadın şarkıcının (ortanca F0 > 255 Hz) vokali bir oktav aşağı.
         pitch = 0
         try:
-            f0 = librosa.yin(y, fmin=65, fmax=1000, sr=sr, frame_length=1024)
-            rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=256)[0][: len(f0)]
-            voiced = f0[: len(rms)][rms > max(0.02, float(np.percentile(rms, 60)))]
-            if len(voiced) > 50 and float(np.median(voiced)) > 255:
-                pitch = -12
-        except Exception:
-            pass
-        conv = self._convert(vp, work, pitch, 0.75, 0.33)
+            voiced = _voiced_f0(y, sr, 65, 1000)
+            if len(voiced) > 100:
+                ratio = float(np.median(voiced)) / max(60.0, self._owner_f0())
+                # Şarkıcı sahibinden çok tizse bir/iki oktav aşağı, çok pesse bir oktav yukarı (yalnız oktav: tonu korur).
+                pitch = -24 if ratio > 3.0 else -12 if ratio > 1.6 else 12 if ratio < 0.55 else 0
+                print("Perde:", round(float(np.median(voiced))), "Hz şarkıcı, oran", round(ratio, 2), "→", pitch, flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("Perde ölçülemedi:", e, flush=True)
+        conv = self._convert(vp, work, pitch, 0.9, 0.4)
+
+        def active_rms(x):
+            m = x.mean(axis=1) if x.ndim > 1 else x
+            fr = librosa.util.frame(np.pad(m, (0, 2048)), frame_length=2048, hop_length=1024)
+            r = np.sqrt((fr ** 2).mean(axis=0))
+            thr = max(1e-4, float(np.percentile(r, 95)) * 0.1)
+            act = r[r > thr]
+            return float(np.sqrt(np.mean(act ** 2))) if len(act) else float(np.sqrt(np.mean(m ** 2)) + 1e-9)
+
         a, _ = sf.read(vp, always_2d=True)
         b, _ = sf.read(conv, always_2d=True)
-        r_orig = float(np.sqrt(np.mean(a ** 2)) + 1e-9)
-        r_conv = float(np.sqrt(np.mean(b ** 2)) + 1e-9)
-        gain = max(0.25, min(4.0, r_orig / r_conv))
+        gain = max(0.5, min(10.0, active_rms(a) / max(active_rms(b), 1e-6) * 1.4))  # +3 dB önde
+        print("Vokal kazancı:", round(gain, 2), flush=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", conv, "-filter_complex",
-                        f"[1:a]aresample=44100,highpass=f=70,volume={gain:.3f},aformat=channel_layouts=stereo[v];"
-                        "[0:a]aresample=44100[m];[m][v]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95",
-                        "-c:a", "libmp3lame", "-b:a", "192k", outp], check=True)
+                        f"[1:a]aresample=44100,highpass=f=80,volume={gain:.3f},"
+                        "acompressor=threshold=-20dB:ratio=3:attack=10:release=120:makeup=1,"
+                        "aecho=0.85:0.6:45|70:0.12|0.08,aformat=channel_layouts=stereo[v];"
+                        "[0:a]aresample=44100,volume=0.85[m];[m][v]amix=inputs=2:duration=first:normalize=0,"
+                        "loudnorm=I=-12:TP=-1.0:LRA=11,alimiter=limit=0.95",
+                        "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "256k", outp], check=True)
         return open(outp, "rb").read()
 
 
@@ -193,7 +249,7 @@ sep_image = (
     .apt_install("ffmpeg")
     .pip_install("torch==2.5.1", "torchaudio==2.5.1", extra_index_url="https://download.pytorch.org/whl/cu121")
     .pip_install("demucs==4.0.1", "soundfile==0.12.1", "numpy<2")
-    .run_commands("python -c \"from demucs.pretrained import get_model; get_model('htdemucs')\"")
+    .run_commands("python -c \"from demucs.pretrained import get_model; get_model('htdemucs'); get_model('htdemucs_ft')\"")
 )
 
 
@@ -205,11 +261,11 @@ class Ayirici:
         src, inp = os.path.join(work, "sarki.bin"), os.path.join(work, "sarki.wav")
         open(src, "wb").write(data)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-t", "600", inp], check=True)
-        subprocess.run([sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-d", "cuda", "-o", work, inp],
+        subprocess.run([sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs_ft", "--shifts", "2", "-d", "cuda", "-o", work, inp],
                        check=True)
         outs = []
         for stem in ("vocals", "no_vocals"):
-            wav, flac = os.path.join(work, "htdemucs", "sarki", stem + ".wav"), os.path.join(work, stem + ".flac")
+            wav, flac = os.path.join(work, "htdemucs_ft", "sarki", stem + ".wav"), os.path.join(work, stem + ".flac")
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, flac], check=True)
             outs.append(open(flac, "rb").read())
         return outs[0], outs[1]

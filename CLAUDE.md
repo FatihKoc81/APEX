@@ -725,11 +725,17 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 
 - 50 MB attachments (owner 2026-12-15, "Şu limiti 50 MB yap" after "1000308809.mp4 5 MB sınırını aşıyor"): a message may carry up to
   50 MB of files in total (app `encodeOne`/`encodeAttachment`; server `attachmentSchema` 70M base64 chars, ≤ 12 attachments, JSON body
-  75 MB, ZIPs read up to 50 MB). A video attached in chat is sent as 8 evenly spaced JPEG frames (`videoFrames`, ≤ 1280 px, time in the
-  name), because no provider lane reads video files. Unit tests + CI APK only.
+  75 MB, ZIPs read up to 50 MB). A video attached in chat is sent as 24 evenly spaced JPEG frames (`videoFrames`, ≤ 1024 px, time in the
+  name; owner "8 az"; ≤ 40 attachments), because no provider lane reads video files. Unit tests + CI APK only.
 
 - Owner 2026-12-15 ("Hani şarkılar? Kitapları kaldır demiştim"): `ImportedPoems` drops (and never saves) imported entries whose
   title/poet/category says kitap/özet/roman or whose lines average > 110 chars; Ş bottom tab "Kategoriler" is now "Şarkılar".
+
+- Cover quality (owner 2026-12-15 after two songs: "Müzik güzel. Ama ses kısık ve çok kötü. Benle alakası yok"): `Klon.cover` measures
+  vocal level only where singing happens (`active_rms`) and puts the clone ~3 dB above the original vocal (gain ≤ 10), light compressor +
+  short echo to blend, music × 0.85, whole mix `loudnorm` −12 LUFS, MP3 256k; pitch moves only by octaves toward the owner's own median
+  F0 (`_owner_f0` from his recordings, cached per model version in the Dict; −24/−12/+12); RVC index 0.9, protect 0.4; Demucs
+  `htdemucs_ft --shifts 2` (cleaner vocals). ffmpeg chain checked locally; Modal run not verified here.
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

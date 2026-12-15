@@ -46,7 +46,7 @@ const chatSchema = z.object({
   })).min(1).max(80),
   provider: z.union([z.literal("auto"), z.enum(PROVIDER_IDS as [ProviderId, ...ProviderId[]])]).optional(),
   strict: z.boolean().optional(),
-  attachments: z.array(attachmentSchema).max(12).optional(),
+  attachments: z.array(attachmentSchema).max(40).optional(),
   conversationId: z.string().max(100).optional(),
   voice: z.boolean().optional(),
   // Live screen sharing: the attachment is the current screen frame of a voice turn.
@@ -497,7 +497,7 @@ export function createApp() {
   app.post("/tasks", requireDevice, rateLimit({ name: "tasks", windowMs: 60_000, max: 10, key: deviceKey }), async (req, res) => {
     const instruction = String(req.body?.instruction || "").trim();
     if (!instruction) return res.status(400).json({ error: "instruction zorunlu" });
-    const parsed = z.array(attachmentSchema).max(12).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
+    const parsed = z.array(attachmentSchema).max(40).safeParse(Array.isArray(req.body?.attachments) ? req.body.attachments : []);
     if (!parsed.success) return res.status(400).json({ error: "Geçersiz ek dosya", code: "invalid_request" });
     const expanded = await expandAttachments(parsed.data);
     const uploads = parsed.data.filter(a => !a.mimeType.startsWith("image/") && a.data);

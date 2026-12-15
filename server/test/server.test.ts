@@ -1398,3 +1398,18 @@ test("waitForApk returns the new release APK once the build finished", async () 
     assert.equal(got?.repo, "FatihKoc81/RESET-NIGHT");
   } finally { globalThis.fetch = saved; }
 });
+
+test("task with an attached picture gives the command chain a description of it", async () => {
+  process.env.OPENAI_API_KEY = "k1";
+  const worker = await import("../src/worker.js");
+  let sawImage = false;
+  llm.transport.call = async (cfg, req: any) => {
+    sawImage = (req?.attachments ?? []).some((a: any) => a.mimeType === "image/jpeg");
+    return { text: "Üstte koyu lacivert başlık, ortada altın sarısı buton.", model: cfg.model };
+  };
+  const cp: any = { notes: "", transcript: [] };
+  const out = await worker.withImageNote("t-img", "Apex'i bu şekilde güncelle", [{ name: "ekle.jpg", mimeType: "image/jpeg", data: "AAAA" }], cp);
+  assert.ok(sawImage);
+  assert.match(out, /REFERANS GÖRSEL[\s\S]*altın sarısı buton/);
+  assert.equal(await worker.withImageNote("t-img", "x", [], cp), "x");
+});

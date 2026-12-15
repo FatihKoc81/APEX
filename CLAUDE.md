@@ -710,6 +710,12 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, tap/▶ opens
   Spotify, the red icon a YouTube search. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
 
+- Picture orders (owner 2026-12-15 screenshot: photo sent, then "Burda göster resmi. Apexi bu şekilde güncelle." → task
+  `blocked`, "referans resim belirtilmedi"): (1) the follow-up carried no picture → the app re-sends the last attachment
+  (≤ 30 min) with a message that points back at it (`refersToEarlierAttachment`: resim/fotoğraf/görsel/bu şekilde/buna göre…);
+  (2) only the task fast path saw images → `withImageNote` (worker.ts) has a vision model describe them once per task
+  (`cp.imageNote`) and appends it to the order for the command chain. Unit test + CI APK only.
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

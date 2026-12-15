@@ -24,12 +24,25 @@ internal fun Poem.tile(): String = if (category in POEM_CATEGORIES) category els
 internal object ImportedPoems {
     private fun file(ctx: android.content.Context) = java.io.File(ctx.filesDir, "siirler.json")
     fun load(ctx: android.content.Context): List<Poem> = try {
+        run {
         val arr = org.json.JSONArray(file(ctx).takeIf { it.exists() }?.readText() ?: "[]")
         (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Poem(it.optString("title"), it.optString("poet"), it.optString("text"), it.optString("category", "Dosyadan")) } }
+        }.let { list ->
+        // Owner 2026-12-15 ("Kitapları kaldır demiştim"): book/summary files imported earlier are dropped for good.
+        val kept = list.filterNot { isBook(it) }
+        if (kept.size != list.size) save(ctx, kept)
+        kept
+        }
     } catch (_: Exception) { emptyList() }
+    private fun isBook(p: Poem): Boolean {
+        val head = (p.title + " " + p.poet + " " + p.category).lowercase(java.util.Locale("tr"))
+        if (listOf("kitap", "özet", "ozet", "roman").any { it in head }) return true
+        val lines = p.text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return lines.isNotEmpty() && lines.sumOf { it.length } / lines.size > 110
+    }
     fun save(ctx: android.content.Context, poems: List<Poem>) {
         val arr = org.json.JSONArray()
-        poems.forEach { arr.put(org.json.JSONObject().put("title", it.title).put("poet", it.poet).put("text", it.text).put("category", it.category)) }
+        poems.filterNot { isBook(it) }.forEach { arr.put(org.json.JSONObject().put("title", it.title).put("poet", it.poet).put("text", it.text).put("category", it.category)) }
         file(ctx).writeText(arr.toString())
     }
 }

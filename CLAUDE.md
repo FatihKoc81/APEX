@@ -728,6 +728,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   75 MB, ZIPs read up to 50 MB). A video attached in chat is sent as 8 evenly spaced JPEG frames (`videoFrames`, ≤ 1280 px, time in the
   name), because no provider lane reads video files. Unit tests + CI APK only.
 
+- Owner 2026-12-15 ("Hani şarkılar? Kitapları kaldır demiştim"): `ImportedPoems` drops (and never saves) imported entries whose
+  title/poet/category says kitap/özet/roman or whose lines average > 110 chars; Ş bottom tab "Kategoriler" is now "Şarkılar".
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

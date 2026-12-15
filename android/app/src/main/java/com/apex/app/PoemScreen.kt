@@ -538,7 +538,7 @@ private fun CategoryTitle(songs: Boolean = false, onSongs: () -> Unit = {}) {
         .background(Color(0xFF2A2418), RoundedCornerShape(15.dp)).border(1.dp, SiirGold, RoundedCornerShape(15.dp))
         .clickable(onClick = onSongs).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(androidx.compose.material.icons.Icons.Outlined.MusicNote, null, tint = SiirGold, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp)); Text("Şarkılar (2157)", color = SiirGold, fontSize = 13.sp)
+        Spacer(Modifier.width(4.dp)); Text("Şarkılar (2116)", color = SiirGold, fontSize = 13.sp)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = if (songs) 16.dp else 40.dp).padding(end = if (songs) 130.dp else 0.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(2.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, SiirGold))))

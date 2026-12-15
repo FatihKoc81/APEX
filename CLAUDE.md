@@ -710,7 +710,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Spotify Türkiye's daily Top 200, 2017–2021 (Kaggle `koraybayso/spotify-charts-but-only-turkish-songs`); search, green ▶ opens
   Spotify. No lyrics ship (copyrighted), songs are not read in the owner's voice. CI APK only.
   Owner same day ("2157 şarkının hepsini ekle. Ben görmek istemiyorum. Bir şarkıya bir defa dokunacağım … APEX benim sesimle şarkıyı
-  okuyacak, müziği de alacak, telefona otomatik kaydedecek. Şiirler için de aynısını yap youtube için"): all 2157 songs of that dataset
+  okuyacak, müziği de alacak, telefona otomatik kaydedecek. Şiirler için de aynısını yap youtube için"): all 2157 songs of that dataset (Ezhel removed on owner request, 2116 left)
   (by summed streams). One tap → `CoverWorker` (WorkManager, runs with the app closed, one unique job per song/poem, tags
   `apex-cover:<key>`): yt-dlp on the phone searches YouTube (`PhoneDownload.searchYoutube`, `<artist> <title> official audio`) and
   downloads only the sound (`downloadAudio`, m4a ≤ 60 MB) → `POST /voice/cover` (raw ≤ 60 MB) → Modal `apex-klon` `/cover/start`

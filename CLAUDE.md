@@ -736,6 +736,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   short echo to blend, music × 0.85, whole mix `loudnorm` −12 LUFS, MP3 256k; pitch moves only by octaves toward the owner's own median
   F0 (`_owner_f0` from his recordings, cached per model version in the Dict; −24/−12/+12); RVC index 0.9, protect 0.4; Demucs
   `htdemucs_ft --shifts 2` (cleaner vocals). ffmpeg chain checked locally; Modal run not verified here.
+  Second report the same day ("Sesim hala kısık", cover ran on the new code at 14:06): levels are now set by measured loudness
+  (`_lufs`, ffmpeg ebur128): processed vocal (compressor 4:1) → −14 LUFS, music `VOCAL_OVER_MUSIC` (6) dB below and ducked by the vocal
+  (`sidechaincompress`), final −11 LUFS + limiter. Checked locally with a 24 dB too-quiet test vocal (→ +33.6 dB, final −11.0 LUFS).
 
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.

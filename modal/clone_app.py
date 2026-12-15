@@ -76,6 +76,16 @@ def _voiced_f0(y, sr, fmin, fmax):
     return f0[keep]
 
 
+def _lufs(path: str) -> float:
+    """Dosyanın tümleşik yüksekliği (LUFS, EBU R128); ölçülemezse -23."""
+    import re
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af", "ebur128", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", out)
+    v = float(m[-1]) if m else -23.0
+    return v if v > -70 else -23.0
+
+
 def _ok(msg) -> bool:
     return isinstance(msg, str) and "fail" not in msg.lower()
 
@@ -221,24 +231,23 @@ class Klon:
             print("Perde ölçülemedi:", e, flush=True)
         conv = self._convert(vp, work, pitch, 0.9, 0.4)
 
-        def active_rms(x):
-            m = x.mean(axis=1) if x.ndim > 1 else x
-            fr = librosa.util.frame(np.pad(m, (0, 2048)), frame_length=2048, hop_length=1024)
-            r = np.sqrt((fr ** 2).mean(axis=0))
-            thr = max(1e-4, float(np.percentile(r, 95)) * 0.1)
-            act = r[r > thr]
-            return float(np.sqrt(np.mean(act ** 2))) if len(act) else float(np.sqrt(np.mean(m ** 2)) + 1e-9)
-
-        a, _ = sf.read(vp, always_2d=True)
-        b, _ = sf.read(conv, always_2d=True)
-        gain = max(0.5, min(10.0, active_rms(a) / max(active_rms(b), 1e-6) * 1.4))  # +3 dB önde
-        print("Vokal kazancı:", round(gain, 2), flush=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", conv, "-filter_complex",
-                        f"[1:a]aresample=44100,highpass=f=80,volume={gain:.3f},"
-                        "acompressor=threshold=-20dB:ratio=3:attack=10:release=120:makeup=1,"
-                        "aecho=0.85:0.6:45|70:0.12|0.08,aformat=channel_layouts=stereo[v];"
-                        "[0:a]aresample=44100,volume=0.85[m];[m][v]amix=inputs=2:duration=first:normalize=0,"
-                        "loudnorm=I=-12:TP=-1.0:LRA=11,alimiter=limit=0.95",
+        # Sahip 2026-12-15 ikinci kez "Sesim hala kısık": seviye artık ölçülen yüksekliğe (EBU R128) göre sabit: vokal
+        # -14 LUFS, müzik VOCAL_OVER_MUSIC dB altında; vokal girince müzik ayrıca kısılır (sidechain), sonuç -11 LUFS.
+        vproc, mfix, mixed = (os.path.join(work, n) for n in ("vokal_islem.wav", "muzik_ayar.wav", "karisim.wav"))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", conv, "-af",
+                        "aresample=44100,highpass=f=80,acompressor=threshold=-24dB:ratio=4:attack=5:release=100:makeup=2,"
+                        "aecho=0.85:0.6:45|70:0.10|0.06,aformat=channel_layouts=stereo", vproc], check=True)
+        lv, lm = _lufs(vproc), _lufs(mp)
+        over = float(os.environ.get("VOCAL_OVER_MUSIC", "6"))
+        gv, gm = -14.0 - lv, -14.0 - over - lm
+        print("Yükseklik: vokal", lv, "müzik", lm, "→ kazanç", round(gv, 1), round(gm, 1), "dB", flush=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", vproc, "-filter_complex",
+                        f"[1:a]volume={gv:.2f}dB,asplit=2[v][sc];"
+                        f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume={gm:.2f}dB[m0];"
+                        "[m0][sc]sidechaincompress=threshold=0.03:ratio=4:attack=20:release=300[m];"
+                        "[m][v]amix=inputs=2:duration=first:normalize=0", mixed], check=True)
+        gf = -11.0 - _lufs(mixed)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mixed, "-af", f"volume={gf:.2f}dB,alimiter=limit=0.95:level=false",
                         "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "256k", outp], check=True)
         return open(outp, "rb").read()
 

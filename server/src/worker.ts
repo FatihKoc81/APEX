@@ -6,6 +6,7 @@ import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName 
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 import { deliverApks, type ApkLink } from "./apkbuild.js";
 import { scheduleBackup } from "./taskstore.js";
+import { sanitizeError } from "./logger.js";
 
 const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
@@ -13,7 +14,7 @@ const MAX_STEPS = Number(process.env.MAX_STEPS_PER_TASK || 300);
 const MAX_MINUTES = Number(process.env.MAX_TASK_MINUTES || 1080);
 const sleep = (ms:number) => new Promise(r => setTimeout(r, ms));
 
-type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[]; merges?: MergeResult[]; apks?: ApkLink[]; repos?: string[] };
+type Checkpoint = { notes: string; transcript: string[]; prs?: TaskPullRequest[]; merges?: MergeResult[]; apks?: ApkLink[]; repos?: string[]; imageNote?: string };
 type TaskAttachment = { name:string; mimeType:string; data:string };
 // attachments: images the models see; uploads: raw files (ZIPs…) the executor can commit with upload_files.
 function unpackInstruction(raw:string):{instruction:string;attachments:TaskAttachment[];uploads:TaskAttachment[]} {
@@ -34,6 +35,26 @@ function saveCheckpoint(id:string,step:number,cp:Checkpoint) {
     .run(step,JSON.stringify(cp),new Date().toISOString(),id);
   scheduleBackup(id,0);
 }
+export const IMAGE_NOTE_PROMPT="Ekteki görsel(ler) bir yazılım görevinin referansı (örn. istenen ekran tasarımı). Türkçe, ayrıntılı ve " +
+  "uygulanabilir şekilde tarif et: ekranın bölümleri yukarıdan aşağı, her öğenin yeri, boyutu, renkleri (yaklaşık hex), yazı metinleri " +
+  "birebir, simgeler, köşe yuvarlaklıkları, boşluklar. Görmediğin şeyi uydurma; yorum ve öneri yazma.";
+/** Appends a vision model's description of the attached images to the order (cached in the checkpoint). */
+export async function withImageNote(taskId:string,instruction:string,attachments:TaskAttachment[],cp:Checkpoint):Promise<string> {
+  const images=attachments.filter(a=>a.mimeType?.startsWith("image/")&&a.data);
+  if(!images.length) return instruction;
+  if(!cp.imageNote) {
+    try {
+      event(taskId,"vision","running","Eklenen görsel inceleniyor");
+      cp.imageNote=(await askAny(IMAGE_NOTE_PROMPT,"Görev: "+instruction.slice(0,2000),images)).text.trim().slice(0,8000);
+      event(taskId,"vision","ok","Görsel tarifi komuta zincirine eklendi");
+    } catch(e:any) {
+      event(taskId,"vision","warning","Görsel okunamadı: "+sanitizeError(e?.message??e));
+      return instruction+"\n\n(Not: emre bir görsel eklendi ama okunamadı.)";
+    }
+  }
+  return `${instruction}\n\nREFERANS GÖRSEL (sahibin emre eklediği resim; değişikliği buna göre yap):\n${cp.imageNote}`;
+}
+
 export function createTask(instruction:string,attachments:TaskAttachment[] = [],uploads:TaskAttachment[] = []) {
   const id=randomUUID(), now=new Date().toISOString();
   db.prepare("INSERT INTO tasks(id,instruction,status,created_at,updated_at) VALUES(?,?,?,?,?)")
@@ -304,6 +325,9 @@ export async function workerLoop() {
           event(task.id,"blocked","warning","Yazılım Müdürü için araç çağırabilen sağlayıcı yok");
           continue;
         }
+        // Owner 2026-12-15 ("Apex'i bu şekilde güncelle" + photo → "referans resim belirtilmedi"): only the fast path saw
+        // images; the command chain gets a detailed description of every attached picture once per task.
+        const instruction=await withImageNote(task.id,taskInput.instruction,taskInput.attachments,cp);
         let terminal=false;
         while(!terminal && step<MAX_STEPS) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;
@@ -312,7 +336,7 @@ export async function workerLoop() {
           if((Date.now()-started)/60000>MAX_MINUTES) throw new Error("Güvenli çalışma süresi sınırına ulaşıldı; kayıt korundu.");
           step++;
           event(task.id,"iteration","running",`Komuta zinciri çalışıyor • tur ${step}/${MAX_STEPS}`);
-          const turn=await runHierarchyTurn(task.id,taskInput.instruction,cp,step,configured,taskInput.uploads);
+          const turn=await runHierarchyTurn(task.id,instruction,cp,step,configured,taskInput.uploads);
           saveCheckpoint(task.id,step,cp);
           // Stopped from the app (■) while this turn ran: keep it cancelled, never complete or auto-merge it.
           if(isCancelled(task.id)) { terminal=true; break; }

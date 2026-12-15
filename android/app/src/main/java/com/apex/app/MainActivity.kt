@@ -427,6 +427,10 @@ fun ApexHome() {
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
     // More parts sent with the same message (a big project as several ZIPs of up to 5 MB each).
     var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // Owner 2026-12-15: a photo sent first, then "Apex'i bu şekilde güncelle" → the task got no picture.
+    // The last attachment (≤ 30 min) goes again with a message that points back at it.
+    val lastAttach = remember { arrayOfNulls<Pair<Uri, List<Uri>>>(1) }
+    val lastAttachAt = remember { longArrayOf(0L) }
     // Task whose PRs wait for the owner's "birleştir" (APEX never merges on its own).
     var pendingMergeTask by remember { mutableStateOf(prefs.getString("pending_merge_task", null)) }
     var webSearchEnabled by remember { mutableStateOf(false) }
@@ -931,8 +935,11 @@ fun ApexHome() {
     fun sendChat(rawText: String, isRetry: Boolean = false) {
         if (sending) return
         val text = rawText.trim()
-        val fileToSend = if (isRetry) null else attachmentUri
-        val extrasToSend = if (isRetry) emptyList() else extraUris
+        val fresh = if (isRetry) null else attachmentUri
+        val earlier = lastAttach[0]?.takeIf { fresh == null && System.currentTimeMillis() - lastAttachAt[0] < 30 * 60_000L && refersToEarlierAttachment(text) }
+        val fileToSend = fresh ?: earlier?.first
+        val extrasToSend = if (fresh != null) extraUris else earlier?.second ?: emptyList()
+        if (fresh != null) { lastAttach[0] = fresh to extraUris; lastAttachAt[0] = System.currentTimeMillis() }
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { "Eklediğim dosyayı incele." }
@@ -2691,4 +2698,10 @@ private fun attachmentThumbnail(uri: Uri): androidx.compose.ui.graphics.ImageBit
         }
     }
     return bmp
+}
+
+/** "Burda göster resmi", "Apex'i bu şekilde güncelle", "eklediğim fotoğrafa göre": the message means an earlier attachment. */
+fun refersToEarlierAttachment(text: String): Boolean {
+    val t = text.lowercase(java.util.Locale("tr"))
+    return Regex("(resm|resim|fotoğraf|fotograf|görsel|gorsel|görüntü|ekran ?görüntü|dosya|ekteki|eklediğim|attığım|gönderdiğim|bu şekil|bunun gibi|buna göre|böyle yap|aynısı)").containsMatchIn(t)
 }

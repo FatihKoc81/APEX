@@ -681,7 +681,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   minutes, open issues in `APEX_ISSUE_REPOS` (default F-SPEED) with label `APEX_ISSUE_LABEL` (`apex`) opened by the repo owner
   (`APEX_ISSUE_AUTHORS`); per issue it removes the label, starts a task (order carries `APEX-ISSUE <repo>#N`, so the F-SPEED rule
   applies: ChatGPT, feature/fix branch, 8 turns) and comments; the PR gets "Closes #N" and its link is commented on the issue.
-  At most `APEX_ISSUE_DAILY_MAX` (5) a day, counted from today's tasks (SQLite, resets on a Render restart). `APEX_ISSUE_JOBS=false` off.
+  Handled issues are recorded in the state store (`issues/handled.json`), because Render's `GITHUB_TOKEN` has no Issues permission (2026-12-17: label removal and comments answer "Resource not accessible"; add Issues: Read and write to the token for those). F-SPEED `apex-uyandir.yml` wakes the sleeping Render server when such an issue is opened or labelled; `/health` shows `issueJobs` (last pass, last error). At most `APEX_ISSUE_DAILY_MAX` (5) a day, counted from today's tasks (SQLite, resets on a Render restart). `APEX_ISSUE_JOBS=false` off.
 - Ş / Şiirler (owner 2026-12-13: "en bilinen şiirlerin listesi, oku deyince benim sesimle kaydedip mp3 olarak telefona kaydetsin;
   sağ üstte V'nin yanına Ş"): third letter in `MediaPill` → `PoemSheet` (`PoemScreen.kt`, list in `Poems.kt`, only pre-1929 public-domain
   poems: İstiklal Marşı, Çanakkale Şehitlerine son bölüm, Yunus Emre ×2, Fuzuli, Nedim). "Oku" splits at stanzas (`poemChunks`, ≤ 900),

@@ -1493,19 +1493,30 @@ test("F-SPEED issue jobs: owner's labelled issues start one task each, label off
   const created: string[] = [];
   const job = (n: number) => ({ repo: "FatihKoc81/F-SPEED", number: n, title: `Garaj düzelt ${n}`, body: "Beyaz çizgi", author: "FatihKoc81", url: "" });
   process.env.APEX_ISSUE_DAILY_MAX = String(ij.issueJobsToday() + 2);
+  const handledSet = new Set<string>(); const saved: string[][] = [];
   const ids = await ij.pollIssueJobs({
     list: async () => [job(11), job(12), job(13)],
     unlabel: async (_r, n) => { calls.push(`unlabel ${n}`); },
     comment: async (_r, n) => { calls.push(`comment ${n}`); },
     create: order => { created.push(order); return worker.createTask(order); },
+    handled: async () => handledSet, saveHandled: async set => { saved.push([...set]); },
   });
   assert.equal(ids.length, 2);
   assert.deepEqual(calls, ["unlabel 11", "comment 11", "unlabel 12", "comment 12"]);
   assert.match(created[0], /F-SPEED deposu için GitHub issue #11 \(APEX-ISSUE FatihKoc81\/F-SPEED#11\)/);
   assert.equal(rl.repoRuleFor("abcdef", created[0])!.repo, "F-SPEED");
   assert.deepEqual(ij.issueRefFrom(created[0]), { repo: "FatihKoc81/F-SPEED", number: 11 });
+  assert.deepEqual(saved.at(-1), ["fatihkoc81/f-speed#11", "fatihkoc81/f-speed#12"]);
   // Cap reached: nothing more today.
-  assert.deepEqual(await ij.pollIssueJobs({ list: async () => [job(13)], unlabel: async () => { throw new Error("no"); }, comment: async () => {}, create: () => "x" }), []);
+  assert.deepEqual(await ij.pollIssueJobs({ list: async () => [job(13)], unlabel: async () => {}, comment: async () => {}, create: () => "x", handled: async () => new Set(), saveHandled: async () => {} }), []);
+  // No Issues permission (label stays): the record keeps it from running twice.
+  process.env.APEX_ISSUE_DAILY_MAX = "100";
+  const once: string[] = [];
+  const deps2 = { list: async () => [job(21)], unlabel: async () => { throw new Error("Resource not accessible by personal access token"); }, comment: async () => { throw new Error("no"); },
+    create: (o: string) => { once.push(o); return "t" + once.length; }, handled: async () => handledSet, saveHandled: async () => {} };
+  assert.equal((await ij.pollIssueJobs(deps2)).length, 1);
+  assert.equal((await ij.pollIssueJobs(deps2)).length, 0);
+  assert.equal(once.length, 1);
   delete process.env.APEX_ISSUE_DAILY_MAX;
 
   // finishRepoTask passes the issue number (Closes #11) and comments the PR link on the issue.

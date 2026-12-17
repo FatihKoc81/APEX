@@ -328,22 +328,25 @@ def main_speaker_segments(audio, k=None, lang="tr", req=None):
     return segs
 
 
-def gate_audio(src, segments, dst, rate=44100):
-    """Yalnız verilen bölümler duyulur (STS'e diğer oyuncular gitmesin)."""
+GATE_PAD = 0.2   # konuşmanın önüne/arkasına bırakılan pay (sn)
+GATE_RAMP = 0.06  # geçiş yumuşatması (sn)
+
+
+def gate_audio(src, segments, dst, rate=44100, pad=GATE_PAD):
+    """Yalnız verilen bölümler duyulur (STS'e diğer oyuncular gitmesin).
+    Sahip 2026-12-17 ("ses bir yerlerde kısılıyor"): pay, karışımdaki (gated_mix) payla aynı. Önceden burada 0.05 sn,
+    karışımda 0.2 sn idi: ElevenLabs kelime zamanları kelimenin ucunu biraz erken bitirir, o uç sese hiç gitmiyor ama
+    karışımda orijinali de siliniyordu; her cümlenin başı/sonu kısılıp kesiliyordu."""
     import numpy as np
     import wave
     a = _pcm(src, rate).mean(axis=1)
-    y = a * speech_gate(segments, len(a), rate, pad=0.05)
+    y = a * speech_gate(segments, len(a), rate, pad=pad)
     with wave.open(str(dst), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(rate)
         w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
     return Path(dst)
-
-
-GATE_PAD = 0.2   # konuşmanın önüne/arkasına bırakılan pay (sn)
-GATE_RAMP = 0.06  # geçiş yumuşatması (sn)
 
 
 def speech_gate(segments, n, rate=48000, pad=GATE_PAD, ramp=GATE_RAMP):
@@ -372,20 +375,31 @@ VOICE_BOOST = float(os.environ.get("SELF_VOICE_BOOST", "1.6"))
 MUSIC_UNDER_VOICE = float(os.environ.get("SELF_MUSIC_UNDER_VOICE", "0.7"))
 
 
+# Sahip 2026-12-17 ("ses çok güzel ama bir yerlerde kısılıyor"): yüksek sesli videoda kazanç 2.5× çıkıyordu, sesin tepeleri
+# 1'in üstüne taşıp tanh ile ezildi (bozulma ~-29 dB, yüksek/duygulu yerler kısık ve cızırtılı). Kazanç artık sesin tepesine
+# göre sınırlı (en çok VOICE_PEAK_ROOM ≈ 3 dB sınırlama payı) ve tepeler eğriyle bükülmez, temiz bir sınırlayıcıyla iner.
+VOICE_PEAK_ROOM = float(os.environ.get("SELF_VOICE_PEAK_ROOM", "1.4"))
+
+
 def voice_gain(original, voice, gate, lo=1.0, hi=8.0):
-    """Sesin konuşma anlarındaki RMS'ini orijinalinkine eşitleyip VOICE_BOOST ekleyen kazanç (lo..hi)."""
+    """Sesin konuşma anlarındaki RMS'ini orijinalinkine eşitleyip VOICE_BOOST ekleyen kazanç (lo..hi);
+    sesin tepesi VOICE_PEAK_ROOM'u aşmayacak kadar."""
     import numpy as np
     w = gate > 0.5
     if not w.any():
         return VOICE_BOOST
     vs = voice[w]
-    active = np.abs(vs).max(axis=1) > 1e-3  # sesin sustuğu yerler ortalamayı düşürmesin
+    peaks = np.abs(vs).max(axis=1)
+    active = peaks > 1e-3  # sesin sustuğu yerler ortalamayı düşürmesin
     if not active.any():
         return 1.0
     rv = float(np.sqrt(np.mean(vs[active] ** 2)))
     ra = float(np.sqrt(np.mean(original[w] ** 2)))
     if rv <= 0:
         return 1.0
+    pk = float(np.percentile(peaks[active], 99.9))
+    if pk > 0:
+        hi = min(hi, max(lo, VOICE_PEAK_ROOM / pk))
     return float(min(hi, max(lo, ra / rv * VOICE_BOOST)))
 
 
@@ -400,6 +414,33 @@ def soft_limit(y, knee=0.8, ceil=0.99):
     r = ceil - knee
     out[over] = np.sign(y[over]) * (knee + r * np.tanh((a[over] - knee) / r))
     return out
+
+
+def limit(y, ceil=0.97, rate=48000, attack=0.005, release=0.15):
+    """Tepe sınırlayıcı: |y| ceil'i aşacaksa kazanç birkaç ms önceden iner, ~release sn'de geri gelir.
+    Dalga biçimini bükmez (soft_limit'in tanh'ı yüksek yerlerde sesi bozuyordu). Çıkış |y| ≤ ceil."""
+    import numpy as np
+    y = np.asarray(y, dtype=np.float32)
+    a = np.abs(y) if y.ndim == 1 else np.abs(y).max(axis=1)
+    n = len(a)
+    if n == 0 or float(a.max()) <= ceil:
+        return y
+    need = np.minimum(1.0, ceil / np.maximum(a, 1e-9)).astype(np.float32)
+    blk = max(1, int(attack * rate))
+    nb = -(-n // blk)
+    bmin = np.pad(need, (0, nb * blk - n), constant_values=1.0).reshape(nb, blk).min(axis=1)
+    b3 = bmin.copy()  # komşu bloklar da: bloklar arası doğrusal geçiş hiçbir örnekte ceil'i aşmaz
+    b3[1:] = np.minimum(b3[1:], bmin[:-1])
+    b3[:-1] = np.minimum(b3[:-1], bmin[1:])
+    up = 1.0 - float(np.exp(-blk / max(1.0, release * rate)))
+    g = np.empty(nb, dtype=np.float32)
+    cur = 1.0
+    for i in range(nb):
+        cur = min(float(b3[i]), cur + (1.0 - cur) * up)
+        g[i] = cur
+    gs = np.interp(np.arange(n), np.arange(nb) * blk + (blk - 1) / 2.0, g).astype(np.float32)
+    gs = np.minimum(gs, 1.0)
+    return y * (gs if y.ndim == 1 else gs[:, None])
 
 
 def gated_mix(original, music, voice, segments, dst, rate=48000):
@@ -417,7 +458,7 @@ def gated_mix(original, music, voice, segments, dst, rate=48000):
     g = speech_gate(segments, n, rate)[:, None]
     v = v * voice_gain(a, v, g[:, 0])
     y = (1 - g) * a + g * (MUSIC_UNDER_VOICE * m + v)
-    y = soft_limit(y)
+    y = np.clip(limit(y, rate=rate), -1.0, 1.0)
     with wave.open(str(dst), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
@@ -543,6 +584,12 @@ def match_pitch(speech, ref, dst, runner=None):
 
 # APEX Klon (sahip 2026-12-10: "profesyonel ses klonunu Apex'in içine koy … Eleven ne yapsın"): sahibinin bütün gerçek
 # kayıtlarıyla eğitilen model (modal/clone_app.py, RVC v2). Hazırsa konuşma ona gider; olmazsa ElevenLabs STS.
+# Sahip 2026-12-17 ("bir yerlerde kısılıyor"): klonun (RVC) perde bulucusu kısık/alçak konuşmayı sessiz sanar, o heceler
+# fısıltı gibi, kısık çıkar. Klona giden konuşma önce sabit bir seviyeye getirilir (alçak cümleler yükselir); duygu için
+# dinamik tamamen silinmez (LRA 7). SELF_CLONE_INPUT_FILTER="" kapatır.
+CLONE_INPUT_FILTER = os.environ.get("SELF_CLONE_INPUT_FILTER", "highpass=f=60,loudnorm=I=-18:TP=-2:LRA=7")
+
+
 def clone_url(voice_url=None, opener=None):
     """Eğitilmiş klonun dönüştürme adresi (sunucunun /dub/voice/<link>/convert) ya da ""."""
     v = (os.environ.get("VOICE_URL", "") if voice_url is None else voice_url).rstrip("/")
@@ -634,7 +681,8 @@ def convert(src, out, source_lang="", k=None):
                 speech = match_pitch(speech, ref, work / "perde.wav")
         except Exception as e:  # noqa: BLE001
             print("Sahip örneği alınamadı, perde eşleme atlandı: %s" % str(e)[:120], flush=True)
-    run(["ffmpeg", "-y", "-i", str(speech), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "192k",
+    level = ["-af", CLONE_INPUT_FILTER] if clone and CLONE_INPUT_FILTER else []
+    run(["ffmpeg", "-y", "-i", str(speech), "-vn"] + level + ["-ac", "1", "-ar", "44100", "-b:a", "192k",
          "-f", "segment", "-segment_time", str(CHUNK_SECONDS), str(work / "in_%03d.mp3")])
     parts = sorted(work.glob("in_*.mp3"))
     if not parts:

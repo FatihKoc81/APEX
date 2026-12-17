@@ -241,6 +241,43 @@ class GatedMixTest(unittest.TestCase):
         self.assertEqual(float(y[0]), 0.5)
         self.assertLess(float(abs(y).max()), 0.991)
 
+    def test_loud_voice_is_limited_cleanly(self):
+        """Sahip 2026-12-17 ("bir yerlerde kısılıyor"): yüksek yerler tanh ile ezilmez; kazanç tepeye göre sınırlı."""
+        import numpy as np
+        sr = 48000
+        t = np.arange(sr) / sr
+        v = 1.8 * np.sin(2 * np.pi * 200 * t) * (0.5 + 0.5 * np.sin(2 * np.pi * 2 * t) ** 2)
+        y = es.limit(v, rate=sr)
+        self.assertLessEqual(float(np.abs(y).max()), 0.97 + 1e-6)
+        quiet = np.array([0.1, -0.5, 0.9], dtype=np.float32)
+        self.assertTrue(np.allclose(es.limit(quiet), quiet))  # sınırın altı aynen
+        spec = lambda x: np.abs(np.fft.rfft(x)) ** 2
+        f = np.fft.rfftfreq(sr, 1 / sr)
+        hf = lambda x: float(spec(x)[f > 2000].sum() / spec(x).sum())
+        self.assertLess(hf(y), hf(es.soft_limit(v)) / 100)  # tanh'tan en az 20 dB daha az bozulma
+        n = sr
+        orig = np.stack([0.95 * np.sin(2 * np.pi * 300 * t)] * 2, axis=1)
+        voice = orig * (0.3 / 0.95)  # tepe 0.3; RMS'e göre 5.07× gerekirdi
+        self.assertAlmostEqual(es.voice_gain(orig, voice, np.ones(n, dtype=np.float32)),
+                               es.VOICE_PEAK_ROOM / 0.3, delta=0.05)  # tepe payı kadar
+
+    def test_clone_input_gate_covers_mix_gate(self):
+        """Kelimenin ucu klona da gider: gate_audio'nun payı karışımınkiyle aynı."""
+        import numpy as np, subprocess, wave
+        d = Path(tempfile.mkdtemp())
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=300:d=3:sample_rate=44100",
+                        str(d / "s.wav")], check=True)
+        out = es.gate_audio(d / "s.wav", [(1.0, 2.0)], d / "g.wav")
+        with wave.open(str(out)) as w:
+            y = np.abs(np.frombuffer(w.readframes(w.getnframes()), dtype="<i2") / 32767.0)
+        at = lambda sec: float(y[int(sec * 44100) - 200:int(sec * 44100) + 200].max())
+        self.assertGreater(at(2.12), 0.05)  # bitişten 0.12 sn sonra hâlâ ses var
+        self.assertGreater(at(0.88), 0.05)
+        self.assertLess(at(2.5), 1e-3)
+        g = es.speech_gate([(1.0, 2.0)], 3 * 44100, 44100)
+        m = es.speech_gate([(1.0, 2.0)], 3 * 44100, 44100, pad=es.GATE_PAD)
+        self.assertTrue(np.all(g >= m - 1e-6))
+
     def test_no_speech_keeps_original(self):
         import numpy as np
         g = es.speech_gate([], 1000)
@@ -308,7 +345,7 @@ class ProCloneTest(unittest.TestCase):
 class ProCloneConvertTest(unittest.TestCase):
     def test_convert_uses_trained_clone(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "own_voice", return_value={"voice_id": "me"}), \
-                mock.patch.object(es, "run"), mock.patch.object(es, "speech_to_speech") as sts, \
+                mock.patch.object(es, "run") as run, mock.patch.object(es, "speech_to_speech") as sts, \
                 mock.patch.object(es, "isolate_vocals", return_value=Path(d, "vocals.wav")), \
                 mock.patch.object(es, "music_of", return_value=None), \
                 mock.patch.object(es, "main_speaker_segments", return_value=[(1.0, 2.0)]), \
@@ -323,6 +360,8 @@ class ProCloneConvertTest(unittest.TestCase):
             with mock.patch.object(es.Path, "glob", return_value=[Path(d, "in_000.mp3")]):
                 es.convert(Path(d, "v.mp4"), Path(d, "out"), "tr", k="k")
             sts.assert_not_called()
+            seg = [c[0][0] for c in run.call_args_list if "segment" in c[0][0]][0]
+            self.assertIn(es.CLONE_INPUT_FILTER, seg)  # klona giden konuşma önce sabit seviyeye
             mp.assert_not_called()  # perdeyi klon taşır
             self.assertEqual(cc.call_args[0][3], -6)
             self.assertEqual(json.loads(Path(d, "out", "dublaj.json").read_text())["voice_engine"], "apex-klon")

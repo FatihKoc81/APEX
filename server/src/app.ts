@@ -3,6 +3,7 @@ import cors from "cors";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createTask, getTask, mergeTask, setTaskControl } from "./worker.js";
+import { issueStatus } from "./issuejobs.js";
 import { restoreTask } from "./taskstore.js";
 import { providerStatus } from "./providers.js";
 import { orgChart, parseLaneOrder } from "./hierarchy.js";
@@ -183,6 +184,7 @@ export function createApp() {
     res.json({
       ok: true, service: "APEX", version: VERSION,
       commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null,
+      issueJobs: issueStatus,
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       providersConfigured: configured.length, providers: configured,
       enrollmentConfigured: Boolean(process.env.APEX_ENROLLMENT_CODE?.trim()),

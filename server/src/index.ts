@@ -39,6 +39,7 @@ startKeepAlive();
 void restoreActiveTasks().finally(() => {
   startTaskBackups();
   workerLoop().catch(e => log.error("worker.stopped", { error: String(e?.message || e) }));
-  // Owner 2026-12-17: F-SPEED jobs from GitHub issues labelled "apex" (issuejobs.ts).
-  if (process.env.NODE_ENV !== "test") startIssueJobs();
 });
+// Owner 2026-12-17: F-SPEED jobs from GitHub issues labelled "apex" (issuejobs.ts). Not tied to the restore above,
+// which can take long on R2; the first pass runs 30 s after start.
+if (process.env.NODE_ENV !== "test") startIssueJobs();

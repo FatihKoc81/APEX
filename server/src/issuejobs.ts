@@ -42,6 +42,8 @@ export function issueJobsToday(now = new Date()): number {
 export type IssueDeps = { list: typeof listIssueJobs; unlabel: typeof removeIssueLabel; comment: typeof commentIssue; create: (order: string) => string };
 const realDeps: IssueDeps = { list: listIssueJobs, unlabel: removeIssueLabel, comment: commentIssue, create: o => createTask(o) };
 let running = false;
+/** Last pass, shown in /health (no secrets, error text sanitized). */
+export const issueStatus: { lastRun: string | null; lastError: string | null; started: number } = { lastRun: null, lastError: null, started: 0 };
 
 /** One pass; returns the started task ids. */
 export async function pollIssueJobs(deps: IssueDeps = realDeps): Promise<string[]> {
@@ -50,22 +52,23 @@ export async function pollIssueJobs(deps: IssueDeps = realDeps): Promise<string[
   const started: string[] = [];
   try {
     const cfg = issueConfig();
+    issueStatus.lastRun = new Date().toISOString(); issueStatus.lastError = null;
     let left = cfg.dailyMax - issueJobsToday();
     for (const repo of cfg.repos) {
       if (left <= 0) break;
       let jobs: IssueJob[];
       try { jobs = await deps.list(repo, cfg.label, cfg.authors.length ? cfg.authors : undefined); }
-      catch (e) { log.warn("issues.list_failed", { repo, error: sanitizeError(e) }); continue; }
+      catch (e) { issueStatus.lastError = `liste ${repo}: ${sanitizeError(e, 160)}`; log.warn("issues.list_failed", { repo, error: sanitizeError(e) }); continue; }
       for (const job of jobs) {
         if (left <= 0) break;
         // Label first: if it cannot be removed, the issue would run again on every pass.
         try { await deps.unlabel(job.repo, job.number, cfg.label); }
-        catch (e) { log.warn("issues.unlabel_failed", { repo: job.repo, issue: job.number, error: sanitizeError(e) }); continue; }
+        catch (e) { issueStatus.lastError = `etiket #${job.number}: ${sanitizeError(e, 160)}`; log.warn("issues.unlabel_failed", { repo: job.repo, issue: job.number, error: sanitizeError(e) }); continue; }
         const id = deps.create(issueOrder(job));
-        started.push(id); left--;
+        started.push(id); left--; issueStatus.started++;
         log.info("issues.task_started", { repo: job.repo, issue: job.number, taskId: id });
         await deps.comment(job.repo, job.number, `APEX bu işi aldı (görev \`${id}\`). Kod ayrı bir dalda yazılacak, iş bitince PR bağlantısı buraya eklenecek. \`main\`'e doğrudan yazılmaz.`)
-          .catch(e => log.warn("issues.comment_failed", { issue: job.number, error: sanitizeError(e) }));
+          .catch(e => { issueStatus.lastError = `yorum #${job.number}: ${sanitizeError(e, 160)}`; log.warn("issues.comment_failed", { issue: job.number, error: sanitizeError(e) }); });
       }
     }
   } finally { running = false; }
@@ -75,7 +78,7 @@ export async function pollIssueJobs(deps: IssueDeps = realDeps): Promise<string[
 export function startIssueJobs() {
   const cfg = issueConfig();
   if (!cfg.repos.length || process.env.APEX_ISSUE_JOBS === "false") return;
-  const tick = () => { void pollIssueJobs().catch(e => log.warn("issues.poll_failed", { error: sanitizeError(e) })); };
+  const tick = () => { void pollIssueJobs().catch(e => { issueStatus.lastError = sanitizeError(e, 160); log.warn("issues.poll_failed", { error: sanitizeError(e) }); }); };
   setTimeout(tick, 30_000).unref();
   setInterval(tick, cfg.pollMin * 60_000).unref();
 }

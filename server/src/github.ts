@@ -22,7 +22,8 @@ const LIMITS = { fileBytes: 900_000, commitFiles: 300, commitBytes: 40_000_000 }
 export type Upload = { name: string; mimeType: string; data: string };
 // createdRepos: repositories create_repo made in THIS task; only those take direct writes to main.
 export type TaskPullRequest = { repo: string; number: number; url: string; branch: string };
-export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string>; onPullRequest?: (pr: TaskPullRequest) => void };
+export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: Set<string>; onPullRequest?: (pr: TaskPullRequest) => void;
+  /** Named task branch (repolanes.ts: feature/… or fix/…); default apex/<task>. */ branch?: string };
 
 function token() {
   const t = githubToken();
@@ -65,7 +66,26 @@ export function checkPath(path: string, self: boolean): string {
  */
 export function targetBranch(self: boolean, ctx: ToolContext, full?: string) {
   const fresh = !self && !!full && !!ctx.createdRepos?.has(full.toLowerCase());
-  return fresh ? BASE : `apex/${(ctx.taskId || "gorev").slice(0, 8)}`;
+  return fresh ? BASE : (ctx.branch || `apex/${(ctx.taskId || "gorev").slice(0, 8)}`);
+}
+
+/**
+ * Owner 2026-12-17 ("iş bitince PR aç"): when a task ends, open the PR for its branch if the executor wrote commits
+ * there but never called open_pull_request. Returns null when the branch does not exist or has nothing new.
+ */
+export async function ensureTaskPullRequest(repo: string, branch: string, title: string, taskId: string): Promise<TaskPullRequest | null> {
+  const { full } = resolveRepo(repo);
+  if (branch === BASE) return null;
+  try { await gh(`repos/${full}/git/ref/heads/${encodeURIComponent(branch)}`); } catch { return null; }
+  const cmp = await gh(`repos/${full}/compare/${encodeURIComponent(BASE)}...${encodeURIComponent(branch)}`);
+  if (!Number(cmp?.ahead_by)) return null;
+  const open = await gh(`repos/${full}/pulls?head=${encodeURIComponent(`${OWNER}:${branch}`)}&state=open`);
+  if (Array.isArray(open) && open.length) return { repo: full, number: open[0].number, url: open[0].html_url, branch };
+  const pr = await gh(`repos/${full}/pulls`, { method: "POST", body: JSON.stringify({
+    title: title.slice(0, 200), head: branch, base: BASE,
+    body: `APEX görevi \`${taskId}\` bitti; değişiklikler \`${branch}\` dalında.\n\n---\nBirleştirme kararı sahibindir.`,
+  }) });
+  return { repo: full, number: pr.number, url: pr.html_url, branch };
 }
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
@@ -278,8 +298,8 @@ export async function pullRequestDiff(repo: string, number: number): Promise<str
 
 export async function mergeTaskPullRequests(taskId: string, prs: TaskPullRequest[], force = false, gate?: MergeGate): Promise<MergeResult[]> {
   const out: MergeResult[] = [];
-  const branch = `apex/${taskId.slice(0, 8)}`;
   for (const p of prs) {
+    const branch = p.branch || `apex/${taskId.slice(0, 8)}`;
     const base = { repo: p.repo, number: p.number, url: p.url };
     try {
       resolveRepo(p.repo); // still only the owner's repositories

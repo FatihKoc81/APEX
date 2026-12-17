@@ -1413,3 +1413,52 @@ test("task with an attached picture gives the command chain a description of it"
   assert.match(out, /REFERANS GÖRSEL[\s\S]*altın sarısı buton/);
   assert.equal(await worker.withImageNote("t-img", "x", [], cp), "x");
 });
+
+test("F-SPEED orders: ChatGPT writes the code on a feature/fix branch, the task opens a PR and never auto-merges", async () => {
+  const rl = await import("../src/repolanes.js");
+  delete process.env.APEX_REPO_EXECUTOR; delete process.env.APEX_REPO_TASK_MAX_TURNS; delete process.env.APEX_REPO_AUTO_MERGE;
+  const r = rl.repoRuleFor("abcdef123456", "F-SPEED'e yeni bir pist ekle")!;
+  assert.equal(r.repo, "F-SPEED"); assert.equal(r.exec, "openai"); assert.equal(r.maxTurns, 8); assert.equal(r.autoMerge, false);
+  assert.match(r.branch, /^feature\/yeni-pist-abcdef$/);
+  assert.match(rl.taskBranchName("abcdef123456", "F speed garajdaki çökme hatasını düzelt"), /^fix\/garajdaki-cokme-hatasini-duzelt-abcdef$/);
+  assert.equal(rl.repoRuleFor("x", "Arena'ya menü ekle"), null);
+  process.env.APEX_REPO_EXECUTOR = "none";
+  assert.equal(rl.repoRuleFor("x", "F-SPEED'e pist ekle"), null);
+  process.env.APEX_REPO_EXECUTOR = "F-SPEED=openai,DERBI=groq"; process.env.APEX_REPO_TASK_MAX_TURNS = "3";
+  assert.equal(rl.repoRuleFor("x", "Derbi'ye kaleci ekle")!.exec, "groq");
+  assert.equal(rl.repoRuleFor("x", "Derbi'ye kaleci ekle")!.maxTurns, 3);
+  delete process.env.APEX_REPO_EXECUTOR; delete process.env.APEX_REPO_TASK_MAX_TURNS;
+
+  const gh = await import("../src/github.js");
+  assert.equal(gh.targetBranch(false, { taskId: "abcdef123456", branch: "feature/pist-abcdef" }, "FatihKoc81/F-SPEED"), "feature/pist-abcdef");
+
+  // ensureTaskPullRequest: branch with new commits and no PR → opens one; no branch → null.
+  process.env.GITHUB_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  const posted: any[] = [];
+  globalThis.fetch = (async (url: any, init?: any) => {
+    const u = String(url);
+    if (init?.method === "POST" && u.endsWith("/repos/FatihKoc81/F-SPEED/pulls")) { posted.push(JSON.parse(init.body)); return new Response(JSON.stringify({ number: 7, html_url: "https://github.com/FatihKoc81/F-SPEED/pull/7" }), { status: 201 }); }
+    if (u.includes("/git/ref/heads/feature%2Fyok")) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    if (u.includes("/git/ref/heads/")) return new Response(JSON.stringify({ object: { sha: "s" } }));
+    if (u.includes("/compare/")) return new Response(JSON.stringify({ ahead_by: 2 }));
+    if (u.includes("/pulls?head=")) return new Response(JSON.stringify([]));
+    return new Response(JSON.stringify({ message: "unexpected " + u }), { status: 500 });
+  }) as any;
+  try {
+    const pr = await gh.ensureTaskPullRequest("F-SPEED", "feature/pist-abcdef", "APEX: pist", "abcdef123456");
+    assert.deepEqual(pr, { repo: "FatihKoc81/F-SPEED", number: 7, url: "https://github.com/FatihKoc81/F-SPEED/pull/7", branch: "feature/pist-abcdef" });
+    assert.equal(posted[0].head, "feature/pist-abcdef"); assert.equal(posted[0].base, "main");
+    assert.equal(await gh.ensureTaskPullRequest("F-SPEED", "feature/yok", "x", "abcdef123456"), null);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+
+  // finishRepoTask stores the PR on the task so the owner's "birleştir" can merge it.
+  const worker = await import("../src/worker.js");
+  const id = worker.createTask("F-SPEED'e yeni bir pist ekle");
+  const cp: any = { notes: "", transcript: [] };
+  const rule = rl.repoRuleFor(id, "F-SPEED'e yeni bir pist ekle")!;
+  const got = await worker.finishRepoTask(id, rule, "F-SPEED'e yeni bir pist ekle", cp, async (repo, branch) => ({ repo: `FatihKoc81/${repo}`, number: 3, url: "u", branch }));
+  assert.equal(got!.branch, rule.branch);
+  assert.equal(worker.getTask(id)!.pullRequests[0].number, 3);
+  assert.match(worker.getTask(id)!.events.at(-1).detail, /birleştirme kararı sende/);
+});

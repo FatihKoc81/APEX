@@ -662,6 +662,13 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - Kimi timeout (owner 2026-12-12): K3.1 Pro thinks at max effort; lane calls give it `KIMI_TIMEOUT_MS` (default 300 s, was 90 s)
   and max_tokens ≥ 16384, so the CEO no longer falls to OpenAI on "Zaman aşımı".
 
+- F-SPEED via ChatGPT (owner 2026-12-17: "ChatGPT F-SPEED'e kod yazsın; main'e doğrudan gönderme, yeni dal aç, iş bitince PR aç";
+  OpenAI cost approved): `server/src/repolanes.ts`. An order naming F-SPEED is coded by `openai` (a lane named in the order wins;
+  `APEX_REPO_EXECUTOR="F-SPEED=openai,..."`, "none" = off), writes to `feature/<konu>-<id6>` or `fix/<konu>-<id6>` (ToolContext
+  `branch`), and at the end `finishRepoTask` opens the PR if the executor did not (`ensureTaskPullRequest`). Not auto-merged
+  (`APEX_REPO_AUTO_MERGE=true` brings Ship + Kimi auto-merge back); the owner merges ("birleştir" in the app works). At most
+  `APEX_REPO_TASK_MAX_TURNS` (8) turns; at the limit the task pauses and its PR is opened anyway. Unit tests only.
+
 - Ş / Şiirler (owner 2026-12-13: "en bilinen şiirlerin listesi, oku deyince benim sesimle kaydedip mp3 olarak telefona kaydetsin;
   sağ üstte V'nin yanına Ş"): third letter in `MediaPill` → `PoemSheet` (`PoemScreen.kt`, list in `Poems.kt`, only pre-1929 public-domain
   poems: İstiklal Marşı, Çanakkale Şehitlerine son bölüm, Yunus Emre ×2, Fuzuli, Nedim). "Oku" splits at stanzas (`poemChunks`, ≤ 900),

@@ -1462,3 +1462,59 @@ test("F-SPEED orders: ChatGPT writes the code on a feature/fix branch, the task 
   assert.equal(worker.getTask(id)!.pullRequests[0].number, 3);
   assert.match(worker.getTask(id)!.events.at(-1).detail, /birleştirme kararı sende/);
 });
+
+test("F-SPEED issue jobs: owner's labelled issues start one task each, label off, PR closes the issue", async () => {
+  const ij = await import("../src/issuejobs.js");
+  const worker = await import("../src/worker.js");
+  const rl = await import("../src/repolanes.js");
+  delete process.env.APEX_ISSUE_REPOS; delete process.env.APEX_ISSUE_DAILY_MAX; delete process.env.APEX_ISSUE_LABEL;
+  const cfg = ij.issueConfig();
+  assert.deepEqual(cfg.repos, ["F-SPEED"]); assert.equal(cfg.label, "apex"); assert.equal(cfg.dailyMax, 5);
+
+  // listIssueJobs drops PRs and issues from other authors.
+  process.env.GITHUB_TOKEN = "t";
+  const gh = await import("../src/github.js");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => {
+    assert.match(String(url), /repos\/FatihKoc81\/F-SPEED\/issues\?state=open&labels=apex/);
+    return new Response(JSON.stringify([
+      { number: 1, title: "a", body: "b", user: { login: "FatihKoc81" }, html_url: "u1" },
+      { number: 2, title: "pr", user: { login: "FatihKoc81" }, pull_request: {} },
+      { number: 3, title: "x", user: { login: "someone" } },
+    ]));
+  }) as any;
+  try {
+    const jobs = await gh.listIssueJobs("F-SPEED", "apex");
+    assert.deepEqual(jobs.map(j => j.number), [1]);
+  } finally { globalThis.fetch = realFetch; delete process.env.GITHUB_TOKEN; }
+
+  // pollIssueJobs: label first, then task, then comment; daily cap holds the rest.
+  const calls: string[] = [];
+  const created: string[] = [];
+  const job = (n: number) => ({ repo: "FatihKoc81/F-SPEED", number: n, title: `Garaj düzelt ${n}`, body: "Beyaz çizgi", author: "FatihKoc81", url: "" });
+  process.env.APEX_ISSUE_DAILY_MAX = String(ij.issueJobsToday() + 2);
+  const ids = await ij.pollIssueJobs({
+    list: async () => [job(11), job(12), job(13)],
+    unlabel: async (_r, n) => { calls.push(`unlabel ${n}`); },
+    comment: async (_r, n) => { calls.push(`comment ${n}`); },
+    create: order => { created.push(order); return worker.createTask(order); },
+  });
+  assert.equal(ids.length, 2);
+  assert.deepEqual(calls, ["unlabel 11", "comment 11", "unlabel 12", "comment 12"]);
+  assert.match(created[0], /F-SPEED deposu için GitHub issue #11 \(APEX-ISSUE FatihKoc81\/F-SPEED#11\)/);
+  assert.equal(rl.repoRuleFor("abcdef", created[0])!.repo, "F-SPEED");
+  assert.deepEqual(ij.issueRefFrom(created[0]), { repo: "FatihKoc81/F-SPEED", number: 11 });
+  // Cap reached: nothing more today.
+  assert.deepEqual(await ij.pollIssueJobs({ list: async () => [job(13)], unlabel: async () => { throw new Error("no"); }, comment: async () => {}, create: () => "x" }), []);
+  delete process.env.APEX_ISSUE_DAILY_MAX;
+
+  // finishRepoTask passes the issue number (Closes #11) and comments the PR link on the issue.
+  const id = ids[0];
+  const rule = rl.repoRuleFor(id, created[0])!;
+  let closes: number | undefined; const notes: string[] = [];
+  const pr = await worker.finishRepoTask(id, rule, created[0], { notes: "", transcript: [] } as any,
+    async (repo, branch, title, _t, issue) => { closes = issue; assert.doesNotMatch(title, /APEX-ISSUE/); return { repo: `FatihKoc81/${repo}`, number: 9, url: "https://github.com/FatihKoc81/F-SPEED/pull/9", branch }; },
+    async (_r, n, body) => { notes.push(`${n}: ${body}`); });
+  assert.equal(pr!.number, 9); assert.equal(closes, 11);
+  assert.match(notes[0], /^11: PR hazır: https:\/\/github.com\/FatihKoc81\/F-SPEED\/pull\/9/);
+});

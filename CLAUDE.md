@@ -677,6 +677,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   (`APEX_REPO_AUTO_MERGE=true` brings Ship + Kimi auto-merge back); the owner merges ("birleştir" in the app works). At most
   `APEX_REPO_TASK_MAX_TURNS` (8) turns; at the limit the task pauses and its PR is opened anyway. Unit tests only.
 
+- F-SPEED jobs from GitHub issues (owner 2026-12-17, "Ayarla"): `server/src/issuejobs.ts` reads, every `APEX_ISSUE_POLL_MIN` (5)
+  minutes, open issues in `APEX_ISSUE_REPOS` (default F-SPEED) with label `APEX_ISSUE_LABEL` (`apex`) opened by the repo owner
+  (`APEX_ISSUE_AUTHORS`); per issue it removes the label, starts a task (order carries `APEX-ISSUE <repo>#N`, so the F-SPEED rule
+  applies: ChatGPT, feature/fix branch, 8 turns) and comments; the PR gets "Closes #N" and its link is commented on the issue.
+  At most `APEX_ISSUE_DAILY_MAX` (5) a day, counted from today's tasks (SQLite, resets on a Render restart). `APEX_ISSUE_JOBS=false` off.
 - Ş / Şiirler (owner 2026-12-13: "en bilinen şiirlerin listesi, oku deyince benim sesimle kaydedip mp3 olarak telefona kaydetsin;
   sağ üstte V'nin yanına Ş"): third letter in `MediaPill` → `PoemSheet` (`PoemScreen.kt`, list in `Poems.kt`, only pre-1929 public-domain
   poems: İstiklal Marşı, Çanakkale Şehitlerine son bölüm, Yunus Emre ×2, Fuzuli, Nedim). "Oku" splits at stanzas (`poemChunks`, ≤ 900),

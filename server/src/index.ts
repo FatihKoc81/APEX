@@ -10,6 +10,7 @@ import { providerConfigs } from "./llm.js";
 import { log } from "./logger.js";
 import { startKeepAlive } from "./keepalive.js";
 import { restoreActiveTasks, startTaskBackups } from "./taskstore.js";
+import { startIssueJobs } from "./issuejobs.js";
 
 const port = Number(process.env.PORT || 8787);
 // Keep a copy of the owner's ElevenLabs voice recording (R2) once at start; best effort.
@@ -38,4 +39,6 @@ startKeepAlive();
 void restoreActiveTasks().finally(() => {
   startTaskBackups();
   workerLoop().catch(e => log.error("worker.stopped", { error: String(e?.message || e) }));
+  // Owner 2026-12-17: F-SPEED jobs from GitHub issues labelled "apex" (issuejobs.ts).
+  if (process.env.NODE_ENV !== "test") startIssueJobs();
 });

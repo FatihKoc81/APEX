@@ -813,6 +813,8 @@ test("GET /health and /auth/status respond", async () => {
   const h = await (await fetch(`${base}/health`)).json();
   assert.equal(h.ok, true);
   assert.equal(h.service, "APEX");
+  assert.ok(h.issueJobs, 'health response must contain issueJobs field');
+  assert.deepStrictEqual(h.issueJobs, { lastRun: null, lastError: null, started: 0 }, 'health response issueJobs must match issueStatus');
   const s = await (await fetch(`${base}/auth/status`)).json();
   assert.equal(s.enrollmentConfigured, true);
 });

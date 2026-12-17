@@ -607,6 +607,14 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   source actor's pitch, so the main speaker's speech is first shifted to the median F0 of his own ElevenLabs sample
   (`median_f0`, `match_pitch`: ffmpeg rubberband, formants preserved, ≤ `SELF_PITCH_MAX_ST` 6 semitones, `SELF_PITCH_MATCH=false`
   turns it off); STS stability 0.45 → 0.6. A Professional Voice Clone (Creator plan) would be the next real step.
+  Owner 2026-12-17 ("Türkçe'ye Türkçe dublaj, ses çok güzel ama bir yerlerde kısıyor"; both runs that day used the APEX Klon
+  path): (1) `gate_audio` used pad 0.05 s while `gated_mix` removed the original for ±0.2 s, so every turn's word heads/tails
+  (ElevenLabs word times end early) reached neither the clone nor the mix → now both use `GATE_PAD`; (2) `voice_gain` could
+  reach 2.5× on loud phone videos and `soft_limit` (tanh) crushed the peaks (≈ −29 dB distortion on loud, emotional lines) →
+  gain capped by the voice's 99.9 % peak (`SELF_VOICE_PEAK_ROOM` 1.4) and `limit` (5 ms look-ahead gain limiter, 0.15 s release,
+  ceil 0.97) replaces `soft_limit` in `gated_mix`; (3) quiet syllables made RVC/RMVPE lose the pitch (whispery, hoarse output) →
+  speech sent to the clone is levelled first (`CLONE_INPUT_FILTER`, highpass 60 + loudnorm −18 LUFS LRA 7; env
+  `SELF_CLONE_INPUT_FILTER=""` off). Unit tests + synthetic checks only; not yet heard on a real dub.
   Standard output 720p (owner 2026-12-08: a 4-min phone video gave a 413 MB dub because the video stream was copied): every
   final encode (`eleven_self.mix_cmd`, `dub_clone` face-only, `dub_pipeline` mux) scales the short side to ≤ 720
   (`SCALE_720`) with H.264 CRF 23 veryfast (`VIDEO_720`), AAC 160k. `GET /dub/:id/video` and `/video/:id/file` stream the

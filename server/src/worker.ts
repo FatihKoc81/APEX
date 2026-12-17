@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
-import { ensureTaskPullRequest, mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
+import { commentIssue, ensureTaskPullRequest, mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
 import { chat } from "./llm.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
@@ -8,6 +8,7 @@ import { deliverApks, type ApkLink } from "./apkbuild.js";
 import { scheduleBackup } from "./taskstore.js";
 import { sanitizeError } from "./logger.js";
 import { repoRuleFor, type RepoRule } from "./repolanes.js";
+import { issueRefFrom } from "./issuejobs.js";
 
 const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
@@ -193,11 +194,20 @@ async function runParallel(taskId:string,step:number,cp:Checkpoint,stage:string,
 const createdRepos=new Map<string,Set<string>>();
 
 /** Repo-rule task ended (complete or turn limit): make sure its branch has a PR; the owner merges it. */
-export async function finishRepoTask(id:string,rule:RepoRule,order:string,cp:Checkpoint,ensure=ensureTaskPullRequest):Promise<TaskPullRequest|null> {
+export async function finishRepoTask(id:string,rule:RepoRule,order:string,cp:Checkpoint,ensure=ensureTaskPullRequest,notify=commentIssue):Promise<TaskPullRequest|null> {
+  // Owner 2026-12-17: a job that came from a GitHub issue gets "Closes #N" in its PR and the PR link on the issue.
+  const issue=issueRefFrom(order);
+  const sameRepo=issue&&issue.repo.split("/").pop()!.toLowerCase()===rule.repo.toLowerCase();
   try {
-    const title=`APEX: ${order.replace(/\s+/g," ").trim().slice(0,80)}`;
-    const pr=await ensure(rule.repo,rule.branch,title,id);
-    if(!pr) { event(id,"pull_request","warning",`${rule.repo}: ${rule.branch} dalında yeni değişiklik yok; PR açılmadı`); return null; }
+    const title=`APEX: ${order.replace(/\(APEX-ISSUE [^)]*\)/,"").replace(/\s+/g," ").trim().slice(0,80)}`;
+    const pr=await ensure(rule.repo,rule.branch,title,id,sameRepo?issue!.number:undefined);
+    if(!pr) {
+      event(id,"pull_request","warning",`${rule.repo}: ${rule.branch} dalında yeni değişiklik yok; PR açılmadı`);
+      if(issue) await notify(issue.repo,issue.number,`APEX görevi \`${id}\` bitti ama \`${rule.branch}\` dalında değişiklik yok; PR açılmadı.`).catch(()=>undefined);
+      return null;
+    }
+    if(issue&&!cp.prs?.some(x=>x.repo===pr.repo&&x.number===pr.number))
+      await notify(issue.repo,issue.number,`PR hazır: ${pr.url} (dal \`${pr.branch}\`). Birleştirme kararı sahibindir.`).catch(e=>event(id,"pull_request","warning",`Issue yorumu yazılamadı: ${errText(e)}`));
     cp.prs??=[]; if(!cp.prs.some(x=>x.repo===pr.repo&&x.number===pr.number)) cp.prs.push(pr);
     db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
     event(id,"pull_request","ok",`PR hazır, birleştirme kararı sende: ${pr.url}`);

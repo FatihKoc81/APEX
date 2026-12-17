@@ -73,7 +73,7 @@ export function targetBranch(self: boolean, ctx: ToolContext, full?: string) {
  * Owner 2026-12-17 ("iş bitince PR aç"): when a task ends, open the PR for its branch if the executor wrote commits
  * there but never called open_pull_request. Returns null when the branch does not exist or has nothing new.
  */
-export async function ensureTaskPullRequest(repo: string, branch: string, title: string, taskId: string): Promise<TaskPullRequest | null> {
+export async function ensureTaskPullRequest(repo: string, branch: string, title: string, taskId: string, issue?: number): Promise<TaskPullRequest | null> {
   const { full } = resolveRepo(repo);
   if (branch === BASE) return null;
   try { await gh(`repos/${full}/git/ref/heads/${encodeURIComponent(branch)}`); } catch { return null; }
@@ -83,9 +83,33 @@ export async function ensureTaskPullRequest(repo: string, branch: string, title:
   if (Array.isArray(open) && open.length) return { repo: full, number: open[0].number, url: open[0].html_url, branch };
   const pr = await gh(`repos/${full}/pulls`, { method: "POST", body: JSON.stringify({
     title: title.slice(0, 200), head: branch, base: BASE,
-    body: `APEX görevi \`${taskId}\` bitti; değişiklikler \`${branch}\` dalında.\n\n---\nBirleştirme kararı sahibindir.`,
+    body: `APEX görevi \`${taskId}\` bitti; değişiklikler \`${branch}\` dalında.${issue ? `\n\nCloses #${issue}` : ""}\n\n---\nBirleştirme kararı sahibindir.`,
   }) });
   return { repo: full, number: pr.number, url: pr.html_url, branch };
+}
+
+/**
+ * Owner 2026-12-17 ("Ayarla"): jobs arrive as GitHub issues. Open issues (not PRs) with `label`,
+ * opened by one of `authors` (default the repo owner), oldest first.
+ */
+export type IssueJob = { repo: string; number: number; title: string; body: string; author: string; url: string };
+export async function listIssueJobs(repo: string, label: string, authors: string[] = [OWNER]): Promise<IssueJob[]> {
+  const { full } = resolveRepo(repo);
+  const list = await gh(`repos/${full}/issues?state=open&labels=${encodeURIComponent(label)}&sort=created&direction=asc&per_page=30`);
+  const allowed = new Set(authors.map(a => a.toLowerCase()));
+  return (Array.isArray(list) ? list : [])
+    .filter((i: any) => !i.pull_request && allowed.has(String(i.user?.login || "").toLowerCase()))
+    .map((i: any) => ({ repo: full, number: i.number, title: String(i.title || ""), body: String(i.body || ""), author: i.user.login, url: i.html_url }));
+}
+/** Takes the label off (so the issue runs once); a missing label is fine. */
+export async function removeIssueLabel(repo: string, number: number, label: string) {
+  const { full } = resolveRepo(repo);
+  try { await gh(`repos/${full}/issues/${number}/labels/${encodeURIComponent(label)}`, { method: "DELETE" }); }
+  catch (e: any) { if (!/Label does not exist|Not Found/i.test(e.message)) throw e; }
+}
+export async function commentIssue(repo: string, number: number, body: string) {
+  const { full } = resolveRepo(repo);
+  await gh(`repos/${full}/issues/${number}/comments`, { method: "POST", body: JSON.stringify({ body }) });
 }
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 

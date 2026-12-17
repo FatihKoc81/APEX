@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { db, event } from "./db.js";
-import { mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
+import { ensureTaskPullRequest, mergeTaskPullRequests, pullRequestDiff, type MergeGate, type MergeResult, type TaskPullRequest } from "./github.js";
 import { chat } from "./llm.js";
 import { askAny, askWithTools, providerStatus, ToolLoopError, type ProviderName } from "./providers.js";
 import { CEO, MANAGERS, SPECIALISTS, WORKERS, executorCandidates, parseLaneOrder, runAgent, selectSpecialists, type Agent, type AgentReply } from "./hierarchy.js";
 import { deliverApks, type ApkLink } from "./apkbuild.js";
 import { scheduleBackup } from "./taskstore.js";
 import { sanitizeError } from "./logger.js";
+import { repoRuleFor, type RepoRule } from "./repolanes.js";
 
 const MAX_TASK_ATTEMPTS = Number(process.env.MAX_TASK_ATTEMPTS || 3);
 
@@ -191,6 +192,19 @@ async function runParallel(taskId:string,step:number,cp:Checkpoint,stage:string,
 // Repos created per task (kept in memory across turns; a restart only makes later writes safer: PR instead of main).
 const createdRepos=new Map<string,Set<string>>();
 
+/** Repo-rule task ended (complete or turn limit): make sure its branch has a PR; the owner merges it. */
+export async function finishRepoTask(id:string,rule:RepoRule,order:string,cp:Checkpoint,ensure=ensureTaskPullRequest):Promise<TaskPullRequest|null> {
+  try {
+    const title=`APEX: ${order.replace(/\s+/g," ").trim().slice(0,80)}`;
+    const pr=await ensure(rule.repo,rule.branch,title,id);
+    if(!pr) { event(id,"pull_request","warning",`${rule.repo}: ${rule.branch} dalında yeni değişiklik yok; PR açılmadı`); return null; }
+    cp.prs??=[]; if(!cp.prs.some(x=>x.repo===pr.repo&&x.number===pr.number)) cp.prs.push(pr);
+    db.prepare("UPDATE tasks SET result=?,updated_at=? WHERE id=?").run(JSON.stringify(cp),new Date().toISOString(),id);
+    event(id,"pull_request","ok",`PR hazır, birleştirme kararı sende: ${pr.url}`);
+    return pr;
+  } catch(e) { event(id,"pull_request","warning",`${rule.repo} PR açılamadı: ${errText(e)}`); return null; }
+}
+
 export type TurnResult = { decision:string; status:"CONTINUE"|"COMPLETE"|"BLOCKED" };
 
 function defaultLane(env:string,fallback:ProviderName):ProviderName|undefined {
@@ -215,8 +229,10 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // Owner 2026-12-12 (later): "Kimi alsın bütün emirlerimi, Ergoya yazdırsın kodu … onu seçmesem ve belirtmesem bile."
   // So Kimi leads and Ergo writes the code by default; a lane named in the order still wins. Free lanes stay as fallback.
   const named=parseLaneOrder(instruction);
-  const lanes={ceo:named.ceo??defaultLane("APEX_DEFAULT_CEO","kimi"),exec:named.exec??defaultLane("APEX_DEFAULT_EXECUTOR","amazon_ergo")};
-  if(step===1) event(taskId,"assign","ok",`${named.ceo||named.exec?"Sahibin seçimi":"Varsayılan"}: yönetici ${lanes.ceo??"ücretsiz"}, kodu yazan ${lanes.exec??"ücretsiz"}`);
+  // Owner 2026-12-17: F-SPEED orders are coded by ChatGPT (repolanes.ts) on a feature/… or fix/… branch + PR.
+  const rule=repoRuleFor(taskId,instruction);
+  const lanes={ceo:named.ceo??defaultLane("APEX_DEFAULT_CEO","kimi"),exec:named.exec??rule?.exec??defaultLane("APEX_DEFAULT_EXECUTOR","amazon_ergo")};
+  if(step===1) event(taskId,"assign","ok",`${named.ceo||named.exec?"Sahibin seçimi":rule?`${rule.repo} kuralı`:"Varsayılan"}: yönetici ${lanes.ceo??"ücretsiz"}, kodu yazan ${lanes.exec??"ücretsiz"}${rule?` • dal ${rule.branch}`:""}`);
 
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");
@@ -237,10 +253,11 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
 
   // 3. Execution with GitHub tools (Software manager, tier 3 workers)
   const execPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÖNETİCİ VE UZMAN RAPORLARI:\n${briefs.join("\n\n")}\n\nPlanı ve raporları kullanarak gerçek uygulamayı yap; sadece rapor yazıp bırakma. Görev bitmediyse sonraki tur için açık not bırak. Harici erişim veya ücretli işlem gerekiyorsa yapma, açıkça belirt.`;
+  const ruleNote=rule?` BU GÖREVİN KURALI: ${rule.repo} deposundaki bütün değişiklikler "${rule.branch}" dalına gider (araçlar bunu kendiliğinden yapar), main'e asla yazılmaz. İş bitince open_pull_request ile repo "${rule.repo}" için PR aç; bu PR otomatik birleştirilmez, birleştirmeyi sahip yapar. İşi tek turda olabildiğince bitir; görev en fazla ${rule.maxTurns} tur sürer.`:"";
   const uploadNote=uploads.length?` Kullanıcı bu emre dosya ekledi (${uploads.map(u=>u.name).join(", ")}); depoya koymak için upload_files aracını kullan.`:"";
-  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, edit_file, write_files, upload_files, open_pull_request, dispatch_workflow. MEVCUT bir dosyayı değiştirirken asla write_files ile baştan yazma: önce read_file ile ilgili satırları bul (büyük dosyalar parça parça gelir; arama için start_line/end_line), sonra edit_file ile yalnızca o parçayı değiştir. İlgisiz dosya, test veya klasör uydurma. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse ya da başka depo adı vermeden APEX'in kendi ekranından, ana sayfasından, butonlarından, menüsünden veya başlığından (ör. sağ üstteki V ve D) söz ederse depo "APEX" olur; Android arayüzü android/app/src/main/java/com/apex/app/ altında (MainActivity.kt, VideoScreen.kt, DubScreen.kt), sunucu server/src/ altındadır. Önce list_files/read_file ile ilgili kodu bul, değişikliği KENDİN yap; kullanıcıya "şunu yapın" diye talimat verme. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç; görev tamamlanınca APEX Ship ve Claude incelemesinden geçerse PR otomatik birleştirilir, o yüzden yalnızca çalışan, eksiksiz kod yaz. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Kullanıcının mevcut depoları (sahip FatihKoc81): APEX, ARENA, RESET-NIGHT, F-SPEED, F-TRADE, DERBI, IPTV-PLAYER, NOVA, Katip, VIDEO-OTOMASYON. Emirde bunlardan biri geçerse (ör. "Arena'daki tank oyunu" → ARENA) önce o depoda list_files ile ilgili dosyaları bul, read_file ile oku ve değişikliği yap; kullanıcıya hangi motoru kullandığını sorma, kodu paylaşmasını isteme, öneri listesi yazma. (4) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${uploadNote} ${honesty}`;
+  const execSystem=`Sen APEX 1. kademe Yazılım Müdürüsün ve çalışan ajanları (${workersOf("yazilim")}) yönetiyorsun. GitHub araçların: create_repo, list_files, read_file, edit_file, write_files, upload_files, open_pull_request, dispatch_workflow. MEVCUT bir dosyayı değiştirirken asla write_files ile baştan yazma: önce read_file ile ilgili satırları bul (büyük dosyalar parça parça gelir; arama için start_line/end_line), sonra edit_file ile yalnızca o parçayı değiştir. İlgisiz dosya, test veya klasör uydurma. KURALLAR: (1) Kullanıcı yeni bir uygulama, site veya proje isterse onu KENDİ YENİ DEPOSUNDA yap: önce create_repo ile kısa, küçük harfli, tireli bir ad ver (örn. "hava-durumu-app"), sonra write_files ile çalışan, eksiksiz dosyaları tek seferde yaz (README.md'de nasıl çalıştırılacağını anlat; Android uygulamasıysa Gradle projesi ve APK üreten bir .github/workflows/android.yml ekle). (2) Kullanıcı "kendini güncelle", "APEX'i geliştir/düzelt" derse ya da başka depo adı vermeden APEX'in kendi ekranından, ana sayfasından, butonlarından, menüsünden veya başlığından (ör. sağ üstteki V ve D) söz ederse depo "APEX" olur; Android arayüzü android/app/src/main/java/com/apex/app/ altında (MainActivity.kt, VideoScreen.kt, DubScreen.kt), sunucu server/src/ altındadır. Önce list_files/read_file ile ilgili kodu bul, değişikliği KENDİN yap; kullanıcıya "şunu yapın" diye talimat verme. APEX'te ve kullanıcının MEVCUT projelerinde (ör. VIDEO-OTOMASYON) değişiklikler görev dalına gider, main'e asla yazılmaz; bitince open_pull_request (repo adıyla) ile PR aç; görev tamamlanınca APEX Ship ve Claude incelemesinden geçerse PR otomatik birleştirilir, o yüzden yalnızca çalışan, eksiksiz kod yaz. Yalnızca bu görevde create_repo ile açtığın yeni depoya doğrudan yazılır. APEX'te çok dosyalı veya test gerektiren işleri dispatch_workflow ile "opencode-task.yml" (inputs {"prompt": "<ayrıntılı Türkçe görev>", "task_id": "${taskId}"}) OpenCode ajanına da verebilirsin. (3) Kullanıcının mevcut depoları (sahip FatihKoc81): APEX, ARENA, RESET-NIGHT, F-SPEED, F-TRADE, DERBI, IPTV-PLAYER, NOVA, Katip, VIDEO-OTOMASYON. Emirde bunlardan biri geçerse (ör. "Arena'daki tank oyunu" → ARENA) önce o depoda list_files ile ilgili dosyaları bul, read_file ile oku ve değişikliği yap; kullanıcıya hangi motoru kullandığını sorma, kodu paylaşmasını isteme, öneri listesi yazma. (4) Sır, şifre, API anahtarı veya .env dosyası asla yazma. Her yazmadan sonra araç sonucunu kontrol et; depo ve PR bağlantılarını notlarına yaz.${ruleNote}${uploadNote} ${honesty}`;
   // Remembered across executor providers in this turn, so a repo created here keeps direct writes.
-  const toolCtx={taskId,uploads,createdRepos:createdRepos.get(taskId) ?? new Set<string>(),
+  const toolCtx={taskId,uploads,branch:rule?.branch,createdRepos:createdRepos.get(taskId) ?? new Set<string>(),
     // PRs the task opens are kept with the task so the owner can say "birleştir" in the app.
     onPullRequest:(pr:TaskPullRequest)=>{ cp.prs??=[]; if(!cp.prs.some(x=>x.repo===pr.repo&&x.number===pr.number)) cp.prs.push(pr); }};
   const repoSeen=(r:string)=>{ cp.repos??=[]; if(!cp.repos.includes(r)) cp.repos.push(r); };
@@ -328,14 +345,16 @@ export async function workerLoop() {
         // Owner 2026-12-15 ("Apex'i bu şekilde güncelle" + photo → "referans resim belirtilmedi"): only the fast path saw
         // images; the command chain gets a detailed description of every attached picture once per task.
         const instruction=await withImageNote(task.id,taskInput.instruction,taskInput.attachments,cp);
+        const rule=repoRuleFor(task.id,instruction);
+        const maxSteps=rule?Math.min(MAX_STEPS,rule.maxTurns):MAX_STEPS;
         let terminal=false;
-        while(!terminal && step<MAX_STEPS) {
+        while(!terminal && step<maxSteps) {
           let state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any;
           while(state?.paused && state.status==="paused") { await sleep(1000); state=db.prepare("SELECT status,paused FROM tasks WHERE id=?").get(task.id) as any; }
           if(!state || ["cancelled","completed","blocked","failed"].includes(state.status)) { terminal=true; break; }
           if((Date.now()-started)/60000>MAX_MINUTES) throw new Error("Güvenli çalışma süresi sınırına ulaşıldı; kayıt korundu.");
           step++;
-          event(task.id,"iteration","running",`Komuta zinciri çalışıyor • tur ${step}/${MAX_STEPS}`);
+          event(task.id,"iteration","running",`Komuta zinciri çalışıyor • tur ${step}/${maxSteps}`);
           const turn=await runHierarchyTurn(task.id,instruction,cp,step,configured,taskInput.uploads);
           saveCheckpoint(task.id,step,cp);
           // Stopped from the app (■) while this turn ran: keep it cancelled, never complete or auto-merge it.
@@ -344,7 +363,8 @@ export async function workerLoop() {
             db.prepare("UPDATE tasks SET status='blocked',error=?,updated_at=? WHERE id=?").run(blockedReason(turn.decision),new Date().toISOString(),task.id);
             event(task.id,"blocked","warning","Görev erişim/izin bekliyor"); terminal=true;
           } else if(turn.status==="COMPLETE") {
-            try { await autoMergeTask(task.id); } catch(e) { event(task.id,"merge","warning",`Otomatik birleştirme yapılamadı: ${errText(e)}`); }
+            if(rule) await finishRepoTask(task.id,rule,taskInput.instruction,cp);
+            if(!rule || rule.autoMerge) { try { await autoMergeTask(task.id); } catch(e) { event(task.id,"merge","warning",`Otomatik birleştirme yapılamadı: ${errText(e)}`); } }
             try { await deliverTaskApks(task.id,Date.parse(task.created_at)||started); } catch(e) { event(task.id,"apk","warning",`APK alınamadı: ${errText(e)}`); }
             db.prepare("UPDATE tasks SET status='completed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),task.id);
             event(task.id,"completion","ok","Kademeli denetimden sonra Baş Yönetici görevi tamamlandı olarak işaretledi"); terminal=true;
@@ -354,7 +374,8 @@ export async function workerLoop() {
           }
         }
         if(!terminal) {
-          db.prepare("UPDATE tasks SET status='paused',error=?,updated_at=? WHERE id=?").run(`Otomatik güvenlik sınırı (${MAX_STEPS} tur) doldu. Kayıt korundu; devam ettirilebilir.`,new Date().toISOString(),task.id);
+          if(rule) await finishRepoTask(task.id,rule,taskInput.instruction,cp);
+          db.prepare("UPDATE tasks SET status='paused',error=?,updated_at=? WHERE id=?").run(`Otomatik güvenlik sınırı (${maxSteps} tur) doldu. Kayıt korundu; devam ettirilebilir.`,new Date().toISOString(),task.id);
           event(task.id,"checkpoint_limit","warning","Tur sınırında güvenli duraklatma; çalışma notları saklandı");
         }
       } catch(e:any) {

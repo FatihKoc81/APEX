@@ -9,6 +9,7 @@ import { db } from "./db.js";
 import { log, sanitizeError } from "./logger.js";
 import { commentIssue, listIssueJobs, removeIssueLabel, type IssueJob } from "./github.js";
 import { createTask } from "./worker.js";
+import { stateStore } from "./blobstore.js";
 
 export const ISSUE_MARK = "APEX-ISSUE";
 const list = (v: string | undefined, d: string) => (v ?? d).split(",").map(s => s.trim()).filter(Boolean);
@@ -39,8 +40,24 @@ export function issueJobsToday(now = new Date()): number {
   return Number(row?.n || 0);
 }
 
-export type IssueDeps = { list: typeof listIssueJobs; unlabel: typeof removeIssueLabel; comment: typeof commentIssue; create: (order: string) => string };
-const realDeps: IssueDeps = { list: listIssueJobs, unlabel: removeIssueLabel, comment: commentIssue, create: o => createTask(o) };
+/**
+ * Issues already turned into tasks, kept in the state store (R2), so an issue runs once even when the token
+ * cannot take its label off (2026-12-17: Render's GITHUB_TOKEN has no Issues permission → "Resource not accessible").
+ */
+const HANDLED_KEY = "issues/handled.json";
+async function loadHandled(): Promise<Set<string>> {
+  const raw = await stateStore().get(HANDLED_KEY);
+  return new Set(raw ? (JSON.parse(raw.toString("utf8")) as string[]) : []);
+}
+async function saveHandled(set: Set<string>) {
+  await stateStore().put(HANDLED_KEY, Buffer.from(JSON.stringify([...set].slice(-500))), "application/json");
+}
+
+export type IssueDeps = {
+  list: typeof listIssueJobs; unlabel: typeof removeIssueLabel; comment: typeof commentIssue; create: (order: string) => string;
+  handled: () => Promise<Set<string>>; saveHandled: (set: Set<string>) => Promise<void>;
+};
+const realDeps: IssueDeps = { list: listIssueJobs, unlabel: removeIssueLabel, comment: commentIssue, create: o => createTask(o), handled: loadHandled, saveHandled };
 let running = false;
 /** Last pass, shown in /health (no secrets, error text sanitized). */
 export const issueStatus: { lastRun: string | null; lastError: string | null; started: number } = { lastRun: null, lastError: null, started: 0 };
@@ -54,6 +71,7 @@ export async function pollIssueJobs(deps: IssueDeps = realDeps): Promise<string[
     const cfg = issueConfig();
     issueStatus.lastRun = new Date().toISOString(); issueStatus.lastError = null;
     let left = cfg.dailyMax - issueJobsToday();
+    const handled = await deps.handled();
     for (const repo of cfg.repos) {
       if (left <= 0) break;
       let jobs: IssueJob[];
@@ -61,9 +79,15 @@ export async function pollIssueJobs(deps: IssueDeps = realDeps): Promise<string[
       catch (e) { issueStatus.lastError = `liste ${repo}: ${sanitizeError(e, 160)}`; log.warn("issues.list_failed", { repo, error: sanitizeError(e) }); continue; }
       for (const job of jobs) {
         if (left <= 0) break;
-        // Label first: if it cannot be removed, the issue would run again on every pass.
-        try { await deps.unlabel(job.repo, job.number, cfg.label); }
-        catch (e) { issueStatus.lastError = `etiket #${job.number}: ${sanitizeError(e, 160)}`; log.warn("issues.unlabel_failed", { repo: job.repo, issue: job.number, error: sanitizeError(e) }); continue; }
+        const key = `${job.repo}#${job.number}`.toLowerCase();
+        if (handled.has(key)) { await deps.unlabel(job.repo, job.number, cfg.label).catch(() => undefined); continue; }
+        // Record it first: if that fails the issue could run again on every pass, so it waits.
+        handled.add(key);
+        try { await deps.saveHandled(handled); }
+        catch (e) { handled.delete(key); issueStatus.lastError = `kayıt #${job.number}: ${sanitizeError(e, 160)}`; log.warn("issues.save_failed", { issue: job.number, error: sanitizeError(e) }); continue; }
+        // The label is also taken off where the token may (needs Issues: write); without it the record above is enough.
+        await deps.unlabel(job.repo, job.number, cfg.label)
+          .catch(e => log.warn("issues.unlabel_failed", { repo: job.repo, issue: job.number, error: sanitizeError(e) }));
         const id = deps.create(issueOrder(job));
         started.push(id); left--; issueStatus.started++;
         log.info("issues.task_started", { repo: job.repo, issue: job.number, taskId: id });

@@ -90,10 +90,11 @@ export async function videoFile(id: string): Promise<VideoStream> {
   return streamArtifactFile(artifact.id, "video.mp4", new DubError(502, "video_missing", "Artifact içinde video yok."));
 }
 
-// Hourly autopilot (APEX autopilot.yml): it makes a video every hour and uploads it to the owner's
-// TikTok, Reels and Shorts (public, owner decision 2026-11-26). It is ON by default once platform secrets
-// exist; the repository variable AUTOPILOT_ON="false" stops it. The app's switch sets that variable and
-// enables/disables the workflow (token needs Actions + Variables read/write on the repo).
+// Autopilot (APEX autopilot.yml): every 4 hours a 60 s video on a current topic goes to the owner's
+// TikTok, Reels and Shorts (public, owner decision 2026-11-26). OFF until the owner presses Başla
+// (owner 2026-12-18): only the repository variable AUTOPILOT_ON="true" lets it run. The app's Başla/Durdur
+// sets that variable, enables/disables the workflow and, on Başla, starts one run now (token needs Actions +
+// Variables read/write on the repo). Everything runs on GitHub; the video never passes through Render.
 const autopilotWorkflow = () => process.env.VIDEO_AUTOPILOT_WORKFLOW || "autopilot.yml";
 const AUTOPILOT_VAR = "AUTOPILOT_ON";
 const AUTOPILOT_ON_TITLE = "Otomatik video";
@@ -108,9 +109,10 @@ const variablesDenied = () => new DubError(502, "autopilot_denied", "GitHub redd
 
 async function autopilotVar(): Promise<boolean> {
   const res = await gh(`actions/variables/${AUTOPILOT_VAR}`).catch(e => { if (e instanceof DubError && e.code === "dub_github_denied") throw variablesDenied(); throw e; });
-  if (res.status === 404) return true;
+  // Off until the owner presses Başla (owner 2026-12-18: "ben başla dediğim zaman başlayacak").
+  if (res.status === 404) return false;
   if (!res.ok) throw new DubError(502, "video_github_error", `GitHub API HTTP ${res.status}`);
-  return String((await res.json()).value).trim() !== "false";
+  return String((await res.json()).value).trim() === "true";
 }
 
 export async function autopilotStatus(): Promise<AutopilotStatus> {
@@ -140,5 +142,10 @@ export async function setAutopilot(enabled: boolean): Promise<AutopilotStatus> {
   if (!res.ok) throw new DubError(502, "autopilot_failed", `Otomatik video ${enabled ? "açılamadı" : "kapatılamadı"} (GitHub HTTP ${res.status}).`);
   const sw = await gh(`${wfPath}/${enabled ? "enable" : "disable"}`, { method: "PUT" });
   if (!sw.ok) throw new DubError(502, "autopilot_failed", `Otomatik video ${enabled ? "açılamadı" : "kapatılamadı"} (GitHub HTTP ${sw.status}).`);
+  // Başla makes the first video right away instead of waiting for the next 4-hour slot.
+  if (enabled) {
+    const run = await gh(`${wfPath}/dispatches`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ref: ref() }) });
+    if (!run.ok) throw new DubError(502, "autopilot_failed", `Otomatik video açıldı ama ilk video başlatılamadı (GitHub HTTP ${run.status}).`);
+  }
   return autopilotStatus();
 }

@@ -158,8 +158,8 @@ test("a run where only the upload step failed still hands out the video", async 
   assert.equal(Buffer.from(await r.arrayBuffer()).toString(), "MP4DATA");
 });
 
-test("autopilot is on by default, switches via the AUTOPILOT_ON variable and the workflow", async () => {
-  let state = "active"; let variable: string | undefined;
+test("autopilot is off by default, switches via the AUTOPILOT_ON variable and the workflow", async () => {
+  let state = "active"; let variable: string | undefined; let dispatched = 0;
   const seen: string[] = [];
   github = (c: Call) => {
     seen.push(`${c.method || "GET"} ${c.url.replace(/^.*\/repos\/[^/]+\/[^/]+\//, "")}`);
@@ -176,20 +176,23 @@ test("autopilot is on by default, switches via the AUTOPILOT_ON variable and the
     if (c.method === "POST" && c.url.endsWith("/actions/variables")) { variable = c.body.value; return new Response(null, { status: 201 }); }
     if (c.method === "PUT" && c.url.endsWith("/autopilot.yml/enable")) { state = "active"; return new Response(null, { status: 204 }); }
     if (c.method === "PUT" && c.url.endsWith("/autopilot.yml/disable")) { state = "disabled_manually"; return new Response(null, { status: 204 }); }
+    if (c.method === "POST" && c.url.endsWith("/autopilot.yml/dispatches")) { dispatched++; return new Response(null, { status: 204 }); }
     return json({}, 404);
   };
   assert.equal((await realFetch(`${base}/video/autopilot`)).status, 401);
-  // A freshly merged workflow is active and, without the variable, the autopilot is on.
+  // A freshly merged workflow is active but, without the variable, the autopilot stays off until Başla.
   let body = await (await api("/video/autopilot")).json();
-  assert.equal(body.available, true); assert.equal(body.enabled, true);
+  assert.equal(body.available, true); assert.equal(body.enabled, false);
   assert.deepEqual(body.runs.map((x: any) => x.status), ["done", "failed"]);
   assert.equal(body.runs[1].conclusion, "failure");
   let r = await api("/video/autopilot", { method: "POST", body: JSON.stringify({ enabled: false }) });
   assert.equal(r.status, 200); assert.equal((await r.json()).enabled, false);
   assert.equal(variable, "false"); assert.equal(state, "disabled_manually"); assert.ok(seen.includes("POST actions/variables"));
+  assert.equal(dispatched, 0);
   r = await api("/video/autopilot", { method: "POST", body: JSON.stringify({ enabled: true }) });
   assert.equal((await r.json()).enabled, true);
   assert.equal(variable, "true"); assert.equal(state, "active");
+  assert.equal(dispatched, 1); // Başla starts the first video now
   assert.equal((await api("/video/autopilot", { method: "POST", body: "{}" })).status, 400);
   github = () => json({ message: "Not Found" }, 404);
   assert.deepEqual(await (await api("/video/autopilot")).json(), { available: false, enabled: false, runs: [] });

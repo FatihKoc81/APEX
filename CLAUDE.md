@@ -117,10 +117,15 @@ Android (Compose) ──HTTPS + device token──▶ Express API on Render ─�
   decision 2026-11-26: "herkese açık olarak otomatik"; private via `TIKTOK_PRIVACY=SELF_ONLY`/`YT_PRIVACY=private`;
   an unaudited TikTok app only offers SELF_ONLY, an unverified YouTube project locks uploads private).
   `generate-video.yml` input `publish` (sent by `/video` only when `publish: true`); a run where only the "Yayınla" step
-  failed is done with `publishFailed`. `autopilot.yml` (every 4 hours, :17 UTC 0/4/8/12/16/20, owner decision 2026-11-27) **is on by default** once a platform secret exists;
-  repository variable `AUTOPILOT_ON=false` stops it; `GET/POST /video/autopilot {enabled}` sets that variable and enables/disables the
-  workflow (token needs Variables read/write too). App: tile "Yayınla" (pref `video_publish`) and the "Otomatik
-  video" switch. Unit tests only; no platform keys yet, nothing uploaded by this path. The 4 TikTok videos the
+  failed is done with `publishFailed`. `autopilot.yml` (every 4 hours, :17 UTC 0/4/8/12/16/20, owner decision 2026-11-27) **is OFF until the owner presses Başla**
+  (owner 2026-12-18: "ben başla dediğim zaman başlayacak"): it runs only while repository variable `AUTOPILOT_ON=true`;
+  `GET/POST /video/autopilot {enabled}` sets that variable, enables/disables the workflow and, on enable, dispatches one run
+  now (token needs Variables read/write too). On but no platform secret → the check job fails ("Hesap bağlı değil") so the app
+  never shows a skipped run as "yüklendi". 60 s by default (`AUTOPILOT_SECONDS`). Topic: `AUTOPILOT_TOPIC`, else
+  `media/trends.py` (Google Trends TR RSS + Turkish Wikipedia most-read with their headlines/extracts as the only facts;
+  politics/health/death/crime/betting filtered; `VIDEO_TRENDS=false` turns it off), else `AUTO_TOPICS`. Not run on the
+  runner yet: the trend hosts are blocked from the Claude session. App: tile "Yayınla" (pref `video_publish`) and the
+  "Otomatik video" row with a Başla/Durdur button. Unit tests only; no platform keys yet, nothing uploaded by this path. The 4 TikTok videos the
   owner saw on 2026-11-26 did not come from any APEX/VIDEO-OTOMASYON/X-VIDEO/NEXORA run (none posted that day).
 - `android/app/src/main/java/com/apex/app/MainActivity.kt` — single-activity Compose UI.
   Chat history lives in SharedPreferences (`apex_device_auth` → `chat_history`).
@@ -943,7 +948,9 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    is used), run one real dub and one video job, then archive VIDEO-OTOMASYON (after TikTok's app review: its
    Terms/Privacy URLs point at VIDEO-OTOMASYON's GitHub Pages).
 12. Publishing go-live: add the TikTok (and optionally IG/YT) secrets to APEX, give `DUB_GITHUB_TOKEN` Variables
-   read/write, try one video with "Yayınla"; the autopilot then posts every 4 hours (switch in the app stops it).
+   read/write, try one video with "Yayınla"; then Başla in the app starts the autopilot (every 4 hours; Durdur stops it).
+   Metricool (owner's brand guncelbilgiler_: TikTok + YouTube connected there, no Instagram) is an alternative
+   publisher only with its paid API plan; not built.
 
 ## Next goals
 - Streaming replies (SSE) for faster perceived response.

@@ -133,15 +133,30 @@ def scene_count(duration, style="shorts"):
     return max(4, min(24, math.ceil(duration / per)))
 
 
-def story_prompt(cfg, hour=None):
+def auto_prompt(hour=None, trend=None):
+    """Otomatik yayının konusu: önce güncel konu (Google Trends TR / Vikipedi, sahip isteği 2026-12-18),
+    olmazsa kalıcı listeden (AUTO_TOPICS). `hour` verilirse (testler) ağa çıkılmaz."""
+    import time
+    now = time.gmtime()
+    if hour is None and os.environ.get("VIDEO_TRENDS", "true").strip().lower() != "false":
+        try:
+            import trends
+            text = (trend or trends.current_topic)(now.tm_yday * 6 + now.tm_hour // 4)
+            if text:
+                return text
+        except Exception as e:
+            print("UYARI: güncel konu bulunamadı:", type(e).__name__, str(e)[:120])
+    return auto_topic(now.tm_hour if hour is None else hour, now.tm_yday if hour is None else 0)
+
+
+def story_prompt(cfg, hour=None, trend=None):
     lo, hi = word_range(cfg["duration"])
+    # Üslup, sahibin yazdığı istekten seçilir; otomatik konunun metni üslubu değiştirmez.
+    style = video_style(cfg["aspect"], cfg["prompt"])
     if not cfg["prompt"] and os.environ.get("VIDEO_MODE", "").strip() == "auto":
-        import time
-        now = time.gmtime()
-        cfg = {**cfg, "prompt": auto_topic(now.tm_hour if hour is None else hour, now.tm_yday if hour is None else 0)}
+        cfg = {**cfg, "prompt": auto_prompt(hour, trend)}
     topic = cfg["prompt"] or "Tarih, teknoloji, bilim, uzay, otomobil veya ilginç bilgiler arasından özgün, doğrulanabilir bir konu seç."
     shape = "yatay (16:9) YouTube videosu" if cfg["aspect"] == "16:9" else "dikey (9:16) kısa video (TikTok, Reels, Shorts)"
-    style = video_style(cfg["aspect"], cfg["prompt"])
     if style == "explainer":
         return explainer_prompt(cfg, lo, hi, cfg["prompt"])
     if style == "kinetic":

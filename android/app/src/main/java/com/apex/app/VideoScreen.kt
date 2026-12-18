@@ -187,7 +187,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     // "Yayınla": the extra video also goes to the owner's TikTok, Reels and Shorts.
     var publish by remember { mutableStateOf(prefs.getBoolean("video_publish", false)) }
     val publishFailed = remember { mutableStateMapOf<String, Boolean>() }
-    // Hourly autopilot (APEX autopilot.yml, on by default); null = not loaded yet.
+    // Autopilot (APEX autopilot.yml): off until Başla, then a current-topic video every 4 hours; null = not loaded yet.
     var autopilot by remember { mutableStateOf<JSONObject?>(null) }
     var autopilotBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -233,7 +233,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
                         JSONObject(raw)
                     }
                 }
-                toast(if (on) "Otomatik video açık (4 saatte bir)" else "Otomatik video kapalı")
+                toast(if (on) "Başladı: ilk video hazırlanıyor, sonra 4 saatte bir" else "Otomatik video durduruldu")
             } catch (e: Exception) { fail(e) } finally { autopilotBusy = false }
         }
     }
@@ -393,7 +393,8 @@ internal fun publishNote(asked: Boolean, s: DubJobStatus?, failed: Boolean): Str
     else -> " • yüklenecek"
 }
 
-// "Otomatik video": every 4 hours a new video goes to TikTok, Reels and Shorts (autopilot.yml).
+// "Otomatik video": after Başla, every 4 hours a 60 s video on a current topic goes to TikTok, Reels and Shorts
+// (autopilot.yml); Durdur stops it. Nothing is posted until the owner presses Başla (owner 2026-12-18).
 @Composable
 private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -> Unit) {
     val available = info?.optBoolean("available", false) == true
@@ -402,7 +403,7 @@ private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -
     val sub = when {
         info == null -> "Yükleniyor…"
         !available -> "Henüz kurulmadı"
-        last == null -> if (enabled) "4 saatte bir TikTok, Reels, Shorts" else "Kapalı"
+        last == null -> if (enabled) "Açık • 4 saatte bir güncel konu, 1 dk" else "Kapalı • TikTok, Shorts, Reels"
         else -> "Son: " + autopilotWhen(last.optString("at")) + " • " + when (last.optString("status")) {
             "done" -> "yüklendi"; "failed" -> "başarısız"; "running" -> "hazırlanıyor"; else -> "sırada"
         }
@@ -412,12 +413,15 @@ private fun AutopilotRow(info: JSONObject?, busy: Boolean, onSwitch: (Boolean) -
         Icon(Icons.Outlined.Schedule, contentDescription = null, tint = if (enabled) AccentBlue else TextMuted, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Otomatik video", fontSize = 15.sp, color = TextMain)
+            Text(if (enabled) "Otomatik video • açık" else "Otomatik video", fontSize = 15.sp, color = TextMain)
             Text(sub, fontSize = 12.sp, color = if (last?.optString("status") == "failed") ErrorRed else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentBlue, strokeWidth = 2.dp)
-        else Switch(checked = enabled, enabled = available, onCheckedChange = onSwitch,
-            colors = SwitchDefaults.colors(checkedTrackColor = AccentBlue, checkedThumbColor = Color.White))
+        else Button(
+            onClick = { onSwitch(!enabled) }, enabled = available, shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = if (enabled) ErrorRed else AccentBlue, contentColor = Color.White,
+                disabledContainerColor = ApexCanvas, disabledContentColor = TextMuted)
+        ) { Text(if (enabled) "Durdur" else "Başla", fontWeight = FontWeight.SemiBold) }
     }
 }
 

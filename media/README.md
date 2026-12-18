@@ -30,6 +30,7 @@ Lisanslar: Chatterbox (MIT) ticari kullanıma açıktır, çıktıya duyulmaz bi
 
 | Platform | Secret | Nereden |
 | --- | --- | --- |
-| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REFRESH_TOKEN` | developers.tiktok.com uygulaması (Content Posting API, `video.publish`); token: `python media/scripts/get_tokens.py tiktok …` |
-| Reels | `IG_ACCESS_TOKEN` (`IG_USER_ID` isteğe bağlı) | Instagram API (Profesyonel hesap, `instagram_business_content_publish`); Meta geliştirici panelinde "Token oluştur" (yalnızca tarayıcı); token 60 gün, bitince yenisi girilir |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REFRESH_TOKEN` | developers.tiktok.com uygulaması (Content Posting API, `video.publish`); yönlendirme adresi `https://github.com/FatihKoc81/APEX`; token: Actions → **Hesap bağla** → tiktok, dönüş adresini yapıştır (ya da `get_tokens.py tiktok`) |
+| Reels | `IG_ACCESS_TOKEN` (`IG_USER_ID` isteğe bağlı) | Instagram API (Profesyonel hesap, `instagram_business_content_publish`); Meta geliştirici panelinde "Token oluştur" (yalnızca tarayıcı); token 60 gün; `APEX_SECRETS_PAT` varsa ayda bir kendiliğinden yenilenir |
 | Shorts | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | Google Cloud → YouTube Data API v3, OAuth istemcisi (Web, yönlendirme `https://developers.google.com/oauthplayground`), izin ekranı **In production** (Testing'de anahtar 7 günde biter); token telefondan OAuth Playground'da (kendi kimlik bilgilerinle, kapsam `youtube.upload`) ya da `get_tokens.py youtube`. Google denetimi bitene kadar yüklemeler gizli |
+| (hepsi) | `APEX_SECRETS_PAT` | Yalnız APEX deposuna, **Secrets: Read and write** izinli ince ayarlı token. **Hesap bağla** iş akışı anahtarları log'a yazmadan secret'a kaydeder ve Instagram anahtarını ayda bir yeniler |

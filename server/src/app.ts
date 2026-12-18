@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import compression from "compression";
 import cors from "cors";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -31,6 +32,8 @@ import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
 import { extractPhoneAction, isPhoneActionIntent } from "./messageorder.js";
 import { VIDEO_ID_RE, autopilotStatus, setAutopilot, startVideo, videoFile, videoStatus } from "./video.js";
+
+const TASK_POLL_EVENTS = 30; // GET /tasks/:id while running: the app shows the last 10
 
 export const VERSION = "0.2.0";
 const startedAt = Date.now();
@@ -171,6 +174,8 @@ export function createApp() {
     });
     next();
   });
+  // Render's free plan counts every byte sent out (5 GB/month, used up 2026-12-17): gzip JSON and text.
+  app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: "75mb" })); // 50 MB of attachments in total, as base64
   // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request.
   app.use((req, _res, next) => {
@@ -508,7 +513,14 @@ export function createApp() {
   });
   // Sunucu yeniden başladıysa görev kalıcı depodan geri yüklenir (taskstore.ts).
   app.use("/tasks/:id", requireDevice, async (req, _res, next) => { try { if (req.params.id) await restoreTask(String(req.params.id)); } catch {} next(); });
-  app.get("/tasks/:id", requireDevice, (req, res) => { const t = getTask(String(req.params.id)); return t ? res.json(t) : res.status(404).json({ error: "Görev bulunamadı: sunucu yeniden başladığı için görev kaydı silinmiş olabilir.", code: "task_not_found" }); });
+  app.get("/tasks/:id", requireDevice, (req, res) => {
+    const t = getTask(String(req.params.id));
+    if (!t) return res.status(404).json({ error: "Görev bulunamadı: sunucu yeniden başladığı için görev kaydı silinmiş olabilir.", code: "task_not_found" });
+    // The app polls this every 2.5 s while a task runs (up to 18 h) and shows only the last 10 events; the transcript is read
+    // once the task ends. Send the short form while it runs so the poll stays small (Render bandwidth, 2026-12-18). ?full=1: everything.
+    if (req.query.full === "1" || !["queued", "running"].includes(String(t.status))) return res.json(t);
+    return res.json({ ...t, result: "", workingNotes: undefined, events: t.events.slice(-TASK_POLL_EVENTS) });
+  });
   // The owner's explicit "birleştir" in the app: merge the PRs this task opened (green checks only).
   app.post("/tasks/:id/merge", requireDevice, rateLimit({ name: "merge", windowMs: 60_000, max: 6, key: deviceKey }), async (req, res) => {
     if (req.body?.confirm !== true) return res.status(400).json({ error: "Birleştirme için açık onay gerekli", code: "confirm_required" });

@@ -1053,6 +1053,27 @@ test("unknown task id answers 404 task_not_found so the app can restart the task
   assert.equal((await r.json()).code, "task_not_found");
 });
 
+test("task poll stays small while the task runs and is gzipped; ?full=1 and finished tasks give everything", async () => {
+  const worker = await import("../src/worker.js");
+  const { event } = await import("../src/db.js");
+  const token = await enroll();
+  const id = worker.createTask("Bant genişliği testi");
+  for (let i = 0; i < 60; i++) event(id, "step", "ok", `adım ${i} ` + "x".repeat(200));
+  const r = await fetch(`${base}/tasks/${id}`, { headers: { authorization: `Bearer ${token}`, "accept-encoding": "gzip" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-encoding"), "gzip");
+  const slim = await r.json();
+  assert.equal(slim.events.length, 30);
+  assert.match(slim.events.at(-1).detail, /^adım 59 /);
+  assert.equal(slim.result, "");
+  const full = await (await fetch(`${base}/tasks/${id}?full=1`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.ok(full.events.length >= 60);
+  await post(`/tasks/${id}/cancel`, token, {});
+  const done = await (await fetch(`${base}/tasks/${id}`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.equal(done.status, "cancelled");
+  assert.ok(done.events.length >= 60);
+});
+
 test("keep-alive pings /health only while a task is queued or running", async () => {
   const { keepAliveTick } = await import("../src/keepalive.js");
   const { db } = await import("../src/db.js");

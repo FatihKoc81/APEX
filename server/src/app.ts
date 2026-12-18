@@ -22,7 +22,7 @@ import { AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, S
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
-import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dubVideoStream, startDub } from "./dubbing.js";
+import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dropDubVideo, dubVideoStream, startDub } from "./dubbing.js";
 import { POEM_FILE_MAX_MB, PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { CloneError, cloneConfigured, cloneStatus, convertWithClone, coverResult, startCover, syncProClone } from "./proclone.js";
@@ -794,6 +794,12 @@ export function createApp() {
     const id = String(req.params.id);
     if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
     try { return res.json(await cancelDub(id)); } catch (e) { return dubFail(res, e, (req as any).requestId); }
+  });
+  // The phone saved the video: delete the server copy (owner 2026-12-18), so it is not downloaded again.
+  app.post("/dub/:id/saved", requireDevice, rateLimit({ name: "dub-saved", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
+    const id = String(req.params.id);
+    if (!DUB_ID_RE.test(id)) return res.status(400).json({ error: "Geçersiz iş kimliği", code: "invalid_request" });
+    try { return res.json(await dropDubVideo(id)); } catch (e) { return dubFail(res, e, (req as any).requestId); }
   });
   app.get("/dub/:id/video", requireDevice, rateLimit({ name: "dub-video", windowMs: 10 * 60_000, max: 10, key: deviceKey }), async (req, res) => {
     const id = String(req.params.id);

@@ -27,7 +27,9 @@ class DubSaveWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val id = inputData.getString("id") ?: return Result.failure()
         val prefs = applicationContext.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
         val token = prefs.getString("device_token", "") ?: ""
-        if (token.isBlank() || isDubSaved(prefs, id)) return Result.success()
+        if (token.isBlank()) return Result.success()
+        // Saved on the phone: only the server copy may still need deleting (owner 2026-12-18).
+        if (isDubSaved(prefs, id)) return if (!isDubDropPending(prefs, id) || dropServerDub(prefs, token, id) || runAttemptCount > 10) Result.success() else Result.retry()
         if (runAttemptCount > 40) return Result.failure()
         val until = System.currentTimeMillis() + 8 * 60_000L
         while (System.currentTimeMillis() < until) {
@@ -46,7 +48,7 @@ class DubSaveWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 if (e.status == 401 || e.status == 404) return Result.failure()
                 return Result.retry()
             } catch (_: Exception) { return Result.retry() }
-            delay(30_000)
+            delay(60_000)   // owner 2026-12-18: once a minute
         }
         return Result.retry()
     }

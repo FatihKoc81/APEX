@@ -781,6 +781,15 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   Pop, Rap, Rock & Alternatif, Arabesk & Fantezi, Elektronik, Kaydettiklerim, Diğer; genre from the first artist via a hand-made list
   in `Songs.kt`) → `SongList(genre)`.
 
+## Veri tasarrufu (sahip 2026-12-18)
+- Render ayda ~5 GB çıkış harcıyordu (dublaj videosu indirme + sık durum sorma). Uygulama dublaj, video ve şarkı/şiir/ses işlerini
+  dakikada bir sorar (DUB_POLL_MS, VIDEO_POLL_MS, CoverWorker, DubSaveWorker 60 s). Telefonda olan dublaj (`localDubUri`) bir daha
+  indirilmez ve sorulmaz; kaydedilince `POST /dub/:id/saved` GitHub artifact'ını siler (başarısızsa `dub_drop_pending`, worker tekrar dener).
+- "S" (üst çubukta Ş'nin yanında, `SesScreen.kt`): telefondaki ses dosyası (M4A vb.) `CoverWorker` kind "file" ile sahibin klon
+  sesine çevrilir, Music/APEX/Sesim'e MP3 kaydedilir. Ş ekranında Kategoriler Şarkı seçili açılır; site adı taşıyan başlıklar
+  (antoloji.com vb.) üstteki listede gösterilmez (`looksLikeSite`).
+- F-SPEED issue işleri Render'da `APEX_ISSUE_JOBS=false` ile kapalı (GITHUB_TOKEN "Bad credentials" veriyordu, 5 dk'da bir).
+
 ## Open tasks
 0. **Security:** `apex/free-multi-provider` (deployed) exposed an unauthenticated `POST /auth/claim`.
    Removed on 2026-11-23 (commit 7eb47f2, verified 404 in production) and replaced with

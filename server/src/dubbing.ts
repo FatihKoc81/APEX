@@ -236,3 +236,17 @@ export async function dubVideoStream(id: string, full = false): Promise<VideoStr
   if (!full && artifact.size_in_bytes > autoMaxBytes()) throw new DubError(410, "dub_skipped", "Video çok büyük; otomatik indirilmedi.");
   return streamArtifactFile(artifact.id, "video_dublaj.mp4", new DubError(502, "dub_video_missing", "Artifact içinde video yok."));
 }
+
+/**
+ * Owner 2026-12-18 ("telefon indirince video sunucudan silinsin"): the phone calls this once it has saved the dub
+ * to Movies/APEX; the artifact is deleted so the same video is never downloaded again. Only after a finished run.
+ */
+export async function dropDubVideo(id: string): Promise<{ id: string; deleted: boolean }> {
+  const run = await findRun(id);
+  if (!run || run.status !== "completed" || run.conclusion !== "success") throw new DubError(409, "dub_not_ready", "Dublaj henüz hazır değil.");
+  const artifact = await findArtifact(run.id, id);
+  if (!artifact) return { id, deleted: false };
+  const res = await gh(`actions/artifacts/${artifact.id}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new DubError(502, "dub_delete_failed", `Video sunucudan silinemedi (GitHub HTTP ${res.status}).`);
+  return { id, deleted: true };
+}

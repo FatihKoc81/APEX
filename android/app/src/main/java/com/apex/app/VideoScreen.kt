@@ -65,7 +65,7 @@ val VIDEO_STYLES = listOf("" to "Oto", "kinetic" to "Kinetik", "explainer" to "3
 data class VideoJob(val id: String, val prompt: String, val aspect: String, val createdAt: Long, val publish: Boolean = false)
 
 private const val VIDEO_JOBS_KEY = "video_jobs"
-private const val VIDEO_POLL_MS = 15_000L
+private const val VIDEO_POLL_MS = 60_000L   // owner 2026-12-18: once a minute
 
 internal fun loadVideoJobs(prefs: SharedPreferences): List<VideoJob> = try {
     val arr = JSONArray(prefs.getString(VIDEO_JOBS_KEY, "[]") ?: "[]")

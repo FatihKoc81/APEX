@@ -23,13 +23,13 @@ Lisanslar: Chatterbox (MIT) ticari kullanıma açıktır, çıktıya duyulmaz bi
   Denetimden geçmemiş TikTok uygulaması yalnızca `SELF_ONLY` sunar (o zaman o seçilir); doğrulanmamış YouTube
   projesinin yüklemeleri Google tarafından gizliye kilitlenir.
 - `generate-video.yml` girişi `publish=true` ise yükler (APEX Video panelindeki **Yayınla** karosu).
-- `.github/workflows/autopilot.yml` **Otomatik video** (4 saatte bir, TR 03:17/07:17/11:17/15:17/19:17/23:17, 45 sn). **Açık başlar**: en az bir platform
-  secret'ı varsa 4 saatte bir yayınlar; repository variable `AUTOPILOT_ON=false` durdurur. APEX'teki
-  "Otomatik video" anahtarı bu değişkeni ve iş akışını açar/kapatır (token: Actions + Variables okuma/yazma).
+- `.github/workflows/autopilot.yml` **Otomatik video** (4 saatte bir, TR 03:17/07:17/11:17/15:17/19:17/23:17, 60 sn, güncel konu).
+  **Kapalı başlar**: yalnızca repository variable `AUTOPILOT_ON=true` iken üretir. APEX'teki Başla/Durdur bu değişkeni ve
+  iş akışını açar/kapatır, Başla ilk videoyu hemen başlatır (token: Actions + Variables okuma/yazma).
   İsteğe bağlı variables: `AUTOPILOT_TOPIC`, `AUTOPILOT_SECONDS`, `AUTOPILOT_VOICE`, `PUBLISH_TARGETS` (ör. `tiktok`).
 
 | Platform | Secret | Nereden |
 | --- | --- | --- |
 | TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REFRESH_TOKEN` | developers.tiktok.com uygulaması (Content Posting API, `video.publish`); token: `python media/scripts/get_tokens.py tiktok …` |
-| Reels | `IG_ACCESS_TOKEN` (`IG_USER_ID` isteğe bağlı) | Instagram API (Profesyonel hesap, `instagram_business_content_publish`); token 60 gün |
-| Shorts | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | Google Cloud → YouTube Data API v3; token: `python media/scripts/get_tokens.py youtube …` |
+| Reels | `IG_ACCESS_TOKEN` (`IG_USER_ID` isteğe bağlı) | Instagram API (Profesyonel hesap, `instagram_business_content_publish`); Meta geliştirici panelinde "Token oluştur" (yalnızca tarayıcı); token 60 gün, bitince yenisi girilir |
+| Shorts | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | Google Cloud → YouTube Data API v3, OAuth istemcisi (Web, yönlendirme `https://developers.google.com/oauthplayground`), izin ekranı **In production** (Testing'de anahtar 7 günde biter); token telefondan OAuth Playground'da (kendi kimlik bilgilerinle, kapsam `youtube.upload`) ya da `get_tokens.py youtube`. Google denetimi bitene kadar yüklemeler gizli |

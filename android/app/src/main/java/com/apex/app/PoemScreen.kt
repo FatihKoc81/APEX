@@ -195,7 +195,8 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
     var writing by remember { mutableStateOf(false) }
     var songsOpen by remember { mutableStateOf(false) }
     var songGenre by remember { mutableStateOf("Tümü") }
-    var catSongs by remember { mutableStateOf(false) }   // Kategoriler: Şiir / Şarkı   // owner 2026-12-15: Şarkılar replaces Sesli Kitap
+    var catSongs by remember { mutableStateOf(true) }   // owner 2026-12-18: Şarkılar seçili gelsin, Şiir ayrıca seçilir.
+      // Kategoriler: Şiir / Şarkı   // owner 2026-12-15: Şarkılar replaces Sesli Kitap
     DisposableEffect(Unit) { onDispose { player?.release() } }
 
     fun play(uri: Uri) {
@@ -289,7 +290,8 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                     // number of recent poems is measured from the real free height, so the grid sits at the bottom edge.
                     val songUi = rememberSongUi()
                     val allSongs = remember { Songs.load(context) }
-                    val mixed = remember(all, allSongs) { mixPoemsSongs(all, allSongs) }
+                    // Owner 2026-12-18: entries named after a website ("… antoloji.com") are not shown at the top.
+                    val mixed = remember(all, allSongs) { mixPoemsSongs(all.filterNot { looksLikeSite(it.title + " " + it.poet) }, allSongs.filterNot { looksLikeSite(it.title + " " + it.artist) }) }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val wDp = maxWidth.value
                     val fixed = wDp * 255f / 841f + 50f + (12f + ((wDp - 34f) / 2f) * 198f / 389f) + 44f + 40f +
@@ -808,3 +810,7 @@ private fun SongList(genre: String, onBack: () -> Unit) {
         }
     }
 }
+
+/** A title that carries a website name ("Antoloji.com", "www.siir.gen.tr") instead of a song or poem name. */
+internal fun looksLikeSite(s: String): Boolean =
+    Regex("(?i)(www\\.|https?://|\\b[a-z0-9-]+\\.(com|net|org|gen|tr|info|biz)\\b)").containsMatchIn(s)

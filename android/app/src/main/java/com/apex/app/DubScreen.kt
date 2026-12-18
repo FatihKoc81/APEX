@@ -66,7 +66,8 @@ data class DubJob(val id: String, val url: String, val createdAt: Long)
 data class DubJobStatus(val status: String, val step: String = "", val conclusion: String = "", val runUrl: String = "", val videoReady: Boolean = false, val reason: String = "")
 
 private const val DUB_JOBS_KEY = "dub_jobs"
-private const val DUB_POLL_MS = 20_000L
+// Owner 2026-12-18 (Render çıkış verisi): durum dakikada bir sorulur.
+private const val DUB_POLL_MS = 60_000L
 
 internal fun loadDubJobs(prefs: SharedPreferences): List<DubJob> = try {
     val arr = JSONArray(prefs.getString(DUB_JOBS_KEY, "[]") ?: "[]")
@@ -212,7 +213,44 @@ internal fun pickedName(context: Context, uri: Uri): String =
 
 /** Downloads the dubbed video into Movies/APEX and returns its content URI (Android 10+). */
 private fun downloadDub(context: Context, token: String, id: String, full: Boolean = false): Uri =
-    downloadToMovies(context, token, "/dub/$id/video" + (if (full) "?full=1" else ""), "APEX-dublaj-$id.mp4")
+    downloadToMovies(context, token, "/dub/$id/video" + (if (full) "?full=1" else ""), "APEX-dublaj-$id.mp4").also { uri ->
+        context.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).edit().putString(DUB_URI_PREFIX + id, uri.toString()).apply()
+    }
+
+private const val DUB_URI_PREFIX = "dub_uri_"
+private const val DUB_DROP_KEY = "dub_drop_pending"
+
+/**
+ * Owner 2026-12-18 ("aynı video bir daha inmesin"): the dub already on the phone (its saved URI, or a file named
+ * APEX-dublaj-<id> in Movies/APEX from before this) is played from the phone; null when it is not there any more.
+ */
+internal fun localDubUri(context: Context, prefs: SharedPreferences, id: String): Uri? {
+    fun readable(u: Uri) = try { context.contentResolver.openFileDescriptor(u, "r")?.use { true } ?: false } catch (_: Exception) { false }
+    prefs.getString(DUB_URI_PREFIX + id, null)?.let { Uri.parse(it) }?.let { if (readable(it)) return it }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    val coll = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    return try {
+        context.contentResolver.query(coll, arrayOf(MediaStore.Video.Media._ID), "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?",
+            arrayOf("APEX-dublaj-$id%"), null)?.use { c -> if (c.moveToFirst()) android.content.ContentUris.withAppendedId(coll, c.getLong(0)) else null }
+            ?.takeIf { readable(it) }?.also { prefs.edit().putString(DUB_URI_PREFIX + id, it.toString()).apply() }
+    } catch (_: Exception) { null }
+}
+
+internal fun isDubDropPending(prefs: SharedPreferences, id: String) = prefs.getStringSet(DUB_DROP_KEY, emptySet())!!.contains(id)
+
+/**
+ * Owner 2026-12-18 ("telefon indirince video sunucudan silinsin"): after a successful save the server copy is deleted
+ * (`POST /dub/<id>/saved`). If that call fails, the id waits in `dub_drop_pending` and `DubSaveWorker` tries again.
+ * Returns true when nothing is left to delete.
+ */
+internal fun dropServerDub(prefs: SharedPreferences, token: String, id: String): Boolean {
+    val pending = prefs.getStringSet(DUB_DROP_KEY, emptySet())!!
+    val ok = try { apiPost("/dub/$id/saved", token); true } catch (e: ApiException) {
+        e.status == 400 || e.status == 404 || e.status == 410   // nothing (more) to delete
+    } catch (_: Exception) { false }
+    prefs.edit().putStringSet(DUB_DROP_KEY, if (ok) pending - id else pending + id).apply()
+    return ok
+}
 
 /** Streams an MP4 from the API into Movies/APEX and returns its content URI (Android 10+). */
 internal fun downloadToMovies(context: Context, token: String, path: String, displayName: String): Uri {
@@ -257,6 +295,7 @@ internal fun autoSaveDub(context: Context, prefs: SharedPreferences, token: Stri
     try {
         val uri = downloadDub(context, token, id)
         markDubSaved(prefs, id)
+        dropServerDub(prefs, token, id)
         return uri
     } finally { dubSaving.remove(id) }
 }
@@ -265,7 +304,8 @@ internal fun autoSaveDub(context: Context, prefs: SharedPreferences, token: Stri
 internal fun watchDubsForGallery(context: Context, prefs: SharedPreferences, token: String) {
     if (token.isBlank()) return
     val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
-    loadDubJobs(prefs).filter { it.createdAt > week && !isDubSaved(prefs, it.id) }.forEach { DubSaveWorker.enqueue(context, it.id) }
+    loadDubJobs(prefs).filter { it.createdAt > week && (!isDubSaved(prefs, it.id) || isDubDropPending(prefs, it.id)) }
+        .forEach { DubSaveWorker.enqueue(context, it.id) }
 }
 
 /** Source languages the tile cycles through ("" = detect automatically). */
@@ -354,6 +394,9 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     DisposableEffect(Unit) { onDispose { PhoneDownload.cancel() } }
 
     LaunchedEffect(token) {
+        // Dubs already on the phone are not asked about again (owner 2026-12-18: less server traffic).
+        withContext(Dispatchers.IO) { jobs.filter { localDubUri(context, prefs, it.id) != null } }
+            .forEach { statuses[it.id] = DubJobStatus("done", videoReady = true) }
         while (true) {
             jobs.filter { !isFinalDubState(statuses[it.id]) }.forEach { refresh(it) }
             delay(DUB_POLL_MS)
@@ -453,11 +496,19 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
     if (voiceLib) VoiceLibraryDialog(token) { voiceLib = false }
 
     fun download(job: DubJob) {
+        if (job.id in dubSaving) { toast("Video indiriliyor, bitince Filmler/APEX'te"); return }
         downloading = job.id
         scope.launch {
             try {
-                val uri = withContext(Dispatchers.IO) { downloadDub(context, token, job.id, full = true).also { markDubSaved(prefs, job.id) } }
-                toast("Kaydedildi: Filmler/APEX")
+                // Owner 2026-12-18: a dub already on the phone is opened from the phone, never downloaded twice.
+                val local = withContext(Dispatchers.IO) { localDubUri(context, prefs, job.id) }
+                val uri = local ?: withContext(Dispatchers.IO) {
+                    if (!dubSaving.add(job.id)) throw IllegalStateException("Video zaten indiriliyor.")
+                    try {
+                        downloadDub(context, token, job.id, full = true).also { markDubSaved(prefs, job.id); dropServerDub(prefs, token, job.id) }
+                    } finally { dubSaving.remove(job.id) }
+                }
+                if (local == null) toast("Kaydedildi: Filmler/APEX")
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (e: android.content.ActivityNotFoundException) {
                 toast("Kaydedildi: Filmler/APEX")

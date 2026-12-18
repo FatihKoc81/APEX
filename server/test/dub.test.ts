@@ -268,3 +268,16 @@ test("Netflix/HBO links are refused at once with a pointer to Canlı Dublaj", as
     (e: any) => e instanceof DubError && e.status === 422 && /Canlı Dublaj/.test(e.message));
   await assert.rejects(startDub({ sourceUrl: "https://play.max.com/movie/x" } as any), (e: any) => e.code === "drm_source");
 });
+
+test("POST /dub/:id/saved deletes the artifact only after a finished run", async () => {
+  github = runs({ status: "in_progress" });
+  assert.equal((await api(`/dub/${ID}/saved`, { method: "POST" })).status, 409);
+  assert.equal(calls.some(c => c.method === "DELETE"), false);
+  const base = runs({ status: "completed", conclusion: "success" });
+  github = (c: Call) => c.method === "DELETE" && c.url.endsWith("/actions/artifacts/99") ? new Response(null, { status: 204 }) : base(c);
+  const r = await api(`/dub/${ID}/saved`, { method: "POST" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { id: ID, deleted: true });
+  assert.equal(calls.filter(c => c.method === "DELETE").length, 1);
+  assert.equal((await api("/dub/NOTANID/saved", { method: "POST" })).status, 400);
+});

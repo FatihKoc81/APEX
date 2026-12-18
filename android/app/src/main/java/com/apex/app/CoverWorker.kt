@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
-        val kind = inputData.getString("kind") ?: return Result.failure()      // song | poem | text
+        val kind = inputData.getString("kind") ?: return Result.failure()      // song | poem | text | file
         val key = inputData.getString("key") ?: return Result.failure()
         val title = inputData.getString("title") ?: ""
         val artist = inputData.getString("artist") ?: ""
@@ -68,7 +68,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         }
                         if (mp3 != null) return done(ctx, kind, key, title, artist, mp3, dir)
                         if (st.getString("text_$key", null) != null) break
-                        delay(15_000)
+                        delay(60_000)   // owner 2026-12-18: once a minute
                     }
                     if (st.getString("text_$key", null) == null) return Result.retry()
                 }
@@ -96,6 +96,9 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     private fun fetchAudio(ctx: Context, kind: String, title: String, artist: String, dir: File): File {
+        // "S" (owner 2026-12-18): the phone's own audio file, copied in when the job was started.
+        if (kind == "file") return File(dir.parentFile, dir.name + "-yt").listFiles()?.firstOrNull { it.isFile && it.length() > 4096 }
+            ?: throw IllegalStateException("Ses dosyası bulunamadı")
         val prefs = ctx.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
         val query = if (kind == "song") "$artist $title official audio" else "$title $artist şiir"
         val (id, ytTitle) = PhoneDownload.searchYoutube(ctx, prefs, query)
@@ -125,12 +128,14 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     private fun done(ctx: Context, kind: String, key: String, title: String, artist: String, mp3: ByteArray, dir: File): Result {
-        val name = (if (kind == "song") "Sarki-" else "Siir-") + safe("$artist $title") + "-" + System.currentTimeMillis() / 1000 + ".mp3"
-        val uri = saveToMusic(ctx, name, mp3, if (kind == "song") "Music/APEX/Şarkılar" else "Music/APEX")
-        if (kind == "song") SavedSongs.put(ctx, key, uri) else SavedPoems.putKey(ctx, key, uri)
+        val prefix = when (kind) { "song" -> "Sarki-"; "file" -> "Sesim-"; else -> "Siir-" }
+        val name = prefix + safe("$artist $title").ifBlank { "ses" } + "-" + System.currentTimeMillis() / 1000 + ".mp3"
+        val folder = when (kind) { "song" -> "Music/APEX/Şarkılar"; "file" -> SES_FOLDER; else -> "Music/APEX" }
+        val uri = saveToMusic(ctx, name, mp3, folder)
+        when (kind) { "song" -> SavedSongs.put(ctx, key, uri); "file" -> SavedVoices.put(ctx, key, uri); else -> SavedPoems.putKey(ctx, key, uri) }
         state(ctx).edit().remove("job_$key").remove("text_$key").apply()
         File(dir.parentFile, dir.name + ".txt").delete()
-        notify(ctx, key, "Senin sesinle kaydedildi", "$title · " + if (kind == "song") "Müzik/APEX/Şarkılar" else "Müzik/APEX")
+        notify(ctx, key, "Senin sesinle kaydedildi", "$title · " + when (kind) { "song" -> "Müzik/APEX/Şarkılar"; "file" -> "Müzik/APEX/Sesim (MP3)"; else -> "Müzik/APEX" })
         return Result.success()
     }
 
@@ -154,6 +159,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     companion object {
         private const val CHANNEL = "cover_done"
         const val TAG = "apex-cover"
+        const val SES_FOLDER = "Music/APEX/Sesim"
         private val coverHttp by lazy { http.newBuilder().writeTimeout(15, TimeUnit.MINUTES).readTimeout(3, TimeUnit.MINUTES).callTimeout(20, TimeUnit.MINUTES).build() }
         private fun state(ctx: Context) = ctx.getSharedPreferences("apex_covers", Context.MODE_PRIVATE)
 
@@ -169,6 +175,28 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (want.isEmpty()) return false
             val have = words(ytTitle).toSet()
             return want.count { it in have } * 10 >= want.size * 6
+        }
+
+        /**
+         * "S" (owner 2026-12-18: "telefondaki müziği (M4A) benim sesimle çevirsin, MP3 olarak kaydetsin"): copies the picked file
+         * into the app (the picker's permission ends with the screen) and starts the same background job; the result is an MP3.
+         */
+        fun enqueueFile(ctx: Context, uri: android.net.Uri, title: String): String {
+            val key = "file:" + title + "|" + System.currentTimeMillis()
+            val dir = File(ctx.filesDir, "cover/" + key.hashCode().toUInt().toString(16) + "-yt")
+            dir.deleteRecursively(); dir.mkdirs()
+            val ext = title.substringAfterLast('.', "m4a").lowercase().takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) } ?: "m4a"
+            val out = File(dir, "ses.$ext")
+            val input = ctx.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Dosya açılamadı")
+            input.use { inp -> out.outputStream().use { o ->
+                val buf = ByteArray(64 * 1024); var total = 0L
+                while (true) { val n = inp.read(buf); if (n < 0) break; total += n
+                    if (total > 60L * 1024 * 1024) { dir.deleteRecursively(); throw IllegalStateException("Dosya 60 MB'tan büyük") }
+                    o.write(buf, 0, n) }
+            } }
+            if (out.length() <= 4096) { dir.deleteRecursively(); throw IllegalStateException("Ses dosyası boş") }
+            enqueue(ctx, "file", key, title.substringBeforeLast('.'), "")
+            return key
         }
 
         /** One tap: the job runs by itself; WorkManager keeps one job per song/poem. */
@@ -219,5 +247,18 @@ internal object SavedSongs {
         load(ctx)[key]?.let { u -> try { ctx.contentResolver.delete(u, null, null) } catch (_: Exception) { } }
         remove(ctx, key)
         WorkManager.getInstance(ctx).pruneWork()
+    }
+}
+
+/** "S" recordings in the owner's voice (prefs `apex_voices` → `saved`, key → MediaStore uri). */
+internal object SavedVoices {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("apex_voices", Context.MODE_PRIVATE)
+    fun load(ctx: Context): Map<String, android.net.Uri> = try {
+        val o = JSONObject(prefs(ctx).getString("saved", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { android.net.Uri.parse(o.getString(it)) }
+    } catch (_: Exception) { emptyMap() }
+    fun put(ctx: Context, key: String, uri: android.net.Uri) {
+        val o = JSONObject(); (load(ctx) + (key to uri)).forEach { (k, v) -> o.put(k, v.toString()) }
+        prefs(ctx).edit().putString("saved", o.toString()).apply()
     }
 }

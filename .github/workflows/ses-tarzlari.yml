@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'media/scripts/eleven_styles.py'
+      - 'media/ses-tarzlari.pub.pem'
       - '.github/workflows/ses-tarzlari.yml'
   workflow_dispatch:
 permissions:
@@ -33,6 +34,18 @@ jobs:
         run: |
           python scripts/eleven_styles.py create out
           { echo "## Ses tarzları"; echo '```json'; cat out/styles.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Depo herkese açık: örnek MP3'ler günlüğe yalnızca şifreli yazılır (ses-tarzlari.pub.pem ile; özel anahtar depoda yok).
+      - name: Örnekleri şifreli aktar
+        if: always() && hashFiles('media/ses-tarzlari.pub.pem') != ''
+        run: |
+          for f in out/*.mp3; do
+            [ -f "$f" ] || continue
+            k=$(mktemp); head -c 32 /dev/urandom > "$k"
+            echo "=== SES $(basename "$f") ==="
+            echo "--- KEY"; openssl pkeyutl -encrypt -pubin -inkey ses-tarzlari.pub.pem -pkeyopt rsa_padding_mode:oaep -in "$k" | base64 -w 76
+            echo "--- DATA"; openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:"$k" -in "$f" | base64 -w 76
+            echo "=== SON ==="; rm -f "$k"
+          done
       - name: Örnekleri sakla
         if: always()
         uses: actions/upload-artifact@v4

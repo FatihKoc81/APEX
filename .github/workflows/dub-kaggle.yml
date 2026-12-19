@@ -30,6 +30,10 @@ on:
         description: "eleven = sahibinin ElevenLabs'teki sesi (önce ElevenLabs, kredi bitince Kaggle o kayıtla)"
         required: false
         default: ""
+      voice_style:
+        description: "Anlatım tarzı (kendi sesinle): boş, fikret ya da kiper"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -140,6 +144,7 @@ jobs:
           VOICE_URL: ${{ inputs.voice_url }}
           FACE_URL: ${{ inputs.face_url }}
           SELF_VOICE: ${{ inputs.self_voice }}
+          VOICE_STYLE: ${{ inputs.voice_style }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
           SELF_VOICE_ENGINE: ${{ vars.SELF_VOICE_ENGINE }}
           DUB_LLM_API_KEY: ${{ secrets.DUB_LLM_API_KEY }}

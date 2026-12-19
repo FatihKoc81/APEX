@@ -115,6 +115,26 @@ VOICE_FILTER = os.environ.get("SELF_VOICE_FILTER",
                               "loudnorm=I=-14:TP=-1.5:LRA=9")
 
 
+# Sahip 2026-12-19: anlatım tarzı (VOICE_STYLE=fikret|kiper). Kendi sesinden remix ("Fatih · <tarz>") varsa o ses,
+# yoksa kendi sesi; STS ayarları tarza göre (eleven_styles.STYLES ile aynı). Boşsa hiçbir şey değişmez.
+STYLE_STS = {"fikret": ("Fatih · Fikret tarzı", 0.45, 0.35), "kiper": ("Fatih · Kiper tarzı", 0.35, 0.6)}
+
+
+def style_voice(k, base, req=None, style=None):
+    style = (style if style is not None else os.environ.get("VOICE_STYLE", "")).strip().lower()
+    if style not in STYLE_STS:
+        return base
+    name, stability, style_amount = STYLE_STS[style]
+    STS_SETTINGS.update(stability=stability, style=style_amount)
+    try:
+        voices = get_json("/voices", k, req).get("voices") or []
+    except Exception:
+        voices = []
+    v = next((v for v in voices if (v.get("name") or "").strip() == name), None)
+    print("Anlatım tarzı: %s (%s)" % (style, "remix sesi" if v else "kendi sesi + ayar"), flush=True)
+    return v or base
+
+
 def speech_to_speech(chunk, dst, voice_id, k, req=None, denoise=True):
     body, ctype = ed.multipart({"model_id": STS_MODEL, "remove_background_noise": "true" if denoise else "false",
                                 "voice_settings": json.dumps(STS_SETTINGS)}, "audio", chunk)
@@ -630,7 +650,7 @@ def convert(src, out, source_lang="", k=None):
         return False
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    voice = own_voice(k)
+    voice = style_voice(k, own_voice(k))
     print("ElevenLabs sesi: %s" % voice.get("name", voice["voice_id"]), flush=True)
     video = Path(src)
     if str(src).startswith("https://"):

@@ -27,6 +27,7 @@ import { POEM_FILE_MAX_MB, PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
 import { CloneError, cloneConfigured, cloneStatus, convertWithClone, coverResult, startCover, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
+import { listVoiceStyles, speakStyled, styleOf, voiceStylesConfigured } from "./voicestyles.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
 import { DubTtsError, dubTts, voiceTts } from "./dubtts.js";
 import { PHONE_ACTIONS, PHONE_HELP, formatLatest, PHONE_WORKSPACES, PhoneError, formatPhoneReply, phoneLatest, phoneOrder, phoneResult, runPhoneTask, sendPhoneTask } from "./phone.js";
@@ -65,6 +66,8 @@ const dubSchema = z.object({
   // The owner's own voice from ElevenLabs (owner 2026-12-03): ElevenLabs first, Kaggle with that recording when credit ends.
   selfVoice: z.boolean().default(false),
   selfFace: z.boolean().default(false),
+  // Anlatım tarzı with his own voice (owner 2026-12-19): only used with selfVoice.
+  voiceStyle: z.enum(["fikret", "kiper"]).optional(),
   faceUrl: z.string().max(2000).url().refine(u => u.startsWith("https://"), "https:// gerekli").optional(),
   // Owner confirms rights/consent for voice cloning and XTTS-v2's non-commercial licence.
   consent: z.literal(true),
@@ -436,6 +439,15 @@ export function createApp() {
   app.post("/voice/tts", requireDevice, rateLimit({ name: "voice-tts", windowMs: 60_000, max: 40, key: deviceKey }), async (req, res) => {
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz ses isteği", code: "invalid_request" });
+    // Anlatım tarzı (owner 2026-12-19): his own ElevenLabs voice in the chosen style; any failure → the usual voices below.
+    const ttsStyle = styleOf(req.body?.voiceStyle);
+    if (ttsStyle && voiceStylesConfigured()) {
+      try {
+        const audio = await speakStyled(text, ttsStyle, { timeoutMs: 20_000 });
+        res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store"); res.setHeader("x-apex-voice", "style:" + ttsStyle.key);
+        return res.send(audio);
+      } catch (e: any) { log.info("voicetts.style_skipped", { code: e?.code || "error" }); }
+    }
     // Owner 2026-12-08: replies in the owner's own cloned voice (APEX Ses on Modal GPU); a cold or failed GPU never makes the
     // reply wait longer than APEX_VOICE_OWN_TIMEOUT_MS: then the OpenAI voice answers as before.
     if (ownVoiceConfigured()) {
@@ -474,6 +486,14 @@ export function createApp() {
   app.post("/voice/read", requireDevice, rateLimit({ name: "voice-read", windowMs: 60_000, max: 30, key: deviceKey }), async (req, res) => {
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text || text.length > 1500) return res.status(400).json({ error: "Geçersiz okuma isteği", code: "invalid_request" });
+    const readStyle = styleOf(req.body?.voiceStyle);
+    if (readStyle && voiceStylesConfigured()) {
+      try {
+        const audio = await speakStyled(text, readStyle, { poem: req.body?.style !== "duz", timeoutMs: 180_000 });
+        res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store"); res.setHeader("x-apex-voice", "style:" + readStyle.key);
+        return res.send(audio);
+      } catch (e: any) { log.info("voiceread.style_skipped", { code: e?.code || "error" }); }
+    }
     if (!ownVoiceConfigured()) return res.status(503).json({ error: "Kendi ses klonun ayarlı değil", code: "own_voice_off" });
     try {
       const audio = await speakOwn(text, { timeoutMs: Number(process.env.APEX_VOICE_READ_TIMEOUT_MS) || 240_000, style: "siir" });
@@ -587,6 +607,8 @@ export function createApp() {
     }
   });
   // The owner's ElevenLabs voice recording kept by APEX (owner 2026-12-03).
+  // Anlatım tarzları (owner 2026-12-19): his own voice in "Fikret" / "Kiper" style; `remix` = his remixed voice exists.
+  app.get("/voice/styles", requireDevice, async (_req, res) => res.json({ styles: await listVoiceStyles() }));
   app.get("/voice/self", requireDevice, async (_req, res) => res.json({ saved: await selfVoiceMeta(), refs: (await listVoiceRefs()).length }));
   app.post("/voice/self/sync", requireDevice, rateLimit({ name: "voice-sync", windowMs: 60 * 60_000, max: 6, key: deviceKey }), async (_req, res) => {
     try { return res.json({ saved: await syncSelfVoice() }); }

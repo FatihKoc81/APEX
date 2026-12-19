@@ -53,7 +53,7 @@ private val readHttp by lazy { http.newBuilder().readTimeout(300, TimeUnit.SECON
 
 internal fun readPiece(token: String, text: String, style: String = "siir"): ByteArray {
     val req = Request.Builder().url(apiUrl("/voice/read")).header("Authorization", "Bearer $token")
-        .post(JSONObject().put("text", text).put("style", style).toString().toRequestBody(JSON_TYPE)).build()
+        .post(JSONObject().put("text", text).put("style", style).apply { if (VoiceStylePref.current.isNotBlank()) put("voiceStyle", VoiceStylePref.current) }.toString().toRequestBody(JSON_TYPE)).build()
     return readHttp.newCall(req).execute().use { r ->
         if (!r.isSuccessful) throw readError(r.code, r.body?.string() ?: "")
         r.body!!.bytes()
@@ -313,6 +313,10 @@ internal fun PoemSheet(token: String, onDismiss: () -> Unit, onAuthLoss: () -> U
                                     DropdownMenu(menuOpen, { menuOpen = false }) {
                                         DropdownMenuItem(text = { Text("Eklenen şiirleri temizle (${imported.size})") }, enabled = imported.isNotEmpty() && importing == null, onClick = {
                                             ImportedPoems.save(context, emptyList()); imported = emptyList(); category = "Tümü"; importNote = null; menuOpen = false })
+                                        VoiceStylePref.OPTIONS.forEach { (k, label) ->
+                                            DropdownMenuItem(text = { Text((if (VoiceStylePref.current == k) "✓ " else "") + "Okuma sesi: " + label) },
+                                                onClick = { VoiceStylePref.set(context, k); menuOpen = false })
+                                        }
                                         DropdownMenuItem(text = { Text("Kapat") }, onClick = { menuOpen = false; onDismiss() })
                                     }
                                 }

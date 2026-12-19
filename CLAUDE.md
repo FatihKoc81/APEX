@@ -13,6 +13,13 @@ work is completed. APEX is a Turkish-first, mobile-first, multi-provider AI comm
   cached OpenAI → ElevenLabs API → OpenAI API → phone voice. On 401/402/429/quota ElevenLabs is skipped for the month.
 - APEX video dubbing (`dub-kaggle.yml`): with the `ELEVENLABS_API_KEY` repo secret, `media/scripts/eleven_dub.py` runs
   ElevenLabs Dubbing on the GitHub runner first; on failure the free Kaggle GPU pipeline runs as before.
+- Anlatım tarzları (owner 2026-12-19, approved "Evet, Github üzerinden yap"): always the owner's OWN ElevenLabs voice, styled
+  "Fikret tarzı" (warm, conversational) or "Kiper tarzı" (deep, slow, emotional, poem-like); no other person's recording is uploaded
+  or imitated. `ses-tarzlari.yml` (push on its files / manual) runs `media/scripts/eleven_styles.py create`: Voice Remix of his own
+  voice saved as "Fatih · <tarz>" (else his own voice + style settings), sample MP3s as artifact `ses-tarzlari`.
+  `server/src/voicestyles.ts`: `GET /voice/styles`; `voiceStyle` on `/voice/read` (poem pauses as `<break>`), `/voice/tts` and `/dub`
+  (input `voice_style` → `eleven_self.style_voice`, STS settings); any failure falls back to the old path. App: `VoiceStylePref`
+  (prefs `apex_voice`), picker in "Ses kayıtlarım" and the Ş settings menu. Songs keep the RVC singing clone. Unit tests + CI only.
 
 ## Architecture
 ```

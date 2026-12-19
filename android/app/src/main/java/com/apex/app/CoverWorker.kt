@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        VoiceStylePref.load(ctx)
         val kind = inputData.getString("kind") ?: return Result.failure()      // song | poem | text | file
         val key = inputData.getString("key") ?: return Result.failure()
         val title = inputData.getString("title") ?: ""

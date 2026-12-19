@@ -388,6 +388,7 @@ fun speakLive(tts: TextToSpeech, answer: String) {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        VoiceStylePref.load(this)
         // Draw behind the status and navigation bars (ChatGPT-style full-screen canvas);
         // dark style keeps the system bar icons light on the dark background.
         enableEdgeToEdge(

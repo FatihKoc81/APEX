@@ -33,7 +33,7 @@ object VoiceTts {
         Thread {
             val file = try {
                 val req = Request.Builder().url(apiUrl("/voice/tts")).header("Authorization", "Bearer $token")
-                    .post(JSONObject().put("text", text).toString().toRequestBody("application/json".toMediaType())).build()
+                    .post(JSONObject().put("text", text).apply { if (VoiceStylePref.current.isNotBlank()) put("voiceStyle", VoiceStylePref.current) }.toString().toRequestBody("application/json".toMediaType())).build()
                 client.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) null else File(context.cacheDir, "apex-voice-$my.mp3").apply { writeBytes(r.body!!.bytes()) }
                 }

@@ -430,6 +430,7 @@ fun DubPanel(token: String, prefs: SharedPreferences, onClose: () -> Unit, onAut
                 if (lang.isNotBlank()) body.put("sourceLang", lang)
                 // Voice: the owner's ElevenLabs voice first; a phone sample (optional) is the Kaggle fallback's reference.
                 if (selfVoice) body.put("selfVoice", true)
+                if (selfVoice && VoiceStylePref.current.isNotBlank()) body.put("voiceStyle", VoiceStylePref.current)
                 // Face: a phone photo if one was picked, otherwise the owner's photo kept by APEX.
                 if (selfFace) body.put("selfFace", true)
                 val v = voiceRef.takeIf { selfVoice }

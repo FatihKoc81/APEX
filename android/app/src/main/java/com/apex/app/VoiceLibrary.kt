@@ -150,6 +150,10 @@ internal fun VoiceLibraryDialog(token: String, onClose: () -> Unit) {
             Column {
                 Text("Her dublajda videoya en uygun tondaki kaydın seçilir. Sakin, coşkulu, yüksek sesle… farklı kayıtlar ekle.",
                     color = TextMuted, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Text("Anlatım tarzı (senin sesinle): şiir, dublaj ve sesli yanıtlar", color = TextMain, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                VoiceStyleRow()
                 Spacer(Modifier.height(12.dp))
                 if (recorder != null) {
                     FramedButton("■ Bitir ve gönder (%d:%02d)".format(recSeconds / 60, recSeconds % 60), Modifier.fillMaxWidth().height(48.dp), selected = true) { stopRecording(true) }

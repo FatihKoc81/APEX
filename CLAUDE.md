@@ -20,6 +20,8 @@ work is completed. APEX is a Turkish-first, mobile-first, multi-provider AI comm
   `server/src/voicestyles.ts`: `GET /voice/styles`; `voiceStyle` on `/voice/read` (poem pauses as `<break>`), `/voice/tts` and `/dub`
   (input `voice_style` → `eleven_self.style_voice`, STS settings); any failure falls back to the old path. App: `VoiceStylePref`
   (prefs `apex_voice`), picker in "Ses kayıtlarım" and the Ş settings menu. Songs keep the RVC singing clone. Unit tests + CI only.
+  Same day, owner heard the remix samples: "Benim sesime hiç benzemiyor" → remixes are NOT used (left in his account); every style
+  is his own clone ("Fatih – Turkish Natural") with voice settings only, similarity 1.0. `ses-tarzlari.yml` is manual-only, remix off.
 
 ## Architecture
 ```

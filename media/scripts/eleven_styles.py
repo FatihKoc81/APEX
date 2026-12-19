@@ -26,14 +26,14 @@ STYLES = [
     {"key": "fikret", "label": "Fikret tarzı", "voice_name": "Fatih · Fikret tarzı",
      "remix": ("Same speaker, same identity. Warmer, slightly deeper and fuller tone; relaxed, natural, conversational "
                "storytelling in Turkish, friendly and sincere, as if talking to a close friend, medium-slow pace."),
-     "settings": {"stability": 0.45, "similarity_boost": 0.9, "style": 0.35, "use_speaker_boost": True, "speed": 0.95},
+     "settings": {"stability": 0.5, "similarity_boost": 1.0, "style": 0.3, "use_speaker_boost": True, "speed": 0.95},
      "text": ("Bak sana bir şey anlatayım. Geçen akşam balkona çıktım, çayımı koydum, öylece oturdum. Şehir yavaş yavaş "
               "susuyordu. İnsan bazen hiçbir şey yapmadan oturunca anlıyor, asıl kıymetli olan o sessiz anlarmış. "
               "Sen de dene bir akşam, telefonu bırak, sadece dinle.")},
     {"key": "kiper", "label": "Kiper tarzı", "voice_name": "Fatih · Kiper tarzı",
      "remix": ("Same speaker, same identity. Deeper, richer and more resonant mature tone; slow, solemn and deeply "
                "emotional poetic recitation in Turkish, with long dramatic pauses and a heavy, moving delivery."),
-     "settings": {"stability": 0.35, "similarity_boost": 0.85, "style": 0.6, "use_speaker_boost": True, "speed": 0.85},
+     "settings": {"stability": 0.4, "similarity_boost": 1.0, "style": 0.5, "use_speaker_boost": True, "speed": 0.85},
      "text": ("Gece iner yavaş yavaş, şehrin omuzlarına. Bir pencere yanar uzakta, bir umut gibi titrek. "
               "Ve ben beklerim, susarak, bütün yorgunluğumla. Çünkü bilirim, her karanlığın sonunda bir sabah vardır. "
               "Yeter ki yürek, inanmaktan vazgeçmesin.")},
@@ -94,7 +94,7 @@ def history_sample(voice_id, dst, k, req=None):
     return Path(dst)
 
 
-def create(out_dir, k=None, req=None, remix=True):
+def create(out_dir, k=None, req=None, remix=False):
     k = k or es.key()
     if not k:
         raise RuntimeError("ElevenLabs anahtarı yok.")
@@ -107,7 +107,7 @@ def create(out_dir, k=None, req=None, remix=True):
     for st in STYLES:
         item = {"key": st["key"], "label": st["label"], "voice_name": st["voice_name"], "base_voice_id": base["voice_id"],
                 "voice_id": base["voice_id"], "remix": False, "settings": st["settings"]}
-        have = find_named(voices, st["voice_name"])
+        have = find_named(voices, st["voice_name"]) if remix else None
         if have:
             item.update(voice_id=have["voice_id"], remix=True)
             print("%s: hesapta zaten var." % st["label"], flush=True)
@@ -146,7 +146,7 @@ def main(argv=None):
         print(__doc__)
         return 2
     try:
-        res = create(argv[1], remix=os.environ.get("STYLE_REMIX", "1") != "0")
+        res = create(argv[1], remix=os.environ.get("STYLE_REMIX", "0") == "1")  # sahip: remix sesine benzemiyor
     except Exception as e:
         print("Hata: %s" % (str(e)[:300]), flush=True)
         return 1

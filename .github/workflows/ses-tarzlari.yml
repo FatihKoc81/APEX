@@ -2,13 +2,8 @@ name: Ses tarzları (kendi sesinle Fikret / Kiper)
 # Sahip 2026-12-19 ("Eleven Labs'teki benim sesimle ... aynı yap, Apex'e kaydet"; onay: "Evet, Github üzerinden yap").
 # Sahibinin kendi ElevenLabs sesinden iki anlatım tarzı üretir (Voice Remix, olmazsa kendi sesi + ayar), örnek MP3'leri saklar.
 # APEX sunucusu sesleri adlarıyla ("Fatih · Fikret tarzı", "Fatih · Kiper tarzı") hesapta bulur. Anahtar loglara yazılmaz.
+# 2026-12-19: yalnız elle (kredi harcar); varsayılan remix yok, sahibinin kendi klonu + tarz ayarı.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'media/scripts/eleven_styles.py'
-      - 'media/ses-tarzlari.pub.pem'
-      - '.github/workflows/ses-tarzlari.yml'
   workflow_dispatch:
 permissions:
   contents: read

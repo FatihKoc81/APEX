@@ -14,9 +14,9 @@ export interface VoiceStyle {
 
 export const VOICE_STYLES: VoiceStyle[] = [
   { key: "fikret", label: "Fikret tarzı", desc: "Sıcak, doğal, sohbet eder gibi", voiceName: "Fatih · Fikret tarzı",
-    settings: { stability: 0.45, similarity_boost: 0.9, style: 0.35, use_speaker_boost: true, speed: 0.95 } },
+    settings: { stability: 0.5, similarity_boost: 1.0, style: 0.3, use_speaker_boost: true, speed: 0.95 } },
   { key: "kiper", label: "Kiper tarzı", desc: "Ağır, derin, duygulu, şiir okur gibi", voiceName: "Fatih · Kiper tarzı",
-    settings: { stability: 0.35, similarity_boost: 0.85, style: 0.6, use_speaker_boost: true, speed: 0.85 } },
+    settings: { stability: 0.4, similarity_boost: 1.0, style: 0.5, use_speaker_boost: true, speed: 0.85 } },
 ];
 
 export function styleOf(key: unknown): VoiceStyle | undefined {
@@ -41,12 +41,12 @@ async function voices(key: string): Promise<any[]> {
 }
 
 /** The style's own voice (remix of the owner's voice) when it exists, else the owner's own clone. */
-export async function styleVoice(style: VoiceStyle): Promise<{ voiceId: string; remix: boolean }> {
+// Owner 2026-12-19 after hearing the remixes ("Benim sesime hiç benzemiyor"): the remixed voices are NOT used; every style is his
+// own clone with only voice settings (similarity 1.0 keeps his timbre).
+export async function styleVoice(_style: VoiceStyle): Promise<{ voiceId: string; remix: boolean }> {
   const key = elevenKey();
   if (!key) throw new VoiceStyleError(503, "eleven_not_configured", "Sunucuda ELEVENLABS_API_KEY yok.");
   const list = await voices(key);
-  const remix = list.find(v => String(v?.name || "").trim() === style.voiceName);
-  if (remix?.voice_id) return { voiceId: remix.voice_id, remix: true };
   const own = pickOwnVoice(list, process.env.ELEVENLABS_SELF_VOICE_ID?.trim() || "");
   if (!own?.voice_id) throw new VoiceStyleError(404, "eleven_no_voice", "ElevenLabs hesabında kendi sesin bulunamadı.");
   return { voiceId: own.voice_id, remix: false };
@@ -78,6 +78,5 @@ export async function listVoiceStyles(): Promise<{ key: string; label: string; d
   const key = elevenKey();
   let list: any[] = [];
   if (key) { try { list = await voices(key); } catch { /* shown as not remixed */ } }
-  return VOICE_STYLES.map(s => ({ key: s.key, label: s.label, desc: s.desc, available: Boolean(key),
-    remix: list.some(v => String(v?.name || "").trim() === s.voiceName) }));
+  return VOICE_STYLES.map(s => ({ key: s.key, label: s.label, desc: s.desc, available: Boolean(key) && list.length > 0, remix: false }));
 }

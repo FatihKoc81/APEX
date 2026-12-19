@@ -117,7 +117,7 @@ VOICE_FILTER = os.environ.get("SELF_VOICE_FILTER",
 
 # Sahip 2026-12-19: anlatım tarzı (VOICE_STYLE=fikret|kiper). Kendi sesinden remix ("Fatih · <tarz>") varsa o ses,
 # yoksa kendi sesi; STS ayarları tarza göre (eleven_styles.STYLES ile aynı). Boşsa hiçbir şey değişmez.
-STYLE_STS = {"fikret": ("Fatih · Fikret tarzı", 0.45, 0.35), "kiper": ("Fatih · Kiper tarzı", 0.35, 0.6)}
+STYLE_STS = {"fikret": ("Fatih · Fikret tarzı", 0.5, 0.3), "kiper": ("Fatih · Kiper tarzı", 0.4, 0.5)}
 
 
 def style_voice(k, base, req=None, style=None):
@@ -125,14 +125,10 @@ def style_voice(k, base, req=None, style=None):
     if style not in STYLE_STS:
         return base
     name, stability, style_amount = STYLE_STS[style]
-    STS_SETTINGS.update(stability=stability, style=style_amount)
-    try:
-        voices = get_json("/voices", k, req).get("voices") or []
-    except Exception:
-        voices = []
-    v = next((v for v in voices if (v.get("name") or "").strip() == name), None)
-    print("Anlatım tarzı: %s (%s)" % (style, "remix sesi" if v else "kendi sesi + ayar"), flush=True)
-    return v or base
+    # Sahip 2026-12-19 remix örneklerini dinleyince: "Benim sesime hiç benzemiyor" → hep kendi klonu, yalnız ayar.
+    STS_SETTINGS.update(stability=stability, style=style_amount, similarity_boost=1.0)
+    print("Anlatım tarzı: %s (kendi sesi + ayar)" % style, flush=True)
+    return base
 
 
 def speech_to_speech(chunk, dst, voice_id, k, req=None, denoise=True):

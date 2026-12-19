@@ -41,15 +41,16 @@ const post = (path: string, body: any) => realFetch(base + path, { method: "POST
 test("styles list shows which remix exists", async () => {
   const r = await realFetch(base + "/voice/styles", { headers: { authorization: `Bearer ${token}` } });
   const { styles } = await r.json();
-  assert.deepEqual(styles.map((s: any) => [s.key, s.remix]), [["fikret", false], ["kiper", true]]);
+  assert.deepEqual(styles.map((s: any) => [s.key, s.remix, s.available]), [["fikret", false, true], ["kiper", false, true]]);
 });
 
-test("poem read in Kiper style uses his remixed voice with pauses", async () => {
+test("poem read in Kiper style uses his own clone with pauses (remix ignored)", async () => {
   tts.length = 0;
   const r = await post("/voice/read", { text: "Birinci satır\nİkinci satır\n\nYeni kıta", style: "siir", voiceStyle: "kiper" });
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("x-apex-voice"), "style:kiper");
-  assert.equal(tts[0].voice, "kip1");
+  assert.equal(tts[0].voice, "own1");
+  assert.equal(tts[0].body.voice_settings.similarity_boost, 1);
   assert.equal(tts[0].body.voice_settings.speed, 0.85);
   assert.match(tts[0].body.text, /Birinci satır <break time="0\.8s" \/> İkinci satır <break time="1\.6s" \/> Yeni kıta/);
 });
@@ -60,7 +61,7 @@ test("Fikret style without a remix falls back to his own clone", async () => {
   assert.equal(r.status, 200);
   assert.equal(tts[0].voice, "own1");
   assert.equal(tts[0].body.text, "Merhaba");
-  assert.equal(tts[0].body.voice_settings.style, 0.35);
+  assert.equal(tts[0].body.voice_settings.style, 0.3);
   withRemix = true; resetVoiceStyleCache();
 });
 

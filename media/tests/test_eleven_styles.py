@@ -38,7 +38,7 @@ class StylesTest(unittest.TestCase):
     def test_remix_then_sample(self):
         calls = []
         with tempfile.TemporaryDirectory() as d:
-            res = st.create(d, k="x", req=fake(calls))
+            res = st.create(d, k="x", req=fake(calls), remix=True)
             self.assertEqual([r["key"] for r in res], ["fikret", "kiper"])
             self.assertTrue(all(r["remix"] and r["voice_id"].startswith("new-") for r in res))
             self.assertTrue((Path(d) / "kiper.mp3").exists())
@@ -48,16 +48,23 @@ class StylesTest(unittest.TestCase):
         tts = [c for c in calls if c[1].startswith("/text-to-speech/")]
         self.assertEqual(tts[1][2]["voice_settings"]["speed"], 0.85)
 
+    def test_default_no_remix_own_voice(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            res = st.create(d, k="x", req=fake(calls, extra=[{"voice_id": "k1", "name": "Fatih · Kiper tarzı"}]))
+        self.assertTrue(all(r["voice_id"] == "me" and not r["remix"] for r in res))
+        self.assertFalse([c for c in calls if "/remix" in c[1]])
+
     def test_remix_fails_uses_own_voice(self):
         calls = []
         with tempfile.TemporaryDirectory() as d:
-            res = st.create(d, k="x", req=fake(calls, remix_ok=False))
+            res = st.create(d, k="x", req=fake(calls, remix_ok=False), remix=True)
         self.assertTrue(all(not r["remix"] and r["voice_id"] == "me" and r.get("sample") for r in res))
 
     def test_existing_style_voice_reused(self):
         calls = []
         with tempfile.TemporaryDirectory() as d:
-            res = st.create(d, k="x", req=fake(calls, extra=[{"voice_id": "k1", "name": "Fatih · Kiper tarzı", "category": "generated"}]))
+            res = st.create(d, k="x", req=fake(calls, extra=[{"voice_id": "k1", "name": "Fatih · Kiper tarzı", "category": "generated"}]), remix=True)
         self.assertEqual(res[1]["voice_id"], "k1")
         self.assertEqual(len([c for c in calls if "/remix" in c[1]]), 1)
 
@@ -66,8 +73,8 @@ class StylesTest(unittest.TestCase):
         base = {"voice_id": "me", "name": "Fatih"}
         self.assertIs(es.style_voice("x", base, fake(calls), style=""), base)
         v = es.style_voice("x", base, fake(calls, extra=[{"voice_id": "f1", "name": "Fatih · Fikret tarzı"}]), style="fikret")
-        self.assertEqual(v["voice_id"], "f1")
-        self.assertEqual(es.STS_SETTINGS["style"], 0.35)
+        self.assertIs(v, base)  # remix sesi kullanılmaz, hep kendi klonu
+        self.assertEqual(es.STS_SETTINGS["style"], 0.3)
         self.assertIs(es.style_voice("x", base, fake(calls), style="kiper"), base)
         es.STS_SETTINGS.update(stability=0.6, style=0.0)
 
@@ -86,7 +93,7 @@ class StylesTest(unittest.TestCase):
             with base(method, path, key, data, headers, timeout) as r:
                 yield r
         with tempfile.TemporaryDirectory() as d:
-            res = st.create(d, k="x", req=req)
+            res = st.create(d, k="x", req=req, remix=True)
             self.assertTrue(all(r.get("sample") for r in res))
             self.assertTrue((Path(d) / "fikret.mp3").read_bytes().startswith(b"ID3"))
         self.assertIn(("GET", "/history/h1/audio", None), calls)

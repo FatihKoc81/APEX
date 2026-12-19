@@ -72,5 +72,25 @@ class StylesTest(unittest.TestCase):
         es.STS_SETTINGS.update(stability=0.6, style=0.0)
 
 
+    def test_quota_uses_history(self):
+        calls = []
+        base = fake(calls, extra=[{"voice_id": "f1", "name": "Fatih · Fikret tarzı"}, {"voice_id": "k1", "name": "Fatih · Kiper tarzı"}])
+
+        @contextmanager
+        def req(method, path, key, data=None, headers=None, timeout=120):
+            if path.startswith("/text-to-speech/"):
+                raise urllib.error.HTTPError(path, 401, "quota", {}, io.BytesIO(b"quota_exceeded"))
+            if path.startswith("/history?"):
+                calls.append(("GET", path, None))
+                yield io.BytesIO(json.dumps({"history": [{"history_item_id": "h1", "voice_id": path.rsplit("=", 1)[1]}]}).encode()); return
+            with base(method, path, key, data, headers, timeout) as r:
+                yield r
+        with tempfile.TemporaryDirectory() as d:
+            res = st.create(d, k="x", req=req)
+            self.assertTrue(all(r.get("sample") for r in res))
+            self.assertTrue((Path(d) / "fikret.mp3").read_bytes().startswith(b"ID3"))
+        self.assertIn(("GET", "/history/h1/audio", None), calls)
+
+
 if __name__ == "__main__":
     unittest.main()

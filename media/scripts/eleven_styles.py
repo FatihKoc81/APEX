@@ -83,6 +83,17 @@ def speak(voice_id, style, dst, k, req=None):
     return Path(dst)
 
 
+def history_sample(voice_id, dst, k, req=None):
+    """Kredi bitince: bu sesle daha önce okunmuş son kayıt ElevenLabs geçmişinden indirilir (kredi harcamaz)."""
+    items = es.get_json("/history?page_size=5&voice_id=%s" % voice_id, k, req).get("history") or []
+    item = next((h for h in items if h.get("voice_id") in (None, voice_id)), None)
+    if not item:
+        raise RuntimeError("geçmişte kayıt yok")
+    with (req or ed._req)("GET", "/history/%s/audio" % item["history_item_id"], k, timeout=120) as r:
+        Path(dst).write_bytes(r.read())
+    return Path(dst)
+
+
 def create(out_dir, k=None, req=None, remix=True):
     k = k or es.key()
     if not k:
@@ -118,6 +129,12 @@ def create(out_dir, k=None, req=None, remix=True):
         except urllib.error.HTTPError as e:
             item["sample_error"] = _err(e)
             print("%s: örnek okunamadı (%s)." % (st["label"], item["sample_error"]), flush=True)
+            try:
+                history_sample(item["voice_id"], out / ("%s.mp3" % st["key"]), k, req)
+                item["sample"] = "%s.mp3" % st["key"]
+                print("%s: geçmişteki son okuma alındı." % st["label"], flush=True)
+            except Exception as e2:
+                print("%s: geçmişte de kayıt yok (%s)." % (st["label"], str(e2)[:120]), flush=True)
         results.append(item)
     (out / "styles.json").write_text(json.dumps({"styles": results}, ensure_ascii=False, indent=2), encoding="utf-8")
     return results

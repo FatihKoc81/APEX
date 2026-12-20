@@ -5,6 +5,7 @@ import java.net.SocketTimeoutException
 import java.io.InterruptedIOException
 import okhttp3.Interceptor
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 /**
  * Render önce, olmazsa Cloudflare (owner 2026-12-20: "Render hakkı bitince Cloudflare geçsin, yenilenince tekrar Render").
@@ -34,7 +35,17 @@ object ServerFallback {
         val url = req.url.toString()
         if (backup.isEmpty() || backup == primary || !url.startsWith(primary)) return@Interceptor chain.proceed(req)
         val backupReq = req.newBuilder().url(backup + url.substring(primary.length)).build()
-        fun toBackup(): Response = chain.proceed(backupReq).also { usingBackup = true }
+        // A 401 from the yedek server must not wipe the device token (the app re-enrolls on 401): it means the yedek
+        // server doesn't know Render's signing secret yet, so it is answered as "yedek not ready" instead.
+        fun toBackup(): Response {
+            val r = chain.proceed(backupReq)
+            usingBackup = true
+            if (r.code != 401 || req.url.encodedPath.startsWith("/auth/enroll")) return r
+            r.close()
+            return r.newBuilder().code(503).message("Service Unavailable")
+                .body("{\"error\":\"Yedek sunucu cihaz anahtarını henüz tanımıyor\",\"code\":\"fallback_auth\"}".toResponseBody(JSON_TYPE))
+                .build()
+        }
 
         if (System.currentTimeMillis() < primaryDownUntil) {
             return@Interceptor try { toBackup() } catch (e: IOException) {

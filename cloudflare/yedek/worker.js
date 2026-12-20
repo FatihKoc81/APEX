@@ -328,8 +328,7 @@ export default {
     const configured = PROVIDERS.filter(p => k[p.key]).map(p => p.id);
     if (method === "GET" && (path === "/" || path === "/health"))
       return json({ ok: true, service: "APEX", version: VERSION, server: "cloudflare", fallback: true, providersConfigured: configured.length,
-        providers: configured, enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE), tokensAccepted: Boolean(await signingSecret(k)),
-        voiceClone: Boolean(k.KLON_YEDEK_KEY) });
+        providers: configured, enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE), tokensAccepted: Boolean(await signingSecret(k)) });
     if (method === "GET" && path === "/auth/status") return json({ enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE) });
     if (method === "POST" && path === "/auth/enroll") {
       const b = await request.json().catch(() => ({}));
@@ -380,6 +379,8 @@ export default {
       return json({ error: "Ses şu an üretilemedi", code: "tts_failed" }, 502);
     }
     if (method === "POST" && path === "/poems/parse") {
+      const len = Number(request.headers.get("content-length") || "0");
+      if (len > 5 * 1024 * 1024) return json({ error: "Dosya 5 MB'tan büyük", code: "invalid_request" }, 413);
       const buf = await request.arrayBuffer();
       if (!buf.byteLength) return json({ error: "Dosya boş", code: "empty" }, 400);
       let name = ""; try { name = decodeURIComponent(request.headers.get("x-apex-name") || ""); } catch { /* plain */ }

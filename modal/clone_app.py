@@ -13,6 +13,9 @@ ağırlıklardan ince ayar). Konuşmanın kelimesi, zamanlaması ve tonlaması a
 - POST /cover/start (ham şarkı/şiir sesi) → {id}; GET /cover/result?id=… → 202 sürüyor / 200 MP3 (sahip 2026-12-15: "şarkıya bir defa
   dokunacağım, APEX benim sesimle okuyacak, müziği de şarkıdan alacak"): Demucs htdemucs vokal/müzik ayırır, vokal bu modelle sahibinin
   sesine çevrilir (perde sahibinin perdesine oktav oktav taşınır), müziğin ~3 dB önünde karıştırılır, -12 LUFS.
+  ?style=auto|dogal|fikret|kiper (sahip 2026-12-20 "Sesim": "Otomatik seçsin, değiştirilecek ses ile aynı ton ve duyguda; istersem tek
+  seferlik değiştireyim"): ses yine sahibinin eğitilmiş klonu; tarz yalnız çeviri ayarı ve vokal işlemesini değiştirir. auto: vokalin
+  tonlaması, dinamiği ve konuşma yoğunluğu ölçülür, en yakın tarz seçilir. Sonuç başlığında x-apex-style.
 Anahtar Heretic ile aynı Modal secret'ı (apex-heretic-key → HERETIC_API_KEY). Kurulum: .github/workflows/clone-modal.yml."""
 import json
 import os
@@ -74,6 +77,47 @@ def _voiced_f0(y, sr, fmin, fmax):
     f0, rms = f0[:n], rms[:n]
     keep = (rms > max(0.01, float(np.percentile(rms, 60)))) & (f0 > fmin * 1.05) & (f0 < fmax * 0.95)
     return f0[keep]
+
+
+# Tarzlar (server/src/voicestyles.ts ile aynı adlar). Hepsi sahibinin kendi klonu; yalnız çeviri ayarı ve vokal işlemesi farklı.
+STYLES = {
+    # Doğal: önceki ayarlar aynen.
+    "dogal": {"conv": dict(index_rate=0.9, protect=0.4, volume_envelope=0.3, f0_autotune_strength=0.35),
+              "eq": "equalizer=f=250:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.2:g=3",
+              "comp": "acompressor=threshold=-24dB:ratio=3:attack=5:release=100:makeup=2", "echo": "aecho=0.85:0.6:45|70:0.10|0.06",
+              "over": 0.0},
+    # Fikret tarzı: sıcak, sohbet eder gibi (alt-orta sıcak, yumuşak sıkıştırma, az yankı).
+    "fikret": {"conv": dict(index_rate=0.85, protect=0.45, volume_envelope=0.4, f0_autotune_strength=0.25),
+               "eq": "equalizer=f=220:t=q:w=1:g=2,equalizer=f=3000:t=q:w=1.2:g=1.5,equalizer=f=8000:t=q:w=1:g=-1",
+               "comp": "acompressor=threshold=-22dB:ratio=2.5:attack=10:release=150:makeup=2", "echo": "aecho=0.8:0.5:35:0.06",
+               "over": 0.0},
+    # Kiper tarzı: ağır, derin, duygulu (bas gövdesi, koyu tını, dinamik daha çok korunur, uzun yankı, vokal biraz daha önde).
+    "kiper": {"conv": dict(index_rate=0.9, protect=0.33, volume_envelope=0.2, f0_autotune_strength=0.3),
+              "eq": "equalizer=f=120:t=q:w=1:g=3,equalizer=f=300:t=q:w=1:g=1,equalizer=f=3200:t=q:w=1.2:g=1,equalizer=f=7000:t=q:w=1:g=-2",
+              "comp": "acompressor=threshold=-26dB:ratio=2.5:attack=15:release=250:makeup=2", "echo": "aecho=0.85:0.65:60|110:0.14|0.09",
+              "over": 1.0},
+}
+
+
+def _pick_style(y, sr, voiced) -> str:
+    """Çevrilecek sesin tonuna ve duygusuna en yakın tarz (media/voice_match.py'deki ölçüler): perde oynaklığı (yarım ton),
+    yükseklik oynaklığı (dB) ve konuşma yoğunluğu. Ağır/duraklı ya da çok duygulu → kiper; canlı, sıcak → fikret; düz → dogal."""
+    import numpy as np
+    import librosa
+    rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=256)[0] + 1e-9
+    db = 20 * np.log10(rms)
+    loud = db > (np.percentile(db, 95) - 30)
+    if loud.sum() < 50 or len(voiced) < 100:
+        return "dogal"
+    density = float(loud.mean())
+    dyn = float(np.std(db[loud]))
+    tone = float(np.std(12 * np.log2(voiced / np.median(voiced))))
+    print("Tarz ölçüsü: tonlama", round(tone, 2), "dinamik", round(dyn, 2), "yoğunluk", round(density, 2), flush=True)
+    if density < 0.5 or (tone > 4.0 and dyn > 7.0):
+        return "kiper"
+    if tone > 2.5 or dyn > 6.0:
+        return "fikret"
+    return "dogal"
 
 
 def _lufs(path: str) -> float:
@@ -206,7 +250,7 @@ class Klon:
         return f0
 
     @modal.method()
-    def cover(self, vocals: bytes, music: bytes) -> bytes:
+    def cover(self, vocals: bytes, music: bytes, style: str = "dogal") -> tuple:
         """Şarkının vokalini sahibinin sesine çevirir, müziğin üstüne koyar → MP3.
 
         Sahip 2026-12-15 ("Müzik güzel. Ama ses kısık ve çok kötü. Benle alakası yok"): seviye artık yalnız şarkı söylenen
@@ -221,6 +265,7 @@ class Klon:
         open(mp, "wb").write(music)
         y, sr = librosa.load(vp, sr=16000, mono=True)
         pitch = 0
+        voiced = np.zeros(0)
         try:
             voiced = _voiced_f0(y, sr, 65, 1000)
             if len(voiced) > 100:
@@ -232,17 +277,26 @@ class Klon:
             print("Perde ölçülemedi:", e, flush=True)
         # Sahip "Daha iyi. Ama daha iyi olsun": şarkıcının ses dinamiği korunur (volume_envelope 0.3), hafif perde düzeltme
         # (autotune 0.35), çıkıştaki gürültü temizlenir.
-        conv = self._convert(vp, work, pitch, 0.9, 0.4, volume_envelope=0.3, f0_autotune=True, f0_autotune_strength=0.35)
+        if style not in STYLES:
+            try:
+                style = _pick_style(y, sr, voiced)
+            except Exception as e:  # noqa: BLE001
+                print("Tarz seçilemedi:", e, flush=True)
+                style = "dogal"
+        st = STYLES[style]
+        print("Tarz:", style, flush=True)
+        c = st["conv"]
+        conv = self._convert(vp, work, pitch, c["index_rate"], c["protect"], volume_envelope=c["volume_envelope"], f0_autotune=True,
+                             f0_autotune_strength=c["f0_autotune_strength"])
 
         # Sahip 2026-12-15 ikinci kez "Sesim hala kısık": seviye artık ölçülen yüksekliğe (EBU R128) göre sabit: vokal
         # -14 LUFS, müzik VOCAL_OVER_MUSIC dB altında; vokal girince müzik ayrıca kısılır (sidechain), sonuç -11 LUFS.
         vproc, mfix, mixed = (os.path.join(work, n) for n in ("vokal_islem.wav", "muzik_ayar.wav", "karisim.wav"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", conv, "-af",
-                        "aresample=44100,highpass=f=80,equalizer=f=250:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.2:g=3,deesser=i=0.4,"
-                        "acompressor=threshold=-24dB:ratio=3:attack=5:release=100:makeup=2,"
-                        "aecho=0.85:0.6:45|70:0.10|0.06,aformat=channel_layouts=stereo", vproc], check=True)
+                        f"aresample=44100,highpass=f=80,{st['eq']},deesser=i=0.4,{st['comp']},{st['echo']},aformat=channel_layouts=stereo",
+                        vproc], check=True)
         lv, lm = _lufs(vproc), _lufs(mp)
-        over = float(os.environ.get("VOCAL_OVER_MUSIC", "3"))
+        over = float(os.environ.get("VOCAL_OVER_MUSIC", "3")) + st["over"]
         gv, gm = -14.0 - lv, -14.0 - over - lm
         print("Yükseklik: vokal", lv, "müzik", lm, "→ kazanç", round(gv, 1), round(gm, 1), "dB", flush=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp, "-i", vproc, "-filter_complex",
@@ -253,7 +307,7 @@ class Klon:
         gf = -11.0 - _lufs(mixed)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mixed, "-af", f"volume={gf:.2f}dB,alimiter=limit=0.95:level=false",
                         "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "256k", outp], check=True)
-        return open(outp, "rb").read()
+        return open(outp, "rb").read(), style
 
 
 # Demucs ayrı imajda (Applio torch 2.11 ister; demucs 4.0.1 torch 2.5'le sorunsuz, dublajda doğrulanmış sürümler).
@@ -285,15 +339,18 @@ class Ayirici:
 
 
 @app.function(image=modal.Image.debian_slim(python_version="3.11"), timeout=1800)
-def cover_job(data: bytes) -> bytes:
+def cover_job(data: bytes, style: str = "auto") -> dict:
     vocals, music = Ayirici().split.remote(data)
-    return Klon().cover.remote(vocals, music)
+    mp3, chosen = Klon().cover.remote(vocals, music, style)
+    return {"mp3": mp3, "style": chosen, "auto": style not in STYLES}
 
 
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]==0.118.0")
 
 
-@app.function(image=web_image, volumes={"/data": vol}, secrets=[modal.Secret.from_name("apex-heretic-key")],
+# apex-klon-yedek (KLON_YEDEK_KEY): the Cloudflare yedek Worker's own key (sahip 2026-12-20, Render kapalıyken de "Sesimle çevir").
+@app.function(image=web_image, volumes={"/data": vol},
+              secrets=[modal.Secret.from_name("apex-heretic-key"), modal.Secret.from_name("apex-klon-yedek")],
               scaledown_window=120, timeout=900)
 @modal.asgi_app()
 def web():
@@ -304,9 +361,10 @@ def web():
     api = FastAPI()
 
     def auth(request: Request):
-        want = os.environ.get("HERETIC_API_KEY", "")
+        import hmac
         got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if not want or got != want:
+        wants = [w for w in (os.environ.get("HERETIC_API_KEY", ""), os.environ.get("KLON_YEDEK_KEY", "")) if w]
+        if not got or not any(hmac.compare_digest(got, w) for w in wants):
             raise HTTPException(401, "yetkisiz")
 
     def meta():
@@ -374,8 +432,11 @@ def web():
         data = await request.body()
         if len(data) < 4096:
             raise HTTPException(400, "ses yok")
-        call = await cover_job.spawn.aio(data)
-        return {"id": call.object_id}
+        style = request.query_params.get("style", "auto")
+        if style not in STYLES:
+            style = "auto"
+        call = await cover_job.spawn.aio(data, style)
+        return {"id": call.object_id, "style": style}
 
     @api.get("/cover/result")
     async def cover_result(request: Request):
@@ -389,6 +450,9 @@ def web():
             return Response('{"state":"running"}', status_code=202, media_type="application/json")
         except Exception as e:
             raise HTTPException(500, f"şarkı hazırlanamadı: {str(e)[:200]}")
+        if isinstance(mp3, dict):   # tarzlı iş; eski işler düz MP3 döner
+            return Response(mp3["mp3"], media_type="audio/mpeg",
+                            headers={"x-apex-style": mp3.get("style", ""), "x-apex-style-auto": "1" if mp3.get("auto") else "0"})
         return Response(mp3, media_type="audio/mpeg")
 
     return api

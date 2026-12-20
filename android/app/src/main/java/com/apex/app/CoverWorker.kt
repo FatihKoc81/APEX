@@ -39,6 +39,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val key = inputData.getString("key") ?: return Result.failure()
         val title = inputData.getString("title") ?: ""
         val artist = inputData.getString("artist") ?: ""
+        val style = inputData.getString("style") ?: "auto"     // "Sesim" (owner 2026-12-20), only for kind "file"
         val token = ctx.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).getString("device_token", "") ?: ""
         if (token.isBlank()) return Result.failure()
         val st = state(ctx)
@@ -52,7 +53,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         if (kind == "poem") { st.edit().putString("text_$key", "1").apply(); null } else throw e
                     }
                     if (audio != null) {
-                        job = try { upload(token, audio) } catch (e: ApiException) {
+                        job = try { upload(token, audio, if (kind == "file") style else null) } catch (e: ApiException) {
                             if (kind == "poem" && e.status in 400..499 && e.status != 401) { st.edit().putString("text_$key", "1").apply(); null }
                             else if (e.status in 400..499) return fail(ctx, key, title, e.message ?: "olmadı") else throw e
                         }
@@ -62,7 +63,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 if (job != null) {
                     val until = System.currentTimeMillis() + 8 * 60_000L
                     while (System.currentTimeMillis() < until) {
-                        val mp3 = try { poll(token, job) } catch (e: ApiException) {
+                        val mp3 = try { poll(token, job, key) } catch (e: ApiException) {
                             st.edit().remove("job_$key").apply()
                             if (kind == "poem") { st.edit().putString("text_$key", "1").apply(); null }
                             else return fail(ctx, key, title, e.message ?: "olmadı")
@@ -108,8 +109,9 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         return PhoneDownload.downloadAudio(ctx, prefs, id, File(dir.parentFile, dir.name + "-yt"))
     }
 
-    private fun upload(token: String, audio: File): String {
-        val req = Request.Builder().url(apiUrl("/voice/cover")).header("Authorization", "Bearer $token")
+    private fun upload(token: String, audio: File, style: String?): String {
+        val path = if (style != null) "/voice/cover?style=" + SesStyle.of(style) else "/voice/cover"
+        val req = Request.Builder().url(apiUrl(path)).header("Authorization", "Bearer $token")
             .post(audio.asRequestBody("audio/mp4".toMediaType())).build()
         return coverHttp.newCall(req).execute().use { r ->
             val raw = r.body?.string() ?: "{}"
@@ -119,11 +121,14 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     /** null while Modal still works on it. */
-    private fun poll(token: String, job: String): ByteArray? {
+    private fun poll(token: String, job: String, key: String): ByteArray? {
         val req = Request.Builder().url(apiUrl("/voice/cover/$job")).header("Authorization", "Bearer $token").get().build()
         return coverHttp.newCall(req).execute().use { r ->
             if (r.code == 202) return@use null
             if (!r.isSuccessful) throw readError(r.code, r.body?.string() ?: "")
+            r.header("x-apex-style")?.takeIf { it.isNotBlank() }?.let { st ->
+                SesStyle.remember(applicationContext, key, st, r.header("x-apex-style-auto") == "1")
+            }
             r.body!!.bytes()
         }
     }
@@ -136,7 +141,8 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         when (kind) { "song" -> SavedSongs.put(ctx, key, uri); "file" -> SavedVoices.put(ctx, key, uri); else -> SavedPoems.putKey(ctx, key, uri) }
         state(ctx).edit().remove("job_$key").remove("text_$key").apply()
         File(dir.parentFile, dir.name + ".txt").delete()
-        notify(ctx, key, "Senin sesinle kaydedildi", "$title · " + when (kind) { "song" -> "Müzik/APEX/Şarkılar"; "file" -> "Müzik/APEX/Sesim (MP3)"; else -> "Müzik/APEX" })
+        val used = if (kind == "file") SesStyle.usedLabel(ctx, key)?.let { " · $it" } ?: "" else ""
+        notify(ctx, key, "Senin sesinle kaydedildi", "$title · " + when (kind) { "song" -> "Müzik/APEX/Şarkılar"; "file" -> "Müzik/APEX/Sesim (MP3)$used"; else -> "Müzik/APEX" })
         return Result.success()
     }
 
@@ -182,7 +188,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
          * "S" (owner 2026-12-18: "telefondaki müziği (M4A) benim sesimle çevirsin, MP3 olarak kaydetsin"): copies the picked file
          * into the app (the picker's permission ends with the screen) and starts the same background job; the result is an MP3.
          */
-        fun enqueueFile(ctx: Context, uri: android.net.Uri, title: String): String {
+        fun enqueueFile(ctx: Context, uri: android.net.Uri, title: String, style: String = SesStyle.AUTO): String {
             val key = "file:" + title + "|" + System.currentTimeMillis()
             val dir = File(ctx.filesDir, "cover/" + key.hashCode().toUInt().toString(16) + "-yt")
             dir.deleteRecursively(); dir.mkdirs()
@@ -196,19 +202,19 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     o.write(buf, 0, n) }
             } }
             if (out.length() <= 4096) { dir.deleteRecursively(); throw IllegalStateException("Ses dosyası boş") }
-            enqueue(ctx, "file", key, title.substringBeforeLast('.'), "")
+            enqueue(ctx, "file", key, title.substringBeforeLast('.'), "", style = SesStyle.of(style))
             return key
         }
 
         /** One tap: the job runs by itself; WorkManager keeps one job per song/poem. */
-        fun enqueue(ctx: Context, kind: String, key: String, title: String, artist: String, text: String? = null) {
+        fun enqueue(ctx: Context, kind: String, key: String, title: String, artist: String, text: String? = null, style: String = SesStyle.AUTO) {
             if (text != null) {
                 val f = File(ctx.filesDir, "cover/" + key.hashCode().toUInt().toString(16) + ".txt")
                 f.parentFile?.mkdirs(); f.writeText(text)
             }
             if (kind == "text") state(ctx).edit().putString("text_$key", "1").apply()
             val req = OneTimeWorkRequestBuilder<CoverWorker>()
-                .setInputData(workDataOf("kind" to kind, "key" to key, "title" to title, "artist" to artist))
+                .setInputData(workDataOf("kind" to kind, "key" to key, "title" to title, "artist" to artist, "style" to style))
                 .addTag(TAG).addTag("$TAG:$key")
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)

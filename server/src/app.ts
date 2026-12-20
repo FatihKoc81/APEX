@@ -25,7 +25,7 @@ import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dropDubVideo, dubVideoStream, startDub } from "./dubbing.js";
 import { POEM_FILE_MAX_MB, PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
-import { CloneError, cloneConfigured, cloneStatus, convertWithClone, coverResult, startCover, syncProClone } from "./proclone.js";
+import { CloneError, cloneConfigured, cloneStatus, convertWithClone, coverResult, coverStyle, startCover, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
 import { listVoiceStyles, speakStyled, styleOf, voiceStylesConfigured } from "./voicestyles.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
@@ -662,7 +662,7 @@ export function createApp() {
     express.raw({ type: () => true, limit: "60mb" }), async (req, res) => {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       if (body.length < 4096) return res.status(400).json({ error: "Ses dosyası boş", code: "invalid_request" });
-      try { return res.status(202).json({ id: await startCover(body) }); }
+      try { return res.status(202).json({ id: await startCover(body, coverStyle(req.query.style)) }); }
       catch (e: any) {
         if (e instanceof CloneError) return res.status(e.status).json({ error: e.message, code: e.code });
         return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
@@ -672,10 +672,11 @@ export function createApp() {
     const id = String(req.params.id);
     if (!/^fc-[A-Za-z0-9]{1,64}$/.test(id)) return res.status(404).json({ error: "İş bulunamadı", code: "not_found" });
     try {
-      const mp3 = await coverResult(id);
-      if (!mp3) return res.status(202).json({ state: "running" });
+      const out = await coverResult(id);
+      if (!out) return res.status(202).json({ state: "running" });
       res.setHeader("content-type", "audio/mpeg"); res.setHeader("cache-control", "no-store");
-      return res.send(mp3);
+      if (out.style) { res.setHeader("x-apex-style", out.style); res.setHeader("x-apex-style-auto", out.auto ? "1" : "0"); }
+      return res.send(out.mp3);
     } catch (e: any) {
       if (e instanceof CloneError) return res.status(e.status).json({ error: e.message, code: e.code });
       return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });

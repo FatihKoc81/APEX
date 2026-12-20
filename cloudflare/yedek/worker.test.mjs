@@ -86,3 +86,27 @@ test("sealed keys from seal.sh open in the Worker", async () => {
   const j = await (await call(env, "/health")).json();
   assert.deepEqual(j.providers, ["gemini"]); assert.equal(j.tokensAccepted, true);
 });
+
+test("Sesimle çevir goes to APEX Klon with the yedek key, style kept", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, KLON_YEDEK_KEY: "ky" };
+  const h = { authorization: "Bearer " + renderToken("dev1") };
+  assert.equal((await call({ APEX_TOKEN_SECRET: SECRET }, "/voice/cover", { method: "POST", headers: h, body: new Uint8Array(5000) })).status, 503);
+  const seen = {};
+  globalThis.fetch = async (u, init = {}) => {
+    u = String(u);
+    if (u.includes("/cover/start")) { seen.url = u; seen.auth = init.headers.authorization; seen.len = init.body.byteLength; return Response.json({ id: "fc-X1" }); }
+    if (u.includes("/cover/result")) return new Response("ID3", { headers: { "content-type": "audio/mpeg", "x-apex-style": "kiper", "x-apex-style-auto": "1" } });
+    throw new Error("unexpected " + u);
+  };
+  try {
+    const s = await call(env, "/voice/cover?style=fikret", { method: "POST", headers: h, body: new Uint8Array(5000) });
+    assert.equal(s.status, 202); assert.equal((await s.json()).id, "fc-X1");
+    assert.match(seen.url, /\/cover\/start\?style=fikret$/); assert.equal(seen.auth, "Bearer ky"); assert.equal(seen.len, 5000);
+    await call(env, "/voice/cover?style=x", { method: "POST", headers: h, body: new Uint8Array(5000) });
+    assert.match(seen.url, /style=auto$/);
+    assert.equal((await call(env, "/voice/cover", { method: "POST", headers: h, body: new Uint8Array(10) })).status, 400);
+    const r = await call(env, "/voice/cover/fc-X1", { headers: h });
+    assert.equal(r.status, 200); assert.equal(r.headers.get("x-apex-style"), "kiper"); assert.equal(await r.text(), "ID3");
+    assert.equal((await call(env, "/voice/cover/kotu", { headers: h })).status, 404);
+  } finally { globalThis.fetch = realFetch; }
+});

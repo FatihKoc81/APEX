@@ -24,7 +24,13 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
+          # "Sesimle çevir" yedekte de (sahip 2026-12-20): APEX Klon'un yedek anahtarı, clone-modal.yml ile aynı türetme.
+          if [ -n "$MODAL_TOKEN_SECRET" ]; then
+            KLON_YEDEK_KEY=$(printf 'apex-klon-yedek:%s' "$MODAL_TOKEN_SECRET" | sha256sum | cut -c1-64)
+            echo "::add-mask::$KLON_YEDEK_KEY"; export KLON_YEDEK_KEY
+          fi
           echo "=== SEALED ==="
           bash cloudflare/yedek/seal.sh
           echo "=== SON ==="

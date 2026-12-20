@@ -2,7 +2,8 @@
 // Cloudflare Workers free plan. The app calls Render first; when Render is down/suspended it retries here.
 // Same device tokens as Render (HMAC with APEX_TOKEN_SECRET), same JSON shapes for the routes it serves:
 // /health, /auth/*, /providers, /chat (text + images, free provider fallback), /voice/styles, /voice/tts, /voice/read.
-// Long-running work (görevler, dublaj, video, ses klonu…) needs Render; those routes answer 503 "fallback_unavailable".
+// Also /voice/cover ("Sesimle çevir", owner 2026-12-20): passed straight to the APEX Klon Modal app with its own key KLON_YEDEK_KEY.
+// Other long-running work (görevler, dublaj, video, ses klonu eğitimi…) needs Render; those routes answer 503 "fallback_unavailable".
 //
 // Keys: SEALED (plain binding) is the JSON of provider keys, encrypted by .github/workflows/cloudflare-yedek.yml with
 // cloudflare/yedek/anahtar.pub.pem; SEALED_KEY (secret) is the private key. A secret set in the Cloudflare dashboard
@@ -10,7 +11,9 @@
 
 const VERSION = "yedek-1";
 const KEY_NAMES = ["APEX_TOKEN_SECRET", "APEX_ENROLLMENT_CODE", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
-  "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_SELF_VOICE_ID"];
+  "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_SELF_VOICE_ID", "KLON_YEDEK_KEY", "APEX_KLON_URL"];
+const KLON_URL = "https://fatihkoc7--apex-klon-web.us-east.modal.run";   // same default as server/src/proclone.ts
+export const COVER_STYLES = ["auto", "dogal", "fikret", "kiper"];
 
 export const SYSTEM_PROMPT =
   "Sen APEX'sin: çoklu yapay zekâ destekli bir komuta merkezi asistanı. Kullanıcıya varsayılan olarak Türkçe, " +
@@ -258,6 +261,37 @@ export default {
       if (path === "/voice/read") return json({ error: "Kendi ses klonun ayarlı değil", code: "own_voice_off" }, 503);
       if (k.OPENAI_API_KEY) { try { return audio(await openaiTts(k, text), "openai"); } catch { /* below */ } }
       return json({ error: "Ses şu an üretilemedi", code: "tts_failed" }, 502);
+    }
+    // "Sesimle çevir" (owner 2026-12-20): same shapes as Render's /voice/cover; the Modal job does the work.
+    if (path === "/voice/cover" || path.startsWith("/voice/cover/")) {
+      if (!k.KLON_YEDEK_KEY) return NOT_HERE();
+      const klon = (k.APEX_KLON_URL || KLON_URL).replace(/\/+$/, "");
+      const kh = { authorization: `Bearer ${k.KLON_YEDEK_KEY}` };
+      if (method === "POST" && path === "/voice/cover") {
+        const len = Number(request.headers.get("content-length") || "0");
+        if (len && len < 4096) return json({ error: "Ses dosyası boş", code: "invalid_request" }, 400);
+        if (len > 60 * 1024 * 1024) return json({ error: "Dosya 60 MB'tan büyük", code: "invalid_request" }, 413);
+        const style = COVER_STYLES.includes(url.searchParams.get("style")) ? url.searchParams.get("style") : "auto";
+        const body = await request.arrayBuffer();
+        if (body.byteLength < 4096) return json({ error: "Ses dosyası boş", code: "invalid_request" }, 400);
+        const r = await fetch(`${klon}/cover/start?style=${style}`, { method: "POST", headers: { ...kh, "content-type": "application/octet-stream" },
+          body, signal: AbortSignal.timeout(180_000) }).catch(() => null);
+        if (!r) return json({ error: "Ses klonu yanıt vermedi", code: "clone_timeout" }, 504);
+        if (r.status === 409) return json({ error: "Ses klonun henüz eğitilmedi", code: "clone_not_trained" }, 409);
+        if (!r.ok) return json({ error: `Ses klonu HTTP ${r.status}`, code: "clone_failed" }, 502);
+        const id = String((await r.json().catch(() => ({})))?.id || "");
+        if (!/^fc-[A-Za-z0-9]+$/.test(id)) return json({ error: "Ses klonu iş kimliği vermedi", code: "clone_failed" }, 502);
+        return json({ id }, 202);
+      }
+      const id = path.slice("/voice/cover/".length);
+      if (method !== "GET" || !/^fc-[A-Za-z0-9]{1,64}$/.test(id)) return json({ error: "İş bulunamadı", code: "not_found" }, 404);
+      const r = await fetch(`${klon}/cover/result?id=${encodeURIComponent(id)}`, { headers: kh, signal: AbortSignal.timeout(60_000) }).catch(() => null);
+      if (!r) return json({ error: "Ses klonu yanıt vermedi", code: "clone_timeout" }, 504);
+      if (r.status === 202) return json({ state: "running" }, 202);
+      if (!r.ok) return json({ error: "Şarkı senin sesinle hazırlanamadı", code: "cover_failed" }, 502);
+      const h = { "content-type": "audio/mpeg", "cache-control": "no-store", "x-apex-server": "cloudflare" };
+      if (r.headers.get("x-apex-style")) { h["x-apex-style"] = r.headers.get("x-apex-style"); h["x-apex-style-auto"] = r.headers.get("x-apex-style-auto") || "0"; }
+      return new Response(r.body, { headers: h });
     }
     return NOT_HERE();
   },

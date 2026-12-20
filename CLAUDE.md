@@ -799,6 +799,11 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
 - "S" (üst çubukta Ş'nin yanında, `SesScreen.kt`): telefondaki ses dosyası (M4A vb.) `CoverWorker` kind "file" ile sahibin klon
   sesine çevrilir, Music/APEX/Sesim'e MP3 kaydedilir. Ş ekranında Kategoriler Şarkı seçili açılır; site adı taşıyan başlıklar
   (antoloji.com vb.) üstteki listede gösterilmez (`looksLikeSite`).
+- "Sesim" (sahip 2026-12-20): S sayfası D paneliyle aynı yükseklikte açılır; içinde Otomatik / Doğal / Fikret / Kiper. Hepsi sahibin
+  eğitilmiş APEX Klon'u (RVC), tarz yalnız çeviri ayarı + vokal işlemesi (`modal/clone_app.py` `STYLES`). Otomatik: Modal vokalin
+  tonlama/dinamik/yoğunluğunu ölçüp seçer (`_pick_style`). Elle seçim yalnız o dosya içindir, sonra yine otomatik. `?style=` →
+  `/voice/cover` → Modal; sonuç başlığı `x-apex-style`. Cloudflare yedek Worker da `/voice/cover`'ı Modal'a aktarır
+  (`KLON_YEDEK_KEY`, MODAL_TOKEN_SECRET'tan türetilir; clone-modal.yml Modal secret `apex-klon-yedek`, cloudflare-yedek.yml şifreler).
 - F-SPEED issue işleri Render'da `APEX_ISSUE_JOBS=false` ile kapalı (GITHUB_TOKEN "Bad credentials" veriyordu, 5 dk'da bir).
 
 ## Open tasks

@@ -438,6 +438,20 @@ def web():
         call = await cover_job.spawn.aio(data, style)
         return {"id": call.object_id, "style": style}
 
+    @api.post("/cover/cancel")
+    async def cover_cancel(request: Request):
+        """Sahip 2026-12-20 ("Sil ve durdur seçeneği yok"): uygulamada durdurulan iş GPU'da da durur."""
+        auth(request)
+        cid = request.query_params.get("id", "")
+        if not cid.startswith("fc-"):
+            raise HTTPException(400, "kimlik yok")
+        try:
+            await modal.FunctionCall.from_id(cid).cancel.aio()
+        except Exception as e:  # noqa: BLE001
+            print("İptal edilemedi:", e, flush=True)
+            return {"ok": False}
+        return {"ok": True}
+
     @api.get("/cover/result")
     async def cover_result(request: Request):
         auth(request)

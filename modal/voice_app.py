@@ -67,7 +67,7 @@ def poem_lines(text: str, line_gap: float = 0.8, stanza_gap: float = 1.6):
     return out or [[" ".join(text.split()), line_gap]]
 
 @app.cls(image=image, gpu=os.environ.get("APEX_VOICE_GPU", "L4"), scaledown_window=300, timeout=900, max_containers=1,
-         secrets=[modal.Secret.from_name("apex-heretic-key")])
+         secrets=[modal.Secret.from_name("apex-heretic-key"), modal.Secret.from_name("apex-klon-yedek")])
 class VoiceGen:
     @modal.enter()
     def load(self):
@@ -156,9 +156,11 @@ class VoiceGen:
         api = FastAPI()
 
         def auth(request: Request):
-            want = os.environ.get("HERETIC_API_KEY", "")
+            # KLON_YEDEK_KEY: Cloudflare yedek Worker'ı (sahip 2026-12-20, Render kapalıyken şiir okuma).
+            import hmac
             got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not want or got != want:
+            wants = [w for w in (os.environ.get("HERETIC_API_KEY", ""), os.environ.get("KLON_YEDEK_KEY", "")) if w]
+            if not got or not any(hmac.compare_digest(got, w) for w in wants):
                 raise HTTPException(401, "yetkisiz")
 
         @api.get("/health")

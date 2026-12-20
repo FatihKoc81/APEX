@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -90,6 +91,8 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             return done(ctx, kind, key, title, artist, out.toByteArray(), dir)
         } catch (e: ApiException) {
             if (e.status == 401) return Result.failure()
+            // Owner 2026-12-20: no endless "Hazırlanıyor…" when the server says the feature is not there.
+            if (e.code == "fallback_unavailable" && runAttemptCount >= 2) return fail(ctx, key, title, e.message ?: "sunucu hazır değil")
             if (e.status in 400..499 && e.status != 429) return fail(ctx, key, title, e.message ?: "olmadı")
             return Result.retry()
         } catch (e: Exception) {
@@ -205,6 +208,33 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             enqueue(ctx, "file", key, title.substringBeforeLast('.'), "", style = SesStyle.of(style))
             return key
         }
+
+        /**
+         * Durdur / Sil (owner 2026-12-20: "Sil ve durdur seçeneği yok"): stops the background job and the GPU job behind it;
+         * [remove] also takes it off the list (a saved MP3 stays in Music/APEX).
+         */
+        fun stop(ctx: Context, key: String) {
+            WorkManager.getInstance(ctx).cancelUniqueWork("cover-$key")
+            val st = state(ctx)
+            val job = st.getString("job_$key", null)
+            st.edit().remove("job_$key").remove("text_$key").apply()
+            File(ctx.filesDir, "cover/" + key.hashCode().toUInt().toString(16) + "-yt").deleteRecursively()
+            val token = ctx.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).getString("device_token", "") ?: ""
+            if (job != null && token.isNotBlank()) Thread {
+                runCatching {
+                    http.newCall(Request.Builder().url(apiUrl("/voice/cover/$job/cancel")).header("Authorization", "Bearer $token")
+                        .post("{}".toRequestBody(JSON_TYPE)).build()).execute().close()
+                }
+            }.start()
+        }
+
+        fun remove(ctx: Context, key: String) {
+            stop(ctx, key)
+            val st = state(ctx)
+            st.edit().putStringSet("hidden", (st.getStringSet("hidden", emptySet()) ?: emptySet()) + key).remove("style_$key").apply()
+        }
+
+        fun hidden(ctx: Context): Set<String> = state(ctx).getStringSet("hidden", emptySet()) ?: emptySet()
 
         /** One tap: the job runs by itself; WorkManager keeps one job per song/poem. */
         fun enqueue(ctx: Context, kind: String, key: String, title: String, artist: String, text: String? = null, style: String = SesStyle.AUTO) {

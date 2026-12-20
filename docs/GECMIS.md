@@ -1037,3 +1037,12 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   Yazılım=amazon_ergo, Sistem=deepseek_v41, Kalite=deepseek_v41/muse_ember, Güvenlik=openai/deepseek_v41; executor order
   amazon_ergo → openai → deepseek_v41 → kimi; "deepseek"/"muse" in an order name those lanes. Voice/live-dub default order
   openai → deepseek_v41 → muse_ember; screen vision openai → kimi. App picker: Kimi, Ergo, OpenAI, DeepSeek V4.1, Muse Ember 1.1.
+- 2026-12-20 (owner: "Tıpkı sana eklediğimiz gibi eklentiler ekleyebilelim. İlk başta da github. Bağlı değilse. Sende ne varsa aynısı
+  onda da olsun. Senin yaptığın her şeyi bi emrimle yapabilsin."): `server/src/connectors.ts` registry ("Eklentiler"):
+  `GET /connectors`, `POST /connectors/:id/connect` (→ sign-in URL), `POST /connectors/:id/disconnect`. GitHub is the first real
+  one (wraps the existing OAuth link; states connected / not_connected / unavailable when the OAuth app env is missing; a
+  Render GITHUB_TOKEN counts as connected and cannot be unlinked from the app). Gmail, Google Takvim, Google Drive, Web araması,
+  Slack are listed as "Yakında" only. `connectorsPrompt()` goes into the CEO plan and the executor prompt: connected extensions
+  and their tools, which are not connected (ask the owner to connect via Eklentiler, BLOCKED), which do not exist yet.
+  App: drawer row "Eklentiler • GitHub bağlı/bağlı değil" (replaces "GitHub'a Bağlan") opens `Extensions.kt` (list from the
+  server, Bağlan / Bağlantıyı kes). `/providers` no longer lists removed models. Unit tests only.

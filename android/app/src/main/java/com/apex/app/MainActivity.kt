@@ -437,6 +437,7 @@ fun ApexHome() {
     var pendingMergeTask by remember { mutableStateOf(prefs.getString("pending_merge_task", null)) }
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
+    var extensionsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -1691,6 +1692,9 @@ fun ApexHome() {
                 dismissButton = { TextButton(onClick = { enrollmentOpen = false }, enabled = !enrollmentBusy) { Text("İPTAL") } }
             )
         }
+        if (extensionsOpen) {
+            ExtensionsDialog(activity, deviceToken, onEnroll = { extensionsOpen = false; enrollmentOpen = true }, onDismiss = { extensionsOpen = false })
+        }
         if (connectorsOpen) {
             AlertDialog(onDismissRequest = { connectorsOpen = false }, title = { Text("Yapay zekâ sağlayıcıları") },
                 text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1810,9 +1814,10 @@ fun ApexHome() {
                                 }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }
+                                // Owner 2026-12-20: "Eklentiler" (GitHub first) replaces the single "GitHub'a Bağlan" row.
                                 item(key = "m4g") {
-                                    val ghLabel = if (GithubLink.connected.value) "GitHub: bağlı" + (GithubLink.login.value?.let { " ($it)" } ?: "") else "GitHub'a Bağlan"
-                                    DrawerRow(Icons.Default.Link, ghLabel) { closeDrawer(); GithubLink.connect(activity, deviceToken) }
+                                    val ghLabel = "Eklentiler" + if (GithubLink.connected.value) " • GitHub bağlı" else " • GitHub bağlı değil"
+                                    DrawerRow(Icons.Default.Extension, ghLabel) { closeDrawer(); extensionsOpen = true }
                                 }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }

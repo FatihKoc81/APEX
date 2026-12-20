@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL", "APEX_VOICE_PROVIDER_ORDER"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL", "APEX_VOICE_PROVIDER_ORDER", "GITHUB_TOKEN", "GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -1621,4 +1621,49 @@ test("F-SPEED issue jobs: owner's labelled issues start one task each, label off
     async (_r, n, body) => { notes.push(`${n}: ${body}`); });
   assert.equal(pr!.number, 9); assert.equal(closes, 11);
   assert.match(notes[0], /^11: PR hazır: https:\/\/github.com\/FatihKoc81\/F-SPEED\/pull\/9/);
+});
+
+// ---- Eklentiler (owner 2026-12-20) ------------------------------------------
+
+test("Eklentiler: GitHub first; connect, coming-soon and the task prompt say what is really connected", async () => {
+  const token = await enroll();
+  let r = await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 200);
+  let list = (await r.json()).connectors as any[];
+  assert.equal(list[0].id, "github");
+  assert.equal(list[0].state, "unavailable", "no OAuth app on the server yet");
+  assert.ok(list[0].tools.includes("write_files"));
+  assert.ok(list.filter(c => c.state === "coming_soon").map(c => c.id).includes("gmail"));
+  r = await post("/connectors/github/connect", token, {});
+  assert.equal(r.status, 503);
+  r = await post("/connectors/gmail/connect", token, {});
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /yakında/);
+  const { connectorsPrompt } = await import("../src/connectors.js");
+  assert.match(connectorsPrompt(), /BAĞLI DEĞİL: GitHub/);
+  assert.match(connectorsPrompt(), /HENÜZ YOK \(yakında\): Gmail/);
+
+  process.env.GITHUB_OAUTH_CLIENT_ID = "cid"; process.env.GITHUB_OAUTH_CLIENT_SECRET = "csecret";
+  r = await post("/connectors/github/connect", token, {});
+  assert.equal(r.status, 200);
+  assert.match((await r.json()).url, /^https:\/\/github\.com\/login\/oauth\/authorize\?client_id=cid/);
+  list = (await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${token}` } })).json()).connectors;
+  assert.equal(list[0].state, "not_connected");
+
+  process.env.GITHUB_TOKEN = "ghp_secretvalue";
+  const text = await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${token}` } })).text();
+  assert.ok(!text.includes("ghp_secretvalue"), "no token in the list");
+  const gh = JSON.parse(text).connectors[0];
+  assert.equal(gh.state, "connected");
+  assert.equal(gh.canDisconnect, false, "a server key cannot be unlinked from the app");
+  assert.match(connectorsPrompt(), /BAĞLI EKLENTİLER .*GitHub — araçlar: create_repo/);
+});
+
+test("removed models are not listed by GET /providers", async () => {
+  const saved = process.env.APEX_ACTIVE_MODELS; process.env.APEX_ACTIVE_MODELS = "openai,kimi";
+  try {
+    const token = await enroll();
+    const ids = ((await (await fetch(`${base}/providers`, { headers: { authorization: `Bearer ${token}` } })).json()) as any[]).map(p => p.provider);
+    assert.deepEqual(ids.sort(), ["kimi", "openai"]);
+  } finally { process.env.APEX_ACTIVE_MODELS = saved; }
 });

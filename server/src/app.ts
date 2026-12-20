@@ -10,6 +10,7 @@ import { providerStatus } from "./providers.js";
 import { orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
 import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
+import { ConnectorError, connectorConnectUrl, disconnectConnector, listConnectors } from "./connectors.js";
 import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
@@ -207,6 +208,16 @@ export function createApp() {
     if (!enrolled) return res.status(403).json({ error: "Davet kodu geçersiz veya sunucuda tanımlı değil" });
     log.info("auth.enrolled", { deviceId: enrolled.id });
     return res.status(201).json(enrolled);
+  });
+  // Eklentiler (owner 2026-12-20): one list of services APEX can use, GitHub first.
+  app.get("/connectors", requireDevice, (_req, res) => res.json({ connectors: listConnectors() }));
+  app.post("/connectors/:id/connect", requireDevice, rateLimit({ name: "connector-connect", windowMs: 10 * 60_000, max: 10, key: deviceKey }), (req, res) => {
+    try { res.json({ url: connectorConnectUrl(String(req.params.id)) }); }
+    catch (e: any) { if (e instanceof ConnectorError) return res.status(e.status).json({ error: e.message, code: e.code }); throw e; }
+  });
+  app.post("/connectors/:id/disconnect", requireDevice, (req, res) => {
+    try { res.json(disconnectConnector(String(req.params.id))); }
+    catch (e: any) { if (e instanceof ConnectorError) return res.status(e.status).json({ error: e.message, code: e.code }); throw e; }
   });
   app.get("/auth/github/status", requireDevice, (_req, res) => res.json({ ...githubLinkStatus(), oauthConfigured: githubOAuthConfigured() }));
   app.post("/auth/github/link", requireDevice, rateLimit({ name: "github-link", windowMs: 10 * 60_000, max: 10, key: deviceKey }), (_req, res) => {

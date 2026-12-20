@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js";
 import { executePhoneTool, phoneToolDef } from "./phone.js";
 import { log, sanitizeError } from "./logger.js";
-import { chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
+import { activeModels, chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
 
 export type ProviderName = ProviderId;
@@ -10,7 +10,9 @@ export type ProviderReply = { provider: ProviderName; text: string };
 
 /** Public provider status. Never includes key values. `provider`/`configured` are kept for older app builds. */
 export function providerStatus() {
-  return providerConfigs().map(c => ({
+  // Owner 2026-12-20: removed models are gone from the app's list too, not shown as "Anahtar yok".
+  const active = activeModels();
+  return providerConfigs().filter(c => active.includes(c.id)).map(c => ({
     provider: c.id,
     label: c.label,
     configured: c.configured,

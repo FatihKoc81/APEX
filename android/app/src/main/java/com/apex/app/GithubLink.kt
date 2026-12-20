@@ -72,6 +72,12 @@ object GithubLink {
         }.start()
     }
 
+    /** Eklentiler → "Bağlantıyı kes": drop the sealed link kept on this phone. */
+    fun forget(ctx: Context) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove("sealed").remove("login").apply()
+        sealed = null; login.value = null; connected.value = false
+    }
+
     fun refreshStatus(ctx: Context, deviceToken: String) {
         if (deviceToken.isBlank()) return
         Thread {

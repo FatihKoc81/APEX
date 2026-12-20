@@ -137,13 +137,13 @@ export const SCREEN_VOICE_PROMPT = VOICE_SYSTEM_PROMPT +
   "görüntü okunmuyorsa bunu söyle. Şifre, kart numarası gibi hassas bilgileri yüksek sesle okuma.";
 /** First healthy provider that can see images, for screen-sharing voice turns. */
 function visionProvider(): ProviderId | undefined {
-  const order = (process.env.APEX_VISION_PROVIDER_ORDER || "openai,gemini,anthropic").split(",").map(s => s.trim().toLowerCase());
+  const order = (process.env.APEX_VISION_PROVIDER_ORDER || "openai,kimi").split(",").map(s => s.trim().toLowerCase());
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
   const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   return usable.find(p => providerHealth(p).healthy) ?? usable[0];
 }
 function voiceProvider(): ProviderId | undefined {
-  const order = (process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openai,openrouter").split(",").map(s => s.trim().toLowerCase());
+  const order = (process.env.APEX_VOICE_PROVIDER_ORDER || "openai,deepseek_v41,muse_ember").split(",").map(s => s.trim().toLowerCase());
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
   const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   // Skip lanes in cooldown (empty balance, retired model, outage) so voice does not wait on them.
@@ -152,7 +152,7 @@ function voiceProvider(): ProviderId | undefined {
 
 /** Fastest healthy free lane for live dubbing translations (Groq first, like voice mode). */
 function liveDubProvider(): ProviderId | undefined {
-  const order = (process.env.LIVEDUB_PROVIDER_ORDER || process.env.APEX_VOICE_PROVIDER_ORDER || "groq,gemini,openrouter,openai").split(",").map(s => s.trim().toLowerCase());
+  const order = (process.env.LIVEDUB_PROVIDER_ORDER || process.env.APEX_VOICE_PROVIDER_ORDER || "openai,deepseek_v41,muse_ember").split(",").map(s => s.trim().toLowerCase());
   const configured = new Set(providerConfigs().filter(c => c.configured).map(c => c.id));
   const usable = order.filter((p): p is ProviderId => configured.has(p as ProviderId));
   return usable.find(p => providerHealth(p).healthy) ?? usable[0];

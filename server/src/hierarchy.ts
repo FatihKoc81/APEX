@@ -18,12 +18,13 @@ import { askProvider } from "./providers.js";
 
 /** Pay-per-token providers. DeepSeek bills every call from a prepaid balance. */
 export const PAID_PROVIDERS: ProviderId[] = ["anthropic", "deepseek", "kimi", "amazon_ergo"];
+// Owner 2026-12-20: only Muse, DeepSeek, Kimi, OpenAI and Ergo remain (llm.ts OWNER_ACTIVE_MODELS); Kimi is the boss.
 /** Free / free-quota providers in the default preference order. */
-export const FREE_PROVIDERS: ProviderId[] = ["openai", "gemini", "groq", "openrouter", "evren", "freellmapi", "omniroute", "9router"];
+export const FREE_PROVIDERS: ProviderId[] = ["openai", "deepseek_v41", "muse_ember"];
 /** Providers whose OpenAI-compatible endpoint supports tool calling (used for GitHub writes). */
 // Ergo first (owner 2026-12-07: fast, cheap coding model); Kimi after the free lanes.
 // Owner 2026-12-12: free lanes first; Kimi/Ergo only when the free ones fail or the order names them ("Kimi yönetsin, Ergo yazsın").
-export const TOOL_PROVIDERS: ProviderId[] = ["groq", "openai", "openrouter", "gemini", "amazon_ergo", "kimi", "deepseek"];
+export const TOOL_PROVIDERS: ProviderId[] = ["amazon_ergo", "openai", "deepseek_v41", "kimi"];
 
 /** Paid providers the owner approved for every lane, via APEX_APPROVED_PAID_PROVIDERS=deepseek,... */
 export function approvedPaidProviders(): ProviderId[] {
@@ -51,16 +52,17 @@ export const CEO: Agent = {
   id: "ceo", tier: 0, title: "Kimi — Baş Yönetici / CEO",
   duty: "Strateji, görev dağıtımı, kodlama, denetim ve nihai karar.",
   // Owner 2026-12-12 (later): Kimi leads; OpenAI is the backup CEO, Claude Code the backup's backup.
-  providers: ["kimi", "openai", "anthropic"], paid: true,
+  // Owner 2026-12-20: "Patron Kimi olsun" — Kimi takes every task and directs the others; OpenAI only if Kimi is down.
+  providers: ["kimi", "openai"], paid: true,
 };
 
 export const MANAGERS: Agent[] = [
   { id: "gpt", tier: 1, parent: "ceo", title: "GPT Yöneticisi", duty: "Analiz, planlama, mantık ve çözüm.", providers: ["openai"] },
-  { id: "gemini", tier: 1, parent: "ceo", title: "Gemini Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["gemini"] },
-  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["groq"] },
-  { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["openrouter"] },
-  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["evren", "freellmapi", "omniroute", "9router", "openrouter", "groq"] },
-  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["evren", "omniroute", "9router", "freellmapi", "openrouter", "groq"] },
+  { id: "gemini", tier: 1, parent: "ceo", title: "Muse Yöneticisi", duty: "Araştırma, doğrulama ve raporlama.", providers: ["muse_ember", "deepseek_v41"] },
+  { id: "yazilim", tier: 1, parent: "ceo", title: "Yazılım Müdürü", duty: "Kod geliştirme, uygulama ve build.", providers: ["amazon_ergo"] },
+  { id: "sistem", tier: 1, parent: "ceo", title: "Sistem Müdürü", duty: "Sunucu, API, entegrasyon ve otomasyon.", providers: ["deepseek_v41"] },
+  { id: "kalite", tier: 1, parent: "ceo", title: "Kalite Müdürü", duty: "Test, hata kontrolü ve performans.", providers: ["deepseek_v41", "muse_ember"] },
+  { id: "guvenlik", tier: 1, parent: "ceo", title: "Güvenlik Müdürü", duty: "Güvenlik, izinler ve veri koruma.", providers: ["openai", "deepseek_v41"] },
 ];
 
 export const SPECIALISTS: Agent[] = [
@@ -76,7 +78,7 @@ export const SPECIALISTS: Agent[] = [
 
 export const WORKERS: Agent[] = [
   { id: "kod-yazma", tier: 3, parent: "yazilim", title: "Kod Yazma", duty: "Planı koda döker.", providers: [] },
-  { id: "opencode", tier: 3, parent: "yazilim", title: "OpenCode Kodlama Ajanı", duty: "GitHub Actions'ta gerçek depoda kod yazar, testleri çalıştırır ve PR açar (opencode-task.yml).", providers: ["groq", "openrouter", "gemini"] },
+  { id: "opencode", tier: 3, parent: "yazilim", title: "OpenCode Kodlama Ajanı", duty: "GitHub Actions'ta gerçek depoda kod yazar, testleri çalıştırır ve PR açar (opencode-task.yml).", providers: ["deepseek_v41", "muse_ember"] },
   { id: "kod-inceleme", tier: 3, parent: "kalite", title: "Kod İnceleme", duty: "Değişiklikleri satır satır inceler.", providers: [] },
   { id: "hata-bulma", tier: 3, parent: "kalite", title: "Hata Bulma", duty: "Hataları ve uç durumları bulur.", providers: [] },
   { id: "hata-duzeltme", tier: 3, parent: "yazilim", title: "Hata Düzeltme", duty: "Bulunan hataları düzeltir.", providers: [] },
@@ -123,7 +125,7 @@ export function executorCandidates(configured: ProviderId[] = configuredIds(), p
 export type LaneOrder = { ceo?: ProviderId; exec?: ProviderId };
 const LANE_NAMES: [RegExp, ProviderId][] = [
   [/kimi/, "kimi"], [/ergo/, "amazon_ergo"], [/claude/, "anthropic"], [/gemini/, "gemini"], [/groq/, "groq"],
-  [/chatgpt|openai|\bgpt/, "openai"], [/deepseek/, "deepseek"], [/openrouter/, "openrouter"],
+  [/chatgpt|openai|\bgpt/, "openai"], [/deepseek/, "deepseek_v41"], [/muse/, "muse_ember"], [/openrouter/, "openrouter"],
 ];
 const LEAD_RE = /^(yönet|yonet|ceo|başkan|lider|patron|planla|denetle|koordine|komuta|sorumlu)/;
 const CODE_RE = /^(yaz|kodla|kod\b|uygula|geliştir|gelistir|programla|yapsın|yapsin|yaptır|yaptir)/;
@@ -185,7 +187,7 @@ export function orgChart() {
   };
   return {
     rules: [
-      "Kimi Baş Yöneticidir ve en üst otoritedir.",
+      "Kimi patrondur: her görevi o alır, diğer modelleri (OpenAI, Ergo, DeepSeek, Muse) o yönetir.",
       "Önce ücretsiz servisler çalışır; Kimi/Ergo gibi onaylı ücretli servisler ancak onlar yapamazsa ya da emirde adı geçerse kullanılır.",
       "Kotalar dolarsa otomatik alternatif modele geçilir.",
       "Ücretli işleme, sahibin onayı olmadan geçilmez.",

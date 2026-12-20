@@ -74,7 +74,7 @@ const DEFS: Def[] = [
   // Owner 2026-12-20 (TikTok screenshot, "Fable hariç diğer ikisini ekle Apexe"): two cheap models as their own rows.
   // DeepSeek V4.1 Flash: EVREN serves it free; OpenRouter / DeepSeek's own API bill per token, so those two routes join
   // only with APEX_APPROVED_PAID_PROVIDERS=deepseek_v41. DeepSeek's id "deepseek-flash" always points at the newest Flash (V4.1).
-  { id: "deepseek_v41", label: "DeepSeek V4.1", kind: "openai", keyEnvs: [], modelEnv: "DEEPSEEK_V41_MODEL", defaultModel: "deepseek-v4.1-flash", pickOnly: true,
+  { id: "deepseek_v41", label: "DeepSeek V4.1", kind: "openai", keyEnvs: [], modelEnv: "DEEPSEEK_V41_MODEL", defaultModel: "deepseek-v4.1-flash",
     routes: [
       { via: "EVREN", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", model: "deepseek-v4.1-flash" },
       { via: "OpenRouter", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "deepseek/deepseek-v4.1-flash", paid: true },
@@ -82,7 +82,7 @@ const DEFS: Def[] = [
     ] },
   // Meta Muse Ember 1.1 (1M context, text only) on OpenRouter's free variant with the existing OPENROUTER_API_KEY.
   // The paid variant (meta/muse-ember-1.1, ~$0.07/$0.35 per 1M tokens) joins only with APEX_APPROVED_PAID_PROVIDERS=muse_ember.
-  { id: "muse_ember", label: "Muse Ember 1.1", kind: "openai", keyEnvs: [], modelEnv: "MUSE_EMBER_MODEL", defaultModel: "meta/muse-ember-1.1:free", pickOnly: true,
+  { id: "muse_ember", label: "Muse Ember 1.1", kind: "openai", keyEnvs: [], modelEnv: "MUSE_EMBER_MODEL", defaultModel: "meta/muse-ember-1.1:free",
     routes: [
       { via: "OpenRouter (ücretsiz)", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "meta/muse-ember-1.1:free" },
       { via: "OpenRouter", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "meta/muse-ember-1.1", paid: true },
@@ -95,6 +95,21 @@ const DEFS: Def[] = [
 export const PROVIDER_IDS = DEFS.map(d => d.id);
 export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
 export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
+/**
+ * Owner 2026-12-20: "Muse, deepseek, kimi, Openai ve Amazon Ergo hariç tüm modelleri sil. Görevleri Kimi alsın diğerlerini
+ * yönetsin. Patron kimi olsun." Only these five answer chats and run task lanes; every other provider reads as not
+ * configured (gone from the app's model list, auto fallback and agent lanes). Their code and keys stay (Groq's key still
+ * serves Whisper speech-to-text, which is not a chat model). APEX_ACTIVE_MODELS=id,id,... overrides the list.
+ */
+export const OWNER_ACTIVE_MODELS: ProviderId[] = ["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"];
+export function activeModels(): ProviderId[] {
+  const raw = env("APEX_ACTIVE_MODELS");
+  if (raw?.toLowerCase() === "all") return [...PROVIDER_IDS];
+  const list = raw ? raw.toLowerCase().split(",").map(s => s.trim()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
+  return list.length ? list : OWNER_ACTIVE_MODELS;
+}
+const REMOVED_NOTE = "kaldırıldı (sahip 2026-12-20: yalnız Muse, DeepSeek, Kimi, OpenAI, Ergo)";
+
 export const PICK_ONLY_PROVIDERS = DEFS.filter(d => d.pickOnly).map(d => d.id);
 const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id) && !PICK_ONLY_PROVIDERS.includes(id));
 
@@ -128,8 +143,16 @@ export function approvedPaid(): ProviderId[] {
 
 /** Read provider configuration from the environment (at call time, so tests and restarts see changes). */
 export function providerConfigs(): ProviderConfig[] {
+  const active = activeModels();
   return DEFS.map(def => {
-    if (def.routes) return routedConfig(def);
+    const cfg = def.routes ? routedConfig(def) : plainConfig(def);
+    if (!active.includes(def.id)) { cfg.configured = false; cfg.missing = [...cfg.missing, REMOVED_NOTE]; }
+    return cfg;
+  });
+}
+
+function plainConfig(def: Def): ProviderConfig {
+  {
     const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
     const ergoViaOpenRouter = def.id === "amazon_ergo" && keyEnv === "OPENROUTER_API_KEY";
     const baseUrl = def.id === "amazon_ergo"
@@ -150,7 +173,7 @@ export function providerConfigs(): ProviderConfig[] {
       keyEnv, model: resolvedModels.get(def.id) ?? env(def.modelEnv) ?? defaultModel,
       configured: missing.length === 0, missing,
     };
-  });
+  }
 }
 
 /** A model reachable several ways: the first route with a key answers, the others are its fallbacks. */

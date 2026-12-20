@@ -1028,3 +1028,12 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   `muse_ember` "Muse Ember 1.1" (Meta, 1M context, text only): OpenRouter `meta/muse-ember-1.1:free` with `OPENROUTER_API_KEY`;
   paid `meta/muse-ember-1.1` (~$0.07/$0.35 per 1M) only with `APEX_APPROVED_PAID_PROVIDERS=muse_ember`. Overrides
   `DEEPSEEK_V41_MODEL`, `MUSE_EMBER_MODEL`. App picker: after Kimi, Ergo, Claude, OpenAI. Unit tests only; not called for real.
+- 2026-12-20 (owner, later: "Muse, deepseek, kimi, Openai ve Amazon Ergo hariç tüm modelleri sil. Görevleri Kimi alsın diğerlerini
+  yönetsin. Patron kimi olsun."): `OWNER_ACTIVE_MODELS` (llm.ts) = kimi, openai, amazon_ergo, deepseek_v41, muse_ember; every other
+  provider reads as not configured ("kaldırıldı …"), so it leaves the app's model list, auto fallback and all agent lanes. Code and
+  keys stay (Groq's key still serves Whisper speech-to-text); `APEX_ACTIVE_MODELS=id,…` (or `all`, used by `npm test`) overrides.
+  `deepseek_v41`/`muse_ember` are no longer pick-only: auto order openai → deepseek_v41 → muse_ember → kimi → amazon_ergo.
+  Hierarchy: CEO Kimi (backup OpenAI only; Claude out), managers GPT=openai, "Muse Yöneticisi" (id gemini)=muse_ember,
+  Yazılım=amazon_ergo, Sistem=deepseek_v41, Kalite=deepseek_v41/muse_ember, Güvenlik=openai/deepseek_v41; executor order
+  amazon_ergo → openai → deepseek_v41 → kimi; "deepseek"/"muse" in an order name those lanes. Voice/live-dub default order
+  openai → deepseek_v41 → muse_ember; screen vision openai → kimi. App picker: Kimi, Ergo, OpenAI, DeepSeek V4.1, Muse Ember 1.1.

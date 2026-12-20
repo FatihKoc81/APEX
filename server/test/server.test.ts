@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL", "APEX_VOICE_PROVIDER_ORDER"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -73,7 +73,7 @@ test("Amazon Ergo falls back to OpenRouter's amazon/ergo-1.0 with the OpenRouter
   assert.equal(ergo.key, "or-key");
 });
 
-test("DeepSeek V4.1: free EVREN route first; paid OpenRouter/DeepSeek routes only once approved; never in auto fallback", () => {
+test("DeepSeek V4.1: free EVREN route first; paid OpenRouter/DeepSeek routes only once approved", () => {
   process.env.EVREN_API_KEY = "evren_llm_x"; process.env.OPENROUTER_API_KEY = "or-key"; process.env.DEEPSEEK_API_KEY = "ds-key";
   let ds = llm.providerConfigs().find(c => c.id === "deepseek_v41")!;
   assert.equal(ds.configured, true);
@@ -81,7 +81,7 @@ test("DeepSeek V4.1: free EVREN route first; paid OpenRouter/DeepSeek routes onl
   assert.equal(ds.baseUrl, "https://evren-llmapi.ssyz.org.tr/v1");
   assert.equal(ds.model, "deepseek-v4.1-flash");
   assert.deepEqual(ds.alternates, [], "paid routes stay off without approval");
-  assert.ok(!llm.providerOrder().includes("deepseek_v41"), "only used when picked");
+  assert.ok(llm.providerOrder().includes("deepseek_v41"), "one of the five remaining models, so part of auto fallback");
   process.env.APEX_APPROVED_PAID_PROVIDERS = "deepseek_v41";
   ds = llm.providerConfigs().find(c => c.id === "deepseek_v41")!;
   assert.deepEqual(ds.alternates!.map(a => [a.baseUrl, a.model]), [
@@ -102,7 +102,7 @@ test("Muse Ember 1.1: OpenRouter free variant with the OpenRouter key; paid vari
   assert.equal(me.baseUrl, "https://openrouter.ai/api/v1");
   assert.equal(me.model, "meta/muse-ember-1.1:free");
   assert.deepEqual(me.alternates, []);
-  assert.ok(!llm.providerOrder().includes("muse_ember"));
+  assert.ok(llm.providerOrder().includes("muse_ember"));
   process.env.APEX_APPROVED_PAID_PROVIDERS = "muse_ember";
   me = llm.providerConfigs().find(c => c.id === "muse_ember")!;
   assert.deepEqual(me.alternates!.map(a => a.model), ["meta/muse-ember-1.1"]);
@@ -133,22 +133,40 @@ test("picking DeepSeek V4.1 in the app reaches the model", async () => {
   assert.equal(r.providerLabel, "DeepSeek V4.1");
 });
 
+test("owner 2026-12-20: only Muse, DeepSeek, Kimi, OpenAI and Ergo remain; every other model is gone from the list", () => {
+  const saved = process.env.APEX_ACTIVE_MODELS; delete process.env.APEX_ACTIVE_MODELS;
+  try {
+    for (const k of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "KIMI_API_KEY", "EVREN_API_KEY"]) process.env[k] = "k";
+    const on = llm.providerConfigs().filter(c => c.configured).map(c => c.id).sort();
+    assert.deepEqual(on, ["amazon_ergo", "deepseek_v41", "kimi", "muse_ember", "openai"]);
+    const groq = llm.providerConfigs().find(c => c.id === "groq")!;
+    assert.equal(groq.key, "k", "Groq's key still serves Whisper speech-to-text");
+    assert.match(groq.missing.join(" "), /kaldırıldı/);
+    const configured = llm.providerConfigs().filter(c => c.configured).map(c => c.id);
+    assert.deepEqual(llm.providerOrder().filter(p => configured.includes(p)), ["openai", "deepseek_v41", "muse_ember", "kimi", "amazon_ergo"]);
+    assert.equal(hierarchy.candidatesFor(hierarchy.CEO, configured)[0], "kimi", "Kimi is the boss");
+    assert.equal(hierarchy.executorCandidates(configured)[0], "amazon_ergo");
+    for (const a of hierarchy.ALL_AGENTS) for (const p of hierarchy.candidatesFor(a, configured))
+      assert.ok(["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"].includes(p), `${a.id} uses ${p}`);
+    process.env.APEX_ACTIVE_MODELS = "openai,groq";
+    assert.deepEqual(llm.providerConfigs().filter(c => c.configured).map(c => c.id).sort(), ["groq", "openai"]);
+  } finally { if (saved === undefined) delete process.env.APEX_ACTIVE_MODELS; else process.env.APEX_ACTIVE_MODELS = saved; }
+});
+
 test("Kimi K3.1 Pro: Moonshot endpoint, approved paid lane for CEO/Kalite/Güvenlik and executor", () => {
-  process.env.KIMI_API_KEY = "sk-kimi"; process.env.GROQ_API_KEY = "g";
+  process.env.KIMI_API_KEY = "sk-kimi";
   const kimi = llm.providerConfigs().find(c => c.id === "kimi")!;
   assert.equal(kimi.configured, true);
   assert.equal(kimi.baseUrl, "https://api.moonshot.ai/v1");
   assert.equal(kimi.model, "kimi-k3.1-pro");
   assert.equal(llm.pickModel("kimi", ["kimi-k2-turbo", "kimi-k3.1-pro", "kimi-k3"]), "kimi-k3.1-pro");
-  const configured = ["groq", "kimi", "amazon_ergo"] as const;
-  // Owner 2026-12-12: free lanes first; Kimi/Ergo only after them or when the order names them.
-  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured])[0], "groq");
-  assert.ok(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).includes("kimi"));
-  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured], 0, ["kimi"])[0], "kimi");
-  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["groq", "amazon_ergo", "kimi"]);
-  assert.deepEqual(hierarchy.executorCandidates([...configured], ["amazon_ergo"]), ["amazon_ergo", "groq", "kimi"]);
+  const configured = ["deepseek_v41", "kimi", "amazon_ergo"] as const;
+  // Free lanes first in the managers; Kimi/Ergo after them or when the order names them.
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured])[0], "deepseek_v41");
+  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured])[0], "kimi");
+  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["amazon_ergo", "deepseek_v41", "kimi"]);
   process.env.APEX_REVOKED_PAID_PROVIDERS = "kimi,amazon_ergo";
-  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["groq"]);
+  assert.deepEqual(hierarchy.executorCandidates([...configured]), ["deepseek_v41"]);
   assert.ok(!hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("kimi"));
   delete process.env.APEX_REVOKED_PAID_PROVIDERS;
 });
@@ -461,19 +479,20 @@ test("Gemini keeps swapping when the replacement model is overloaded too", async
 });
 
 test("a screen-sharing voice turn goes to a vision provider with the screen prompt", async () => {
-  process.env.GROQ_API_KEY = "k"; process.env.OPENAI_API_KEY = "k";
+  process.env.EVREN_API_KEY = "k"; process.env.OPENAI_API_KEY = "k"; process.env.APEX_VOICE_PROVIDER_ORDER = "deepseek_v41,openai";
   const token = await enroll();
   let seen: any; let used = "";
   llm.transport.call = async (cfg, input) => { used = cfg.id; seen = input; return { text: "Ekranda ayarlar açık.", model: "m" }; };
   const r = await post("/chat", token, { voice: true, screen: true, messages: [{ role: "user", content: "Ekranda ne var?" }], attachments: [{ name: "ekran.jpg", mimeType: "image/jpeg", data: "AAAA" }] });
   assert.equal(r.status, 200);
-  assert.equal(used, "openai"); // groq is first for plain voice, but cannot see images
+  assert.equal(used, "openai"); // DeepSeek is first for plain voice here, but cannot see images
   assert.match(seen.system, /ekranını seninle canlı paylaşıyor/);
   assert.equal(seen.attachments.length, 1);
   assert.equal(seen.maxTokens, 400);
   // Plain voice still prefers the fast lane.
   await post("/chat", token, { voice: true, messages: [{ role: "user", content: "Selam" }] });
-  assert.equal(used, "groq");
+  assert.equal(used, "deepseek_v41");
+  delete process.env.APEX_VOICE_PROVIDER_ORDER;
 });
 
 test("ZIP, PDF and text attachments are read; secrets and binaries are not", async () => {
@@ -985,32 +1004,25 @@ test("Anthropic adapter sends a valid Messages request and handles refusal", asy
 const hierarchy = await import("../src/hierarchy.js");
 const worker = await import("../src/worker.js");
 
-test("Kimi is the CEO (OpenAI, then Claude as backups); other lanes never use Claude", () => {
-  const configured = ["anthropic", "kimi", "groq", "gemini"] as const;
-  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 2), ["kimi", "anthropic"]);
-  // Owner 2026-12-12: CEO chain Kimi → OpenAI → Claude Code.
-  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, ["openai", "anthropic", "kimi", "groq"]).slice(0, 3), ["kimi", "openai", "anthropic"]);
+test("Kimi is the boss (OpenAI only as its backup); other lanes never use Claude", () => {
+  const configured = ["anthropic", "kimi", "openai", "deepseek_v41", "muse_ember"] as const;
+  assert.deepEqual(hierarchy.candidatesFor(hierarchy.CEO, [...configured]).slice(0, 2), ["kimi", "openai"]);
   assert.equal(hierarchy.candidatesFor(hierarchy.CEO, [...configured], 0, ["anthropic"])[0], "anthropic", "\"Claude yönetsin\"");
   for (let i = 0; i < 12; i++) assert.notEqual(hierarchy.candidatesFor(hierarchy.SPECIALISTS[0], [...configured], i)[0], "kimi", "free lanes before paid ones");
   for (const a of [...hierarchy.MANAGERS, ...hierarchy.SPECIALISTS, ...hierarchy.WORKERS])
     assert.ok(!hierarchy.candidatesFor(a, [...configured]).includes("anthropic"), `${a.id} must not use anthropic`);
-  // Software manager prefers Groq/DeepSeek, GPT manager prefers OpenAI but falls back when it is missing.
-  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "yazilim")!, [...configured])[0], "groq");
-  assert.ok(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "gpt")!, [...configured]).length > 0);
-  // Without Anthropic the CEO is still served by a free model.
-  assert.equal(hierarchy.candidatesFor(hierarchy.CEO, ["gemini"])[0], "gemini");
+  assert.equal(hierarchy.MANAGERS.find(m => m.id === "gemini")!.title, "Muse Yöneticisi");
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "gemini")!, [...configured])[0], "muse_ember");
+  assert.equal(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "gpt")!, [...configured])[0], "openai");
+  assert.deepEqual(hierarchy.parseLaneOrder("Kodu DeepSeek yazsın"), { exec: "deepseek_v41" });
 });
 
-test("DeepSeek is paid: unused by every lane until the owner approves it", () => {
-  const configured = ["anthropic", "deepseek", "groq", "openai"] as const;
+test("the old paid DeepSeek lane stays unused by every agent until the owner approves it", () => {
+  const configured = ["anthropic", "deepseek", "openai"] as const;
   for (const a of hierarchy.ALL_AGENTS)
     assert.ok(!hierarchy.candidatesFor(a, [...configured]).includes("deepseek"), `${a.id} must not use deepseek`);
   assert.ok(!hierarchy.executorCandidates([...configured]).includes("deepseek"));
-  assert.deepEqual(hierarchy.executorCandidates(["deepseek"]), [], "no free executor -> task is blocked, not billed");
-  process.env.APEX_EXECUTOR_ORDER = "deepseek,groq";
-  assert.ok(!hierarchy.executorCandidates([...configured]).includes("deepseek"), "order override does not bypass approval");
   process.env.APEX_APPROVED_PAID_PROVIDERS = "deepseek";
-  assert.equal(hierarchy.executorCandidates([...configured])[0], "deepseek");
   assert.ok(hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("deepseek"));
   assert.ok(!hierarchy.candidatesFor(hierarchy.MANAGERS.find(m => m.id === "kalite")!, [...configured]).includes("anthropic"), "approving deepseek does not open anthropic");
 });
@@ -1023,19 +1035,19 @@ test("specialists come from the CEO's EKİP line, else from keywords", () => {
 });
 
 test("runAgent moves to the next model when the quota runs out", async () => {
-  process.env.OPENAI_API_KEY = "k"; process.env.GEMINI_API_KEY = "k";
+  process.env.OPENAI_API_KEY = "k"; process.env.OPENROUTER_API_KEY = "k";
   llm.transport.call = async (cfg) => {
     if (cfg.id === "openai") throw new llm.ProviderError("openai", "rate_limit", "quota exceeded", 429);
     return { text: `ok from ${cfg.id}`, model: cfg.model };
   };
   const gpt = hierarchy.MANAGERS.find(m => m.id === "gpt")!;
   const r = await hierarchy.runAgent(gpt, "sys", "prompt");
-  assert.equal(r.provider, "gemini");
+  assert.equal(r.provider, "muse_ember");
   assert.equal(r.fallbackUsed, true);
 });
 
 test("a hierarchy turn runs CEO → managers → executor → audit → CEO decision", async () => {
-  process.env.KIMI_API_KEY = "a"; process.env.GROQ_API_KEY = "g"; process.env.GEMINI_API_KEY = "m";
+  process.env.KIMI_API_KEY = "a"; process.env.AWS_BEARER_TOKEN_BEDROCK = "b"; process.env.OPENROUTER_API_KEY = "m";
   const lanes: { provider: string; system: string }[] = [];
   llm.transport.call = async (cfg, input) => {
     lanes.push({ provider: cfg.id, system: input.system });
@@ -1054,19 +1066,19 @@ test("a hierarchy turn runs CEO → managers → executor → audit → CEO deci
   }) as typeof fetch;
   try {
     const cp = { notes: "", transcript: [] as string[] };
-    const r = await worker.runHierarchyTurn("t-1", "Sunucuya endpoint ekle", cp, 1, ["kimi", "groq", "gemini"]);
+    const r = await worker.runHierarchyTurn("t-1", "Sunucuya endpoint ekle", cp, 1, ["kimi", "amazon_ergo", "muse_ember"]);
     assert.equal(r.status, "COMPLETE");
-    assert.match(toolProvider, /api\.groq\.com/, "Software manager executes on Groq");
+    assert.match(toolProvider, /bedrock-runtime/, "Software manager executes on Amazon Ergo");
     const kimiCalls = lanes.filter(l => l.provider === "kimi");
     assert.equal(kimiCalls.length, 2, "Kimi is used only for the CEO plan and decision");
-    assert.ok(lanes.some(l => /Gemini Yöneticisi/.test(l.system) && l.provider === "gemini"));
+    assert.ok(lanes.some(l => /Muse Yöneticisi/.test(l.system) && l.provider === "muse_ember"));
     assert.ok(lanes.some(l => /Backend Geliştirme/.test(l.system)));
     assert.ok(cp.transcript.some(t => t.includes("CEO PLANI")) && cp.transcript.some(t => t.includes("CEO KARARI")));
   } finally { globalThis.fetch = realFetch; }
 });
 
 test("GET /agents returns the org chart without keys", async () => {
-  process.env.KIMI_API_KEY = "secret-a"; process.env.GROQ_API_KEY = "secret-g";
+  process.env.KIMI_API_KEY = "secret-a"; process.env.EVREN_API_KEY = "secret-g"; process.env.AWS_BEARER_TOKEN_BEDROCK = "secret-b";
   const token = await enroll();
   const r = await fetch(`${base}/agents`, { headers: { authorization: `Bearer ${token}` } });
   assert.equal(r.status, 200);
@@ -1078,13 +1090,13 @@ test("GET /agents returns the org chart without keys", async () => {
   assert.equal(body.specialists.length, 8);
   assert.equal(body.workers.length, 9);
   assert.ok(body.workers.some((w: any) => w.id === "opencode" && w.parent === "yazilim"));
-  assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "groq");
-  assert.ok(body.specialists.every((s: any) => s.activeProvider === "groq"));
+  assert.equal(body.managers.find((m: any) => m.id === "yazilim").activeProvider, "amazon_ergo");
+  assert.ok(body.specialists.every((s: any) => s.activeProvider === "deepseek_v41"));
 });
 
 test("POST /chat voice mode uses the short spoken prompt and a fast provider first", async () => {
-  process.env.OPENROUTER_API_KEY = "k"; process.env.GROQ_API_KEY = "k";
-  process.env.APEX_PROVIDER_ORDER = "openrouter,groq";
+  process.env.OPENAI_API_KEY = "k"; process.env.EVREN_API_KEY = "k";
+  process.env.APEX_PROVIDER_ORDER = "deepseek_v41,openai";
   const seen: { id: string; system: string; maxTokens: number; count: number }[] = [];
   llm.transport.call = async (cfg, input) => {
     seen.push({ id: cfg.id, system: input.system, maxTokens: input.maxTokens, count: input.messages.length });
@@ -1095,14 +1107,14 @@ test("POST /chat voice mode uses the short spoken prompt and a fast provider fir
   messages.push({ role: "user", content: "Selam" });
   const r = await post("/chat", token, { messages, voice: true });
   assert.equal(r.status, 200);
-  assert.equal(seen[0].id, "groq", "voice prefers the fast provider over the text-chat order");
+  assert.equal(seen[0].id, "openai", "voice prefers the fast provider over the text-chat order");
   assert.match(seen[0].system, /sesli/);
   assert.equal(seen[0].maxTokens, 400);
   assert.equal(seen[0].count, 12, "voice keeps only recent context");
   // Text chat is unchanged.
   seen.length = 0;
   await post("/chat", token, { messages: [{ role: "user", content: "Selam" }] });
-  assert.equal(seen[0].id, "openrouter");
+  assert.equal(seen[0].id, "deepseek_v41");
   assert.doesNotMatch(seen[0].system, /sesli/);
 });
 

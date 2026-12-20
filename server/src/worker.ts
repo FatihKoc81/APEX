@@ -247,7 +247,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 1. CEO plan
   const specialistList=SPECIALISTS.map(a=>`${a.id} (${a.title})`).join(", ");
   const plan=await runAgent(CEO,
-    `Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Gemini, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${approved} ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
+    `Sen APEX'in Baş Yöneticisi (CEO) Kimi'sin ve en üst otoritesin. Kullanıcı emrini analiz et, küçük ve bağımlılıkları belli iş paketlerine böl (en fazla 8). Her paket için sorumlu genel müdürü (GPT, Muse, Yazılım, Sistem, Kalite, Güvenlik), kabul ölçütünü ve riski yaz. Ücretli bir işlem (ödeme, ücretli servis, ücretli API) gerekiyorsa bunu açıkça "ONAY GEREKLİ" diye işaretle. ${approved} ${honesty}\nSon satıra görevlendirdiğin 2. kademe uzmanları tam olarak şu biçimde yaz: "EKİP: id1, id2" (en fazla 3). Uzmanlar: ${specialistList}.`,
     `${context}\n\nSON TUR KAYITLARI:\n${history}`,{configured,prefer:lanes.ceo?[lanes.ceo]:undefined});
   cp.transcript.push(`TUR ${step} • CEO PLANI (${plan.provider})\n${plan.text}`);
   event(taskId,"ceo_plan","ok",`Baş Yönetici görevi analiz etti ve planladı${fallbackNote(plan)}`,plan.provider);
@@ -291,7 +291,7 @@ export async function runHierarchyTurn(taskId:string,instruction:string,cp:Check
   // 4. Audit
   const auditPrompt=`${context}\n\nCEO PLANI:\n${plan.text}\n\nYÜRÜTME ÇIKTISI:\n${execution}`;
   const audits=await runParallel(taskId,step,cp,"audit",[
-    {agent:manager("gemini"),system:`Sen APEX 1. kademe Gemini Yöneticisisin. Görevin: ${manager("gemini").duty} Alt ajanların: ${workersOf("gemini")}. Yürütme çıktısını kullanıcı emrine göre doğrula; somut eksikleri ve sonraki adımı raporla. Gerçekten bitmediyse tamamlandı deme. ${honesty}`,prompt:auditPrompt},
+    {agent:manager("gemini"),system:`Sen APEX 1. kademe ${manager("gemini").title}sin. Görevin: ${manager("gemini").duty} Alt ajanların: ${workersOf("gemini")}. Yürütme çıktısını kullanıcı emrine göre doğrula; somut eksikleri ve sonraki adımı raporla. Gerçekten bitmediyse tamamlandı deme. ${honesty}`,prompt:auditPrompt},
     {agent:manager("kalite"),system:`Sen APEX 1. kademe Kalite Müdürüsün. Görevin: ${manager("kalite").duty} Alt ajanların: ${workersOf("kalite")}. Hataları, eksik testleri ve performans risklerini bul. ${honesty}`,prompt:auditPrompt,offset:3},
     {agent:manager("guvenlik"),system:`Sen APEX 1. kademe Güvenlik Müdürüsün. Görevin: ${manager("guvenlik").duty} Sırlar, izinler, dış erişim ve ücretli işlem risklerini değerlendir. ${honesty}`,prompt:auditPrompt,offset:5},
   ],configured);

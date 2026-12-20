@@ -17,6 +17,8 @@ android {
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // Render önce, olmazsa Cloudflare yedek (ServerFallback.kt, owner 2026-12-20).
+        buildConfigField("String", "API_FALLBACK_URL", "\"${project.findProperty("APEX_API_FALLBACK_URL") ?: "https://apex-yedek.fatihkoc7.workers.dev/"}\"")
         buildConfigField("String", "API_BASE_URL", "\"${(project.findProperty("APEX_API_BASE_URL") ?: project.findProperty("NEXORA_API_BASE_URL")) ?: "https://apex-oknl.onrender.com/"}\"")
     }
     signingConfigs {

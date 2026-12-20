@@ -1,0 +1,88 @@
+// node --test cloudflare/yedek/worker.test.mjs — no network; fetch is mocked.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import worker, { resetCache, poemBreaks } from "./worker.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SECRET = "test-secret-123";
+// A token exactly as server/src/auth.ts makes it.
+function renderToken(id) {
+  const payload = Buffer.from(JSON.stringify({ d: id, n: "Telefon", iat: 1, r: "abc" })).toString("base64url");
+  return `apx1.${payload}.${createHmac("sha256", SECRET).update(payload).digest("base64url")}`;
+}
+const call = (env, path, init = {}) => { resetCache(); return worker.fetch(new Request("https://x.dev" + path, init), env); };
+const realFetch = globalThis.fetch;
+
+test("health works without keys", async () => {
+  const r = await call({}, "/health");
+  const j = await r.json();
+  assert.equal(r.status, 200); assert.equal(j.server, "cloudflare"); assert.equal(j.tokensAccepted, false);
+});
+
+test("Render's device token is accepted, a forged one is not", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET };
+  assert.equal((await call(env, "/auth/me", { headers: { authorization: "Bearer " + renderToken("dev1") } })).status, 200);
+  assert.equal((await call(env, "/auth/me", { headers: { authorization: "Bearer " + renderToken("dev1").slice(0, -2) + "xx" } })).status, 401);
+  assert.equal((await call(env, "/auth/me")).status, 401);
+});
+
+test("enroll issues a token Render would accept", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, APEX_ENROLLMENT_CODE: "davet" };
+  assert.equal((await call(env, "/auth/enroll", { method: "POST", body: JSON.stringify({ inviteCode: "yanlis" }) })).status, 403);
+  const r = await call(env, "/auth/enroll", { method: "POST", body: JSON.stringify({ inviteCode: "davet", deviceName: "Tel" }) });
+  assert.equal(r.status, 201);
+  const { token } = await r.json(); const [, p, s] = token.split(".");
+  assert.equal(createHmac("sha256", SECRET).update(p).digest("base64url"), s);
+});
+
+test("chat falls back to the next provider and keeps the reply shape", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, GEMINI_API_KEY: "g", GROQ_API_KEY: "q" };
+  globalThis.fetch = async (url) => String(url).includes("googleapis")
+    ? new Response("quota", { status: 429 })
+    : new Response(JSON.stringify({ model: "llama", choices: [{ message: { content: "Merhaba!" } }] }), { status: 200 });
+  try {
+    const r = await call(env, "/chat", { method: "POST", headers: { authorization: "Bearer " + renderToken("d") },
+      body: JSON.stringify({ messages: [{ role: "user", content: "selam" }] }) });
+    const j = await r.json();
+    assert.equal(r.status, 200); assert.equal(j.reply, "Merhaba!"); assert.equal(j.provider, "groq"); assert.equal(j.fallbackUsed, true);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("routes that need Render answer fallback_unavailable", async () => {
+  const r = await call({ APEX_TOKEN_SECRET: SECRET }, "/tasks", { method: "POST", headers: { authorization: "Bearer " + renderToken("d") } });
+  assert.equal(r.status, 503); assert.equal((await r.json()).code, "fallback_unavailable");
+});
+
+test("styled TTS uses the owner's clone with the style settings", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, ELEVENLABS_API_KEY: "e" };
+  let sent;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/voices")) return new Response(JSON.stringify({ voices: [{ voice_id: "lib", category: "premade" }, { voice_id: "own", category: "cloned" }] }));
+    sent = { url: String(url), body: JSON.parse(init.body) };
+    return new Response(new Uint8Array([1, 2, 3]));
+  };
+  try {
+    const r = await call(env, "/voice/tts", { method: "POST", headers: { authorization: "Bearer " + renderToken("d") },
+      body: JSON.stringify({ text: "Merhaba", voiceStyle: "kiper" }) });
+    assert.equal(r.status, 200); assert.equal(r.headers.get("x-apex-voice"), "style:kiper");
+    assert.match(sent.url, /text-to-speech\/own/); assert.equal(sent.body.voice_settings.similarity_boost, 1.0);
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(poemBreaks("a\nb\n\nc"), 'a <break time="0.8s" /> b <break time="1.6s" /> c');
+});
+
+test("sealed keys from seal.sh open in the Worker", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "yedek-"));
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  writeFileSync(join(dir, "pub.pem"), publicKey.export({ type: "spki", format: "pem" }));
+  const sealed = execFileSync("bash", [join(here, "seal.sh"), join(dir, "pub.pem")],
+    { env: { ...process.env, GEMINI_API_KEY: "gem-key", ELEVENLABS_API_KEY: "el-key" } }).toString().trim();
+  const env = { SEALED: sealed, SEALED_KEY: privateKey.export({ type: "pkcs8", format: "pem" }), APEX_TOKEN_SECRET: SECRET };
+  const j = await (await call(env, "/health")).json();
+  assert.deepEqual(j.providers, ["gemini"]); assert.equal(j.tokensAccepted, true);
+});

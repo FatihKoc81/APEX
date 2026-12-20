@@ -7,6 +7,8 @@ work is completed. APEX is a Turkish-first, mobile-first, multi-provider AI comm
 - API (Render): `https://apex-oknl.onrender.com` — service `apex-api`, defined in `render.yaml`.
 - Domain: `apexai.com.tr` — keep it. As of 2026-11-23 it did not serve the API (see open tasks).
 - Android default base URL: `BuildConfig.API_BASE_URL` → the Render URL above.
+- Yedek (owner 2026-12-20): Cloudflare Worker `apex-yedek` (`cloudflare/yedek/README.md`); the app falls back to it when
+  Render is suspended/unreachable (`ServerFallback.kt`, `BuildConfig.API_FALLBACK_URL`) and returns to Render by itself.
 
 ## ElevenLabs (owner decision 2026-12-01, optional)
 - DublajTR line voices (`server/src/dubtts.ts`): with `ELEVENLABS_API_KEY` on Render, order is cached ElevenLabs →

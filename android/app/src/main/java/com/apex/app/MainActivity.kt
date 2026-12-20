@@ -285,6 +285,7 @@ internal val http = OkHttpClient.Builder()
     .readTimeout(150, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
     .callTimeout(180, TimeUnit.SECONDS)
+    .addInterceptor(ServerFallback.interceptor)
     .addInterceptor(GithubLink.interceptor)
     .build()
 

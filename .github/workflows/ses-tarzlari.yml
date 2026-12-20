@@ -5,6 +5,15 @@ name: Ses tarzları (kendi sesinle Fikret / Kiper)
 # 2026-12-19: yalnız elle (kredi harcar); varsayılan remix yok, sahibinin kendi klonu + tarz ayarı.
 on:
   workflow_dispatch:
+    inputs:
+      text:
+        description: "Kısa örnek metni (boş = tarzın kendi metni)"
+        required: false
+        default: ""
+      model:
+        description: "ElevenLabs TTS modeli"
+        required: false
+        default: "eleven_multilingual_v2"
 permissions:
   contents: read
 concurrency:
@@ -26,6 +35,8 @@ jobs:
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+          STYLE_TEXT: ${{ inputs.text }}
+          ELEVENLABS_TTS_MODEL: ${{ inputs.model || 'eleven_multilingual_v2' }}
         run: |
           python scripts/eleven_styles.py create out
           { echo "## Ses tarzları"; echo '```json'; cat out/styles.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

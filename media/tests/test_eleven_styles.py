@@ -99,5 +99,26 @@ class StylesTest(unittest.TestCase):
         self.assertIn(("GET", "/history/h1/audio", None), calls)
 
 
+    def test_short_text_within_budget(self):
+        calls = []
+        base = fake(calls)
+
+        @contextmanager
+        def req(method, path, key, data=None, headers=None, timeout=120):
+            if path == "/user/subscription":
+                yield io.BytesIO(json.dumps({"character_limit": 100, "character_count": 87}).encode()); return
+            with base(method, path, key, data, headers, timeout) as r:
+                yield r
+        old, st.TTS_MODEL = st.TTS_MODEL, "eleven_flash_v2_5"
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                res = st.create(d, k="x", req=req, text="Gece iner, umut susmaz.")  # 23 karakter x 0.5, 13 kredi: tek örnek
+        finally:
+            st.TTS_MODEL = old
+        self.assertEqual([r["key"] for r in res if r.get("sample")], ["kiper"])
+        tts = [c for c in calls if c[1].startswith("/text-to-speech/")]
+        self.assertEqual((tts[0][1].split("?")[0], tts[0][2]["text"]), ("/text-to-speech/me", "Gece iner, umut susmaz."))
+
+
 if __name__ == "__main__":
     unittest.main()

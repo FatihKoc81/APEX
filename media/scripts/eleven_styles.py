@@ -76,9 +76,9 @@ def remix_voice(base_id, style, k, req=None):
     raise RuntimeError("remix sesi kaydedilemedi")
 
 
-def speak(voice_id, style, dst, k, req=None):
+def speak(voice_id, style, dst, k, req=None, text=None):
     raw = _post_json("/text-to-speech/%s?output_format=mp3_44100_128" % voice_id,
-                     {"text": style["text"], "model_id": TTS_MODEL, "voice_settings": style["settings"]}, k, req)
+                     {"text": text or style["text"], "model_id": TTS_MODEL, "voice_settings": style["settings"]}, k, req)
     Path(dst).write_bytes(raw)
     return Path(dst)
 
@@ -94,7 +94,15 @@ def history_sample(voice_id, dst, k, req=None):
     return Path(dst)
 
 
-def create(out_dir, k=None, req=None, remix=False):
+def credits_left(k, req=None):
+    try:
+        s = es.get_json("/user/subscription", k, req)
+        return int(s.get("character_limit", 0)) - int(s.get("character_count", 0))
+    except Exception:
+        return None
+
+
+def create(out_dir, k=None, req=None, remix=False, text=None):
     k = k or es.key()
     if not k:
         raise RuntimeError("ElevenLabs anahtarı yok.")
@@ -104,7 +112,12 @@ def create(out_dir, k=None, req=None, remix=False):
     voices = es.get_json("/voices", k, req).get("voices") or []
     print("Temel ses: %s (%s)" % (base.get("name", "?"), base.get("category", "?")), flush=True)
     results = []
-    for st in STYLES:
+    left = credits_left(k, req) if text else None
+    if text:
+        # Kısa örnek (sahip 2026-12-20 "Sesi de ver mp3 olarak", 13 kredi): flash/turbo karakter başı 0.5 kredi.
+        per = 0.5 if ("flash" in TTS_MODEL or "turbo" in TTS_MODEL) else 1.0
+        print("Kalan kredi: %s, örnek başına ~%d" % (left, len(text) * per), flush=True)
+    for st in (sorted(STYLES, key=lambda s: s["key"] != "kiper") if text else STYLES):
         item = {"key": st["key"], "label": st["label"], "voice_name": st["voice_name"], "base_voice_id": base["voice_id"],
                 "voice_id": base["voice_id"], "remix": False, "settings": st["settings"]}
         have = find_named(voices, st["voice_name"]) if remix else None
@@ -123,12 +136,21 @@ def create(out_dir, k=None, req=None, remix=False):
             except Exception as e:
                 item["remix_error"] = str(e)[:200]
                 print("%s: remix olmadı (%s)." % (st["label"], item["remix_error"]), flush=True)
+        if text and left is not None and left < len(text) * per:
+            print("%s: kredi yetmiyor, atlandı." % st["label"], flush=True)
+            results.append(item)
+            continue
         try:
-            speak(item["voice_id"], st, out / ("%s.mp3" % st["key"]), k, req)
+            speak(item["voice_id"], st, out / ("%s.mp3" % st["key"]), k, req, text=text)
             item["sample"] = "%s.mp3" % st["key"]
+            if left is not None:
+                left -= int(len(text) * per + 0.999)
         except urllib.error.HTTPError as e:
             item["sample_error"] = _err(e)
             print("%s: örnek okunamadı (%s)." % (st["label"], item["sample_error"]), flush=True)
+            if text:
+                results.append(item)
+                continue
             try:
                 history_sample(item["voice_id"], out / ("%s.mp3" % st["key"]), k, req)
                 item["sample"] = "%s.mp3" % st["key"]
@@ -146,7 +168,7 @@ def main(argv=None):
         print(__doc__)
         return 2
     try:
-        res = create(argv[1], remix=os.environ.get("STYLE_REMIX", "0") == "1")  # sahip: remix sesine benzemiyor
+        res = create(argv[1], remix=os.environ.get("STYLE_REMIX", "0") == "1", text=os.environ.get("STYLE_TEXT", "").strip() or None)  # sahip: remix sesine benzemiyor
     except Exception as e:
         print("Hata: %s" % (str(e)[:300]), flush=True)
         return 1

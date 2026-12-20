@@ -15,7 +15,7 @@ process.env.APEX_KLON = "true";
 const { createApp } = await import("../src/app.js");
 const realFetch = globalThis.fetch;
 let server: Server, base = "", token = "";
-const seen = { bytes: 0, auth: "", polls: 0, trained: true, style: "" };
+const seen = { bytes: 0, auth: "", polls: 0, trained: true, style: "", cancelled: "" };
 
 before(async () => {
   server = createApp().listen(0);
@@ -32,6 +32,7 @@ before(async () => {
       seen.polls++;
       return seen.polls < 2 ? Response.json({ state: "running" }, { status: 202 }) : new Response(Buffer.from("ID3sarki"), { headers: { "content-type": "audio/mpeg", "x-apex-style": "kiper", "x-apex-style-auto": "1" } });
     }
+    if (url.startsWith("https://klon.example/cover/cancel")) { seen.cancelled = new URL(url).searchParams.get("id") || ""; return Response.json({ ok: true }); }
     if (url.startsWith("https://klon.example/")) return Response.json({ ok: true, ready: true, version: "v", status: {} });
     return realFetch(input, init);
   }) as typeof fetch;
@@ -74,4 +75,12 @@ test("Sesim: one-time style goes to the cover job; unknown styles mean auto", as
   assert.equal(seen.style, "fikret");
   assert.equal((await realFetch(`${base}/voice/cover?style=kotu`, { method: "POST", headers: h, body: Buffer.alloc(10_000, 1) })).status, 202);
   assert.equal(seen.style, "auto");
+});
+
+test("Sil / Durdur: the Modal job is cancelled too", async () => {
+  const h = { authorization: `Bearer ${token}` };
+  const r = await realFetch(`${base}/voice/cover/fc-ABC123/cancel`, { method: "POST", headers: h });
+  assert.equal(r.status, 200); assert.equal((await r.json() as any).ok, true);
+  assert.equal(seen.cancelled, "fc-ABC123");
+  assert.equal((await realFetch(`${base}/voice/cover/kotu/cancel`, { method: "POST", headers: h })).status, 404);
 });

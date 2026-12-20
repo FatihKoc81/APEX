@@ -1,7 +1,8 @@
 // APEX yedek sunucusu (owner 2026-12-20: "Render hakkı bitince Cloudflare geçsin, yenilenince tekrar Render").
 // Cloudflare Workers free plan. The app calls Render first; when Render is down/suspended it retries here.
 // Same device tokens as Render (HMAC with APEX_TOKEN_SECRET), same JSON shapes for the routes it serves:
-// /health, /auth/*, /providers, /chat (text + images, free provider fallback), /voice/styles, /voice/tts, /voice/read.
+// /health, /auth/*, /providers, /chat (text + images, free provider fallback), /voice/styles, /voice/tts, /voice/read,
+// /poems/parse (TXT, DOCX, EPUB, HTML; PDF needs Render).
 // Also /voice/cover ("Sesimle çevir", owner 2026-12-20): passed straight to the APEX Klon Modal app with its own key KLON_YEDEK_KEY.
 // Other long-running work (görevler, dublaj, video, ses klonu eğitimi…) needs Render; those routes answer 503 "fallback_unavailable".
 //
@@ -11,8 +12,9 @@
 
 const VERSION = "yedek-1";
 const KEY_NAMES = ["APEX_TOKEN_SECRET", "APEX_ENROLLMENT_CODE", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
-  "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_SELF_VOICE_ID", "KLON_YEDEK_KEY", "APEX_KLON_URL"];
+  "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_SELF_VOICE_ID", "KLON_YEDEK_KEY", "APEX_KLON_URL", "APEX_VOICE_URL"];
 const KLON_URL = "https://fatihkoc7--apex-klon-web.us-east.modal.run";   // same default as server/src/proclone.ts
+const VOICE_URL = "https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run";   // APEX Ses (server/src/ownvoice.ts)
 export const COVER_STYLES = ["auto", "dogal", "fikret", "kiper"];
 
 export const SYSTEM_PROMPT =
@@ -207,6 +209,115 @@ async function openaiTts(k, text) {
 }
 const audio = (buf, voice) => new Response(buf, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store", "x-apex-voice": voice, "x-apex-server": "cloudflare" } });
 
+/** The owner's own cloned voice (APEX Ses on Modal), same call as server/src/ownvoice.ts speakOwn. */
+async function speakOwn(k, text, timeoutMs, style) {
+  const r = await fetch((k.APEX_VOICE_URL || VOICE_URL).replace(/\/+$/, "") + "/speak", {
+    method: "POST", headers: { authorization: `Bearer ${k.KLON_YEDEK_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ text: text.slice(0, 1500), format: "mp3", ...(style ? { style } : {}) }), signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!r.ok) throw Object.assign(new Error("own voice " + r.status), { status: r.status });
+  return r.arrayBuffer();
+}
+
+// ---- poem files (port of server/src/poemfile.ts; no PDF here) --------------------
+async function unzip(buf, want) {
+  const u8 = new Uint8Array(buf), dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = {};
+  let e = u8.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("zip");
+  let p = dv.getUint32(e + 16, true);
+  const n = dv.getUint16(e + 10, true);
+  for (let i = 0; i < n; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + xl + cl;
+    if (!want(name)) continue;
+    const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    const data = u8.subarray(start, start + csize);
+    if (method === 0) out[name] = dec.decode(data);
+    else if (method === 8) out[name] = dec.decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+  }
+  return out;
+}
+const unxml = t => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;|&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+const htmlToText = h => unxml(h.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>/gi, "\n")
+  .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n").replace(/<h[1-6][^>]*>/gi, "\n\n").replace(/<[^>]+>/g, ""));
+async function poemFileText(buf, name, mime) {
+  const bad = m => Object.assign(new Error(m), { status: 400, code: "bad_file" });
+  if (/pdf/i.test(mime) || /\.pdf$/i.test(name))
+    throw Object.assign(new Error("PDF şu an okunamıyor (yedek sunucu). TXT, Word veya EPUB seç; PDF Render açılınca yine okunur."), { status: 503, code: "fallback_unavailable" });
+  if (/wordprocessingml|msword/i.test(mime) || /\.docx$/i.test(name)) {
+    const f = await unzip(buf, n => n === "word/document.xml").catch(() => { throw bad("Word dosyası açılamadı"); });
+    if (!f["word/document.xml"]) throw bad("Word dosyasında metin yok");
+    return unxml(f["word/document.xml"].replace(/<w:br[^>]*\/>/g, "\n").replace(/<w:tab[^>]*\/>/g, " ").replace(/<\/w:p>/g, "\n").replace(/<[^>]+>/g, ""));
+  }
+  if (/epub/i.test(mime) || /\.epub$/i.test(name)) {
+    const f = await unzip(buf, n => /\.(opf|x?html?|xml)$/i.test(n)).catch(() => { throw bad("EPUB açılamadı"); });
+    const container = f["META-INF/container.xml"] || "";
+    const opfPath = /full-path="([^"]+)"/.exec(container)?.[1] ?? Object.keys(f).find(n => n.endsWith(".opf")) ?? "";
+    const opf = f[opfPath] || "", dir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
+    const man = new Map();
+    for (const m of opf.matchAll(/<item\b[^>]*>/g)) {
+      const id = /\bid="([^"]+)"/.exec(m[0])?.[1], href = /\bhref="([^"]+)"/.exec(m[0])?.[1];
+      if (id && href) man.set(id, dir + decodeURIComponent(href));
+    }
+    let order = [...opf.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g)].map(m => man.get(m[1])).filter(Boolean);
+    if (!order.length) order = Object.keys(f).filter(n => /\.x?html?$/i.test(n)).sort();
+    const t = order.map(n => htmlToText(f[n] || "")).join("\n\n\n");
+    if (!t.trim()) throw bad("EPUB'da metin yok");
+    return t;
+  }
+  const u = new TextDecoder("utf-8").decode(buf);
+  if (!u.includes("\uFFFD")) return u.replace(/^\uFEFF/, "");
+  try { return new TextDecoder("windows-1254").decode(buf); } catch { return u; }
+}
+const SEPARATOR = /^\s*(\*\s*\*\s*\*|\*{3,}|-{3,}|_{3,}|~{3,}|={3,}|•\s*•\s*•)\s*$/;
+const CATEGORY = /^\s*(?:#{1,3}\s+|(?:kategori|bölüm)\s*:\s*)(.+)$/i;
+const POET = /^\s*(?:(?:şair|yazar|şâir)\s*:\s*|[—–-]\s+)(.{2,60})$/i;
+const PAGE_NO = /^\s*(?:sayfa\s*)?\d{1,4}\s*$/i;
+const up = t => t.toLocaleUpperCase("tr-TR"), low = t => t.toLocaleLowerCase("tr-TR");
+const isCapsTitle = l => { const t = l.trim(); return t.length >= 2 && t.length <= 60 && /\p{L}{2}/u.test(t) && t === up(t) && t !== low(t); };
+const isTitle = (l, next) => { const t = l.trim(); if (!t || t.length > 60 || /[,;:]$/.test(t)) return false;
+  return next === undefined || next.trim() === "" || (t === up(t) && /\p{L}/u.test(t)); };
+export function splitPoems(text, defaultCategory = "Dosyadan") {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").map(l => l.replace(/\s+$/, "")).filter(l => !PAGE_NO.test(l));
+  const blocks = [];
+  let category = defaultCategory, cur = [], blank = 0;
+  const flush = () => { while (cur.length && !cur[cur.length - 1].trim()) cur.pop(); if (cur.some(l => l.trim())) blocks.push({ category, lines: cur }); cur = []; };
+  for (const line of lines) {
+    const cat = CATEGORY.exec(line);
+    if (cat) { flush(); category = cat[1].trim().slice(0, 40) || defaultCategory; blank = 0; continue; }
+    if (SEPARATOR.test(line)) { flush(); blank = 0; continue; }
+    if (!line.trim()) { blank++; if (blank >= 2) { flush(); blank = 0; } else if (cur.length) cur.push(""); continue; }
+    if (cur.length && !cur[cur.length - 1].trim() && isCapsTitle(line)) flush();
+    blank = 0; cur.push(line);
+  }
+  flush();
+  const out = [];
+  let poet = "";
+  for (const b of blocks) {
+    const ls = b.lines.slice();
+    while (ls.length && !ls[0].trim()) ls.shift();
+    const nonEmpty = ls.filter(l => l.trim());
+    if (nonEmpty.length === 1 && POET.test(nonEmpty[0])) { poet = POET.exec(nonEmpty[0])[1].trim(); continue; }
+    let title = "";
+    if (ls.length > 1 && isTitle(ls[0], ls[1])) { title = ls.shift().trim(); while (ls.length && !ls[0].trim()) ls.shift(); }
+    let blockPoet = "";
+    for (let i = ls.length - 1; i >= 0; i--) {
+      const m = POET.exec(ls[i]);
+      if (m && (i === ls.length - 1 || i === 0)) { blockPoet = m[1].trim(); ls.splice(i, 1); break; }
+    }
+    const body = ls.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (body.split("\n").filter(l => l.trim()).length < 2) continue;
+    if (!title) title = body.split("\n")[0].trim().slice(0, 50);
+    out.push({ title, poet: blockPoet || poet || "Bilinmiyor", category: b.category, text: body });
+    if (out.length >= 20000) break;
+  }
+  return out;
+}
+
 // ---- routes --------------------------------------------------------------------
 const NOT_HERE = () => json({ error: "Bu özellik şu an yedek sunucuda (Cloudflare) yok; Render açılınca yine çalışır.", code: "fallback_unavailable" }, 503);
 
@@ -217,7 +328,8 @@ export default {
     const configured = PROVIDERS.filter(p => k[p.key]).map(p => p.id);
     if (method === "GET" && (path === "/" || path === "/health"))
       return json({ ok: true, service: "APEX", version: VERSION, server: "cloudflare", fallback: true, providersConfigured: configured.length,
-        providers: configured, enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE), tokensAccepted: Boolean(await signingSecret(k)) });
+        providers: configured, enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE), tokensAccepted: Boolean(await signingSecret(k)),
+        voiceClone: Boolean(k.KLON_YEDEK_KEY) });
     if (method === "GET" && path === "/auth/status") return json({ enrollmentConfigured: Boolean(k.APEX_ENROLLMENT_CODE) });
     if (method === "POST" && path === "/auth/enroll") {
       const b = await request.json().catch(() => ({}));
@@ -258,9 +370,25 @@ export default {
         try { return audio(await speakStyled(k, text, style, path === "/voice/read" && b?.style !== "duz"), "style:" + style.key); }
         catch { /* falls back below */ }
       }
-      if (path === "/voice/read") return json({ error: "Kendi ses klonun ayarlı değil", code: "own_voice_off" }, 503);
+      // His own cloned voice (APEX Ses), as on Render: a poem waits for a cold GPU; a reply waits at most 7 s.
+      if (k.KLON_YEDEK_KEY) {
+        try { return audio(await speakOwn(k, text, path === "/voice/read" ? 240_000 : 7_000, path === "/voice/read" ? "siir" : ""), "own"); }
+        catch (e) { console.log("own_voice_failed", e?.status || "timeout"); }
+      }
+      if (path === "/voice/read") return json({ error: "Ses klonun şu an yanıt vermiyor, biraz sonra tekrar dene", code: "own_voice_failed" }, 503);
       if (k.OPENAI_API_KEY) { try { return audio(await openaiTts(k, text), "openai"); } catch { /* below */ } }
       return json({ error: "Ses şu an üretilemedi", code: "tts_failed" }, 502);
+    }
+    if (method === "POST" && path === "/poems/parse") {
+      const buf = await request.arrayBuffer();
+      if (!buf.byteLength) return json({ error: "Dosya boş", code: "empty" }, 400);
+      let name = ""; try { name = decodeURIComponent(request.headers.get("x-apex-name") || ""); } catch { /* plain */ }
+      const mime = String(request.headers.get("content-type") || "").split(";")[0].trim();
+      try {
+        const poems = splitPoems(await poemFileText(buf, name, mime), name.replace(/\.[^.]+$/, "").trim().slice(0, 40) || "Dosyadan");
+        if (!poems.length) return json({ error: "Dosyada şiir bulunamadı", code: "no_poems" }, 422);
+        return json({ poems });
+      } catch (e) { return json({ error: e?.status ? e.message : "Dosya okunamadı", code: e?.code || "bad_file" }, e?.status || 400); }
     }
     // "Sesimle çevir" (owner 2026-12-20): same shapes as Render's /voice/cover; the Modal job does the work.
     if (path === "/voice/cover" || path.startsWith("/voice/cover/")) {
@@ -278,10 +406,16 @@ export default {
           body, signal: AbortSignal.timeout(180_000) }).catch(() => null);
         if (!r) return json({ error: "Ses klonu yanıt vermedi", code: "clone_timeout" }, 504);
         if (r.status === 409) return json({ error: "Ses klonun henüz eğitilmedi", code: "clone_not_trained" }, 409);
+        console.log("cover_start", r.status, style);
         if (!r.ok) return json({ error: `Ses klonu HTTP ${r.status}`, code: "clone_failed" }, 502);
         const id = String((await r.json().catch(() => ({})))?.id || "");
         if (!/^fc-[A-Za-z0-9]+$/.test(id)) return json({ error: "Ses klonu iş kimliği vermedi", code: "clone_failed" }, 502);
         return json({ id }, 202);
+      }
+      const cancel = /^\/voice\/cover\/(fc-[A-Za-z0-9]{1,64})\/cancel$/.exec(path);
+      if (method === "POST" && cancel) {
+        const r = await fetch(`${klon}/cover/cancel?id=${cancel[1]}`, { method: "POST", headers: kh, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+        return json({ ok: Boolean(r?.ok) });
       }
       const id = path.slice("/voice/cover/".length);
       if (method !== "GET" || !/^fc-[A-Za-z0-9]{1,64}$/.test(id)) return json({ error: "İş bulunamadı", code: "not_found" }, 404);

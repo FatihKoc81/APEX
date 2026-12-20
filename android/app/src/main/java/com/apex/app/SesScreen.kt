@@ -73,7 +73,9 @@ fun SesSheet(onDismiss: () -> Unit) {
     // One-time choice: back to auto as soon as a file is sent.
     var style by remember { mutableStateOf(SesStyle.AUTO) }
     val works by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(CoverWorker.TAG) }.collectAsState(initial = emptyList())
+    var hidden by remember { mutableStateOf(CoverWorker.hidden(context)) }
     val mine = works.filter { w -> w.tags.any { it.startsWith(CoverWorker.TAG + ":file:") } }
+        .filter { w -> w.tags.first { it.startsWith(CoverWorker.TAG + ":file:") }.removePrefix(CoverWorker.TAG + ":") !in hidden }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
@@ -135,7 +137,8 @@ fun SesSheet(onDismiss: () -> Unit) {
                 val used = SesStyle.usedLabel(context, fullKey)?.let { " · $it" } ?: ""
                 val label = when (w.state) {
                     WorkInfo.State.SUCCEEDED -> "Kaydedildi: Müzik/APEX/Sesim (MP3)$used"
-                    WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> "Hazırlanamadı"
+                    WorkInfo.State.FAILED -> "Hazırlanamadı"
+                    WorkInfo.State.CANCELLED -> "Durduruldu"
                     else -> "Hazırlanıyor…$used"
                 }
                 Row(Modifier.fillMaxWidth().background(ApexCanvas, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -144,6 +147,21 @@ fun SesSheet(onDismiss: () -> Unit) {
                         Text(title, color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = when (w.state) {
                             WorkInfo.State.SUCCEEDED -> Color(0xFF7BE495); WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> ErrorRed; else -> TextMuted })
+                    }
+                    // Owner 2026-12-20: "Sil ve durdur seçeneği yok".
+                    if (!w.state.isFinished) {
+                        Spacer(Modifier.width(6.dp))
+                        StyleChip("Durdur", selected = false, modifier = Modifier.width(72.dp)) {
+                            CoverWorker.stop(context, fullKey)
+                            Toast.makeText(context, "“$title” durduruldu", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    StyleChip("Sil", selected = false, modifier = Modifier.width(52.dp)) {
+                        CoverWorker.remove(context, fullKey)
+                        hidden = CoverWorker.hidden(context)
+                        Toast.makeText(context, if (w.state == WorkInfo.State.SUCCEEDED) "Listeden silindi; MP3 Müzik/APEX/Sesim'de duruyor" else "“$title” silindi",
+                            Toast.LENGTH_SHORT).show()
                     }
                 }
             }

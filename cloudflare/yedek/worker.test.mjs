@@ -110,3 +110,40 @@ test("Sesimle çevir goes to APEX Klon with the yedek key, style kept", async ()
     assert.equal((await call(env, "/voice/cover/kotu", { headers: h })).status, 404);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("poems/parse splits TXT and DOCX; PDF is left to Render", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET };
+  const h = { authorization: "Bearer " + renderToken("dev1") };
+  const txt = "# Aşk\n\nSEVDA\n\nbir dize\niki dize\n\n— Ahmet\n\n***\n\nGECE\n\nüç dize\ndört dize\n";
+  const r = await call(env, "/poems/parse", { method: "POST", headers: { ...h, "content-type": "text/plain", "x-apex-name": "kitap.txt" }, body: txt });
+  assert.equal(r.status, 200);
+  const { poems } = await r.json();
+  assert.equal(poems.length, 2); assert.equal(poems[0].title, "SEVDA"); assert.equal(poems[0].poet, "Ahmet"); assert.equal(poems[0].category, "Aşk");
+  const dir = mkdtempSync(join(tmpdir(), "docx-"));
+  writeFileSync(join(dir, "document.xml"), "<w:document><w:body><w:p><w:r><w:t>BAŞLIK</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>ilk dize</w:t></w:r></w:p><w:p><w:r><w:t>ikinci dize</w:t></w:r></w:p></w:body></w:document>");
+  execFileSync("python3", ["-c", `import zipfile;z=zipfile.ZipFile('${dir}/a.docx','w',zipfile.ZIP_DEFLATED);z.write('${dir}/document.xml','word/document.xml');z.close()`]);
+  const docx = (await import("node:fs")).readFileSync(join(dir, "a.docx"));
+  const d = await call(env, "/poems/parse", { method: "POST", headers: { ...h, "x-apex-name": "a.docx" }, body: docx });
+  assert.equal(d.status, 200);
+  const dp = (await d.json()).poems;
+  assert.equal(dp[0].title, "BAŞLIK"); assert.match(dp[0].text, /ikinci dize/);
+  assert.equal((await call(env, "/poems/parse", { method: "POST", headers: { ...h, "x-apex-name": "a.pdf" }, body: "x" })).status, 503);
+});
+
+test("poem reading uses his own voice; a cover job can be cancelled", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, KLON_YEDEK_KEY: "ky" };
+  const h = { authorization: "Bearer " + renderToken("dev1") };
+  const seen = {};
+  globalThis.fetch = async (u, init = {}) => {
+    u = String(u);
+    if (u.endsWith("/speak")) { seen.speak = JSON.parse(init.body); seen.auth = init.headers.authorization; return new Response("ID3own"); }
+    if (u.includes("/cover/cancel")) { seen.cancel = u; return Response.json({ ok: true }); }
+    throw new Error("unexpected " + u);
+  };
+  try {
+    const r = await call(env, "/voice/read", { method: "POST", headers: h, body: JSON.stringify({ text: "bir\niki" }) });
+    assert.equal(r.status, 200); assert.equal(r.headers.get("x-apex-voice"), "own"); assert.equal(seen.speak.style, "siir"); assert.equal(seen.auth, "Bearer ky");
+    const c = await call(env, "/voice/cover/fc-X1/cancel", { method: "POST", headers: h });
+    assert.equal((await c.json()).ok, true); assert.match(seen.cancel, /id=fc-X1$/);
+  } finally { globalThis.fetch = realFetch; }
+});

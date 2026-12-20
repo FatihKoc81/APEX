@@ -127,6 +127,14 @@ export async function startCover(audio: Buffer, style = "auto"): Promise<string>
   return id;
 }
 
+/** Owner 2026-12-20 ("Sil ve durdur"): stops the Modal job too. Best effort. */
+export async function cancelCover(id: string): Promise<boolean> {
+  if (!cloneConfigured()) return false;
+  const r = await fetch(`${cloneUrl()}/cover/cancel?id=${encodeURIComponent(id)}`, { method: "POST", headers: auth(), signal: AbortSignal.timeout(30_000) })
+    .catch(() => null);
+  return Boolean(r?.ok);
+}
+
 /** null while running, the MP3 (and the style used, when the job had one) when ready. */
 export async function coverResult(id: string): Promise<{ mp3: Buffer; style: string; auto: boolean } | null> {
   if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Ses klonu ayarlı değil");

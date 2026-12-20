@@ -25,7 +25,7 @@ import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
 import { DUB_ID_RE, DubError, dubConfigured, dubStatus, cancelDub, dropDubVideo, dubVideoStream, startDub } from "./dubbing.js";
 import { POEM_FILE_MAX_MB, PoemFileError, parsePoemFile } from "./poemfile.js";
 import { OwnVoiceError, ownVoiceConfigured, speakOwn, syncOwnVoice, warmOwnVoice } from "./ownvoice.js";
-import { CloneError, cloneConfigured, cloneStatus, convertWithClone, coverResult, coverStyle, startCover, syncProClone } from "./proclone.js";
+import { CloneError, cloneConfigured, cloneStatus, convertWithClone, cancelCover, coverResult, coverStyle, startCover, syncProClone } from "./proclone.js";
 import { addSample, deleteSample, generateToneSamples, importAllVoices, listSamples, markSample, materialAudio, materialList, pushToEleven } from "./voicelib.js";
 import { listVoiceStyles, speakStyled, styleOf, voiceStylesConfigured } from "./voicestyles.js";
 import { addVoiceRef, ensureSelfVoice, issueVoiceLink, listVoiceRefs, peekVoiceLink, voiceRefAudio, ownerFace, selfVoiceAudio, selfVoiceKey, selfVoiceMeta, syncSelfVoice, useVoiceLink } from "./selfvoice.js";
@@ -668,6 +668,11 @@ export function createApp() {
         return res.status(500).json({ error: "Beklenmeyen sunucu hatası", code: "internal" });
       }
     });
+  app.post("/voice/cover/:id/cancel", requireDevice, async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^fc-[A-Za-z0-9]{1,64}$/.test(id)) return res.status(404).json({ error: "İş bulunamadı", code: "not_found" });
+    return res.json({ ok: await cancelCover(id) });
+  });
   app.get("/voice/cover/:id", requireDevice, async (req, res) => {
     const id = String(req.params.id);
     if (!/^fc-[A-Za-z0-9]{1,64}$/.test(id)) return res.status(404).json({ error: "İş bulunamadı", code: "not_found" });

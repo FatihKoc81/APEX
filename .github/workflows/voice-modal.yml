@@ -28,6 +28,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q "modal>=1.1,<2"
+      - name: Yedek sunucu anahtarı (apex-klon-yedek)
+        # clone-modal.yml ile aynı: Cloudflare yedek Worker'ının Modal anahtarı, MODAL_TOKEN_SECRET'tan türetilir.
+        run: |
+          K=$(printf 'apex-klon-yedek:%s' "$MODAL_TOKEN_SECRET" | sha256sum | cut -c1-64)
+          echo "::add-mask::$K"
+          modal secret create apex-klon-yedek "KLON_YEDEK_KEY=$K" --force > /dev/null
       - name: Kur (modal deploy)
         run: |
           modal deploy modal/voice_app.py 2>&1 | tee deploy.log

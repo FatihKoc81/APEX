@@ -29,6 +29,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q "modal>=1.1,<2"
+      - name: Yedek sunucu anahtarı (apex-klon-yedek)
+        # Cloudflare yedek Worker'ının Modal anahtarı (sahip 2026-12-20). MODAL_TOKEN_SECRET'tan türetilir; cloudflare-yedek.yml
+        # aynı değeri şifreleyip Worker'a verir. Değer günlüğe yazılmaz.
+        run: |
+          K=$(printf 'apex-klon-yedek:%s' "$MODAL_TOKEN_SECRET" | sha256sum | cut -c1-64)
+          echo "::add-mask::$K"
+          modal secret create apex-klon-yedek "KLON_YEDEK_KEY=$K" --force > /dev/null
       - name: Kur (modal deploy)
         run: |
           modal deploy modal/clone_app.py 2>&1 | tee deploy.log

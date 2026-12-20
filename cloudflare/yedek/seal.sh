@@ -5,7 +5,7 @@ set -euo pipefail
 PUB="${1:-$(dirname "$0")/anahtar.pub.pem}"
 python3 - > /tmp/keys.json <<'PY'
 import json, os
-names = ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY"]
+names = ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "KLON_YEDEK_KEY"]
 print(json.dumps({n: os.environ[n].strip() for n in names if os.environ.get(n, "").strip()}))
 PY
 KEY=$(openssl rand -hex 32); IV=$(openssl rand -hex 16)

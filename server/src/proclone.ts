@@ -109,9 +109,13 @@ export async function convertWithClone(audio: Buffer, opts: { pitch?: number; ti
 /** Owner 2026-12-15 ("şarkıya bir defa dokunacağım, APEX benim sesimle okuyacak, müziği de şarkıdan alacak, telefona kaydedecek"):
  *  a song (or a poem recitation) the phone fetched goes to Modal, which separates vocals/music (Demucs), converts the vocals with the
  *  trained clone and mixes them over the music. Stateless: the job id is Modal's call id, so a Render restart loses nothing. */
-export async function startCover(audio: Buffer): Promise<string> {
+/** "Sesim" (owner 2026-12-20): auto = the style closest to the source's tone and feeling; or one style for this job only. */
+export const COVER_STYLES = ["auto", "dogal", "fikret", "kiper"] as const;
+export const coverStyle = (v: unknown) => (COVER_STYLES as readonly string[]).includes(String(v)) ? String(v) : "auto";
+
+export async function startCover(audio: Buffer, style = "auto"): Promise<string> {
   if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Ses klonu ayarlı değil");
-  const r = await fetch(`${cloneUrl()}/cover/start`, {
+  const r = await fetch(`${cloneUrl()}/cover/start?style=${coverStyle(style)}`, {
     method: "POST", headers: { ...auth(), "content-type": "application/octet-stream" }, body: new Uint8Array(audio),
     signal: AbortSignal.timeout(180_000),
   }).catch(() => null);
@@ -123,13 +127,13 @@ export async function startCover(audio: Buffer): Promise<string> {
   return id;
 }
 
-/** null while running, the MP3 when ready. */
-export async function coverResult(id: string): Promise<Buffer | null> {
+/** null while running, the MP3 (and the style used, when the job had one) when ready. */
+export async function coverResult(id: string): Promise<{ mp3: Buffer; style: string; auto: boolean } | null> {
   if (!cloneConfigured()) throw new CloneError(503, "clone_off", "Ses klonu ayarlı değil");
   const r = await fetch(`${cloneUrl()}/cover/result?id=${encodeURIComponent(id)}`, { headers: auth(), signal: AbortSignal.timeout(60_000) })
     .catch(() => null);
   if (!r) throw new CloneError(504, "clone_timeout", "Ses klonu yanıt vermedi");
   if (r.status === 202) return null;
   if (!r.ok) throw new CloneError(502, "cover_failed", "Şarkı senin sesinle hazırlanamadı");
-  return Buffer.from(await r.arrayBuffer());
+  return { mp3: Buffer.from(await r.arrayBuffer()), style: r.headers.get("x-apex-style") || "", auto: r.headers.get("x-apex-style-auto") === "1" };
 }

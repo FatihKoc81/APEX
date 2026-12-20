@@ -15,3 +15,4 @@ Owner 2026-12-20: "Render hakkı bitince Cloudflare geçsin, Render yenilenince 
   with the same name override the sealed ones.
 - Deploy: Cloudflare API (script upload with `keep_bindings: ["secret_text"]`, so dashboard secrets stay). Tests:
   `node --test cloudflare/yedek/worker.test.mjs`.
+- Deployed 2026-12-20: minified with terser (`npx terser worker.js --module -c -m`), `SEALED` from run of cloudflare-yedek.yml.

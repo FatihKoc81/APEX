@@ -32,7 +32,7 @@ import kotlinx.coroutines.delay
  * every model one under the other on a translucent dark card. While the list is still loading it says
  * so and asks the server again, instead of an empty menu.
  */
-private val PICKER_ORDER = listOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember")
+private val PICKER_ORDER = listOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "lebrel", "muse_ember")
 /** Owner 2026-12-20: "Muse, deepseek, kimi, Openai ve Amazon Ergo hariç tüm modelleri sil" — also when the backup server answers. */
 private val ALLOWED = PICKER_ORDER.toSet()
 /** Owner 2026-12-20: "Belli belirsiz yuvarlatılmış köşeli dikdörtgen olsun model butonları." */

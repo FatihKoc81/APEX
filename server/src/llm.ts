@@ -62,7 +62,7 @@ const DEFS: Def[] = [
   { id: "heretic", label: "Heretic (sansürsüz)", kind: "openai", keyEnvs: ["HERETIC_API_KEY"], baseUrlEnv: "HERETIC_BASE_URL", modelEnv: "HERETIC_MODEL", defaultModel: "heretic", explicitOnly: true },
   // Lebrel (owner request 2026-11-27): OpenAI-compatible gateway, uncensored DeepSeek V4.1 Flash. Balance $0 → only its
   // free daily window (18:00-22:00 Türkiye) answers. Explicit-only like Heretic: never in auto fallback or agent lanes.
-  { id: "lebrel", label: "Lebrel (sansürsüz)", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
+  { id: "lebrel", label: "DeepSeek V4.1 Sansürsüz", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
   // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
   // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
   { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
@@ -101,14 +101,15 @@ export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
  * configured (gone from the app's model list, auto fallback and agent lanes). Their code and keys stay (Groq's key still
  * serves Whisper speech-to-text, which is not a chat model). APEX_ACTIVE_MODELS=id,id,... overrides the list.
  */
-export const OWNER_ACTIVE_MODELS: ProviderId[] = ["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"];
+// Owner 2026-12-20 (later): "Deepseek sansürsüz modelini de koy." → Lebrel's uncensored DeepSeek V4.1 Flash, pick-only as before.
+export const OWNER_ACTIVE_MODELS: ProviderId[] = ["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember", "lebrel"];
 export function activeModels(): ProviderId[] {
   const raw = env("APEX_ACTIVE_MODELS");
   if (raw?.toLowerCase() === "all") return [...PROVIDER_IDS];
   const list = raw ? raw.toLowerCase().split(",").map(s => s.trim()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
   return list.length ? list : OWNER_ACTIVE_MODELS;
 }
-const REMOVED_NOTE = "kaldırıldı (sahip 2026-12-20: yalnız Muse, DeepSeek, Kimi, OpenAI, Ergo)";
+const REMOVED_NOTE = "kaldırıldı (sahip 2026-12-20: yalnız Muse, DeepSeek, DeepSeek Sansürsüz, Kimi, OpenAI, Ergo)";
 
 export const PICK_ONLY_PROVIDERS = DEFS.filter(d => d.pickOnly).map(d => d.id);
 const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id) && !PICK_ONLY_PROVIDERS.includes(id));

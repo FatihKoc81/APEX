@@ -1055,3 +1055,11 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   the sessions without the owner's token). App: picker shows only those five ids whatever the server sends, asks the server
   again on every open, rows are subtly rounded rectangles (8 dp, faint border). Render must be resumed by the owner for tasks,
   Eklentiler, dubbing etc.
+- 2026-12-20 23:45 (owner: "Web araması butonu Eklentiler ve Skiller olarak yan yana iki buton olsun." / "Deepseek sansürsüz modelini
+  de koy." / "emir verdiğim zaman görüntü de oluşacak … Sisteme bağla."): "+" sheet: the disabled Web araması row became two tiles,
+  Eklentiler (Extensions.kt) and Skiller (`Skills.kt`). `server/src/skills.ts`: GET /skills (no model instructions in the list);
+  an order starting "/<id>" uses the skill: task skills (yeni-uygulama, apk, hata, gelistir, incele) run as tasks and their rules
+  go into the CEO plan and the executor prompt; chat skills (gorsel, belge, ozetle) shape a normal answer. "/gorsel <tarif>"
+  always draws (free engine Cloudflare Flux → Pollinations; "Open yapsın" → OpenAI, paid). Lebrel is active again as
+  "DeepSeek V4.1 Sansürsüz" (pick-only, `lebrel/deepseek-v4.1-flash-uncensored`, free window 18:00-22:00 TRT); picking it no
+  longer sends pictures to the unfiltered SDXL path (only an active Heretic lane would, and Heretic is removed).

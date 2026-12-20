@@ -438,6 +438,7 @@ fun ApexHome() {
     var webSearchEnabled by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var extensionsOpen by remember { mutableStateOf(false) }
+    var skillsOpen by remember { mutableStateOf(false) }
     var projectInfoOpen by remember { mutableStateOf(false) }
     var liveVoice by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -1692,6 +1693,11 @@ fun ApexHome() {
                 dismissButton = { TextButton(onClick = { enrollmentOpen = false }, enabled = !enrollmentBusy) { Text("İPTAL") } }
             )
         }
+        if (skillsOpen) {
+            SkillsDialog(activity, deviceToken, onEnroll = { skillsOpen = false; enrollmentOpen = true },
+                onPick = { s -> skillsOpen = false; command = s.prefill + command.removePrefix(s.prefill) },
+                onDismiss = { skillsOpen = false })
+        }
         if (extensionsOpen) {
             ExtensionsDialog(activity, deviceToken, onEnroll = { extensionsOpen = false; enrollmentOpen = true }, onDismiss = { extensionsOpen = false })
         }
@@ -2113,7 +2119,20 @@ fun ApexHome() {
                             }
                         }
                         SheetRow(Icons.Outlined.Inventory2, "Projeye ekle", "Henüz bağlı proje yok") { addExpanded = false; projectInfoOpen = true }
-                        SheetRow(Icons.Outlined.Language, "Web araması", "Yakında • sunucu tarafı arama henüz yok", enabled = false) {}
+                        // Owner 2026-12-20: "Web araması butonu Eklentiler ve Skiller olarak yan yana iki buton olsun."
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(Triple("Eklentiler", Icons.Default.Extension, 0), Triple("Skiller", Icons.Default.AutoAwesome, 1)).forEach { (title, icon, which) ->
+                                Surface(
+                                    modifier = Modifier.weight(1f).height(76.dp), color = ApexCanvas, shape = RoundedCornerShape(20.dp),
+                                    onClick = { addExpanded = false; if (which == 0) extensionsOpen = true else skillsOpen = true }
+                                ) {
+                                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                        Icon(icon, contentDescription = null, tint = TextMain, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.width(10.dp)); Text(title, color = TextMain, fontSize = 15.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

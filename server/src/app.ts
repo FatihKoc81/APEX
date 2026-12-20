@@ -10,16 +10,17 @@ import { providerStatus } from "./providers.js";
 import { orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
 import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
+import { listSkills, skillFor } from "./skills.js";
 import { ConnectorError, connectorConnectUrl, disconnectConnector, listConnectors } from "./connectors.js";
 import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
-import { generateImage, imagePlan, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
+import { generateImage, imagePlan, wantsOpenAI, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
 import { FilmError, getJob, startPrepare } from "./filmscript.js";
 import { getLibraryScript, listLibrary } from "./filmlib.js";
-import { AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
+import { activeModels, AllProvidersFailedError, chat, EXPLICIT_ONLY_PROVIDERS, PROVIDER_IDS, SYSTEM_PROMPT, providerConfigs, providerHealth, testProviders, type ProviderId } from "./llm.js";
 import { rateLimit } from "./rateLimit.js";
 import { log, sanitizeError } from "./logger.js";
 import { UploadError, openUpload, saveUpload } from "./dubUploads.js";
@@ -117,6 +118,9 @@ export function followUpOrder(messages: { role: string; content: string }[]): st
 }
 
 export function isTaskOrder(text: string): boolean {
+  // Skiller (owner 2026-12-20): "/apk ARENA" runs as a task; chat skills ("/ozetle …") stay a normal answer.
+  const skill = skillFor(text);
+  if (skill) return skill.task;
   const t = text.toLocaleLowerCase("tr").trim();
   if (!t || /\?\s*$/.test(t) || /^(\/görev)/.test(t)) return false;
   // Owner 2026-12-12: "Görevi Kimi yönetsin. Ergoya yazdırsın kodu" — naming who leads / who writes the code is an order.
@@ -210,6 +214,7 @@ export function createApp() {
     return res.status(201).json(enrolled);
   });
   // Eklentiler (owner 2026-12-20): one list of services APEX can use, GitHub first.
+  app.get("/skills", requireDevice, (_req, res) => res.json({ skills: listSkills() }));
   app.get("/connectors", requireDevice, (_req, res) => res.json({ connectors: listConnectors() }));
   app.post("/connectors/:id/connect", requireDevice, rateLimit({ name: "connector-connect", windowMs: 10 * 60_000, max: 10, key: deviceKey }), (req, res) => {
     try { res.json({ url: connectorConnectUrl(String(req.params.id)) }); }
@@ -317,11 +322,17 @@ export function createApp() {
       }
       const followUp = !voice && !isTaskOrder(order) ? followUpOrder(body.messages) : null;
       const taskOrder = isTaskOrder(order) || !!followUp;
-      const plan = !body.voice && !images.length && !taskOrder ? imagePlan(body.messages) : null;
+      // Skill "Görsel oluştur" (owner 2026-12-20: "emir verdiğim zaman görüntü de oluşacak"): "/gorsel <tarif>" always draws.
+      const drawAsked = skillFor(order)?.id === "gorsel" ? order.trim().replace(/^\/gorsel\s*/i, "") : "";
+      const plan = !body.voice && !images.length && !taskOrder
+        ? (drawAsked ? { request: drawAsked, requests: [drawAsked], engine: wantsOpenAI(drawAsked) ? "openai" as const : "free" as const } : imagePlan(body.messages))
+        : null;
       if (plan) {
         const t0 = Date.now();
         try {
-          const uncensored = EXPLICIT_ONLY_PROVIDERS.includes(body.provider as ProviderId);
+          // Owner 2026-12-20 removed Heretic; picking "DeepSeek V4.1 Sansürsüz" (Lebrel) changes the chat model only, pictures
+          // keep the normal filtered engines. The unfiltered SDXL path stays reachable only through an active Heretic lane.
+          const uncensored = body.provider === "heretic" && EXPLICIT_ONLY_PROVIDERS.includes("heretic") && activeModels().includes("heretic");
           const img = await generateImage(plan.requests, plan.engine, (req as any).requestId,
             // Lebrel writes the prompt when it is there: fast and uncensored (Heretic may still be waking up).
             { uncensored, promptProvider: uncensored ? (providerConfigs().find(c => c.id === "lebrel")?.configured ? "lebrel" : body.provider) : undefined });
@@ -354,7 +365,7 @@ export function createApp() {
         messages, attachments: images, provider, strict: body.strict, requestId: (req as any).requestId,
         ...(voice ? { system: VOICE_SYSTEM_PROMPT, maxTokens: 400, timeoutMs: 20_000 }
           : screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 }
-          : { system: SYSTEM_PROMPT + FILE_PROMPT }),
+          : { system: SYSTEM_PROMPT + FILE_PROMPT + (skillFor(order) ? " " + skillFor(order)!.instructions : "") }),
       });
       if (voice || screen) return res.json({ ...result, files: [] });
       // Files the model wrote as ```dosya:name blocks become downloadable files.

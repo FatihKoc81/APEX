@@ -148,6 +148,12 @@ test("owner 2026-12-20: only Muse, DeepSeek, Kimi, OpenAI and Ergo remain; every
     assert.equal(hierarchy.executorCandidates(configured)[0], "amazon_ergo");
     for (const a of hierarchy.ALL_AGENTS) for (const p of hierarchy.candidatesFor(a, configured))
       assert.ok(["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"].includes(p), `${a.id} uses ${p}`);
+    process.env.LEBREL_API_KEY = "l";
+    const lebrel = llm.providerConfigs().find(c => c.id === "lebrel")!;
+    assert.equal(lebrel.configured, true, "owner: 'Deepseek sansürsüz modelini de koy'");
+    assert.equal(lebrel.label, "DeepSeek V4.1 Sansürsüz");
+    assert.ok(!llm.providerOrder().includes("lebrel"), "uncensored model only when picked");
+    delete process.env.LEBREL_API_KEY;
     process.env.APEX_ACTIVE_MODELS = "openai,groq";
     assert.deepEqual(llm.providerConfigs().filter(c => c.configured).map(c => c.id).sort(), ["groq", "openai"]);
   } finally { if (saved === undefined) delete process.env.APEX_ACTIVE_MODELS; else process.env.APEX_ACTIVE_MODELS = saved; }
@@ -1666,4 +1672,50 @@ test("removed models are not listed by GET /providers", async () => {
     const ids = ((await (await fetch(`${base}/providers`, { headers: { authorization: `Bearer ${token}` } })).json()) as any[]).map(p => p.provider);
     assert.deepEqual(ids.sort(), ["kimi", "openai"]);
   } finally { process.env.APEX_ACTIVE_MODELS = saved; }
+});
+
+test("Skiller: the list has no model instructions; a task skill runs as a task, a chat skill gets its rules", async () => {
+  const token = await enroll();
+  const body = await (await fetch(`${base}/skills`, { headers: { authorization: `Bearer ${token}` } })).json();
+  const ids = body.skills.map((s: any) => s.id);
+  assert.ok(ids.includes("apk") && ids.includes("yeni-uygulama") && ids.includes("ozetle"));
+  assert.ok(body.skills.every((s: any) => !("instructions" in s) && s.prefill.startsWith("/")));
+  const { isTaskOrder } = await import("../src/app.js");
+  assert.equal(isTaskOrder("/apk ARENA"), true);
+  assert.equal(isTaskOrder("/ozetle bu metni kısalt: ..."), false);
+  assert.equal(isTaskOrder("/bilinmeyen bir şey"), false);
+  process.env.OPENAI_API_KEY = "k";
+  let system = "";
+  llm.transport.call = async (_cfg, input) => { system = input.system; return { text: "Ana fikir.", model: "m" }; };
+  const r = await post("/chat", token, { messages: [{ role: "user", content: "/ozetle Uzun bir metin." }] });
+  assert.equal(r.status, 200);
+  assert.match(system, /SKILL ozetle/);
+});
+
+test("Görsel skill draws on the free engine; picking DeepSeek Sansürsüz never opens the unfiltered picture path", async () => {
+  process.env.OPENAI_API_KEY = "k"; process.env.LEBREL_API_KEY = "lk"; process.env.HERETIC_API_KEY = "hk";
+  process.env.APEX_IMAGE_URL = "https://x--apex-image-imagegen-web.us-east.modal.run/";
+  const token = await enroll();
+  llm.transport.call = async () => ({ text: "a cat on a sofa", model: "m" });
+  const realFetch = globalThis.fetch;
+  const hits: string[] = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.startsWith(base)) return realFetch(url, init);
+    hits.push(u);
+    if (u.startsWith("https://image.pollinations.ai/prompt/")) return new Response(new Uint8Array([0xff, 0xd8, 0xff, 1, 2]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const r1 = await post("/chat", token, { messages: [{ role: "user", content: "/gorsel koltukta bir kedi" }] });
+    assert.equal(r1.status, 200);
+    assert.equal((await r1.json()).provider, "pollinations");
+    const r2 = await post("/chat", token, { provider: "lebrel", messages: [{ role: "user", content: "kedi resmi çiz" }] });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).provider, "pollinations");
+    assert.ok(!hits.some(h => h.includes("modal.run")), "no unfiltered SDXL call");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.LEBREL_API_KEY; delete process.env.HERETIC_API_KEY; delete process.env.APEX_IMAGE_URL;
+  }
 });

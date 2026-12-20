@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -32,15 +33,19 @@ import kotlinx.coroutines.delay
  * so and asks the server again, instead of an empty menu.
  */
 private val PICKER_ORDER = listOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember")
+/** Owner 2026-12-20: "Muse, deepseek, kimi, Openai ve Amazon Ergo hariç tüm modelleri sil" — also when the backup server answers. */
+private val ALLOWED = PICKER_ORDER.toSet()
+/** Owner 2026-12-20: "Belli belirsiz yuvarlatılmış köşeli dikdörtgen olsun model butonları." */
+private val ROW_SHAPE = RoundedCornerShape(8.dp)
 
 @Composable
 fun ModelListPopup(providers: List<ProviderInfo>, selected: String, onRetry: () -> Unit, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     // Owner 2026-12-13: "Sıralama Kimi, Ergo, Claude, OpenAI olsun" — those four first, the rest after in server order.
     // Owner 2026-12-20: only Kimi, Ergo, OpenAI, DeepSeek V4.1 and Muse Ember 1.1 remain (the server hides the rest).
-    val ready = providers.filter { it.configured }.sortedBy { PICKER_ORDER.indexOf(it.id).let { i -> if (i < 0) PICKER_ORDER.size else i } }
+    val ready = providers.filter { it.configured && it.id in ALLOWED }.sortedBy { PICKER_ORDER.indexOf(it.id).let { i -> if (i < 0) PICKER_ORDER.size else i } }
     var waited by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (ready.isEmpty()) onRetry()
+        onRetry()   // always ask again on open, so a changed server list shows at once
         delay(8_000); waited = true
     }
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
@@ -49,7 +54,8 @@ fun ModelListPopup(providers: List<ProviderInfo>, selected: String, onRetry: () 
             Modifier.widthIn(min = 260.dp, max = 330.dp).heightIn(max = maxH)
                 .background(Color(0xFF1B1B1B).copy(alpha = 0.78f), RoundedCornerShape(18.dp))
                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-                .verticalScroll(rememberScrollState()).padding(vertical = 6.dp)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ModelRow("Otomatik", "En hızlı çalışan, sorun olursa yedeğe geçer", selected == "auto", true) { onPick("auto") }
             ready.forEach { p ->
@@ -67,9 +73,11 @@ fun ModelListPopup(providers: List<ProviderInfo>, selected: String, onRetry: () 
 @Composable
 private fun ModelRow(title: String, sub: String, checked: Boolean, healthy: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .background(if (checked) Color.White.copy(alpha = 0.08f) else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(ROW_SHAPE)
+            .background(Color.White.copy(alpha = if (checked) 0.12f else 0.05f), ROW_SHAPE)
+            .border(1.dp, Color.White.copy(alpha = if (checked) 0.22f else 0.09f), ROW_SHAPE)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {

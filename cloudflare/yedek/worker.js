@@ -10,8 +10,8 @@
 // cloudflare/yedek/anahtar.pub.pem; SEALED_KEY (secret) is the private key. A secret set in the Cloudflare dashboard
 // with the same name (e.g. APEX_TOKEN_SECRET, GEMINI_API_KEY) always wins.
 
-const VERSION = "yedek-1";
-const KEY_NAMES = ["APEX_TOKEN_SECRET", "APEX_ENROLLMENT_CODE", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
+const VERSION = "yedek-2";
+const KEY_NAMES = ["APEX_TOKEN_SECRET", "APEX_ENROLLMENT_CODE", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "KIMI_API_KEY", "EVREN_API_KEY",
   "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_SELF_VOICE_ID", "KLON_YEDEK_KEY", "APEX_KLON_URL", "APEX_VOICE_URL"];
 const KLON_URL = "https://fatihkoc7--apex-klon-web.us-east.modal.run";   // same default as server/src/proclone.ts
 const VOICE_URL = "https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run";   // APEX Ses (server/src/ownvoice.ts)
@@ -23,15 +23,20 @@ export const SYSTEM_PROMPT =
   "Bilmediğin bir şeyi uydurma, emin değilsen söyle. Yapmadığın bir dış işlemi yapılmış gibi anlatma. " +
   "Kullanıcı bir iş isterse ona 'şunu yapın' diye talimat verme; metin, kod veya dosya olarak işi doğrudan kendin yap.";
 
+// Owner 2026-12-20: "Muse, deepseek, kimi, Openai ve Amazon Ergo hariç tüm modelleri sil" — the same five as Render
+// (server/src/llm.ts OWNER_ACTIVE_MODELS), same ids and order: free ones first, then the owner-approved paid Kimi and Ergo.
 export const PROVIDERS = [
-  { id: "gemini", label: "Google Gemini", key: "GEMINI_API_KEY", base: "https://generativelanguage.googleapis.com/v1beta/openai",
-    models: ["gemini-2.5-flash", "gemini-2.5-flash-lite"], vision: true },
-  { id: "groq", label: "Groq", key: "GROQ_API_KEY", base: "https://api.groq.com/openai/v1",
-    models: ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct"], vision: false },
-  { id: "openrouter", label: "OpenRouter", key: "OPENROUTER_API_KEY", base: "https://openrouter.ai/api/v1",
-    models: ["openrouter/free"], vision: true },
   { id: "openai", label: "OpenAI / ChatGPT", key: "OPENAI_API_KEY", base: "https://api.openai.com/v1",
     models: ["gpt-4.1-mini"], vision: true },
+  // DeepSeek V4.1 Flash, free on EVREN (Render's first route; the paid OpenRouter/DeepSeek routes need approval there too).
+  { id: "deepseek_v41", label: "DeepSeek V4.1", key: "EVREN_API_KEY", base: "https://evren-llmapi.ssyz.org.tr/v1",
+    models: ["deepseek-v4.1-flash"], vision: false },
+  { id: "muse_ember", label: "Muse Ember 1.1", key: "OPENROUTER_API_KEY", base: "https://openrouter.ai/api/v1",
+    models: ["meta/muse-ember-1.1:free"], vision: false },
+  { id: "kimi", label: "Kimi K3.1 Pro", key: "KIMI_API_KEY", base: "https://api.moonshot.ai/v1",
+    models: ["kimi-k3.1-pro"], vision: false, extra: { temperature: 1, max_tokens: 16384 } },
+  { id: "amazon_ergo", label: "Amazon Ergo 1.0", key: "OPENROUTER_API_KEY", base: "https://openrouter.ai/api/v1",
+    models: ["amazon/ergo-1.0"], vision: false, extra: { reasoning_effort: "medium", max_tokens: 8192 } },
 ];
 
 export const VOICE_STYLES = [
@@ -132,8 +137,8 @@ function buildMessages(messages, attachments, vision) {
 async function callProvider(p, key, model, messages, signal) {
   const r = await fetch(p.base + "/chat/completions", {
     method: "POST", signal,
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...(p.id === "openrouter" ? { "x-title": "APEX" } : {}) },
-    body: JSON.stringify({ model, messages, max_tokens: 4096 }),
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...(p.base.startsWith("https://openrouter.ai") ? { "x-title": "APEX" } : {}) },
+    body: JSON.stringify({ model, messages, max_tokens: 4096, ...(p.extra || {}) }),
   });
   if (!r.ok) { const t = (await r.text().catch(() => "")).slice(0, 200); const e = new Error(`HTTP ${r.status}`); e.status = r.status; e.modelIssue = /model/i.test(t) && (r.status === 400 || r.status === 404); throw e; }
   const data = await r.json();

@@ -5,7 +5,7 @@ Owner 2026-12-20: "Render hakkı bitince Cloudflare geçsin, Render yenilenince 
 - URL: `https://apex-yedek.fatihkoc7.workers.dev` (Workers free plan).
 - App: `ServerFallback.kt` sends every API call to Render first; on Render's own 502/503/504 (suspended, quota) or no
   connection it retries here, and tries Render again every 5 minutes.
-- Serves: `/health`, `/auth/status|enroll|me`, `/providers`, `/chat` (Gemini → Groq → OpenRouter → OpenAI, images),
+- Serves: `/health`, `/auth/status|enroll|me`, `/providers`, `/chat` (owner 2026-12-20: only OpenAI → DeepSeek V4.1 (EVREN) → Muse Ember 1.1 → Kimi → Amazon Ergo; images on OpenAI),
   `/voice/styles`, `/voice/tts`, `/voice/read` (owner's own ElevenLabs clone, Fikret/Kiper settings; OpenAI TTS fallback).
   Everything else (görevler, dublaj, video, ses klonu, telefon…) answers 503 `fallback_unavailable` — needs Render.
 - Device tokens: same as Render (HMAC). The Worker needs Render's `APEX_TOKEN_SECRET` as a Worker secret (Cloudflare

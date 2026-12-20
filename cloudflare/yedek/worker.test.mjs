@@ -42,16 +42,25 @@ test("enroll issues a token Render would accept", async () => {
 });
 
 test("chat falls back to the next provider and keeps the reply shape", async () => {
-  const env = { APEX_TOKEN_SECRET: SECRET, GEMINI_API_KEY: "g", GROQ_API_KEY: "q" };
-  globalThis.fetch = async (url) => String(url).includes("googleapis")
+  const env = { APEX_TOKEN_SECRET: SECRET, OPENAI_API_KEY: "o", OPENROUTER_API_KEY: "r", GEMINI_API_KEY: "g", GROQ_API_KEY: "q" };
+  const seen = [];
+  globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body).model); return String(url).includes("api.openai.com")
     ? new Response("quota", { status: 429 })
-    : new Response(JSON.stringify({ model: "llama", choices: [{ message: { content: "Merhaba!" } }] }), { status: 200 });
+    : new Response(JSON.stringify({ model: "muse", choices: [{ message: { content: "Merhaba!" } }] }), { status: 200 }); };
   try {
     const r = await call(env, "/chat", { method: "POST", headers: { authorization: "Bearer " + renderToken("d") },
       body: JSON.stringify({ messages: [{ role: "user", content: "selam" }] }) });
     const j = await r.json();
-    assert.equal(r.status, 200); assert.equal(j.reply, "Merhaba!"); assert.equal(j.provider, "groq"); assert.equal(j.fallbackUsed, true);
+    assert.equal(r.status, 200); assert.equal(j.reply, "Merhaba!"); assert.equal(j.provider, "muse_ember"); assert.equal(j.fallbackUsed, true);
+    assert.deepEqual(seen, ["gpt-4.1-mini", "meta/muse-ember-1.1:free"], "only the owner's five models; Gemini/Groq are gone");
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("the model list has only the owner's five models (2026-12-20)", async () => {
+  const env = { APEX_TOKEN_SECRET: SECRET, OPENAI_API_KEY: "o", OPENROUTER_API_KEY: "r", KIMI_API_KEY: "k", EVREN_API_KEY: "e", GEMINI_API_KEY: "g" };
+  const list = await (await call(env, "/providers", { headers: { authorization: "Bearer " + renderToken("d") } })).json();
+  assert.deepEqual(list.map(p => p.provider), ["openai", "deepseek_v41", "muse_ember", "kimi", "amazon_ergo"]);
+  assert.ok(list.every(p => p.configured));
 });
 
 test("routes that need Render answer fallback_unavailable", async () => {
@@ -81,10 +90,10 @@ test("sealed keys from seal.sh open in the Worker", async () => {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   writeFileSync(join(dir, "pub.pem"), publicKey.export({ type: "spki", format: "pem" }));
   const sealed = execFileSync("bash", [join(here, "seal.sh"), join(dir, "pub.pem")],
-    { env: { ...process.env, GEMINI_API_KEY: "gem-key", ELEVENLABS_API_KEY: "el-key" } }).toString().trim();
+    { env: { ...process.env, KIMI_API_KEY: "kimi-key", ELEVENLABS_API_KEY: "el-key" } }).toString().trim();
   const env = { SEALED: sealed, SEALED_KEY: privateKey.export({ type: "pkcs8", format: "pem" }), APEX_TOKEN_SECRET: SECRET };
   const j = await (await call(env, "/health")).json();
-  assert.deepEqual(j.providers, ["gemini"]); assert.equal(j.tokensAccepted, true);
+  assert.deepEqual(j.providers, ["kimi"]); assert.equal(j.tokensAccepted, true);
 });
 
 test("Sesimle çevir goes to APEX Klon with the yedek key, style kept", async () => {

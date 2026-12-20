@@ -1046,3 +1046,12 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   and their tools, which are not connected (ask the owner to connect via Eklentiler, BLOCKED), which do not exist yet.
   App: drawer row "Eklentiler • GitHub bağlı/bağlı değil" (replaces "GitHub'a Bağlan") opens `Extensions.kt` (list from the
   server, Bağlan / Bağlantıyı kes). `/providers` no longer lists removed models. Unit tests only.
+- 2026-12-20 23:05 (owner screenshot: model picker still listed OpenAI, Gemini, Groq, OpenRouter; "Model seçici çalışmıyor. Belli
+  belirsiz yuvarlatılmış köşeli dikdörtgen olsun model butonları."): cause = Render `apex-api` answers 503 `x-render-routing:
+  suspend-by-user` ("suspended by its owner", checked via yedek-kontrol.yml), so the app was on the Cloudflare yedek Worker whose
+  list was hard-coded. Fix: yedek-2 `PROVIDERS` = the same five (openai, deepseek_v41 via EVREN_API_KEY, muse_ember free via
+  OpenRouter, kimi via KIMI_API_KEY, amazon_ergo via OpenRouter); seal.sh/cloudflare-yedek.yml also seal KIMI_API_KEY and
+  EVREN_API_KEY (GitHub secrets, if present). The Worker code must still be uploaded to Cloudflare (no Cloudflare access from
+  the sessions without the owner's token). App: picker shows only those five ids whatever the server sends, asks the server
+  again on every open, rows are subtly rounded rectangles (8 dp, faint border). Render must be resumed by the owner for tasks,
+  Eklentiler, dubbing etc.

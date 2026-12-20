@@ -13,6 +13,7 @@ jobs:
       - name: Render cevabı (yalnız durum ve başlıklar)
         run: curl -s -m 30 -o /dev/null -D - https://apex-oknl.onrender.com/health || true
       - name: Render gövdesi (ilk 300 karakter)
-        run: curl -s -m 30 https://apex-oknl.onrender.com/chat -X POST -H 'content-type: application/json' -d '{}' | head -c 300 || true
+        run: |
+          curl -s -m 30 https://apex-oknl.onrender.com/health | head -c 300 || true
       - name: Cloudflare yedek
         run: curl -s -m 30 https://apex-yedek.fatihkoc7.workers.dev/health || true

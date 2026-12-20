@@ -39,7 +39,7 @@ jobs:
           modal deploy modal/voice_app.py 2>&1 | tee deploy.log
           URL=$(grep -oE 'https://[a-z0-9-]+--apex-ses-voicegen-web[a-z0-9.-]*\.modal\.run' deploy.log | head -1)
           # Yeni Modal CLI sınıf içindeki web adresini yazmıyor; adres sabit (server/src/ownvoice.ts DEFAULT_URL).
-          if [ -z "$URL" ] && grep -q "App deployed" deploy.log; then URL="https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run"; fi
+          URL=${URL:-https://fatihkoc7--apex-ses-voicegen-web.us-east.modal.run}
           test -n "$URL" || { echo "::error::Kurulum adresi bulunamadı"; exit 1; }
           echo "APEX_VOICE_URL=$URL"
           echo "URL=$URL" >> "$GITHUB_ENV"

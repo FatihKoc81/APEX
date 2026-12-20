@@ -1,0 +1,30 @@
+name: Cloudflare yedek anahtarları (şifreli)
+# APEX yedek sunucusu (cloudflare/yedek): GitHub secret'larındaki sağlayıcı anahtarları cloudflare/yedek/anahtar.pub.pem
+# ile şifrelenir ve günlüğe yalnızca şifreli hâli yazılır (özel anahtar depoda yok, yalnızca Worker'da).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/yedek/**'
+      - '.github/workflows/cloudflare-yedek.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  seal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testler
+        run: node --test cloudflare/yedek/worker.test.mjs
+      - name: Anahtarları şifrele
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          echo "=== SEALED ==="
+          bash cloudflare/yedek/seal.sh
+          echo "=== SON ==="

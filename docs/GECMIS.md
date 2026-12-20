@@ -1019,3 +1019,12 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
 - Testlerden geçen her değişiklik doğrudan varsayılan dala (`main`) birleştirilir ve gönderilir.
 - "Birleştireyim mi?", "main'e alayım mı?" gibi onay soruları sorulmaz; PR açılmaz (sahip ayrıca isterse açılır).
 - Testler/derleme geçmezse birleştirilmez; hata düzeltilir, tekrar test edilir.
+
+- 2026-12-20 (owner, TikTok screenshot comparing DeepSeek V4.1 / Fable 5.2 / Muse Ember 1.1: "Fable hariç diğer ikisini ekle Apexe"):
+  two pick-only rows in the model list (`pickOnly`: never in auto fallback or agent lanes, not "uncensored"), each with `routes`
+  (same model, several ways in; `ProviderConfig.alternates`, tried in order on any non-timeout error; no /models swap).
+  `deepseek_v41` "DeepSeek V4.1": EVREN `deepseek-v4.1-flash` (free) → OpenRouter `deepseek/deepseek-v4.1-flash` → DeepSeek
+  `deepseek-flash` (newest Flash = V4.1); the last two bill per token and join only with `APEX_APPROVED_PAID_PROVIDERS=deepseek_v41`.
+  `muse_ember` "Muse Ember 1.1" (Meta, 1M context, text only): OpenRouter `meta/muse-ember-1.1:free` with `OPENROUTER_API_KEY`;
+  paid `meta/muse-ember-1.1` (~$0.07/$0.35 per 1M) only with `APEX_APPROVED_PAID_PROVIDERS=muse_ember`. Overrides
+  `DEEPSEEK_V41_MODEL`, `MUSE_EMBER_MODEL`. App picker: after Kimi, Ergo, Claude, OpenAI. Unit tests only; not called for real.

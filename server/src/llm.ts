@@ -9,7 +9,8 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi";
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi"
+  | "deepseek_v41" | "muse_ember";
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { role: ChatRole; content: string };
@@ -25,7 +26,12 @@ export type ProviderConfig = {
   model: string;
   configured: boolean;
   missing: string[];
+  /** Further ways to reach the same model, tried in order when the first one fails (no key / no credit / down). */
+  alternates?: { baseUrl: string; key: string; model: string; via: string }[];
 };
+
+/** One way to reach a model: key env(s), endpoint, model id. `paid` routes are used only once the owner approves the provider. */
+type Route = { via: string; keyEnvs: string[]; baseUrl: string; model: string; paid?: boolean };
 
 type Def = {
   id: ProviderId; label: string; kind: "openai" | "anthropic";
@@ -35,6 +41,10 @@ type Def = {
   explicitOnly?: boolean;
   /** Bills per token: joins automatic fallback (after the free lanes) only when approved, see approvedPaid(). */
   paid?: boolean;
+  /** Only when the owner picks it in the model list: never in automatic fallback or agent lanes (not "uncensored"). */
+  pickOnly?: boolean;
+  /** Several ways to the same model (see Route); keyEnvs/baseUrl/defaultModel come from the first route. */
+  routes?: Route[];
 };
 
 const DEFS: Def[] = [
@@ -61,6 +71,22 @@ const DEFS: Def[] = [
   { id: "amazon_ergo", label: "Amazon Ergo 1.0", kind: "openai", keyEnvs: ["AWS_BEARER_TOKEN_BEDROCK", "OPENROUTER_API_KEY"], baseUrlEnv: "AMAZON_ERGO_BASE_URL", modelEnv: "AMAZON_ERGO_MODEL", defaultModel: "global.amazon.ergo-1.0", paid: true },
   // Kimi K3.1 Pro (Moonshot, OpenAI-compatible, $2/$10 per 1M tokens, 1M context). Paid, owner approved 2026-12-07.
   { id: "kimi", label: "Kimi K3.1 Pro", kind: "openai", keyEnvs: ["KIMI_API_KEY", "MOONSHOT_API_KEY"], baseUrl: "https://api.moonshot.ai/v1", baseUrlEnv: "KIMI_BASE_URL", modelEnv: "KIMI_MODEL", defaultModel: "kimi-k3.1-pro", paid: true },
+  // Owner 2026-12-20 (TikTok screenshot, "Fable hariç diğer ikisini ekle Apexe"): two cheap models as their own rows.
+  // DeepSeek V4.1 Flash: EVREN serves it free; OpenRouter / DeepSeek's own API bill per token, so those two routes join
+  // only with APEX_APPROVED_PAID_PROVIDERS=deepseek_v41. DeepSeek's id "deepseek-flash" always points at the newest Flash (V4.1).
+  { id: "deepseek_v41", label: "DeepSeek V4.1", kind: "openai", keyEnvs: [], modelEnv: "DEEPSEEK_V41_MODEL", defaultModel: "deepseek-v4.1-flash", pickOnly: true,
+    routes: [
+      { via: "EVREN", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", model: "deepseek-v4.1-flash" },
+      { via: "OpenRouter", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "deepseek/deepseek-v4.1-flash", paid: true },
+      { via: "DeepSeek", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", model: "deepseek-flash", paid: true },
+    ] },
+  // Meta Muse Ember 1.1 (1M context, text only) on OpenRouter's free variant with the existing OPENROUTER_API_KEY.
+  // The paid variant (meta/muse-ember-1.1, ~$0.07/$0.35 per 1M tokens) joins only with APEX_APPROVED_PAID_PROVIDERS=muse_ember.
+  { id: "muse_ember", label: "Muse Ember 1.1", kind: "openai", keyEnvs: [], modelEnv: "MUSE_EMBER_MODEL", defaultModel: "meta/muse-ember-1.1:free", pickOnly: true,
+    routes: [
+      { via: "OpenRouter (ücretsiz)", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "meta/muse-ember-1.1:free" },
+      { via: "OpenRouter", keyEnvs: ["OPENROUTER_API_KEY"], baseUrl: "https://openrouter.ai/api/v1", model: "meta/muse-ember-1.1", paid: true },
+    ] },
   { id: "freellmapi", label: "FreeLLMAPI", kind: "openai", keyEnvs: ["FREELLMAPI_API_KEY"], baseUrlEnv: "FREELLMAPI_BASE_URL", modelEnv: "FREELLMAPI_MODEL", defaultModel: "auto" },
   { id: "omniroute", label: "OmniRoute", kind: "openai", keyEnvs: ["OMNIROUTE_API_KEY"], baseUrlEnv: "OMNIROUTE_BASE_URL", modelEnv: "OMNIROUTE_MODEL", defaultModel: "auto" },
   { id: "9router", label: "9Router", kind: "openai", keyEnvs: ["NINEROUTER_API_KEY"], baseUrlEnv: "NINEROUTER_BASE_URL", modelEnv: "NINEROUTER_MODEL", defaultModel: "auto" },
@@ -69,7 +95,8 @@ const DEFS: Def[] = [
 export const PROVIDER_IDS = DEFS.map(d => d.id);
 export const EXPLICIT_ONLY_PROVIDERS = DEFS.filter(d => d.explicitOnly).map(d => d.id);
 export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
-const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id));
+export const PICK_ONLY_PROVIDERS = DEFS.filter(d => d.pickOnly).map(d => d.id);
+const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id) && !PICK_ONLY_PROVIDERS.includes(id));
 
 /** Paid providers approved by the owner in chat (2026-12-07: "ikisini de bağla, onaylıyorum"). */
 export const OWNER_APPROVED_PAID: ProviderId[] = ["kimi", "amazon_ergo"];
@@ -102,6 +129,7 @@ export function approvedPaid(): ProviderId[] {
 /** Read provider configuration from the environment (at call time, so tests and restarts see changes). */
 export function providerConfigs(): ProviderConfig[] {
   return DEFS.map(def => {
+    if (def.routes) return routedConfig(def);
     const keyEnv = def.keyEnvs.find(n => env(n)) ?? null;
     const ergoViaOpenRouter = def.id === "amazon_ergo" && keyEnv === "OPENROUTER_API_KEY";
     const baseUrl = def.id === "amazon_ergo"
@@ -123,6 +151,26 @@ export function providerConfigs(): ProviderConfig[] {
       configured: missing.length === 0, missing,
     };
   });
+}
+
+/** A model reachable several ways: the first route with a key answers, the others are its fallbacks. */
+function routedConfig(def: Def): ProviderConfig {
+  const approved = approvedPaid().includes(def.id);
+  const usable = def.routes!.filter(r => !r.paid || approved)
+    .map(r => ({ r, keyEnv: r.keyEnvs.find(n => env(n)) }))
+    .filter((x): x is { r: Route; keyEnv: string } => !!x.keyEnv)
+    // EVREN's free period can be switched off (EVREN_FREE_UNTIL); then that route is skipped.
+    .filter(x => !(x.keyEnv.includes("EVREN") && !evrenAllowed()));
+  const [first, ...rest] = usable;
+  const override = env(def.modelEnv);
+  const missing = first ? [] : [def.routes!.filter(r => !r.paid)[0]?.keyEnvs[0] ?? def.routes![0].keyEnvs[0]];
+  return {
+    id: def.id, label: def.label, kind: def.kind,
+    baseUrl: first?.r.baseUrl, key: first ? env(first.keyEnv) : undefined, keyEnv: first?.keyEnv ?? null,
+    model: override ?? first?.r.model ?? def.defaultModel,
+    configured: !!first, missing,
+    alternates: rest.map(x => ({ baseUrl: x.r.baseUrl, key: env(x.keyEnv)!, model: x.r.model, via: x.r.via })),
+  };
 }
 
 /** Provider order used for automatic fallback. Override with APEX_PROVIDER_ORDER=gemini,openai,... */
@@ -242,9 +290,26 @@ export async function discoverModel(cfg: ProviderConfig, signal: AbortSignal, fa
   } catch { return undefined; }
 }
 
+/** Routed providers stand for one named model: never replace it with another model from /models. */
+const ROUTED = new Set(DEFS.filter(d => d.routes).map(d => d.id));
+
 export const MODEL_GONE_RE = /model|not found|does not exist|decommissioned|deprecated|no longer|end of life|gone/i;
 
 async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
+  if (!cfg.alternates?.length) return callOpenAIRoute(cfg, input);
+  // Same model, another way in: a missing credit, a bad key or a busy free variant on one route is tried on the next.
+  let last: unknown;
+  for (const route of [cfg, ...cfg.alternates.map(a => ({ ...cfg, baseUrl: a.baseUrl, key: a.key, model: a.model, alternates: undefined }))]) {
+    try { return await callOpenAIRoute(route, input); }
+    catch (e) {
+      if (!(e instanceof ProviderError) || input.signal.aborted || e.kind === "timeout") throw e;
+      last = e;
+    }
+  }
+  throw last;
+}
+
+async function callOpenAIRoute(cfg: ProviderConfig, input: CallInput): Promise<{ text: string; model: string }> {
   const tried: string[] = [];
   let model = cfg.model;
   let rerolled = false;
@@ -257,7 +322,7 @@ async function callOpenAICompatible(cfg: ProviderConfig, input: CallInput): Prom
     } catch (e) {
       if (!(e instanceof ProviderError) || input.signal.aborted) throw e;
       // 410 Gone: NVIDIA retires models that way (meta/llama-3.3-70b-instruct, end of life 2026-08-26).
-      const gone = (e.status === 404 || e.status === 410) && (MODEL_GONE_RE.test(e.message) || /^HTTP 4(04|10)/.test(e.message)) && cfg.id !== "openrouter";
+      const gone = (e.status === 404 || e.status === 410) && (MODEL_GONE_RE.test(e.message) || /^HTTP 4(04|10)/.test(e.message)) && cfg.id !== "openrouter" && !ROUTED.has(cfg.id);
       const overloaded = e.status === 503 && cfg.id === "gemini";
       if ((gone || overloaded) && tried.length < 3) {
         const next = await discoverModel(cfg, input.signal, tried);
@@ -316,7 +381,7 @@ async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInp
     } else msgs.push({ role: m.role, content: m.content });
   });
   const headers: Record<string, string> = { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" };
-  if (cfg.id === "openrouter") { headers["HTTP-Referer"] = "https://apexai.com.tr"; headers["X-Title"] = "APEX"; }
+  if (cfg.id === "openrouter" || cfg.baseUrl?.startsWith("https://openrouter.ai")) { headers["HTTP-Referer"] = "https://apexai.com.tr"; headers["X-Title"] = "APEX"; }
   let response: Response;
   try {
     response = await fetch(`${cfg.baseUrl}/chat/completions`, {

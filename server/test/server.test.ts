@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -71,6 +71,66 @@ test("Amazon Ergo falls back to OpenRouter's amazon/ergo-1.0 with the OpenRouter
   assert.equal(ergo.baseUrl, "https://openrouter.ai/api/v1");
   assert.equal(ergo.model, "amazon/ergo-1.0");
   assert.equal(ergo.key, "or-key");
+});
+
+test("DeepSeek V4.1: free EVREN route first; paid OpenRouter/DeepSeek routes only once approved; never in auto fallback", () => {
+  process.env.EVREN_API_KEY = "evren_llm_x"; process.env.OPENROUTER_API_KEY = "or-key"; process.env.DEEPSEEK_API_KEY = "ds-key";
+  let ds = llm.providerConfigs().find(c => c.id === "deepseek_v41")!;
+  assert.equal(ds.configured, true);
+  assert.equal(ds.label, "DeepSeek V4.1");
+  assert.equal(ds.baseUrl, "https://evren-llmapi.ssyz.org.tr/v1");
+  assert.equal(ds.model, "deepseek-v4.1-flash");
+  assert.deepEqual(ds.alternates, [], "paid routes stay off without approval");
+  assert.ok(!llm.providerOrder().includes("deepseek_v41"), "only used when picked");
+  process.env.APEX_APPROVED_PAID_PROVIDERS = "deepseek_v41";
+  ds = llm.providerConfigs().find(c => c.id === "deepseek_v41")!;
+  assert.deepEqual(ds.alternates!.map(a => [a.baseUrl, a.model]), [
+    ["https://openrouter.ai/api/v1", "deepseek/deepseek-v4.1-flash"], ["https://api.deepseek.com/v1", "deepseek-flash"]]);
+  delete process.env.EVREN_API_KEY;
+  ds = llm.providerConfigs().find(c => c.id === "deepseek_v41")!;
+  assert.equal(ds.baseUrl, "https://openrouter.ai/api/v1");
+  delete process.env.APEX_APPROVED_PAID_PROVIDERS;
+  assert.equal(llm.providerConfigs().find(c => c.id === "deepseek_v41")!.configured, false);
+});
+
+test("Muse Ember 1.1: OpenRouter free variant with the OpenRouter key; paid variant only once approved", () => {
+  assert.equal(llm.providerConfigs().find(c => c.id === "muse_ember")!.configured, false);
+  process.env.OPENROUTER_API_KEY = "or-key";
+  let me = llm.providerConfigs().find(c => c.id === "muse_ember")!;
+  assert.equal(me.configured, true);
+  assert.equal(me.label, "Muse Ember 1.1");
+  assert.equal(me.baseUrl, "https://openrouter.ai/api/v1");
+  assert.equal(me.model, "meta/muse-ember-1.1:free");
+  assert.deepEqual(me.alternates, []);
+  assert.ok(!llm.providerOrder().includes("muse_ember"));
+  process.env.APEX_APPROVED_PAID_PROVIDERS = "muse_ember";
+  me = llm.providerConfigs().find(c => c.id === "muse_ember")!;
+  assert.deepEqual(me.alternates!.map(a => a.model), ["meta/muse-ember-1.1"]);
+});
+
+test("a routed model tries its next route when the first one has no credit", async () => {
+  process.env.OPENROUTER_API_KEY = "or-key"; process.env.APEX_APPROVED_PAID_PROVIDERS = "muse_ember";
+  const realFetch = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (_url: any, init: any) => {
+    const model = JSON.parse(init.body).model; seen.push(model);
+    if (model.endsWith(":free")) return new Response(JSON.stringify({ error: { message: "Rate limit exceeded: free-models-per-day" } }), { status: 429 });
+    return new Response(JSON.stringify({ model, choices: [{ message: { content: "tamam" } }] }), { status: 200 });
+  }) as any;
+  try {
+    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "muse_ember", strict: true });
+    assert.equal(r.provider, "muse_ember");
+    assert.equal(r.reply, "tamam");
+    assert.deepEqual(seen, ["meta/muse-ember-1.1:free", "meta/muse-ember-1.1"]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("picking DeepSeek V4.1 in the app reaches the model", async () => {
+  process.env.EVREN_API_KEY = "evren_llm_x";
+  llm.transport.call = async (cfg) => ({ text: `${cfg.id}:${cfg.model}`, model: cfg.model });
+  const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "deepseek_v41" });
+  assert.equal(r.reply, "deepseek_v41:deepseek-v4.1-flash");
+  assert.equal(r.providerLabel, "DeepSeek V4.1");
 });
 
 test("Kimi K3.1 Pro: Moonshot endpoint, approved paid lane for CEO/Kalite/Güvenlik and executor", () => {

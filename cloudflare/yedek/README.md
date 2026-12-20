@@ -11,7 +11,7 @@ Owner 2026-12-20: "Render hakkı bitince Cloudflare geçsin, Render yenilenince 
 - Device tokens: same as Render (HMAC). The Worker needs Render's `APEX_TOKEN_SECRET` as a Worker secret (Cloudflare
   dashboard → Workers → apex-yedek → Settings → Variables and Secrets). Optional: `APEX_ENROLLMENT_CODE`.
 - Provider keys: `.github/workflows/cloudflare-yedek.yml` seals the GitHub secrets with `anahtar.pub.pem`; the sealed
-  blob goes to the Worker's `SEALED` binding, the private key only to its `SEALED_KEY` secret. Dashboard secrets
+  blob goes to the Worker's `SEALED` binding, the private key only to its `SEALED_KEY` secret (generated inside Cloudflare, never seen outside it). Dashboard secrets
   with the same name override the sealed ones.
 - Deploy: Cloudflare API (script upload with `keep_bindings: ["secret_text"]`, so dashboard secrets stay). Tests:
   `node --test cloudflare/yedek/worker.test.mjs`.

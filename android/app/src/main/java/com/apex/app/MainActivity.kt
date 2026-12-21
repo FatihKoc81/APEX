@@ -402,20 +402,12 @@ class MainActivity : ComponentActivity() {
         Links.load(this)
         GithubLink.handleIntent(this, intent)
         Links.handleIntent(this, intent)
-        handleWake(intent)
         setContent { ApexHome() }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!GithubLink.handleIntent(this, intent) && !Links.handleIntent(this, intent)) handleWake(intent) }
-
-    /** "Hey APEX" from [WakeService]: show over the lock screen, turn the screen on, start voice mode. */
-    private fun handleWake(i: Intent?) {
-        if (i?.action != WakeService.ACTION_WAKE) return
-        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
-        else @Suppress("DEPRECATION") window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
-        getSystemService(android.app.NotificationManager::class.java).cancel(4712)
-        WakeService.pendingWake = true
-        WakeService.wakes.value = WakeService.wakes.value + 1
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!GithubLink.handleIntent(this, intent)) Links.handleIntent(this, intent)
     }
 }
 
@@ -1314,31 +1306,7 @@ fun ApexHome() {
     val heyState by WakeService.state.collectAsState()
     fun heyStart() {
         WakeService.start(activity)
-        if (!android.provider.Settings.canDrawOverlays(activity)) {
-            toast(activity, "Ekran kapalıyken açılabilmem için \"Diğer uygulamaların üzerinde göster\" iznini aç")
-            runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + activity.packageName))) }
-        } else {
-            val pm = activity.getSystemService(android.os.PowerManager::class.java)
-            val nm = activity.getSystemService(android.app.NotificationManager::class.java)
-            nm.createNotificationChannel(android.app.NotificationChannel("hey_apex", "Hey APEX", android.app.NotificationManager.IMPORTANCE_MIN))
-            // Owner 2026-12-04: "Ekranı açmıyor". On Android 14+ only a full-screen notification can turn the screen on and
-            // show APEX over the lock screen, and that needs this special permission.
-            if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) runCatching {
-                toast(activity, "Ekranı açabilmem için \"Tam ekran bildirimleri\" iznini aç")
-                activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + activity.packageName)))
-            } else if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) runCatching {
-                @android.annotation.SuppressLint("BatteryLife")
-                val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
-                activity.startActivity(i)
-            } else if ((nm.getNotificationChannel("hey_apex")?.importance ?: 0) != android.app.NotificationManager.IMPORTANCE_NONE) runCatching {
-                // Owner 2026-12-04: "Bildirim çubuğunda sürekli bildirim olmasın". Android requires the service's notification,
-                // but a switched-off channel hides it while listening goes on (the wake channel stays on).
-                toast(activity, "Sürekli bildirimi gizlemek için bu ekrandaki anahtarı kapat; Hey APEX dinlemeye devam eder")
-                activity.startActivity(Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
-                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "hey_apex"))
-            }
-        }
+        toast(activity, "Hey APEX yalnız ekran açık ve kilit kaldırılmışken dinler.")
     }
     val heyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r[Manifest.permission.RECORD_AUDIO] == true) heyStart()
@@ -1694,13 +1662,7 @@ fun ApexHome() {
         }
     }
 
-    // Wake phrase → voice mode; the wake service gets the microphone back when voice mode ends.
-    var lastWake by remember { mutableStateOf(WakeService.wakes.value) }
-    val wakeCount by WakeService.wakes.collectAsState()
-    LaunchedEffect(wakeCount) {
-        // A fresh activity bumps the counter before the UI exists, so the pending flag (not the counter) starts voice mode.
-        if (WakeService.pendingWake) { WakeService.pendingWake = false; lastWake = wakeCount; if (!liveVoice) { kotlinx.coroutines.delay(400); startVoiceMode() } }
-    }
+    // The hands-free guide stays in the background. Manual voice mode takes the mic here.
     LaunchedEffect(liveVoice) {
         WakeService.voiceActive = liveVoice
         if (liveVoice) WakeService.paused = true else WakeService.resume(activity)
@@ -1797,8 +1759,6 @@ fun ApexHome() {
         val scope = rememberCoroutineScope()
         fun closeDrawer() { scope.launch { drawerState.close() } }
         // Owner 2026-12-04: after "Hey APEX" the home page showed with the side menu open.
-        val wakeSeen by WakeService.wakes.collectAsState()
-        LaunchedEffect(wakeSeen) { if (wakeSeen > 0) drawerState.snapTo(DrawerValue.Closed) }
         // Owner 2026-11-27: opening the drawer (button or swipe) while typing must close the keyboard.
         val drawerKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         val drawerFocus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -1845,6 +1805,10 @@ fun ApexHome() {
                                         "download" -> "Hey APEX: model indiriliyor…"; "error" -> "Hey APEX: hata (dokun, tekrar dene)"
                                         else -> "Hey APEX: açık" }
                                     DrawerRow(Icons.Default.RecordVoiceOver, heyLabel) { setHeyApex(!heyApex || heyState == "error") }
+                                    if (heyApex) DrawerRow(
+                                        Icons.Default.RecordVoiceOver,
+                                        if (ScreenShare.active.value) "Hey APEX: ekran paylaşımını durdur" else "Hey APEX: ekran paylaşımını başlat"
+                                    ) { closeDrawer(); toggleScreenShare() }
                                 }
                                 item(key = "m1") { DrawerRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); connectorsOpen = true } }
                                 item(key = "m2") { DrawerRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nameInput = userName; nameDialog = true } }

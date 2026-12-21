@@ -85,21 +85,29 @@ class ScreenShareService : Service() {
     }
 
     /** Latest frame as JPEG (base64), or null when no frame is available yet. */
-    fun captureJpegBase64(): String? {
-        val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null } ?: return lastFrame
+    fun captureJpegBase64(freshOnly: Boolean = false): String? {
+        val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null } ?: return if (freshOnly) null else lastFrame
         try {
             val plane = image.planes[0]
             val rowPadding = plane.rowStride - plane.pixelStride * image.width
             val padded = Bitmap.createBitmap(image.width + rowPadding / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
             padded.copyPixelsFromBuffer(plane.buffer)
             val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
-            val out = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
-            padded.recycle(); bitmap.recycle()
-            lastFrame = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            return lastFrame
+            try {
+                // A protected window may return a black frame. Do not upload it as if it showed the screen.
+                if (freshOnly && (0 until 8).all { row -> (0 until 8).all { col ->
+                    bitmap.getPixel((bitmap.width - 1) * col / 7, (bitmap.height - 1) * row / 7) and 0x00ffffff == 0
+                } }) return null
+                val out = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                lastFrame = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                return lastFrame
+            } finally {
+                if (bitmap !== padded) bitmap.recycle()
+                padded.recycle()
+            }
         } catch (_: Exception) {
-            return lastFrame
+            return if (freshOnly) null else lastFrame
         } finally {
             image.close()
         }

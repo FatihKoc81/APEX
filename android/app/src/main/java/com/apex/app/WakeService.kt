@@ -4,6 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -27,36 +30,70 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 
-/**
- * "Hey APEX" (owner 2026-12-04: "Hey Apex diyince dinlemeye başlasın, telefon kapalıyken de"). A microphone foreground
- * service listens all the time with an offline Vosk model (English small model, grammar "hey apex" only — nothing leaves
- * the phone until the wake phrase is heard). On the phrase it wakes the screen and opens APEX in voice mode, which takes
- * the order; the service releases the microphone meanwhile and starts again when voice mode ends ([resume]).
- */
+/** Offline phrase detector. The microphone is idle while the screen is off or locked. */
 class WakeService : Service() {
     @Volatile private var running = false
-    private var worker: Thread? = null
-    private var wakeLock: PowerManager.WakeLock? = null
-    // Owner 2026-12-04: "telefon cebimdeyken kendi kendine uyanıyor" — no wake while the proximity sensor is covered.
     @Volatile private var covered = false
+    @Volatile private var screenOff = false
+    private var worker: Thread? = null
     private var proximity: SensorEventListener? = null
+    private var guide: WakeScreenGuide? = null
+    private val screenEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                screenOff = true
+                guide?.cancel()
+            } else {
+                screenOff = false
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        screenOff = !getSystemService(PowerManager::class.java).isInteractive
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(screenEvents, filter)
+        guide = WakeScreenGuide(this) { ready() && !voiceActive }
+    }
+
+    private fun ready() = running && canUseHeyApex(
+        enabled = getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false),
+        screenOn = !screenOff && getSystemService(PowerManager::class.java).isInteractive,
+        locked = getSystemService(KeyguardManager::class.java).let { it.isKeyguardLocked || it.isDeviceLocked },
+        covered = covered,
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { stopEverything(); stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> {
+                getSharedPreferences("apex_device_auth", MODE_PRIVATE).edit().putBoolean("hey_apex", false).apply()
+                stopEverything(); stopSelf(); return START_NOT_STICKY
+            }
             ACTION_RESUME -> paused = false
         }
-        notify("Hey APEX dinleniyor")
+        if (!getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        notify("Hey APEX açık. Yalnız ekran açık ve kilit kaldırılmışken dinler.")
         if (worker?.isAlive != true) {
             running = true
-            wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apex:hey").apply { acquire() }
             worker = Thread { loop() }.apply { start() }
             val sm = getSystemService(SENSOR_SERVICE) as SensorManager
             sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { sensor ->
                 val l = object : SensorEventListener {
-                    override fun onSensorChanged(e: SensorEvent) { covered = e.values[0] < minOf(sensor.maximumRange, 3f) }
+                    override fun onSensorChanged(e: SensorEvent) {
+                        covered = e.values[0] < minOf(sensor.maximumRange, 3f)
+                        if (covered) guide?.cancel()
+                    }
                     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
                 }
                 proximity = l
@@ -66,12 +103,18 @@ class WakeService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { stopEverything(); super.onDestroy() }
+    override fun onDestroy() {
+        stopEverything()
+        unregisterReceiver(screenEvents)
+        guide?.close()
+        guide = null
+        super.onDestroy()
+    }
 
     private fun stopEverything() {
         running = false
         worker?.interrupt(); worker = null
-        runCatching { wakeLock?.release() }; wakeLock = null
+        guide?.cancel()
         proximity?.let { runCatching { (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(it) } }; proximity = null
         state.value = "off"
     }
@@ -80,30 +123,41 @@ class WakeService : Service() {
         val model = try { loadModel() } catch (e: Exception) {
             state.value = "error"; notify("Hey APEX modeli indirilemedi: ${e.message ?: "bağlantı"}"); running = false; return
         }
-        notify("Hey APEX dinleniyor")
+        try { detect(model) } finally { model.close() }
+    }
+
+    private fun detect(model: Model) {
         val rate = 16000
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val buf = ByteArray(maxOf(min, 4096))
         while (running) {
-            if (paused) {
+            if (!ready()) {
+                state.value = "screen_paused"
+                if (!waitFor(250)) return
+                continue
+            }
+            if (paused || voiceActive) {
                 state.value = "paused"
-                if (!voiceActive && System.currentTimeMillis() - pausedAt > 4 * 60_000) paused = false else { Thread.sleep(500); continue }
+                if (!waitFor(250)) return
+                continue
             }
             state.value = "listening"
             val rec = try {
                 @Suppress("MissingPermission")
                 AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
-            } catch (_: Exception) { Thread.sleep(3000); continue }
-            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); Thread.sleep(3000); continue }
+            } catch (_: Exception) { if (!waitFor(1000)) return; continue }
+            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); if (!waitFor(1000)) return; continue }
             // "apex" alone woke the phone from pocket noise; only the full phrase, heard clearly, wakes it now.
             val recognizer = Recognizer(model, rate.toFloat(), "[\"hey apex\", \"okay apex\", \"hi apex\", \"hey\", \"okay\", \"[unk]\"]")
             recognizer.setWords(true)
             var heard = false
             try {
+                if (!ready() || paused) continue
                 rec.startRecording()
-                while (running && !paused) {
+                while (ready() && !paused) {
                     val n = rec.read(buf, 0, buf.size)
-                    if (n <= 0) { Thread.sleep(50); continue }
+                    if (!ready() || paused) break
+                    if (n <= 0) { if (!waitFor(50)) return; continue }
                     boost(buf, n, 2.0f)
                     if (!recognizer.acceptWaveForm(buf, n)) continue
                     if (covered) continue
@@ -118,9 +172,14 @@ class WakeService : Service() {
             } finally {
                 runCatching { rec.stop() }; rec.release(); recognizer.close()
             }
-            if (heard) wake()
+            if (heard && ready() && !paused) {
+                state.value = "woke"
+                guide?.runSession()
+            }
         }
     }
+
+    private fun waitFor(ms: Long): Boolean = try { Thread.sleep(ms); running } catch (_: InterruptedException) { false }
 
     private fun boost(b: ByteArray, n: Int, k: Float) {
         var i = 0
@@ -130,25 +189,6 @@ class WakeService : Service() {
             b[i] = (c and 0xff).toByte(); b[i + 1] = ((c shr 8) and 0xff).toByte()
             i += 2
         }
-    }
-
-    /** Screen on + APEX in voice mode; the mic stays free until [resume] (or 4 minutes). */
-    private fun wake() {
-        paused = true; pausedAt = System.currentTimeMillis()
-        state.value = "woke"
-        val pm = getSystemService(POWER_SERVICE) as PowerManager
-        @Suppress("DEPRECATION")
-        runCatching { pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "apex:screen").acquire(10_000) }
-        val open = Intent(this, MainActivity::class.java).setAction(ACTION_WAKE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-        // Direct start works with "Diğer uygulamaların üzerinde göster"; the full-screen notification covers the lock screen.
-        runCatching { startActivity(open) }
-        val pi = PendingIntent.getActivity(this, 7, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(WAKE_CHANNEL, "Hey APEX uyanma", NotificationManager.IMPORTANCE_HIGH))
-        nm.notify(WAKE_NOTE, Notification.Builder(this, WAKE_CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("APEX dinliyor").setContentText("Talimatını söyle").setCategory(Notification.CATEGORY_CALL)
-            .setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(15_000).build())
     }
 
     private fun notify(text: String) {
@@ -187,25 +227,17 @@ class WakeService : Service() {
     }
 
     companion object {
-        const val ACTION_WAKE = "com.apex.app.HEY_APEX"
         private const val ACTION_STOP = "stop"
         private const val ACTION_RESUME = "resume"
         private const val CHANNEL = "hey_apex"
-        private const val WAKE_CHANNEL = "hey_apex_wake"
         private const val NOTE = 4711
-        private const val WAKE_NOTE = 4712
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
         private const val MIN_CONF = 0.7
         @Volatile var paused = false
-        /** Set when the wake phrase opened APEX; the UI clears it when voice mode starts. */
-        @Volatile var pendingWake = false
         /** APEX voice mode holds the microphone (set by the UI). */
         @Volatile var voiceActive = false
-        @Volatile private var pausedAt = 0L
         /** off / download / listening / paused / woke / error */
         val state = MutableStateFlow("off")
-        /** Bumped when the wake phrase opens APEX; the UI starts voice mode. */
-        val wakes = MutableStateFlow(0)
 
         fun start(context: Context) { paused = false; context.startForegroundService(Intent(context, WakeService::class.java)) }
         fun stop(context: Context) { context.startService(Intent(context, WakeService::class.java).setAction(ACTION_STOP)) }

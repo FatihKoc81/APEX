@@ -1634,6 +1634,16 @@ fun ApexHome() {
                                 }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Google Play’de aç") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
+                                item(key = "privacy-policy") {
+                                    DrawerRow(Icons.Outlined.VerifiedUser, "Gizlilik Politikası") {
+                                        closeDrawer()
+                                        val uri = Uri.parse("https://fk-game-gizlilik.bluechipmunk4.chatgpt.site/apex/")
+                                        val browser = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+                                        runCatching { activity.startActivity(browser) }.onFailure {
+                                            toast(activity, "Gizlilik politikası açılamadı. Cihazda bir tarayıcı olduğundan emin ol.")
+                                        }
+                                    }
+                                }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }
                                 if (chatMessages.isNotEmpty()) item(key = "current") {

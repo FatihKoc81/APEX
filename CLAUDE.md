@@ -26,8 +26,8 @@ Diğer depoların haritası: `docs/DEPO-HARITASI.md`.
 - `livedub/` ayrı uygulama DublajTR (`com.apex.canlidublaj`, telefon + TV).
 - `media/` Python dublaj/video hattı (`dub_clone.py`, `dub_pipeline.py`, `eleven_self` betikleri `scripts/`, `face_swap.py`,
   `video_pipeline.py`, `kinetic.py`, `voice_match.py`, `chatterbox_worker.py`); testler `media/tests`.
-- `modal/` GPU uygulamaları: `voice_app.py` (APEX Ses), `clone_app.py` (APEX Klon RVC + şarkı), `face_app.py`, `image_app.py`,
-  `heretic_app.py`. `cloudflare/` Worker'lar.
+- `modal/` GPU uygulamaları: `voice_app.py` (APEX Ses), `clone_app.py` (APEX Klon RVC + şarkı), `face_app.py`.
+  `cloudflare/` Worker'lar.
 - `.github/workflows/`: `server-build.yml`, `android-build.yml` (APK `apex-v<run>`), `livedub-build.yml`, `dub-kaggle.yml`,
   `generate-video.yml`, `autopilot.yml`, `*-modal.yml` (Modal dağıtımları), `apex-ship.yml`, `opencode-task.yml`, `media-tests.yml`.
 

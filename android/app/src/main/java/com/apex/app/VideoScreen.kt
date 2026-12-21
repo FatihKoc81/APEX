@@ -182,7 +182,7 @@ private fun VideoPanel(token: String, prefs: SharedPreferences, expanded: Boolea
     var aspect by remember { mutableStateOf(prefs.getString("video_aspect", "9:16") ?: "9:16") }
     var duration by remember { mutableIntStateOf(prefs.getInt("video_duration", 60)) }
     var voice by remember { mutableStateOf(prefs.getString("video_voice", "erkek") ?: "erkek") }
-    // Üslup: "" = sunucu seçer; kinetic = kinetik yazı (sahibin "Heretic" örneği), explainer = 3D anlatım, story = hikâye.
+    // Üslup: "" = sunucu seçer; kinetic = kinetik yazı (sahibin örneği), explainer = 3D anlatım, story = hikâye.
     var style by remember { mutableStateOf(prefs.getString("video_style", "") ?: "") }
     // "Yayınla": the extra video also goes to the owner's TikTok, Reels and Shorts.
     var publish by remember { mutableStateOf(prefs.getBoolean("video_publish", false)) }

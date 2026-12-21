@@ -287,7 +287,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   10,000 neurons were used up → HTTP 429 on all 13, and SDXL Lightning is retired, HTTP 410; now a 429 stops Cloudflare
   for the run and a 410 drops the fallback). One 13-scene video uses most of the free daily allowance. Video file not
   watched from here (artifact storage blocked). `server/src/images.ts` still names the retired SDXL Lightning fallback.
-- Video style "kinetic" (2026-11-27, owner's reference: a "Heretic" short): `media/kinetic.py`. Picked by `VIDEO_STYLE=kinetic`,
+- Video style "kinetic" (2026-11-27, owner's reference short): `media/kinetic.py`. Picked by `VIDEO_STYLE=kinetic`,
   workflow input / `POST /video` `style: "kinetic"`, the app's new "Üslup" tile (Oto/Kinetik/3D/Hikâye, pref `video_style`) or
   words like "kinetik / tipografi / yazı animasyonu" in the prompt. Dark brown background, cream Poppins headlines appearing word by
   word with one salmon `mark` word + bar, grey mono `label`, `number` scenes count up (ease-out), `scramble` scenes resolve random
@@ -667,7 +667,7 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
   evening: unknown company, no public API docs; EVREN serves the same model free. Unit tests only; none called for real.
 
 - NoMask (owner 2026-12-12): added as provider `nomask` + Özelleştir button, then removed the same morning at the owner's request
-  (ScamAdviser trust score 0, flagged by DNSFilter, 3 Product Hunt followers, unknown company). Lebrel/Heretic cover the same need.
+  (ScamAdviser trust score 0, flagged by DNSFilter, 3 Product Hunt followers, unknown company).
 
 - GitHub'a Bağlan (owner request 2026-12-12): drawer row → `POST /auth/github/link` → GitHub OAuth (scope `repo workflow`) →
   `GET /auth/github/callback` seals the token (AES-GCM, key from the device-token secret) and redirects to `apex://github?t=…`;
@@ -868,61 +868,16 @@ pull requests; the APK release `apex-v<run>` is published only from `main`.
    `/admin/providers/test` after a phone reboot (1.6–3.2 s). Available only while the phone is on and online.
    Never ask the owner to run `pgrep -af`/`ps` output that could include secrets.
 
-10a. Uncensored lane (2026-11-26): Venice (OpenRouter) was wired (PR #42) and removed in PR #43 — OpenRouter ended its
-   free variant. Experiential Labs was rejected (new 2-person company, unclear data use, signup). A phone lane (Ollama
-   in Termux) was built and dropped at the owner's request before merge.
-   2026-11-27 (owner, after a "Heretic" short): provider `heretic` ("Heretic (sansürsüz)", explicit-only: `explicitOnly`,
-   never in `providerOrder`/auto fallback/agent lanes; picked in the app's model list) on the owner's Modal account
-   (Starter, $30/month free credits, spend limit set to $0 by the owner, virtual card). `modal/heretic_app.py`: vLLM 0.11
-   on one L4, weights baked into the image (no Volume = no storage charges), `scaledown_window` 240 s, `max_containers` 1,
-   served name `heretic`, key from Modal secret `apex-heretic-key`. `.github/workflows/heretic-modal.yml` (needs Actions
-   secrets `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`) picks the most downloaded ungated 7-9B full-weight "heretic" model on
-   Hugging Face (`modal/pick_model.py`, input `model` overrides), creates the key once (`rotate` renews it), prints it only
-   RSA-OAEP-sealed with `modal/apex-heretic.pub.pem` (APEX is a public repo; the private key stayed in the session that
-   set Render up), deploys and wakes it for one test question. Render: `HERETIC_BASE_URL` (`…modal.run/v1`),
-   `HERETIC_API_KEY`; cold start ~1-2 min, so heretic gets 150 s per attempt (`HERETIC_TIMEOUT_MS`).
-   Live 2026-11-27: model `lenalibon/Meta-Llama-3-8B-Instruct-heretic-mlabonne` (picked automatically), URL
-   `https://fatihkoc7--apex-heretic-serve.us-east.modal.run/v1`, Render env set via the Render API + redeploy;
-   production `/admin/providers/test` → heretic ok, 2.2 s warm. Fixes on the way: the token secret had ` --profile=…`
-   pasted after it ("Token validation failed"; the owner then rotated the token because it was pasted in chat),
-   deploy URLs carry a region (`.us-east.`), and the model's transformers-5 `tokenizer_class: TokenizersBackend`
-   is rewritten to `PreTrainedTokenizerFast` in the image (vLLM 0.11 ships transformers 4.57). A new `rotate` run needs a
-   new sealed-key hand-off to Render (the private key was not kept after this session).
-   Lebrel (owner request 2026-11-27, screenshot of lebrel.ai): provider `lebrel` ("Lebrel (sansürsüz)", explicit-only),
-   `https://attested.lebrel.ai/v1`, model `lebrel/deepseek-v4.1-flash-uncensored` (`LEBREL_MODEL`), key `LEBREL_API_KEY`
-   (owner adds it in Render; balance $0, so only Lebrel's free daily window 18:00-22:00 TRT answers). Unit test only.
 10e. NVIDIA NIM (owner request 2026-11-27): provider `nvidia`, `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY`
    (`nvapi-…`, from build.nvidia.com → API key; owner adds it in Render), default `meta/llama-3.3-70b-instruct`, `/models`
    discovery prefers DeepSeek → Qwen3 instruct → Llama 3.3 70B → Nemotron Super. Free developer tier, in auto fallback.
    Production 2026-11-28: the default answered HTTP 410 (end of life 2026-08-26), so 410 now counts as a retired model
-   (`MODEL_GONE_RE`) and the next one comes from `/models`. Lebrel verified (3.7 s), Heretic cold start 94 s.
+   (`MODEL_GONE_RE`) and the next one comes from `/models`.
    Then discovery picked bigcode/starcoder2-15b and fastino/gliner2-pii (422): NVIDIA now prefers gpt-oss-120b/DeepSeek/Kimi/
    Qwen3/Nemotron and only falls back to instruct/chat ids.
-10f. Uncensored pictures (owner 2026-11-28: "Heretic sansürsüz yazıyor ama resim vermedi"; phone and Modal both declined):
-   when the chosen provider is explicit-only (Heretic/Lebrel) `/chat` image requests go to AI Horde (`hordeImage`,
-   aihorde.net crowd-sourced GPUs, `nsfw: true`, `censor_nsfw: false`, anonymous key `0000000000` → 768², optional
-   `HORDE_API_KEY` (free account, more priority, 1024²), `HORDE_MODELS`); the English prompt is written by the chosen
-   uncensored lane and a refusal ("I can't…") falls back to the raw request. A Flux NSFW refusal on the normal path also
-   tries Horde instead of Pollinations' small filler picture (41 KB, English text) — that filler is now `image_blocked`.
-   Always refused (`ImageRefusedError`, `image_refused`): anything that mentions minors (`MINOR_RE`). Heretic idles 10 min,
-   gets 170 s. Unit tests only; Horde not yet called for real from production.
-   Heretic model switch 2026-11-28: `pick_model.py` searches per family (gemma-3/qwen3), skips MoE "A4B" sizes, 15B+ and
-   Gemma 4 (`G4-…-26B-A4B` was picked once and never started); a model that does not start is replaced automatically by
-   `vars.HERETIC_FALLBACK_MODEL` (default the Llama-3 8B). Now live: `p-e-w/gemma-3-12b-it-heretic` (better Turkish) on
-   an L40S in bf16 (`HERETIC_GPU`, idle 300 s; on L4 the online fp8 path ran out of memory), its missing
-   preprocessor_config.json copied from `unsloth/gemma-3-12b-it` (`HERETIC_BASE_REPO`). Production test ok, 80 s from cold.
-   Owner screenshot 2026-11-28 05:11: the uncensored lane wrote prompts instead of drawing, and "Görsel istiyorum. Yazı
-   değil." had no subject → `isVagueImageRequest` takes the subject from the last 3 user turns. The app now renders light
-   markdown in prose (`proseMarkdown`: **bold**, # headings, bullets) instead of raw asterisks.
-   Same night (Render logs): every Horde picture got HTTP 403 "heavy demand, requests over 583x583 need kudos" → 512²
-   (`HORDE_SIZE`) and one retry at the size Horde names; Gemma refused two user turns in a row (left by failed replies)
-   → `alternateRoles` merges same-role neighbours for every OpenAI-compatible call.
-   Owner: Horde pictures "çok saçma" (random SD 1.5 workers at 512²) → "Kalite istiyorum, istediğim resmi aynen yapsın":
-   `modal/image_app.py` (app `apex-image`, SDXL `SG161222/RealVisXL_V4.0` in diffusers fp16, L4, idle 300 s, FastAPI
-   `/health` + `/generate`, bearer = the Heretic key from Modal secret `apex-heretic-key`), deployed by
-   `.github/workflows/image-modal.yml`; Render `APEX_IMAGE_URL` (+ existing `HERETIC_API_KEY`). The uncensored path tries it
-   first (`modalImage`, `sdxlSize`: dikey 832×1216 / yatay 1216×832 / 1024²), Horde only as fallback. The prompt writer is
-   Lebrel when configured, with `SDXL_PROMPT_SYSTEM` (every asked detail first, ≤55 words, no softening).
+10f. Image follow-ups (2026-11-28): "Görsel istiyorum. Yazı değil." with no subject → `isVagueImageRequest` takes the
+   subject from the last 3 user turns. The app renders light markdown in prose (`proseMarkdown`). `alternateRoles` merges
+   same-role neighbours for every OpenAI-compatible call (strict chat templates refuse two user turns in a row).
 10c. Image generation 2026-11-26 (owner: "araba bile çizemiyor"): `server/src/images.ts`. `/chat` (not voice, no
    attached image, not a task order) turns `isImageRequest` texts ("araba çiz", "görsel oluştur", "resmi yap") into a
    picture: a free text model writes an English prompt (`englishPrompt`), Pollinations (free, no account;
@@ -1021,7 +976,7 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
 - Testler/derleme geçmezse birleştirilmez; hata düzeltilir, tekrar test edilir.
 
 - 2026-12-20 (owner, TikTok screenshot comparing DeepSeek V4.1 / Fable 5.2 / Muse Ember 1.1: "Fable hariç diğer ikisini ekle Apexe"):
-  two pick-only rows in the model list (`pickOnly`: never in auto fallback or agent lanes, not "uncensored"), each with `routes`
+  two pick-only rows in the model list (`pickOnly`: never in auto fallback or agent lanes), each with `routes`
   (same model, several ways in; `ProviderConfig.alternates`, tried in order on any non-timeout error; no /models swap).
   `deepseek_v41` "DeepSeek V4.1": EVREN `deepseek-v4.1-flash` (free) → OpenRouter `deepseek/deepseek-v4.1-flash` → DeepSeek
   `deepseek-flash` (newest Flash = V4.1); the last two bill per token and join only with `APEX_APPROVED_PAID_PROVIDERS=deepseek_v41`.
@@ -1055,14 +1010,11 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   the sessions without the owner's token). App: picker shows only those five ids whatever the server sends, asks the server
   again on every open, rows are subtly rounded rectangles (8 dp, faint border). Render must be resumed by the owner for tasks,
   Eklentiler, dubbing etc.
-- 2026-12-20 23:45 (owner: "Web araması butonu Eklentiler ve Skiller olarak yan yana iki buton olsun." / "Deepseek sansürsüz modelini
-  de koy." / "emir verdiğim zaman görüntü de oluşacak … Sisteme bağla."): "+" sheet: the disabled Web araması row became two tiles,
+- 2026-12-20 23:45 (owner: "Web araması butonu Eklentiler ve Skiller olarak yan yana iki buton olsun." / "emir verdiğim zaman görüntü de oluşacak … Sisteme bağla."): "+" sheet: the disabled Web araması row became two tiles,
   Eklentiler (Extensions.kt) and Skiller (`Skills.kt`). `server/src/skills.ts`: GET /skills (no model instructions in the list);
   an order starting "/<id>" uses the skill: task skills (yeni-uygulama, apk, hata, gelistir, incele) run as tasks and their rules
   go into the CEO plan and the executor prompt; chat skills (gorsel, belge, ozetle) shape a normal answer. "/gorsel <tarif>"
-  always draws (free engine Cloudflare Flux → Pollinations; "Open yapsın" → OpenAI, paid). Lebrel is active again as
-  "DeepSeek V4.1 Sansürsüz" (pick-only, `lebrel/deepseek-v4.1-flash-uncensored`, free window 18:00-22:00 TRT); picking it no
-  longer sends pictures to the unfiltered SDXL path (only an active Heretic lane would, and Heretic is removed).
+  always draws (free engine Cloudflare Flux → Pollinations; "Open yapsın" → OpenAI, paid).
 - 2026-12-21 (owner: "Bunlar niye bekliyor. Onları da aç." + "Sağ üstteki 4 butonu birleştir. Tek buton olsun."): Gmail, Google
   Takvim, Google Drive, Slack (`oauthLinks.ts`: Google OAuth with offline refresh, Slack user token; sealed blobs in the app's
   `x-apex-links` header, `Links.kt`, deep link `apex://link?c=&t=`, callbacks `/auth/google/callback`, `/auth/slack/callback`) and
@@ -1071,11 +1023,17 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   shown in the app as "Onayını bekliyor" cards (`PendingActions.kt`). Chat uses the tools when something is connected and the
   message is about mail/calendar/Drive/Slack/web (`wantsConnectors`, skill `/ara`); task executors get the same tools.
   Owner setup steps: docs/EKLENTILER.md. Header: D/V/Ş/S merged into one grid button with a menu (`MediaMenuButton`).
-- 2026-12-21 (owner: "Deepseek Low, Muse Max modda çalışacak. Sabit." / "Neden sansürsüz deepseek seçtiğim halde Openai cevap
-  veriyor"): `FIXED_EFFORT` (llm.ts) deepseek_v41 low, lebrel low (same V4.1 Flash family), muse_ember max; OpenAI form
-  `reasoning_effort` (EVREN, Lebrel, DeepSeek + `thinking: enabled`), OpenRouter `reasoning: {effort}`; max gets ≥32768
+- 2026-12-21 (owner: "Deepseek Low, Muse Max modda çalışacak. Sabit."): `FIXED_EFFORT` (llm.ts) deepseek_v41 low,
+  muse_ember max; OpenAI form `reasoning_effort` (EVREN, DeepSeek + `thinking: enabled`), OpenRouter `reasoning: {effort}`; max gets ≥32768
   max_tokens. A route that answers 400 about reasoning/effort/thinking is retried without it and marked (`effortStatus`,
   `/providers` effort/effortApplied; picker shows "• Low"/"• Max"). Muse :free on OpenRouter listed no endpoints on
-  2026-12-21 (paid one does; needs APEX_APPROVED_PAID_PROVIDERS=muse_ember). Cause of the OpenAI answer: Lebrel answered 402
-  "insufficient prepaid credit" at 03:46 TRT (outside its free 18-22 window) and chat fell back silently. Now a picked model
+  2026-12-21 (paid one does; needs APEX_APPROVED_PAID_PROVIDERS=muse_ember). A picked model
   that fails gets a note at the top of the reply (`fallbackNote`): which model failed, why, who answered.
+- 2026-12-21 (owner: "Sansürsüz modeli ve lebrel ile ilgili ne varsa hepsini her yerden sil."): every uncensored model and
+  path removed. Providers `lebrel` and `heretic` gone from llm.ts (and the app's picker); `modal/heretic_app.py`,
+  `modal/pick_model.py`, `modal/image_app.py` (unfiltered SDXL) and their workflows deleted; images.ts lost the Modal SDXL,
+  AI Horde (nsfw) path and the uncensored prompt writer: a filter refusal is now final (`image_blocked`), never sent to an
+  unfiltered engine. `HERETIC_API_KEY` stays only as the shared Modal auth key of APEX Ses / APEX Klon (voice_app.py,
+  clone_app.py, ownvoice.ts, proclone.ts); its name is historical. Owner deletes on Render: `LEBREL_API_KEY`
+  (+ `LEBREL_BASE_URL`, `LEBREL_MODEL` if set), `HERETIC_BASE_URL`, `HERETIC_MODEL`, `HERETIC_TIMEOUT_MS`, `APEX_IMAGE_URL`,
+  `HORDE_API_KEY`, `HORDE_MODELS`, `HORDE_SIZE`, `HORDE_BASE_URL` (whichever exist).

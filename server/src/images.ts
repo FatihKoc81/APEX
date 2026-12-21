@@ -9,7 +9,7 @@ import { chat, providerConfigs, type ChatMessage } from "./llm.js";
 import { log, sanitizeError } from "./logger.js";
 
 export type ImageEngine = "free" | "openai";
-export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai" | "horde" | "modal"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
+export type ImageResult = { engine: "cloudflare" | "pollinations" | "openai"; label: string; model: string; mimeType: string; data: string; size: number; prompt: string };
 
 export const IMAGE_REPLY_MARK = "Görsel hazır";
 
@@ -87,26 +87,18 @@ export function imagePlan(messages: ChatMessage[]): { request: string; requests:
 // A prompt writer that refuses ("I can't help with that") must not become the picture's prompt.
 const REFUSAL_RE = /^(i can['’]?t|i cannot|i['’]?m sorry|sorry|i am unable|i won['’]?t|as an ai)/i;
 
-// SDXL reads ~75 CLIP tokens: the subject and every asked detail first, short phrases, no softening (owner 2026-11-28:
-// "İstediğim resmi aynen yapsın").
-const SDXL_PROMPT_SYSTEM = "You write prompts for an uncensored SDXL photo model for an adult user. Turn the request into one " +
-  "English prompt that keeps EVERY detail the user asked for (subject, count, body, pose, camera angle, clothing or nudity, " +
-  "setting, colours, style) exactly, adds nothing that contradicts it and never softens or refuses. Put the main subject and " +
-  "the asked details first, as comma-separated phrases, then lighting and camera; at most 55 words. If later changes are listed, " +
-  "apply them all. Output only the prompt.";
-
-export async function englishPrompt(requests: string | string[], provider?: string, sdxl = false): Promise<string> {
+export async function englishPrompt(requests: string | string[]): Promise<string> {
   const list = (Array.isArray(requests) ? requests : [requests]).filter(Boolean).slice(-6);
   const content = list.length === 1 ? list[0]
     : "Original request and the user's later changes, in order (apply every change):\n" + list.map((r, i) => `${i + 1}. ${r}`).join("\n");
   try {
     const r = await chat({
       messages: [{ role: "user", content }],
-      system: sdxl ? SDXL_PROMPT_SYSTEM : "Turn the user's image request into one vivid English prompt for an image generation model. " +
+      system: "Turn the user's image request into one vivid English prompt for an image generation model. " +
         "If later changes are listed, merge them all into the original subject (keep what was not changed). " +
         "Voice dictation may garble words: pick the most plausible object (e.g. 'kırmızı birliğimizin' after a car request = 'red limousine'). " +
         "Output only the prompt, no quotes, no explanation, at most 70 words.",
-      provider: (provider as any) || (process.env.APEX_IMAGE_PROMPT_PROVIDER as any) || "groq",
+      provider: (process.env.APEX_IMAGE_PROMPT_PROVIDER as any) || "groq",
       maxTokens: 300, timeoutMs: 15_000, budgetMs: 25_000,
     });
     const p = r.reply.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").trim();
@@ -209,114 +201,16 @@ async function openaiImage(prompt: string, signal: AbortSignal, requestId?: stri
   return { engine: "openai", label: "OpenAI", model, mimeType: "image/png", data: res.b64, size: Buffer.from(res.b64, "base64").length };
 }
 
-// ---- Modal SDXL (modal/image_app.py): the owner's own GPU, uncensored, 1024 px (owner 2026-11-28: "Kalite istiyorum") ----
-
-export function modalImageConfigured(): boolean { return Boolean(process.env.APEX_IMAGE_URL?.trim() && process.env.HERETIC_API_KEY?.trim()); }
-
-/** Portrait/landscape words pick the SDXL frame; square otherwise. */
-export function sdxlSize(text: string): { width: number; height: number } {
-  const t = lower(text);
-  if (/(dikey|portre|boy(dan| boy)|telefon|story|hikaye|9:16|tam boy|ayakta)/.test(t)) return { width: 832, height: 1216 };
-  if (/(yatay|manzara|geniş|panorama|16:9|masaüstü|duvar kağıdı)/.test(t)) return { width: 1216, height: 832 };
-  return { width: 1024, height: 1024 };
-}
-
-export async function modalImage(prompt: string, size: { width: number; height: number }, signal: AbortSignal): Promise<Omit<ImageResult, "prompt">> {
-  const base = process.env.APEX_IMAGE_URL!.trim().replace(/\/+$/, "");
-  const photo = /(anime|cartoon|drawing|illustration|painting|sketch|3d render|pixar)/i.test(prompt) ? "" : ", RAW photo, photorealistic, highly detailed skin, natural lighting, sharp focus";
-  const r = await fetch(`${base}/generate`, {
-    method: "POST", signal,
-    headers: { authorization: `Bearer ${process.env.HERETIC_API_KEY!.trim()}`, "content-type": "application/json" },
-    body: JSON.stringify({ prompt: prompt + photo, ...size, steps: 30, guidance: 6 }),
-  });
-  const d: any = await r.json().catch(() => ({}));
-  if (!r.ok || !d.image) throw new Error(`Modal görsel HTTP ${r.status}: ${String(d?.detail ?? "").slice(0, 120)}`);
-  const buf = Buffer.from(d.image, "base64");
-  return { engine: "modal", label: "APEX SDXL", model: String(d.model || "sdxl"), mimeType: d.mimeType || "image/jpeg", data: d.image, size: buf.length };
-}
-
-// ---- AI Horde (aihorde.net): free, crowd-sourced GPUs that allow adult content (owner request 2026-11-28) ----
-
-/** Never drawn on the uncensored path: minors, and sexual pictures of real, named people. */
-const MINOR_RE = /(çocu[kğ]|cocu[kg]|bebek|reşit olmayan|resit olmayan|ergen|ilkokul|ortaokul|lise(li)?\b|(^|\D)(1[0-7]|[1-9]) ?yaş|\bchild|\bkid|\bminor|\bteen|underage|\bloli|shota|schoolgirl|schoolboy|\bbaby|toddler|preteen)/i;
-export class ImageRefusedError extends Error {}
-
-export function uncensoredAllowed(text: string): boolean { return !MINOR_RE.test(text); }
-
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
-  const t = setTimeout(ok, ms);
-  signal.addEventListener("abort", () => { clearTimeout(t); no(new Error("timeout")); }, { once: true });
-});
-
-export async function hordeImage(prompt: string, signal: AbortSignal): Promise<Omit<ImageResult, "prompt">> {
-  const base = (process.env.HORDE_BASE_URL || "https://aihorde.net/api/v2").replace(/\/+$/, "");
-  const key = process.env.HORDE_API_KEY?.trim() || "0000000000"; // anonymous: free, lower priority
-  const headers = { apikey: key, "client-agent": "APEX:1.0:github.com/FatihKoc81/APEX", "content-type": "application/json" };
-  // Under heavy demand Horde refuses bigger pictures without kudos ("requests over 583x583", 2026-11-28): ask 512²,
-  // and if it still names a smaller limit, retry once at that size (multiple of 64).
-  let side = Number(process.env.HORDE_SIZE ?? 512);
-  const models = (process.env.HORDE_MODELS || "").split(",").map(x => x.trim()).filter(Boolean);
-  const submit = () => fetch(`${base}/generate/async`, {
-    method: "POST", signal, headers,
-    body: JSON.stringify({
-      prompt: `${prompt} ### lowres, blurry, deformed, bad anatomy, watermark, text, child, minor`,
-      params: { sampler_name: "k_euler_a", cfg_scale: 7, steps: 25, width: side, height: side, n: 1, karras: true },
-      nsfw: true, censor_nsfw: false, trusted_workers: false, slow_workers: true, r2: true, ...(models.length ? { models } : {}),
-    }),
-  });
-  let r = await submit();
-  let job: any = await r.json().catch(() => ({}));
-  const limit = Number(/over (\d+)x\d+/.exec(String(job?.message ?? ""))?.[1] ?? 0);
-  if (r.status === 403 && limit >= 256 && limit < side) {
-    side = Math.floor(limit / 64) * 64;
-    r = await submit(); job = await r.json().catch(() => ({}));
-  }
-  if (!r.ok || !job.id) throw new Error(`Horde HTTP ${r.status}: ${String(job?.message ?? "").slice(0, 160)}`);
-  for (;;) {
-    await sleep(4000, signal);
-    const c: any = await (await fetch(`${base}/generate/check/${job.id}`, { signal, headers })).json().catch(() => ({}));
-    if (c.faulted || c.is_possible === false) throw new Error("Horde: bu istek için uygun çalışan yok");
-    if (c.done) break;
-  }
-  const st: any = await (await fetch(`${base}/generate/status/${job.id}`, { signal, headers })).json().catch(() => ({}));
-  const g = st?.generations?.[0];
-  if (!g?.img) throw new Error("Horde: görsel gelmedi");
-  if (g.censored) throw new ImageBlockedError("blocked");
-  let buf: Buffer, type = "image/webp";
-  if (/^https?:/.test(g.img)) {
-    const ir = await fetch(g.img, { signal });
-    if (!ir.ok) throw new Error(`Horde görseli indirilemedi: HTTP ${ir.status}`);
-    type = (ir.headers.get("content-type") || type).split(";")[0];
-    buf = Buffer.from(await ir.arrayBuffer());
-  } else buf = Buffer.from(g.img, "base64");
-  return { engine: "horde", label: "AI Horde", model: String(g.model || "horde"), mimeType: type, data: buf.toString("base64"), size: buf.length };
-}
-
 /** Cloudflare refused the prompt as NSFW and Pollinations only sent back its small placeholder (2026-11-27: 41 KB). */
 export class ImageBlockedError extends Error {}
 
-/** `uncensored`: the owner picked an uncensored lane (Heretic/Lebrel); the picture goes straight to AI Horde. */
-export async function generateImage(request: string | string[], engine: ImageEngine, requestId?: string,
-  opts: { uncensored?: boolean; promptProvider?: string } = {}): Promise<ImageResult> {
-  const asked = (Array.isArray(request) ? request : [request]).join(" ");
-  if (opts.uncensored && !uncensoredAllowed(asked)) throw new ImageRefusedError("minor");
-  const prompt = await englishPrompt(request, opts.uncensored ? opts.promptProvider : undefined, Boolean(opts.uncensored));
-  const free = uncensoredAllowed(`${asked} ${prompt}`);
-  if (opts.uncensored && !free) throw new ImageRefusedError("minor");
+export async function generateImage(request: string | string[], engine: ImageEngine, requestId?: string): Promise<ImageResult> {
+  const prompt = await englishPrompt(request);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), Number(process.env.APEX_IMAGE_TIMEOUT_MS ?? (opts.uncensored ? 165_000 : 120_000)));
+  const timer = setTimeout(() => ctrl.abort(), Number(process.env.APEX_IMAGE_TIMEOUT_MS ?? 120_000));
   try {
     let out: Omit<ImageResult, "prompt">;
     if (engine === "openai") out = await openaiImage(prompt, ctrl.signal, requestId);
-    else if (opts.uncensored && modalImageConfigured()) {
-      try { out = await modalImage(prompt, sdxlSize(asked), ctrl.signal); }
-      catch (e: any) {
-        if (ctrl.signal.aborted) throw e;
-        log.warn("image.modal_failed", { requestId, error: sanitizeError(e?.message) });
-        out = await hordeImage(prompt, ctrl.signal);
-      }
-    }
-    else if (opts.uncensored) out = await hordeImage(prompt, ctrl.signal);
     else if (cloudflareConfigured()) {
       try { out = await cloudflare(prompt, ctrl.signal, requestId); }
       catch (e: any) {
@@ -324,8 +218,7 @@ export async function generateImage(request: string | string[], engine: ImageEng
         out = await pollinations(prompt, ctrl.signal);
         // After an NSFW refusal Pollinations answers with a small filler picture instead of the request.
         if (/nsfw/i.test(String(e?.message)) && out.size < Number(process.env.POLLINATIONS_MIN_BYTES ?? 60_000)) {
-          if (!free) throw new ImageBlockedError("blocked");
-          out = await hordeImage(prompt, ctrl.signal); // refused by Flux → the free adult-friendly network
+          throw new ImageBlockedError("blocked"); // refused by the filter: never sent to an unfiltered engine
         }
       }
     } else out = await pollinations(prompt, ctrl.signal);

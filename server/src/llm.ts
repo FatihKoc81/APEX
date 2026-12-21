@@ -9,7 +9,7 @@ import { log, sanitizeError } from "./logger.js";
 
 export type ProviderId =
   | "openai" | "anthropic" | "gemini" | "openrouter" | "groq" | "deepseek"
-  | "freellmapi" | "omniroute" | "9router" | "evren" | "heretic" | "lebrel" | "nvidia" | "amazon_ergo" | "kimi"
+  | "freellmapi" | "omniroute" | "9router" | "evren" | "nvidia" | "amazon_ergo" | "kimi"
   | "deepseek_v41" | "muse_ember";
 
 export type ChatRole = "user" | "assistant";
@@ -41,7 +41,7 @@ type Def = {
   explicitOnly?: boolean;
   /** Bills per token: joins automatic fallback (after the free lanes) only when approved, see approvedPaid(). */
   paid?: boolean;
-  /** Only when the owner picks it in the model list: never in automatic fallback or agent lanes (not "uncensored"). */
+  /** Only when the owner picks it in the model list: never in automatic fallback or agent lanes . */
   pickOnly?: boolean;
   /** Several ways to the same model (see Route); keyEnvs/baseUrl/defaultModel come from the first route. */
   routes?: Route[];
@@ -56,13 +56,6 @@ const DEFS: Def[] = [
   { id: "deepseek", label: "DeepSeek", kind: "openai", keyEnvs: ["DEEPSEEK_API_KEY"], baseUrl: "https://api.deepseek.com/v1", modelEnv: "DEEPSEEK_MODEL", defaultModel: "deepseek-chat" },
   // EVREN (SSB, Türkiye): OpenAI-compatible gateway, keys start with evren_llm_. Free until 1 Dec 2026.
   { id: "evren", label: "EVREN", kind: "openai", keyEnvs: ["EVREN_API_KEY", "FK_EVREN_API_KEY"], baseUrl: "https://evren-llmapi.ssyz.org.tr/v1", baseUrlEnv: "EVREN_BASE_URL", modelEnv: "EVREN_MODEL", defaultModel: "deepseek-v4.1-flash" },
-  // Uncensored ("heretic") open model on the owner's Modal account (owner decision 2026-11-27, Modal free credits,
-  // spend limit $0). No safety filter, so it only answers when chosen explicitly; never in auto fallback or agent lanes.
-  // Deployed by .github/workflows/heretic-modal.yml; scales to zero, so the first answer waits for a cold start.
-  { id: "heretic", label: "Heretic (sansürsüz)", kind: "openai", keyEnvs: ["HERETIC_API_KEY"], baseUrlEnv: "HERETIC_BASE_URL", modelEnv: "HERETIC_MODEL", defaultModel: "heretic", explicitOnly: true },
-  // Lebrel (owner request 2026-11-27): OpenAI-compatible gateway, uncensored DeepSeek V4.1 Flash. Balance $0 → only its
-  // free daily window (18:00-22:00 Türkiye) answers. Explicit-only like Heretic: never in auto fallback or agent lanes.
-  { id: "lebrel", label: "DeepSeek V4.1 Sansürsüz", kind: "openai", keyEnvs: ["LEBREL_API_KEY"], baseUrl: "https://attested.lebrel.ai/v1", baseUrlEnv: "LEBREL_BASE_URL", modelEnv: "LEBREL_MODEL", defaultModel: "lebrel/deepseek-v4.1-flash-uncensored", explicitOnly: true },
   // NVIDIA NIM (build.nvidia.com, owner request 2026-11-27): free developer API, keys start with nvapi-. Part of auto
   // fallback after the other free lanes; the working model is looked up from /models (MODEL_PREFERENCES.nvidia).
   { id: "nvidia", label: "NVIDIA NIM", kind: "openai", keyEnvs: ["NVIDIA_API_KEY", "NVAPI_KEY", "NIM_API_KEY"], baseUrl: "https://integrate.api.nvidia.com/v1", baseUrlEnv: "NVIDIA_BASE_URL", modelEnv: "NVIDIA_MODEL", defaultModel: "meta/llama-3.3-70b-instruct" },
@@ -101,15 +94,15 @@ export const PAID_API_PROVIDERS = DEFS.filter(d => d.paid).map(d => d.id);
  * configured (gone from the app's model list, auto fallback and agent lanes). Their code and keys stay (Groq's key still
  * serves Whisper speech-to-text, which is not a chat model). APEX_ACTIVE_MODELS=id,id,... overrides the list.
  */
-// Owner 2026-12-20 (later): "Deepseek sansürsüz modelini de koy." → Lebrel's uncensored DeepSeek V4.1 Flash, pick-only as before.
-export const OWNER_ACTIVE_MODELS: ProviderId[] = ["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember", "lebrel"];
+// Owner 2026-12-21: every uncensored model removed from everywhere.
+export const OWNER_ACTIVE_MODELS: ProviderId[] = ["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"];
 export function activeModels(): ProviderId[] {
   const raw = env("APEX_ACTIVE_MODELS");
   if (raw?.toLowerCase() === "all") return [...PROVIDER_IDS];
   const list = raw ? raw.toLowerCase().split(",").map(s => s.trim()).filter((s): s is ProviderId => PROVIDER_IDS.includes(s as ProviderId)) : [];
   return list.length ? list : OWNER_ACTIVE_MODELS;
 }
-const REMOVED_NOTE = "kaldırıldı (sahip 2026-12-20: yalnız Muse, DeepSeek, DeepSeek Sansürsüz, Kimi, OpenAI, Ergo)";
+const REMOVED_NOTE = "kaldırıldı (sahip 2026-12-20: yalnız Muse, DeepSeek, Kimi, OpenAI, Ergo)";
 
 export const PICK_ONLY_PROVIDERS = DEFS.filter(d => d.pickOnly).map(d => d.id);
 const AUTO_PROVIDER_IDS = PROVIDER_IDS.filter(id => !EXPLICIT_ONLY_PROVIDERS.includes(id) && !PAID_API_PROVIDERS.includes(id) && !PICK_ONLY_PROVIDERS.includes(id));
@@ -365,7 +358,7 @@ async function callOpenAIRoute(cfg: ProviderConfig, input: CallInput): Promise<{
  * (it is only a ceiling, short answers stay short) and ask gpt-oss to think briefly.
  */
 /**
- * Strict chat templates (Gemma on Heretic, 2026-11-28: "Conversation roles must alternate user/assistant") refuse two
+ * Strict chat templates (Gemma, 2026-11-28: "Conversation roles must alternate user/assistant") refuse two
  * turns of the same role in a row, which a failed reply leaves behind. Text-only neighbours are merged.
  */
 export function alternateRoles(messages: any[]): any[] {
@@ -381,9 +374,8 @@ export function alternateRoles(messages: any[]): any[] {
 
 /**
  * Fixed thinking levels (owner 2026-12-21: "Deepseek Low, Muse Max modda çalışacak. Sabit."). Not changeable from the app.
- * Lebrel's uncensored DeepSeek is the same V4.1 Flash family, so it runs Low too.
  */
-export const FIXED_EFFORT: Partial<Record<ProviderId, "low" | "max">> = { deepseek_v41: "low", lebrel: "low", muse_ember: "max" };
+export const FIXED_EFFORT: Partial<Record<ProviderId, "low" | "max">> = { deepseek_v41: "low", muse_ember: "max" };
 /** Routes that answered 400 to the effort setting: sent without it from then on (see callOpenAIOnce). */
 const effortRejected = new Set<string>();
 export const effortKey = (provider: ProviderId, baseUrl?: string) => `${provider}@${baseUrl ?? ""}`;
@@ -404,7 +396,7 @@ export function openAIBody(provider: ProviderId, model: string, messages: any[],
   const effort = FIXED_EFFORT[provider];
   if (effort && !effortRejected.has(effortKey(provider, baseUrl))) {
     if (baseUrl?.startsWith("https://openrouter.ai")) body.reasoning = { effort };   // OpenRouter's unified reasoning setting
-    else body.reasoning_effort = effort;                                            // DeepSeek API, EVREN, Lebrel (OpenAI form)
+    else body.reasoning_effort = effort;                                            // DeepSeek API, EVREN (OpenAI form)
     if (baseUrl?.startsWith("https://api.deepseek.com")) body.thinking = { type: "enabled" };
     // Max effort spends most of max_tokens on thinking (OpenRouter reserves ~95%): leave room for the answer.
     if (effort === "max") body.max_tokens = Math.max(Number(body.max_tokens) || 0, 32768);
@@ -548,10 +540,8 @@ export type ChatOptions = {
 
 export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const started = Date.now();
-  // Heretic runs on a GPU that scales to zero: a cold start takes 1-3 minutes (the app waits 180 s).
-  const cold = opts.provider === "heretic";
-  const perAttempt = opts.timeoutMs ?? Number(env(cold ? "HERETIC_TIMEOUT_MS" : "APEX_PROVIDER_TIMEOUT_MS") ?? (cold ? 170_000 : 45_000));
-  const budget = opts.budgetMs ?? (cold ? perAttempt + 10_000 : Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000));
+  const perAttempt = opts.timeoutMs ?? Number(env("APEX_PROVIDER_TIMEOUT_MS") ?? 45_000);
+  const budget = opts.budgetMs ?? Number(env("APEX_CHAT_BUDGET_MS") ?? 100_000);
   const configs = new Map(providerConfigs().map(c => [c.id, c]));
   const order = providerOrder().filter(id => configs.get(id)!.configured);
   const pickedExplicit = opts.provider && opts.provider !== "auto" && configs.get(opts.provider)?.configured;
@@ -610,7 +600,7 @@ export async function testProviders(timeoutMs = 20_000) {
   return Promise.all(configs.map(async cfg => {
     if (!cfg.configured) return { provider: cfg.id, label: cfg.label, configured: false, ok: false, missing: cfg.missing };
     try {
-      const r = await chat({ messages: [{ role: "user", content: "Sadece 'tamam' yaz." }], provider: cfg.id, strict: true, maxTokens: 16, timeoutMs: cfg.id === "heretic" ? 150_000 : timeoutMs, budgetMs: (cfg.id === "heretic" ? 150_000 : timeoutMs) + 1000 });
+      const r = await chat({ messages: [{ role: "user", content: "Sadece 'tamam' yaz." }], provider: cfg.id, strict: true, maxTokens: 16, timeoutMs, budgetMs: timeoutMs + 1000 });
       return { provider: cfg.id, label: cfg.label, configured: true, ok: true, model: r.model, latencyMs: r.latencyMs, sample: r.reply.slice(0, 40) };
     } catch (e: any) {
       const a: Attempt | undefined = e?.attempts?.[0];

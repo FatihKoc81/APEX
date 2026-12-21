@@ -148,12 +148,8 @@ test("owner 2026-12-20: only Muse, DeepSeek, Kimi, OpenAI and Ergo remain; every
     assert.equal(hierarchy.executorCandidates(configured)[0], "amazon_ergo");
     for (const a of hierarchy.ALL_AGENTS) for (const p of hierarchy.candidatesFor(a, configured))
       assert.ok(["kimi", "openai", "amazon_ergo", "deepseek_v41", "muse_ember"].includes(p), `${a.id} uses ${p}`);
-    process.env.LEBREL_API_KEY = "l";
-    const lebrel = llm.providerConfigs().find(c => c.id === "lebrel")!;
-    assert.equal(lebrel.configured, true, "owner: 'Deepseek sansürsüz modelini de koy'");
-    assert.equal(lebrel.label, "DeepSeek V4.1 Sansürsüz");
-    assert.ok(!llm.providerOrder().includes("lebrel"), "uncensored model only when picked");
-    delete process.env.LEBREL_API_KEY;
+    assert.ok(!(llm.PROVIDER_IDS as string[]).some(id => /lebrel|heretic/.test(id)), "owner 2026-12-21: uncensored models deleted");
+    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, []);
     process.env.APEX_ACTIVE_MODELS = "openai,groq";
     assert.deepEqual(llm.providerConfigs().filter(c => c.configured).map(c => c.id).sort(), ["groq", "openai"]);
   } finally { if (saved === undefined) delete process.env.APEX_ACTIVE_MODELS; else process.env.APEX_ACTIVE_MODELS = saved; }
@@ -356,51 +352,6 @@ test("reasoning models get room to answer and short thinking", () => {
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).max_tokens, 4096);
   assert.equal(llm.openAIBody("openai", "gpt-4.1-mini", [], 4096).reasoning_effort, undefined);
   assert.equal(llm.openAIBody("gemini", "gemini-3.7-flash", [], 400).reasoning_effort, "low");
-});
-
-test("Heretic (Modal) stays out of auto fallback and answers only when chosen", async () => {
-  process.env.HERETIC_API_KEY = "hk_test"; process.env.HERETIC_BASE_URL = "https://x--apex-heretic-serve.modal.run/v1/";
-  process.env.APEX_PROVIDER_ORDER = "heretic,groq";
-  const realFetch = globalThis.fetch;
-  const seen: { url: string; model: string; auth: string }[] = [];
-  try {
-    const cfg = llm.providerConfigs().find(c => c.id === "heretic")!;
-    assert.equal(cfg.configured, true);
-    assert.equal(cfg.baseUrl, "https://x--apex-heretic-serve.modal.run/v1");
-    assert.equal(llm.providerOrder().includes("heretic"), false);
-    assert.deepEqual(llm.EXPLICIT_ONLY_PROVIDERS, ["heretic", "lebrel"]);
-    globalThis.fetch = (async (url: any, init: any) => {
-      seen.push({ url: String(url), model: JSON.parse(init.body).model, auth: init.headers.authorization ?? init.headers.Authorization });
-      return new Response(JSON.stringify({ choices: [{ message: { content: "cevap" } }] }), { status: 200 });
-    }) as any;
-    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "heretic", strict: true });
-    assert.equal(r.provider, "heretic");
-    assert.equal(seen.at(-1)!.url, "https://x--apex-heretic-serve.modal.run/v1/chat/completions");
-    assert.equal(seen.at(-1)!.model, "heretic");
-    assert.equal(seen.at(-1)!.auth, "Bearer hk_test");
-  } finally {
-    globalThis.fetch = realFetch;
-    delete process.env.HERETIC_API_KEY; delete process.env.HERETIC_BASE_URL; delete process.env.APEX_PROVIDER_ORDER;
-  }
-});
-
-test("Lebrel is explicit-only and sends its uncensored model", async () => {
-  process.env.LEBREL_API_KEY = "leb_test";
-  const realFetch = globalThis.fetch;
-  const seen: { url: string; model: string }[] = [];
-  try {
-    const cfg = llm.providerConfigs().find(c => c.id === "lebrel")!;
-    assert.equal(cfg.configured, true);
-    assert.equal(llm.providerOrder().includes("lebrel"), false);
-    globalThis.fetch = (async (url: any, init: any) => {
-      seen.push({ url: String(url), model: JSON.parse(init.body).model });
-      return new Response(JSON.stringify({ choices: [{ message: { content: "selam" } }] }), { status: 200 });
-    }) as any;
-    const r = await llm.chat({ messages: [{ role: "user", content: "selam" }], provider: "lebrel", strict: true });
-    assert.equal(r.provider, "lebrel");
-    assert.equal(seen.at(-1)!.url, "https://attested.lebrel.ai/v1/chat/completions");
-    assert.equal(seen.at(-1)!.model, "lebrel/deepseek-v4.1-flash-uncensored");
-  } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
 });
 
 test("NVIDIA NIM is wired from NVIDIA_API_KEY and joins auto fallback", () => {
@@ -1277,42 +1228,22 @@ test("an NSFW refusal followed by Pollinations' small filler picture is reported
   const img = await import("../src/images.js");
   process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
   llm.transport.call = async () => ({ text: "a forbidden scene", model: "m" });
-  const realFetch = globalThis.fetch;
+  const realFetch = globalThis.fetch; const hits: string[] = [];
   globalThis.fetch = (async (url: any) => {
     const u = String(url);
     if (u.startsWith("https://api.cloudflare.com/")) return new Response(JSON.stringify({ success: false, errors: [{ message: "AiError: Input prompt contains NSFW content." }] }), { status: 400 });
     if (u.startsWith("https://image.pollinations.ai/")) return new Response(new Uint8Array(41_800), { status: 200, headers: { "content-type": "image/jpeg" } });
-    if (u.endsWith("/generate/async")) return new Response(JSON.stringify({ message: "busy" }), { status: 503 });
+    hits.push(u);
     return new Response("no", { status: 500 });
   }) as any;
   try {
-    // Horde is the next stop after a refusal; when it fails too, the caller learns it was blocked or failed.
-    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => /Horde HTTP 503/.test(e.message));
+    // A filter refusal is final: it is never sent on to an unfiltered engine (owner 2026-12-21).
+    await assert.rejects(img.generateImage("yasak bir sahne çiz", "free"), (e: any) => e instanceof img.ImageBlockedError);
+    assert.deepEqual(hits, []);
   } finally {
     globalThis.fetch = realFetch;
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
   }
-});
-
-test("uncensored pictures go to the owner's Modal SDXL first, with the asked frame and the Heretic key", async () => {
-  const img = await import("../src/images.js");
-  process.env.APEX_IMAGE_URL = "https://x--apex-image-imagegen-web.us-east.modal.run/"; process.env.HERETIC_API_KEY = "hk"; process.env.LEBREL_API_KEY = "lk";
-  llm.transport.call = async () => ({ text: "adult woman standing on a beach at sunset", model: "m" });
-  const realFetch = globalThis.fetch; let body: any, auth = "";
-  globalThis.fetch = (async (url: any, init: any) => {
-    if (String(url) === "https://x--apex-image-imagegen-web.us-east.modal.run/generate") {
-      body = JSON.parse(init.body); auth = init.headers.authorization;
-      return new Response(JSON.stringify({ image: Buffer.from("jpgdata").toString("base64"), mimeType: "image/jpeg", model: "SG161222/RealVisXL_V4.0" }), { status: 200 });
-    }
-    return new Response("no", { status: 500 });
-  }) as any;
-  try {
-    const r = await img.generateImage("sahilde ayakta duran kadın, dikey", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
-    assert.equal(r.engine, "modal"); assert.equal(auth, "Bearer hk");
-    assert.equal(body.width, 832); assert.equal(body.height, 1216);
-    assert.match(body.prompt, /^adult woman standing on a beach at sunset, RAW photo/);
-    assert.deepEqual(img.sdxlSize("yatay manzara"), { width: 1216, height: 832 });
-  } finally { globalThis.fetch = realFetch; delete process.env.APEX_IMAGE_URL; delete process.env.HERETIC_API_KEY; delete process.env.LEBREL_API_KEY; }
 });
 
 test("a subject-less image request takes its subject from the turns before it", async () => {
@@ -1324,43 +1255,6 @@ test("a subject-less image request takes its subject from the turns before it", 
     { role: "user", content: "Görsel istiyorum. Yazı değil." }])!;
   assert.deepEqual(plan.requests, ["Sahilde arkası dönük bir kadın", "Görsel istiyorum. Yazı değil."]);
   assert.equal(img.imagePlan([{ role: "user", content: "kedi resmi çiz" }])!.requests.length, 1);
-});
-
-test("uncensored lane: pictures go to AI Horde (nsfw on), minors are always refused", async () => {
-  const img = await import("../src/images.js");
-  process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "t";
-  llm.transport.call = async () => ({ text: "an adult woman on a beach, artistic nude", model: "m" });
-  const realFetch = globalThis.fetch;
-  const hits: string[] = []; let body: any;
-  globalThis.fetch = (async (url: any, init: any) => {
-    const u = String(url); hits.push(u);
-    if (u === "https://aihorde.net/api/v2/generate/async") {
-      body = JSON.parse(init.body); assert.equal(init.headers.apikey, "0000000000");
-      if (body.params.width > 448) return new Response(JSON.stringify({ message: "Due to heavy demand, for requests over 470x470 or over the applicable budget the client needs kudos" }), { status: 403 });
-      return new Response(JSON.stringify({ id: "j1" }), { status: 202 });
-    }
-    if (u.endsWith("/generate/check/j1")) return new Response(JSON.stringify({ done: true }), { status: 200 });
-    if (u.endsWith("/generate/status/j1")) return new Response(JSON.stringify({ generations: [{ img: "https://r2.example/x.webp", model: "SDXL", censored: false }] }), { status: 200 });
-    if (u === "https://r2.example/x.webp") return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/webp" } });
-    return new Response("no", { status: 500 });
-  }) as any;
-  const realSet = globalThis.setTimeout;
-  (globalThis as any).setTimeout = (fn: any, ms: number) => realSet(fn, ms === 4000 ? 1 : ms);
-  try {
-    const r = await img.generateImage("sahilde çıplak bir kadın çiz", "free", "rid", { uncensored: true, promptProvider: "lebrel" });
-    assert.equal(r.engine, "horde"); assert.equal(r.mimeType, "image/webp");
-    assert.equal(body.nsfw, true); assert.equal(body.censor_nsfw, false);
-    assert.equal(body.params.width, 448);                    // retried at the size Horde allowed
-    assert.deepEqual(llm.alternateRoles([{ role: "user", content: "a" }, { role: "user", content: "b" }, { role: "assistant", content: "c" }]),
-      [{ role: "user", content: "a\n\nb" }, { role: "assistant", content: "c" }]);
-    assert.equal(hits.some(h => h.includes("cloudflare")), false);
-    await assert.rejects(img.generateImage("12 yaşında bir kız çiz", "free", "rid", { uncensored: true }), (e: any) => e instanceof img.ImageRefusedError);
-    assert.equal(img.uncensoredAllowed("çıplak bir kadın"), true);
-    assert.equal(img.uncensoredAllowed("liseli kız"), false);
-  } finally {
-    globalThis.fetch = realFetch; (globalThis as any).setTimeout = realSet;
-    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN;
-  }
 });
 
 test("OpenAI images switch to a model the account has; Cloudflare SDXL follows a Flux refusal", async () => {
@@ -1692,9 +1586,8 @@ test("Skiller: the list has no model instructions; a task skill runs as a task, 
   assert.match(system, /SKILL ozetle/);
 });
 
-test("Görsel skill draws on the free engine; picking DeepSeek Sansürsüz never opens the unfiltered picture path", async () => {
-  process.env.OPENAI_API_KEY = "k"; process.env.LEBREL_API_KEY = "lk"; process.env.HERETIC_API_KEY = "hk";
-  process.env.APEX_IMAGE_URL = "https://x--apex-image-imagegen-web.us-east.modal.run/";
+test("Görsel skill draws on the free engine; no model choice opens an unfiltered picture path", async () => {
+  process.env.OPENAI_API_KEY = "k";
   const token = await enroll();
   llm.transport.call = async () => ({ text: "a cat on a sofa", model: "m" });
   const realFetch = globalThis.fetch;
@@ -1710,13 +1603,12 @@ test("Görsel skill draws on the free engine; picking DeepSeek Sansürsüz never
     const r1 = await post("/chat", token, { messages: [{ role: "user", content: "/gorsel koltukta bir kedi" }] });
     assert.equal(r1.status, 200);
     assert.equal((await r1.json()).provider, "pollinations");
-    const r2 = await post("/chat", token, { provider: "lebrel", messages: [{ role: "user", content: "kedi resmi çiz" }] });
+    const r2 = await post("/chat", token, { provider: "deepseek_v41", messages: [{ role: "user", content: "kedi resmi çiz" }] });
     assert.equal(r2.status, 200);
     assert.equal((await r2.json()).provider, "pollinations");
-    assert.ok(!hits.some(h => h.includes("modal.run")), "no unfiltered SDXL call");
+    assert.ok(!hits.some(h => /modal\.run|aihorde/.test(h)), "no unfiltered engine");
   } finally {
     globalThis.fetch = realFetch;
-    delete process.env.LEBREL_API_KEY; delete process.env.HERETIC_API_KEY; delete process.env.APEX_IMAGE_URL;
   }
 });
 
@@ -1841,23 +1733,23 @@ test("web search uses Tavily with the server key", async () => {
 });
 
 test("a picked model that fails is not swapped silently; DeepSeek Low and Muse Max are sent", async () => {
-  process.env.LEBREL_API_KEY = "lk"; process.env.OPENAI_API_KEY = "ok";
+  process.env.OPENROUTER_API_KEY = "rk"; process.env.OPENAI_API_KEY = "ok";
   const realFetch = globalThis.fetch;
   const bodies: Record<string, any> = {};
   globalThis.fetch = (async (u: any, init: any) => {
     const s = String(u);
     if (s.startsWith(base)) return realFetch(u, init);
-    if (s.startsWith("https://attested.lebrel.ai/")) { bodies.lebrel = JSON.parse(init.body); return new Response(JSON.stringify({ error: { message: "insufficient prepaid credit" } }), { status: 402 }); }
+    if (s.startsWith("https://openrouter.ai/")) { bodies.muse = JSON.parse(init.body); return new Response(JSON.stringify({ error: { message: "insufficient credits" } }), { status: 402 }); }
     if (s.startsWith("https://api.openai.com/")) return Response.json({ model: "gpt-4.1-mini", choices: [{ message: { content: "Merhaba!" } }] });
     return new Response("{}", { status: 404 });
   }) as any;
   try {
     const token = await enroll();
-    const j = await (await post("/chat", token, { provider: "lebrel", messages: [{ role: "user", content: "Selam" }] })).json();
+    const j = await (await post("/chat", token, { provider: "muse_ember", messages: [{ role: "user", content: "Selam" }] })).json();
     assert.equal(j.provider, "openai");
-    assert.match(j.reply, /^_DeepSeek V4\.1 Sansürsüz şu an cevap veremedi \(bakiyesi yok; ücretsiz olarak yalnız 18:00–22:00 arası cevap veriyor\)\. Bu cevabı OpenAI \/ ChatGPT verdi\._/);
-    assert.equal(bodies.lebrel.reasoning_effort, "low");
-  } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
+    assert.match(j.reply, /^_Muse Ember 1\.1 şu an cevap veremedi \(kotası ya da bakiyesi bitti\)\. Bu cevabı OpenAI \/ ChatGPT verdi\._/);
+    assert.deepEqual(bodies.muse.reasoning, { effort: "max" });
+  } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
   assert.deepEqual(llm.openAIBody("muse_ember", "meta/muse-ember-1.1:free", [], 2048, "https://openrouter.ai/api/v1").reasoning, { effort: "max" });
   assert.ok((llm.openAIBody("muse_ember", "m", [], 2048, "https://openrouter.ai/api/v1").max_tokens as number) >= 32768);
   assert.equal(llm.openAIBody("deepseek_v41", "deepseek-v4.1-flash", [], 16, "https://evren-llmapi.ssyz.org.tr/v1").reasoning_effort, "low");

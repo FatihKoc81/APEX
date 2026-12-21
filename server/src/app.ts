@@ -17,7 +17,7 @@ import { ConnectorError, connectorConnectUrl, disconnectConnector, listConnector
 import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
 import { extractFiles, FILE_PROMPT } from "./outputs.js";
-import { generateImage, imagePlan, wantsOpenAI, IMAGE_REPLY_MARK, ImageBlockedError, ImageRefusedError } from "./images.js";
+import { generateImage, imagePlan, wantsOpenAI, IMAGE_REPLY_MARK, ImageBlockedError } from "./images.js";
 import { transcribe, TranscribeError } from "./transcribe.js";
 import { liveDubSegment } from "./livedub.js";
 import { FilmError, getJob, startPrepare } from "./filmscript.js";
@@ -121,8 +121,7 @@ export function followUpOrder(messages: { role: string; content: string }[]): st
 
 /** Why a picked model did not answer, in plain Turkish. */
 export function fallbackNote(label: string, id: string, kind?: string): string {
-  const why = kind === "quota" ? (id === "lebrel" ? "bakiyesi yok; ücretsiz olarak yalnız 18:00–22:00 arası cevap veriyor"
-      : "kotası ya da bakiyesi bitti")
+  const why = kind === "quota" ? "kotası ya da bakiyesi bitti"
     : kind === "timeout" ? "zamanında cevap vermedi" : kind === "auth" ? "anahtarı geçersiz" : kind === "rate_limit" ? "şu an çok yoğun"
     : kind ? "şu an hata veriyor" : "şu an kullanılamıyor";
   return `${label} şu an cevap veremedi (${why}).`;
@@ -372,19 +371,14 @@ export function createApp() {
       if (plan) {
         const t0 = Date.now();
         try {
-          // Owner 2026-12-20 removed Heretic; picking "DeepSeek V4.1 Sansürsüz" (Lebrel) changes the chat model only, pictures
-          // keep the normal filtered engines. The unfiltered SDXL path stays reachable only through an active Heretic lane.
-          const uncensored = body.provider === "heretic" && EXPLICIT_ONLY_PROVIDERS.includes("heretic") && activeModels().includes("heretic");
-          const img = await generateImage(plan.requests, plan.engine, (req as any).requestId,
-            // Lebrel writes the prompt when it is there: fast and uncensored (Heretic may still be waking up).
-            { uncensored, promptProvider: uncensored ? (providerConfigs().find(c => c.id === "lebrel")?.configured ? "lebrel" : body.provider) : undefined });
+          // Pictures always go through the normal filtered engines (owner 2026-12-21: every uncensored path removed).
+          const img = await generateImage(plan.requests, plan.engine, (req as any).requestId);
           const ext = img.mimeType === "image/png" ? "png" : img.mimeType === "image/webp" ? "webp" : "jpg";
           const hint = img.engine !== "openai" ? " Beğenmezsen “Open yapsın” yaz, OpenAI ile yeniden çizerim (ücretli)." : "";
           return res.json({ reply: `${IMAGE_REPLY_MARK} (${img.label}).${hint}`, provider: img.engine, providerLabel: img.label,
             model: img.model, latencyMs: Date.now() - t0, fallbackUsed: false, attempts: [],
             files: [{ name: `apex-gorsel-${Date.now()}.${ext}`, mimeType: img.mimeType, data: img.data, size: img.size }] });
         } catch (e) {
-          if (e instanceof ImageRefusedError) return res.status(422).json({ error: "Bu görseli çizmiyorum: çocuk ya da reşit olmayan birini içeren istekler sansürsüz modda da reddedilir.", code: "image_refused" });
           if (e instanceof ImageBlockedError) return res.status(422).json({ error: "Bu görsel ücretsiz görsel servislerinin içerik filtresine takıldı. “Open yapsın” yazarsan OpenAI ile denerim (ücretli; o da reddedebilir).", code: "image_blocked" });
           return res.status(502).json({ error: plan.engine === "openai" ? "OpenAI görseli oluşturamadı. Biraz sonra tekrar dene." : "Görsel oluşturulamadı (ücretsiz görsel servisleri yanıt vermedi). Biraz sonra tekrar dene ya da “Open yapsın” yaz.", code: "image_failed" });
         }
@@ -419,7 +413,7 @@ export function createApp() {
           : screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 }
           : { system: SYSTEM_PROMPT + FILE_PROMPT + (skillFor(order) ? " " + skillFor(order)!.instructions : "") }),
       });
-      // Owner 2026-12-21: "Neden sansürsüz deepseek seçtiğim halde Openai cevap veriyor" — a picked model that could not answer
+      // Owner 2026-12-21: a picked model that could not answer
       // is never swapped silently: the reply says which model failed, why, and which one answered instead.
       const picked = body.provider && body.provider !== "auto" ? body.provider : null;
       if (picked && result.provider !== picked && !voice && !screen) {

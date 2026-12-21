@@ -1,4 +1,4 @@
-"""Kinetik yazı üslubu (sahibin örneği 2026-11-27, 'Heretic' kısası): koyu kahve zemin, somon renkli iri yazılar,
+"""Kinetik yazı üslubu (sahibin örneği 2026-11-27): koyu kahve zemin, somon renkli iri yazılar,
 kelime kelime beliren başlıklar, karışık harflerden çözülen kelime, sayan sayaç, arada 3D karakter görselleri."""
 import random
 import re
@@ -170,7 +170,7 @@ def kinetic_events(spans, w, h, seed=7):
                 out.append(ev(2, s + dur, e, "Sub", "{\\fad(200,0)\\pos(%d,%d)}%s" % (w // 2, h // 2 + 185, sub)))
         elif kind == "scramble":
             raw = (str(sc.get("show") or "").split() or [""])[0]
-            word = esc(raw if raw.isupper() else ai.tr_upper(raw))  # büyük harfle gelen isim olduğu gibi (HERETIC, HERETİC değil)
+            word = esc(raw if raw.isupper() else ai.tr_upper(raw))  # büyük harfle gelen isim olduğu gibi (APEXIC, APEXİC değil)
             if not word:
                 out += headline(s, e, sc, w, h); continue
             out += label_line(s, e, sc, w, int(h * 0.40))

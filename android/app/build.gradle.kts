@@ -3,17 +3,25 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val uploadStore = System.getenv("APEX_PLAY_KEYSTORE")
+val uploadPass = System.getenv("APEX_PLAY_STORE_PASSWORD")
+val uploadAlias = System.getenv("APEX_PLAY_KEY_ALIAS")
+val uploadKeyPass = System.getenv("APEX_PLAY_KEY_PASSWORD")
+val playVersionCode = System.getenv("APEX_PLAY_VERSION_CODE")?.toIntOrNull()
+val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
+require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
+
 android {
     namespace = "com.apex.app"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         // Kept from the NEXORA era on purpose: changing it would make installed
         // apps unable to update in place (Android treats it as a different app).
         applicationId = "com.nexora.mobile"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 200
+        versionCode = playVersionCode ?: 609 // Unsigned validation default; not an approved Play version.
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -22,20 +30,17 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"${(project.findProperty("APEX_API_BASE_URL") ?: project.findProperty("NEXORA_API_BASE_URL")) ?: "https://apex-oknl.onrender.com/"}\"")
     }
     signingConfigs {
-        // Legacy debug keystore reused so existing installs keep updating. Its
-        // password is not a secret worth protecting; move to a real release key
-        // stored in GitHub Secrets before any public store release.
-        create("stableDebug") {
-            storeFile = file("nexora-debug.keystore")
-            enableV1Signing = true
-            enableV2Signing = true
-            storePassword = "nexoraDebug2026"
-            keyAlias = "nexora"
-            keyPassword = "nexoraDebug2026"
+        if (playSigned) create("playUpload") {
+            storeFile = file(checkNotNull(uploadStore))
+            storePassword = uploadPass
+            keyAlias = uploadAlias
+            keyPassword = uploadKeyPass
         }
     }
     buildTypes {
-        getByName("debug") { signingConfig = signingConfigs.getByName("stableDebug") }
+        getByName("release") {
+            if (playSigned) signingConfig = signingConfigs.getByName("playUpload")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

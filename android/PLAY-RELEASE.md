@@ -1,0 +1,7 @@
+# APEX Google Play candidate
+
+This isolated branch is not the sideload update channel. It keeps package `com.nexora.mobile`, targets Android 16, removes external APK installs, automatic SMS/WhatsApp actions and broad gallery permissions, and adds an explicit disclosure before Android screen-sharing consent. The camera, system media picker and voice guide are preserved.
+
+CI builds an **unsigned verification AAB**, not a store upload. After confirming the Play app's package and version history, sign a verified bundle using that app's registered upload key. For an authorized secure build set `APEX_PLAY_KEYSTORE`, `APEX_PLAY_STORE_PASSWORD`, `APEX_PLAY_KEY_ALIAS`, `APEX_PLAY_KEY_PASSWORD` and `APEX_PLAY_VERSION_CODE`; never put signing files or passwords in Git. Do not reuse the public sideload/debug key as a Play upload key. If Play's app signing certificate differs from the installed sideload certificate, a Play package cannot update that install in place; verify the migration before asking users to switch.
+
+Before sending: fix any native 16 KiB alignment findings, verify Android 16 and Samsung voice/media behavior, confirm scope for video download features and provider routing, and supply the current privacy policy URL, Data safety disclosures, sensitive permission and foreground service declarations, and reviewer app access. Do not infer declarations or claim eligibility from a successful Gradle build.

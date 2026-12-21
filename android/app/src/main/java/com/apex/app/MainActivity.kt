@@ -90,47 +90,10 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle: String) {
-    Thread {
-        try {
-            val request = Request.Builder()
-                .url("https://api.github.com/repos/FatihKoc81/APEX/releases?per_page=30")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "APEX-Android-Updater")
-                .get().build()
-            val releases = http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IllegalStateException("Güncelleme sunucusu: HTTP ${response.code}")
-                JSONArray(response.body?.string() ?: "[]")
-            }
-            var downloadUrl: String? = null
-            var releaseName = ""
-            for (i in 0 until releases.length()) {
-                val release = releases.getJSONObject(i)
-                if (!release.optString("tag_name").startsWith(prefix)) continue
-                val assets = release.optJSONArray("assets") ?: JSONArray()
-                for (j in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(j)
-                    if (asset.optString("name").endsWith(".apk", true)) {
-                        downloadUrl = asset.optString("browser_download_url")
-                        releaseName = release.optString("name", release.optString("tag_name"))
-                        break
-                    }
-                }
-                if (downloadUrl != null) break
-            }
-            val apkUrl = downloadUrl
-            activity.runOnUiThread {
-                if (apkUrl.isNullOrBlank()) {
-                    android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
-                } else {
-                    showUpdateCard(activity, "$appTitle güncellemesi", "${if (releaseName.startsWith(appTitle, true)) releaseName else "$appTitle $releaseName"} sürümü indirilsin ve kurulsun mu?", apkUrl, "$prefix-update.apk")
-                }
-            }
-        } catch (e: Exception) {
-            activity.runOnUiThread {
-                android.widget.Toast.makeText(activity, e.message ?: "Güncelleme kontrol edilemedi", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }.start()
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + activity.packageName))
+    runCatching { activity.startActivity(intent) }.onFailure {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + activity.packageName)))
+    }
 }
 
 /**
@@ -140,136 +103,7 @@ private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle
  * when the owner comes back. "ŞİMDİ DEĞİL" (or a tap outside) closes it.
  */
 private fun showUpdateCard(activity: ComponentActivity, title: String, message: String, url: String, fileName: String) {
-    val density = activity.resources.displayMetrics.density
-    fun px(dp: Int) = (dp * density).toInt()
-    fun outline(radiusDp: Int, fill: Int, stroke: Int) = android.graphics.drawable.GradientDrawable().apply {
-        cornerRadius = px(radiusDp).toFloat(); setColor(fill); if (stroke != 0) setStroke(px(2), stroke)
-    }
-    val main = android.os.Handler(android.os.Looper.getMainLooper())
-    val dialog = android.app.Dialog(activity)
-    val card = android.widget.LinearLayout(activity).apply {
-        orientation = android.widget.LinearLayout.VERTICAL
-        setPadding(px(22), px(26), px(22), px(22))
-        background = outline(24, 0xFF0B1528.toInt(), 0xFF2F7BE5.toInt())
-    }
-    card.addView(android.widget.TextView(activity).apply {
-        text = title.uppercase(Locale("tr", "TR"))
-        setTextColor(android.graphics.Color.WHITE)
-        textSize = 21f
-        letterSpacing = 0.02f
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-    })
-    val body = android.widget.TextView(activity).apply {
-        text = message
-        setTextColor(0xFFC9D3E6.toInt())
-        textSize = 16f
-        setLineSpacing(0f, 1.2f)
-        setPadding(0, px(12), 0, 0)
-    }
-    card.addView(body)
-    // Progress bar (hidden until the download starts), like ARENA's .ar-gunc-cubuk.
-    val track = android.widget.FrameLayout(activity).apply { background = outline(99, 0xFF1B2A47.toInt(), 0); visibility = android.view.View.GONE }
-    val fill = android.view.View(activity).apply {
-        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0xFF2F7BE5.toInt(), 0xFF4EA0FF.toInt())).apply { cornerRadius = px(99).toFloat() }
-    }
-    track.addView(fill, android.widget.FrameLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
-    card.addView(track, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(8)).apply { topMargin = px(14) })
-    fun progress(pct: Int?) {
-        if (pct == null) { track.visibility = android.view.View.GONE; return }
-        track.visibility = android.view.View.VISIBLE
-        track.post { fill.layoutParams = fill.layoutParams.apply { width = track.width * pct.coerceIn(0, 100) / 100 }; fill.requestLayout() }
-    }
-    fun button(label: String, stroke: Int, textColor: Int, topDp: Int) = android.widget.TextView(activity).apply {
-        text = label
-        gravity = android.view.Gravity.CENTER
-        setTextColor(textColor)
-        textSize = 16f
-        letterSpacing = 0.03f
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        background = outline(18, android.graphics.Color.TRANSPARENT, stroke)
-        isClickable = true
-        card.addView(this, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, px(54)).apply { topMargin = px(topDp) })
-    }
-    val install = button("İNDİR VE KUR", 0xFF2F7BE5.toInt(), 0xFF4EA0FF.toInt(), 22)
-    val later = button("ŞİMDİ DEĞİL", 0xFF4D5A70.toInt(), 0xFFC9D3E6.toInt(), 12)
-    val manager = activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-    var downloadId = -1L
-    var downloaded: android.net.Uri? = null
-    var open = true
-    fun canInstall() = android.os.Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()
-    fun launchInstaller() {
-        val apk = downloaded ?: return
-        if (!canInstall()) {
-            body.text = "İndirme tamam (%100). Açılan ekranda “Bu kaynaktan izin ver”i aç ve geri dön; kurulum kendiliğinden başlar."
-            activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + activity.packageName)))
-            fun waitForPermission() { main.postDelayed({ if (!open) return@postDelayed; if (canInstall()) launchInstaller() else waitForPermission() }, 1000) }
-            waitForPermission()
-            return
-        }
-        body.text = "İndirme tamam (%100). Kurulum ekranında “Güncelle”ye dokun."
-        try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apk, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            })
-        } catch (e: Exception) { body.text = "Kurulum başlatılamadı: ${e.message ?: e}" }
-    }
-    fun failed(reason: String) {
-        install.isEnabled = true; install.text = "İNDİR VE KUR"; progress(null)
-        body.text = "Güncelleme başlatılamadı: $reason"
-    }
-    fun poll() {
-        main.postDelayed({
-            if (!open || downloadId < 0) return@postDelayed
-            try {
-                manager.query(android.app.DownloadManager.Query().setFilterById(downloadId)).use { c ->
-                    if (!c.moveToFirst()) { failed("indirme kayboldu"); return@postDelayed }
-                    val status = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
-                    val done = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                    val total = c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                    when (status) {
-                        android.app.DownloadManager.STATUS_SUCCESSFUL -> {
-                            progress(100); install.isEnabled = true; install.text = "KUR"
-                            downloaded = manager.getUriForDownloadedFile(downloadId)
-                            if (downloaded == null) failed("indirilen APK bulunamadı") else launchInstaller()
-                        }
-                        android.app.DownloadManager.STATUS_FAILED -> failed("indirme başarısız oldu")
-                        else -> {
-                            if (total > 0) { val pct = (done * 100 / total).toInt(); install.text = "İNDİRİLİYOR %$pct"; progress(pct) }
-                            else install.text = "İNDİRİLİYOR… ${done / 1_048_576} MB"
-                            poll()
-                        }
-                    }
-                }
-            } catch (e: Exception) { failed(e.message ?: "bilinmeyen hata") }
-        }, 400)
-    }
-    install.setOnClickListener {
-        if (downloaded != null) { launchInstaller(); return@setOnClickListener }
-        if (downloadId >= 0) return@setOnClickListener
-        try {
-            java.io.File(activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), fileName).delete()
-            val req = android.app.DownloadManager.Request(android.net.Uri.parse(url))
-                .setTitle(title)
-                .setDescription("APK indiriliyor")
-                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE)
-                .setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
-            downloadId = manager.enqueue(req)
-            install.isEnabled = false; install.text = "İNDİRİLİYOR %0"; progress(0)
-            body.text = "${title.substringBefore(" ")} indiriliyor, uygulamadan çıkma."
-            poll()
-        } catch (e: Exception) { downloadId = -1L; failed(e.message ?: "bilinmeyen hata") }
-    }
-    later.setOnClickListener { dialog.dismiss() }
-    dialog.setOnDismissListener { open = false }
-    dialog.setContentView(card)
-    dialog.window?.apply {
-        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        setLayout(activity.resources.displayMetrics.widthPixels - px(40), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-    dialog.setCanceledOnTouchOutside(true)
-    dialog.show()
+    toast(activity, "Google Play sürümünden APK kurulmaz. Uygulamayı Google Play’den aç.")
 }
 
 private val Cyan = Color(0xFF65E5FF)
@@ -984,40 +818,16 @@ fun ApexHome() {
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
         val message = text.ifBlank { if (extrasToSend.isEmpty()) "Eklediğim dosyayı incele." else "Eklediğim dosyaları incele." }
         // "Aşkıma mesaj at. Seni seviyorum yaz.": APEX sends it from this phone (SMS), or opens WhatsApp with the text.
-        val waiting = pendingMsgTo[0]
-        pendingMsgTo[0] = null
-        var msgOrder = if (isRetry || fileToSend != null) null else parseMessageOrder(message)
-        if (msgOrder == null && waiting != null && !isRetry && fileToSend == null && !isVoiceStopCommand(message) &&
-            !Regex("^(vazgeç|vazgec|iptal|boşver|bosver)", RegexOption.IGNORE_CASE).containsMatchIn(message))
-            msgOrder = waiting.copy(body = message.trim())
-        val mo = msgOrder
-        if (mo != null && mo.body.isBlank()) {
-            pendingMsgTo[0] = mo
-            chatMessages.add(ChatMsg("user", message)); command = ""
-            chatMessages.add(ChatMsg("assistant", "✍️ ${mo.recipient.replaceFirstChar { it.uppercase() }} için ne yazayım?"))
+        if (!isRetry && fileToSend == null && parseMessageOrder(message) != null) {
+            chatMessages.add(ChatMsg("assistant", "Bu sürüm otomatik SMS veya WhatsApp mesajı göndermez. Mesajı yazmana yardımcı olabilirim."))
             persist(); return
         }
-        if (mo != null) {
-            if (!Messages.granted(activity, mo.whatsapp)) { pendingMessage[0] = rawText; askMessage?.invoke(mo.whatsapp); return }
-            chatMessages.add(ChatMsg("user", message)); command = ""
-            executeMessage(mo, rawText)
-            return
+        // Google Play build uses the system Photo Picker instead of broad media permissions.
+        if (!isRetry && fileToSend == null && galleryRef(message) != null) {
+            chatMessages.add(ChatMsg("assistant", "Fotoğraf veya videoyu ek menüsündeki sistem seçiciden ekle."))
+            persist(); return
         }
-        // "galerideki son resmi …" / "galerideki 3 dakikalık videoyu …": the newest matching gallery item is the source.
-        val gallery = if (isRetry || fileToSend != null) null else galleryRef(message)
-        if (gallery != null && !Gallery.granted(activity, gallery.image)) {
-            pendingGallery[0] = rawText
-            askGallery?.invoke()
-            return
-        }
-        val galleryUri = gallery?.let { runCatching { Gallery.newest(activity, it) }.getOrNull() }
-        if (gallery != null && galleryUri == null) {
-            chatMessages.add(ChatMsg("user", message))
-            chatMessages.add(ChatMsg("assistant", if (gallery.image) "📷 Galeride fotoğraf bulamadım."
-                else if (gallery.seconds != null) "🎞️ Galeride yaklaşık ${gallery.seconds / 60} dakika ${gallery.seconds % 60} saniyelik bir video bulamadım."
-                else "🎞️ Galeride video bulamadım."))
-            command = ""; persist(); return
-        }
+        val galleryUri: Uri? = null
         if (!isRetry) {
             chatMessages.add(ChatMsg("user", message, attachment = attachmentLabel))
             command = ""; attachmentUri = null; extraUris = emptyList(); attachmentLabel = ""
@@ -1330,7 +1140,12 @@ fun ApexHome() {
             if (android.os.Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             val mpm = activity.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
-            screenCapture.launch(mpm.createScreenCaptureIntent())
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("Ekran paylaşımı")
+                .setMessage("Sesli rehberlik için gönderdiğin ekran görüntüsü APEX sunucusunda ve seçilen yapay zekâ sağlayıcısında işlenir. Şifre veya özel bilgi gösteren ekranları paylaşma. Paylaşımı Android bildiriminden durdurabilirsin.")
+                .setNegativeButton("Vazgeç", null)
+                .setPositiveButton("Devam") { _, _ -> screenCapture.launch(mpm.createScreenCaptureIntent()) }
+                .show()
         }
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -1818,7 +1633,7 @@ fun ApexHome() {
                                     DrawerRow(Icons.Default.Extension, ghLabel) { closeDrawer(); extensionsOpen = true }
                                 }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
-                                item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
+                                item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Google Play’de aç") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }
                                 if (chatMessages.isNotEmpty()) item(key = "current") {

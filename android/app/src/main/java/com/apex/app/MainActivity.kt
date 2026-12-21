@@ -430,7 +430,7 @@ fun ApexHome() {
     var addExpanded by remember { mutableStateOf(false) }
     var attachmentLabel by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
-    // More parts sent with the same message (a big project as several ZIPs of up to 5 MB each).
+    // Remaining media or documents sent with the same message.
     var extraUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     // Owner 2026-12-15: a photo sent first, then "Apex'i bu şekilde güncelle" → the task got no picture.
     // The last attachment (≤ 30 min) goes again with a message that points back at it.
@@ -693,14 +693,14 @@ fun ApexHome() {
         }.start()
     }
 
-    /** 24 evenly spaced frames (≤ 1024 px JPEG) of a video, as image attachments with their time in the name. */
-    fun videoFrames(uri: Uri, fileName: String): JSONArray {
+    /** Evenly spaced frames (≤ 1024 px JPEG), with their time in the attachment name. */
+    fun videoFrames(uri: Uri, fileName: String, frameLimit: Int): JSONArray {
         val out = JSONArray()
         val mmr = android.media.MediaMetadataRetriever()
         try {
             mmr.setDataSource(activity, uri)
             val durUs = (mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
-            val n = if (durUs <= 0) 1 else 24
+            val n = if (durUs <= 0) 1 else frameLimit
             for (i in 0 until n) {
                 val t = if (n == 1) 0L else durUs * (2 * i + 1) / (2 * n)
                 var bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
@@ -716,8 +716,7 @@ fun ApexHome() {
         if (out.length() == 0) throw Exception("$fileName videosundan kare alınamadı.")
         return out
     }
-    fun encodeOne(uri: Uri): JSONArray {
-        val attachments = JSONArray()
+    fun attachmentInfo(uri: Uri): Pair<String, String> {
         val resolver = activity.contentResolver
         // Real file name (content:// Uris have ids like "msf:123" as their last segment).
         val displayName = try {
@@ -727,9 +726,13 @@ fun ApexHome() {
         val mimeType = resolver.getType(uri)?.takeIf { it != "application/octet-stream" }
             ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
             ?: if (uri.path?.endsWith(".jpg") == true) "image/jpeg" else "application/octet-stream"
-        // Owner 2026-12-15 ("Şu limiti 50 MB yap"): up to 50 MB per message. A video becomes still frames (models read
-        // pictures, not video files), so a long video never hits the limit.
-        if (mimeType.startsWith("video/")) return videoFrames(uri, fileName)
+        return fileName to mimeType
+    }
+    fun encodeOne(uri: Uri, fileName: String, mimeType: String, frameLimit: Int): JSONArray {
+        if (mimeType.startsWith("video/")) return videoFrames(uri, fileName, frameLimit)
+        val attachments = JSONArray()
+        val resolver = activity.contentResolver
+        // Keep the existing 50 MB upload limit.
         val limit = 50L * 1024 * 1024
         val size = try { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
         if (size > limit) throw Exception("$fileName 50 MB sınırını aşıyor.")
@@ -747,8 +750,12 @@ fun ApexHome() {
     fun encodeAttachment(uri: Uri?, extras: List<Uri> = emptyList()): JSONArray {
         val all = JSONArray()
         var b64 = 0L
-        for (u in listOfNotNull(uri) + extras) {
-            val one = encodeOne(u)
+        val uris = listOfNotNull(uri) + extras
+        val info = uris.map(::attachmentInfo)
+        val budgets = attachmentPartBudgets(info.map { (_, type) -> type.startsWith("video/") })
+        for ((index, u) in uris.withIndex()) {
+            val (name, type) = info[index]
+            val one = encodeOne(u, name, type, budgets[index])
             for (i in 0 until one.length()) { all.put(one.get(i)); b64 += one.getJSONObject(i).optString("data").length }
             if (b64 / 4 * 3 > 50L * 1024 * 1024) throw Exception("Ekler toplam 50 MB sınırını aşıyor.")
         }
@@ -983,7 +990,7 @@ fun ApexHome() {
         if (fresh != null) { lastAttach[0] = fresh to extraUris; lastAttachAt[0] = System.currentTimeMillis() }
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
         if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
-        val message = text.ifBlank { "Eklediğim dosyayı incele." }
+        val message = text.ifBlank { if (extrasToSend.isEmpty()) "Eklediğim dosyayı incele." else "Eklediğim dosyaları incele." }
         // "Aşkıma mesaj at. Seni seviyorum yaz.": APEX sends it from this phone (SMS), or opens WhatsApp with the text.
         val waiting = pendingMsgTo[0]
         pendingMsgTo[0] = null
@@ -1027,7 +1034,8 @@ fun ApexHome() {
         val sourceType = source?.let { activity.contentResolver.getType(it) }.orEmpty()
         val isVideoFile = sourceType.startsWith("video/")
         val isImageFile = sourceType.startsWith("image/")
-        val order = if (isRetry) null else parseMediaOrder(message, isVideoFile, isImageFile)
+        // The V/D actions take a single input; a batch belongs to chat instead.
+        val order = if (isRetry || extrasToSend.isNotEmpty()) null else parseMediaOrder(message, isVideoFile, isImageFile)
         if (order != null) {
             mediaOrder = order
             mediaOrderUri = if (isVideoFile || (order is MediaOrder.Video && order.fromImage)) source else null
@@ -1231,10 +1239,21 @@ fun ApexHome() {
     DisposableEffect(tts) { onDispose { tts.stop(); VoiceTts.stop(); tts.shutdown() } }
 
     // Owner 2026-12-03: "+ fotoğraf diyince ChatGPT gibi videoları da göstersin" → system photo picker, photos and videos.
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            attachmentUri = uri
-            attachmentLabel = if (activity.contentResolver.getType(uri)?.startsWith("video/") == true) "Video eklendi" else "Fotoğraf eklendi"
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_SELECTED_MEDIA)
+    ) { uris ->
+        val selected = uris.distinct()
+        val picked = selected.take(MAX_SELECTED_MEDIA)
+        if (picked.isNotEmpty()) {
+            attachmentUri = picked.first()
+            extraUris = picked.drop(1)
+            attachmentLabel = if (picked.size > 1) "${picked.size} medya eklendi"
+                else if (attachmentInfo(picked.first()).second.startsWith("video/")) "Video eklendi"
+                else "Fotoğraf eklendi"
+            // Android's document-picker fallback does not enforce the contract maximum.
+            if (selected.size > MAX_SELECTED_MEDIA) {
+                android.widget.Toast.makeText(activity, "İlk $MAX_SELECTED_MEDIA fotoğraf veya video eklendi.", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -1251,8 +1270,9 @@ fun ApexHome() {
             val saved = java.io.File(activity.cacheDir, "apex-camera-${System.currentTimeMillis()}.jpg")
             saved.writeBytes(output.toByteArray())
             attachmentUri = Uri.fromFile(saved)
+            extraUris = emptyList()
             attachmentLabel = "Kamera görüntüsü eklendi"
-        } else attachmentLabel = ""
+        }
     }
     val screenCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
@@ -1931,11 +1951,14 @@ fun ApexHome() {
                     Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
                         Row(Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             // Owner 2026-12-03: the picked photo/video itself is shown, not only "eklendi".
-                            val thumb = attachmentUri?.let { attachmentThumbnail(it) }
+                            val thumb = remember(attachmentUri) { attachmentUri?.let { attachmentThumbnail(it) } }
+                            val firstIsVideo = remember(attachmentUri) {
+                                attachmentUri?.let { attachmentInfo(it).second.startsWith("video/") } == true
+                            }
                             if (thumb != null) {
                                 Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))) {
                                     Image(thumb, contentDescription = attachmentLabel, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    if (attachmentLabel.startsWith("Video")) Box(Modifier.align(Alignment.Center).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                                    if (firstIsVideo) Box(Modifier.align(Alignment.Center).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
                                 }

@@ -60,7 +60,7 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
     fun runSession() {
         val session = generation.get()
         val prefs = context.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
-        val token = prefs.getString("device_token", "").orEmpty()
+        val token = PlaySessionStore.ownerToken(context)
         if (!allowed(session)) return
         if (token.isBlank()) { say(session, "Önce APEX’te bu cihazı yetkilendirmen gerekiyor."); return }
         if (!say(session, "Dinliyorum efendim.")) return

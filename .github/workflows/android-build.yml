@@ -14,6 +14,8 @@ permissions:
   contents: write
 jobs:
   build:
+    # Play validation must produce an AAB only, never the sideload APK.
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'prepare/apex-play-')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

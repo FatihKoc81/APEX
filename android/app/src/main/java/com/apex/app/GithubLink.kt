@@ -35,7 +35,7 @@ object GithubLink {
     val interceptor = Interceptor { chain ->
         val req = chain.request()
         val s = sealed
-        if (s != null && req.url.toString().startsWith(BuildConfig.API_BASE_URL.trimEnd('/')))
+        if (s != null && PlayOrigin.owns(req.url))
             chain.proceed(req.newBuilder().header("x-apex-github", s).build())
         else chain.proceed(req)
     }
@@ -48,7 +48,7 @@ object GithubLink {
         act.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("sealed", t).apply()
         sealed = t; connected.value = true
         Toast.makeText(act, "GitHub bağlandı ✓", Toast.LENGTH_LONG).show()
-        refreshStatus(act, act.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).getString("device_token", "") ?: "")
+        refreshStatus(act, PlaySessionStore.ownerToken(act))
         return true
     }
 

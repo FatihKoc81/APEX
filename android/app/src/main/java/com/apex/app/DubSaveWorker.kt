@@ -26,7 +26,7 @@ class DubSaveWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val id = inputData.getString("id") ?: return Result.failure()
         val prefs = applicationContext.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
-        val token = prefs.getString("device_token", "") ?: ""
+        val token = PlaySessionStore.ownerToken(applicationContext)
         if (token.isBlank()) return Result.success()
         // Saved on the phone: only the server copy may still need deleting (owner 2026-12-18).
         if (isDubSaved(prefs, id)) return if (!isDubDropPending(prefs, id) || dropServerDub(prefs, token, id) || runAttemptCount > 10) Result.success() else Result.retry()

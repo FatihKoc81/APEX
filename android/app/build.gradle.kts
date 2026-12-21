@@ -8,8 +8,19 @@ val uploadPass = System.getenv("APEX_PLAY_STORE_PASSWORD")
 val uploadAlias = System.getenv("APEX_PLAY_KEY_ALIAS")
 val uploadKeyPass = System.getenv("APEX_PLAY_KEY_PASSWORD")
 val playVersionCode = System.getenv("APEX_PLAY_VERSION_CODE")?.toIntOrNull()
+val playAccountOrigin = (project.findProperty("APEX_PLAY_ACCOUNT_API_ORIGIN") as? String
+    ?: System.getenv("APEX_PLAY_ACCOUNT_API_ORIGIN")).orEmpty()
+val playGoogleClientId = (project.findProperty("APEX_PLAY_GOOGLE_CLIENT_ID") as? String
+    ?: System.getenv("APEX_PLAY_GOOGLE_CLIENT_ID")).orEmpty()
+require(playAccountOrigin.isEmpty() || Regex("^https://[A-Za-z0-9.-]+/?$").matches(playAccountOrigin)) {
+    "APEX_PLAY_ACCOUNT_API_ORIGIN must be a dedicated HTTPS origin."
+}
+require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$").matches(playGoogleClientId)) {
+    "Use the Google Web application OAuth client ID (not a Google client secret)."
+}
 val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
 require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
+require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
 
 android {
     namespace = "com.apex.app"
@@ -25,6 +36,8 @@ android {
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        buildConfigField("String", "PLAY_ACCOUNT_API_ORIGIN", "\"$playAccountOrigin\"")
+        buildConfigField("String", "PLAY_GOOGLE_CLIENT_ID", "\"$playGoogleClientId\"")
         // Render önce, olmazsa Cloudflare yedek (ServerFallback.kt, owner 2026-12-20).
         buildConfigField("String", "API_FALLBACK_URL", "\"${project.findProperty("APEX_API_FALLBACK_URL") ?: "https://apex-yedek.fatihkoc7.workers.dev/"}\"")
         buildConfigField("String", "API_BASE_URL", "\"${(project.findProperty("APEX_API_BASE_URL") ?: project.findProperty("NEXORA_API_BASE_URL")) ?: "https://apex-oknl.onrender.com/"}\"")
@@ -55,6 +68,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

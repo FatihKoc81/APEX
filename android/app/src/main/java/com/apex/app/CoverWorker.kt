@@ -41,7 +41,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val title = inputData.getString("title") ?: ""
         val artist = inputData.getString("artist") ?: ""
         val style = inputData.getString("style") ?: "auto"     // "Sesim" (owner 2026-12-20), only for kind "file"
-        val token = ctx.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).getString("device_token", "") ?: ""
+        val token = PlaySessionStore.ownerToken(ctx)
         if (token.isBlank()) return Result.failure()
         val st = state(ctx)
         if (runAttemptCount > 25) return fail(ctx, key, title, "çok uzun sürdü")
@@ -219,7 +219,7 @@ class CoverWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             val job = st.getString("job_$key", null)
             st.edit().remove("job_$key").remove("text_$key").apply()
             File(ctx.filesDir, "cover/" + key.hashCode().toUInt().toString(16) + "-yt").deleteRecursively()
-            val token = ctx.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE).getString("device_token", "") ?: ""
+            val token = PlaySessionStore.ownerToken(ctx)
             if (job != null && token.isNotBlank()) Thread {
                 runCatching {
                     http.newCall(Request.Builder().url(apiUrl("/voice/cover/$job/cancel")).header("Authorization", "Bearer $token")

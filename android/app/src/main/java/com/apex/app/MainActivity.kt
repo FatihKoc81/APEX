@@ -2253,14 +2253,20 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Uni
 @Composable
 internal fun MediaMenuButton(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Unit, onVoice: () -> Unit = {}) {
     val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
-    val shape = RoundedCornerShape(12.dp)
+    // Owner 2026-12-21: "Sol üstteki APEX yazısı ile aynı büyüklükte olsun. Bi tık geniş, dikdörtgen. Köşeleri yuvarla."
+    // Visible frame as tall as the 19 sp "APEX" title (26 dp), a little wider than tall; the touch area stays 44 dp tall.
+    val shape = RoundedCornerShape(8.dp)
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
-            Modifier.size(40.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
-                .clickable { open = true }.semantics { contentDescription = "Dublaj, video, şiir, ses" },
+            Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).clickable { open = true }.padding(horizontal = 2.dp)
+                .semantics { contentDescription = "Dublaj, video, şiir, ses" },
             contentAlignment = Alignment.Center
-        ) { Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xFFD5D8DC), modifier = Modifier.size(22.dp)) }
+        ) {
+            Box(Modifier.size(width = 38.dp, height = 26.dp).border(androidx.compose.foundation.BorderStroke(1.2.dp, brush), shape),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xFFD5D8DC), modifier = Modifier.size(16.dp)) }
+        }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false },
             containerColor = Color(0xFF1B1B1B), shape = RoundedCornerShape(12.dp)) {
             listOf(Triple("D", "Dublaj", onDub), Triple("V", "Video", onVideo), Triple("Ş", "Şiirler", onPoem), Triple("S", "Sesimle çevir", onVoice))

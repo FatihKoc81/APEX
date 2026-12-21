@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -35,6 +36,8 @@ class ScreenShareService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
+    private val frameLock = Any()
+    private var latestImage: Image? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,8 +74,21 @@ class ScreenShareService : Service() {
             val scale = (720f / metrics.widthPixels).coerceAtMost(1f)
             val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(1)
             val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(1)
-            val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            reader = r
+            val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+            synchronized(frameLock) { reader = r }
+            // Keep only the latest buffer while projection is allowed; keeping the queue full
+            // otherwise causes the first “çek” to return the old permission or APEX screen.
+            r.setOnImageAvailableListener({ source ->
+                synchronized(frameLock) {
+                    if (reader === source) {
+                        val image = runCatching { source.acquireLatestImage() }.getOrNull()
+                        if (image != null) {
+                            latestImage?.close()
+                            latestImage = image
+                        }
+                    }
+                }
+            }, handler)
             display = mp.createVirtualDisplay("apex-screen", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler)
             ScreenShare.service = this
@@ -84,36 +100,33 @@ class ScreenShareService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Latest frame as JPEG (base64), or null when no frame is available yet. */
-    fun captureJpegBase64(freshOnly: Boolean = false): String? {
-        val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null } ?: return if (freshOnly) null else lastFrame
+    /** Encode only when requested. A static screen can legitimately retain the latest buffer. */
+    fun captureJpegBase64(freshOnly: Boolean = false): String? = synchronized(frameLock) {
+        val image = latestImage ?: return@synchronized null
         try {
             val plane = image.planes[0]
             val rowPadding = plane.rowStride - plane.pixelStride * image.width
             val padded = Bitmap.createBitmap(image.width + rowPadding / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
-            padded.copyPixelsFromBuffer(plane.buffer)
-            val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
             try {
-                // A protected window may return a black frame. Do not upload it as if it showed the screen.
-                if (freshOnly && (0 until 8).all { row -> (0 until 8).all { col ->
-                    bitmap.getPixel((bitmap.width - 1) * col / 7, (bitmap.height - 1) * row / 7) and 0x00ffffff == 0
-                } }) return null
-                val out = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
-                lastFrame = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                return lastFrame
+                plane.buffer.rewind()
+                padded.copyPixelsFromBuffer(plane.buffer)
+                val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+                try {
+                    // Protected Android surfaces may be black. Never treat them as readable content.
+                    if (freshOnly && (0 until 8).all { row -> (0 until 8).all { col ->
+                        bitmap.getPixel((bitmap.width - 1) * col / 7, (bitmap.height - 1) * row / 7) and 0x00ffffff == 0
+                    } }) return@synchronized null
+                    val out = ByteArrayOutputStream()
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)) return@synchronized null
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                } finally {
+                    if (bitmap !== padded) bitmap.recycle()
+                }
             } finally {
-                if (bitmap !== padded) bitmap.recycle()
                 padded.recycle()
             }
-        } catch (_: Exception) {
-            return if (freshOnly) null else lastFrame
-        } finally {
-            image.close()
-        }
+        } catch (_: Exception) { null }
     }
-    // ImageReader only produces a new image when the screen changes; keep the last one.
-    @Volatile private var lastFrame: String? = null
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -136,10 +149,15 @@ class ScreenShareService : Service() {
         ScreenShare.active.value = false
         ScreenShare.service = null
         try { display?.release() } catch (_: Exception) {}
-        try { reader?.close() } catch (_: Exception) {}
+        synchronized(frameLock) {
+            runCatching { latestImage?.close() }
+            latestImage = null
+            runCatching { reader?.close() }
+            reader = null
+        }
         try { projection?.stop() } catch (_: Exception) {}
         thread?.quitSafely()
-        display = null; reader = null; projection = null; thread = null
+        display = null; projection = null; thread = null
         super.onDestroy()
     }
 

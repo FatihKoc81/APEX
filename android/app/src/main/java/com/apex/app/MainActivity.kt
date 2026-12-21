@@ -1532,6 +1532,30 @@ fun ApexHome() {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
+        var deletionRequestOpen by remember { mutableStateOf(false) }
+        if (deletionRequestOpen) {
+            AlertDialog(
+                onDismissRequest = { deletionRequestOpen = false },
+                title = { Text("Hesabı ve verileri sil") },
+                text = {
+                    Text("APEX hesap veya cihaz kaydının ve ilişkili verilerin kalıcı olarak silinmesi için doğrulanmış bir talep gönderebilirsin. Web sayfasını açmak hiçbir veriyi silmez. Google hesabın silinmez.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val requestPage = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://apex-oknl.onrender.com/privacy/data-deletion")
+                        ).addCategory(Intent.CATEGORY_BROWSABLE)
+                        runCatching { activity.startActivity(requestPage) }
+                            .onSuccess { deletionRequestOpen = false }
+                            .onFailure { toast(activity, "Silme sayfası açılamadı. Tarayıcını kontrol edip tekrar dene.") }
+                    }) { Text("Silme talebi başlat", color = ErrorRed) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletionRequestOpen = false }) { Text("Vazgeç") }
+                }
+            )
+        }
         var drawerSearchOpen by remember { mutableStateOf(false) }
         var drawerQuery by remember { mutableStateOf("") }
         var showAllChats by remember { mutableStateOf(false) }
@@ -1642,6 +1666,12 @@ fun ApexHome() {
                                         runCatching { activity.startActivity(browser) }.onFailure {
                                             toast(activity, "Gizlilik politikası açılamadı. Cihazda bir tarayıcı olduğundan emin ol.")
                                         }
+                                    }
+                                }
+                                item(key = "account-deletion") {
+                                    DrawerRow(Icons.Outlined.Delete, "Hesabı Sil") {
+                                        closeDrawer()
+                                        deletionRequestOpen = true
                                     }
                                 }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).

@@ -40,6 +40,27 @@ async function enroll(): Promise<string> {
 const post = (path: string, token: string, body: unknown) =>
   fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
 
+test("public APEX data-deletion page tells unauthenticated visitors how to send a request", async () => {
+  const r = await fetch(`${base}/privacy/data-deletion?device=synthetic-private-id`);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-type") || "", /^text\/html/);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.equal(r.headers.get("referrer-policy"), "no-referrer");
+  assert.match(r.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+  const html = await r.text();
+  assert.match(html, /APEX veri silme talebi/);
+  assert.match(html, /com\.fatihkoc\.apexassistant/);
+  assert.match(html, /mailto:fatihkoc7@gmail\.com\?subject=/);
+  assert.match(html, /tek başına talep göndermez ya da veri silmez/);
+  assert.match(html, /Parolanızı, davet kodunuzu/);
+  assert.doesNotMatch(html, /synthetic-private-id|<form|<script/i);
+});
+
+test("public data-deletion page has no mutation method", async () => {
+  const r = await fetch(`${base}/privacy/data-deletion`, { method: "DELETE" });
+  assert.equal(r.status, 404);
+});
+
 // ---- router ----------------------------------------------------------------
 
 test("provider config never reports configured without a key", () => {

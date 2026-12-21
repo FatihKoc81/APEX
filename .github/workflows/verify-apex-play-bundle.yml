@@ -1,0 +1,78 @@
+name: Verify APEX Play Bundle for PR 120
+on:
+  push:
+    branches: [verify/apex-play-bundle-pr120]
+permissions:
+  contents: read
+jobs:
+  bundle:
+    if: github.ref == 'refs/heads/verify/apex-play-bundle-pr120'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eab00a654fc1c3e57e72e172153f5c824a81f127
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - name: Validate Kotlin and build unsigned bundle
+        working-directory: android
+        run: gradle testReleaseUnitTest bundleRelease --stacktrace
+      - name: Verify exact PR commit, package ID and unsigned AAB
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 'eab00a654fc1c3e57e72e172153f5c824a81f127'
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET, zipfile
+          expected = 'com.fatihkoc.apexassistant'
+          manifests = list(pathlib.Path('android/app/build/intermediates').glob('merged_manifest/release/**/AndroidManifest.xml'))
+          assert manifests, 'Release merged manifest missing'
+          for manifest in manifests:
+              root = ET.parse(manifest).getroot()
+              assert root.attrib.get('package') == expected, (manifest, root.attrib.get('package'))
+          bundles = list(pathlib.Path('android/app/build/outputs/bundle/release').glob('*.aab'))
+          assert len(bundles) == 1, bundles
+          with zipfile.ZipFile(bundles[0]) as bundle:
+              assert 'base/manifest/AndroidManifest.xml' in bundle.namelist()
+              assert not any(p.startswith('META-INF/') and p.upper().endswith(('.RSA', '.DSA', '.EC', '.SF')) for p in bundle.namelist()), 'verification bundle unexpectedly signed'
+          print('Verified unsigned release AAB package:', expected)
+          PY
+      - name: Check ARM64 ELF alignment
+        working-directory: android
+        shell: python
+        run: |
+          import pathlib, subprocess, tempfile, zipfile
+          from glob import glob
+          aab = glob('app/build/outputs/bundle/release/*.aab')[0]
+          report = []
+          with zipfile.ZipFile(aab) as bundle, tempfile.TemporaryDirectory() as scratch:
+              for name in bundle.namelist():
+                  if '/lib/arm64-v8a/' not in name or not name.endswith('.so'):
+                      continue
+                  so = pathlib.Path(scratch) / pathlib.Path(name).name
+                  data = bundle.read(name)
+                  if not data.startswith(b'\x7fELF'):
+                      report.append(f'{name}: non-ELF archive (not loaded as a library)')
+                      continue
+                  so.write_bytes(data)
+                  headers = subprocess.check_output(['readelf', '-lW', str(so)], text=True)
+                  sizes = [int(line.split()[-1], 16) for line in headers.splitlines() if line.strip().startswith('LOAD ')]
+                  report.append(f'{name}: ' + ('16 KiB aligned' if sizes and min(sizes) >= 16384 else f'REVIEW: {sizes}'))
+          pathlib.Path('apex-native-alignment.txt').write_text('\n'.join(report) + '\n')
+          print('\n'.join(report))
+      - name: Upload unsigned verification bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-PR120-Play-AAB-unsigned-verification
+          path: |
+            android/app/build/outputs/bundle/release/*.aab
+            android/apex-native-alignment.txt
+          if-no-files-found: error

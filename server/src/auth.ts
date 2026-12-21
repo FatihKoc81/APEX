@@ -1,3 +1,4 @@
+import { ownerFromPlay, playMode } from "./playAccess.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { db } from "./db.js";
@@ -52,6 +53,7 @@ export function enrollDevice(inviteCode: string, name: string) {
 }
 
 export function deviceFromRequest(req: Request): { id: string; name: string } | null {
+  if (playMode()) return ownerFromPlay(req); // reject all legacy device credentials in the Play backend
   const token = String(req.header("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
   const signed = verifyDeviceToken(token);
@@ -83,6 +85,7 @@ export function listDevices() {
   return db.prepare("SELECT id,name,created_at,revoked_at FROM devices ORDER BY created_at DESC").all();
 }
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  if (playMode()) return res.status(403).json({ error: "Yönetici uç noktası Play dağıtımında kapalı" });
   const expected = process.env.APEX_ADMIN_TOKEN?.trim(), supplied = String(req.header("x-apex-admin") || "").trim();
   if (!expected || !supplied || !safeEqual(hash(supplied), hash(expected))) return res.status(403).json({ error: "Yönetici yetkisi gerekli" });
   next();

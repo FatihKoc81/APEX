@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ApexHome(session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
+internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd: (Boolean) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
     val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var command by remember { mutableStateOf("") }
@@ -1436,7 +1436,7 @@ internal fun ApexHome(session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF000000), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
         if (accountSettingsOpen) {
             PlaySettings(activity, session, { accountSettingsOpen = false },
-                { accountSettingsOpen = false; connectorsOpen = true }, { onSessionEnd(true) })
+                { accountSettingsOpen = false; onAddModel() }, { onSessionEnd(true) })
         }
         if (skillsOpen) {
             SkillsDialog(activity, deviceToken, onEnroll = { skillsOpen = false; onSessionEnd(false) },
@@ -1472,6 +1472,30 @@ internal fun ApexHome(session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
+        var deletionRequestOpen by remember { mutableStateOf(false) }
+        if (deletionRequestOpen) {
+            AlertDialog(
+                onDismissRequest = { deletionRequestOpen = false },
+                title = { Text("Hesabı ve verileri sil") },
+                text = {
+                    Text("APEX hesap veya cihaz kaydının ve ilişkili verilerin kalıcı olarak silinmesi için doğrulanmış bir talep gönderebilirsin. Web sayfasını açmak hiçbir veriyi silmez. Google hesabın silinmez.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val requestPage = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://apex-oknl.onrender.com/privacy/data-deletion")
+                        ).addCategory(Intent.CATEGORY_BROWSABLE)
+                        runCatching { activity.startActivity(requestPage) }
+                            .onSuccess { deletionRequestOpen = false }
+                            .onFailure { toast(activity, "Silme sayfası açılamadı. Tarayıcını kontrol edip tekrar dene.") }
+                    }) { Text("Silme talebi başlat", color = ErrorRed) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletionRequestOpen = false }) { Text("Vazgeç") }
+                }
+            )
+        }
         var drawerSearchOpen by remember { mutableStateOf(false) }
         var drawerQuery by remember { mutableStateOf("") }
         var showAllChats by remember { mutableStateOf(false) }
@@ -1581,6 +1605,12 @@ internal fun ApexHome(session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
                                         runCatching { activity.startActivity(browser) }.onFailure {
                                             toast(activity, "Gizlilik politikası açılamadı. Cihazda bir tarayıcı olduğundan emin ol.")
                                         }
+                                    }
+                                }
+                                item(key = "account-deletion") {
+                                    DrawerRow(Icons.Outlined.Delete, "Hesabı Sil") {
+                                        closeDrawer()
+                                        deletionRequestOpen = true
                                     }
                                 }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).

@@ -1,7 +1,7 @@
 name: APEX Google Play candidate
 on:
   push:
-    branches: [prepare/apex-play-store, prepare/apex-play-google-android]
+    branches: [prepare/apex-play-store, prepare/apex-play-google-android, prepare/apex-play-model-extensions-verify]
   pull_request:
     branches: [prepare/apex-play-store]
     paths: ['android/**', '.github/workflows/apex-play-candidate.yml']
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   bundle:
-    if: github.ref == 'refs/heads/prepare/apex-play-store' || github.ref == 'refs/heads/prepare/apex-play-google-android' || github.head_ref == 'prepare/apex-play-google-android'
+    if: github.ref == 'refs/heads/prepare/apex-play-model-extensions-verify' || github.ref == 'refs/heads/prepare/apex-play-store' || github.ref == 'refs/heads/prepare/apex-play-google-android' || github.head_ref == 'prepare/apex-play-google-android'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

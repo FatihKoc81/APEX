@@ -37,6 +37,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var session by remember { mutableStateOf<PlaySession?>(null) }
     var busy by remember { mutableStateOf(PlayAccountApi.configured) }
     var error by remember { mutableStateOf<String?>(null) }
+    var ownerExtensionsOpen by remember { mutableStateOf(false) }
     suspend fun accept(value: PlaySession) {
         if (!withContext(Dispatchers.IO) { PlaySessionStore.save(activity, value) }) {
             runCatching { PlayAccountApi.revoke(value) }
@@ -68,7 +69,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
 
     fun closeSession(revoke: Boolean) {
         val old = session ?: return
-        session = null; busy = true
+        session = null; ownerExtensionsOpen = false; busy = true
         if (old.access == PlayAccess.OWNER) {
             http.dispatcher.cancelAll()
             activity.stopService(Intent(activity, WakeService::class.java))
@@ -85,7 +86,10 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     }
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF090909))) {
         val current = session
-        if (current != null && current.access == PlayAccess.OWNER) key(current.token) { ApexHome(current, ::closeSession) }
+        if (current != null && current.access == PlayAccess.OWNER) key(current.token, ownerExtensionsOpen) {
+            if (ownerExtensionsOpen) PlayMemberHome(activity, current, ::closeSession, onBack = { ownerExtensionsOpen = false })
+            else ApexHome(current, onAddModel = { ownerExtensionsOpen = true }, onSessionEnd = ::closeSession)
+        }
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession) }
         else {
             val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -160,7 +164,7 @@ internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, clo
             Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
             Text("Hesap · Google ile giriş")
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            TextButton(onClick = models) { Text("Modeller ve sağlayıcılar") }
+            TextButton(onClick = models) { Text("Model eklentileri") }
             TextButton(onClick = { privacy = true }) { Text("Veri kontrolleri") }
             TextButton(onClick = { logOutConfirm = true }) { Text("Oturumu kapat", color = MaterialTheme.colorScheme.error) }
         }
@@ -188,12 +192,12 @@ private data class MemberTurn(val role: String, val text: String)
 private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList())
 
 @Composable
-private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
+private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, onSessionEnd: (Boolean) -> Unit, onBack: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var settings by remember { mutableStateOf(false) }
     var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
-    var configure by remember { mutableStateOf(false) }
+    var configure by remember { mutableStateOf(onBack != null) }
     var chosen by remember { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf<String?>(null) }
     var keyInput by remember { mutableStateOf("") }
@@ -254,9 +258,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Menüyü aç") }
                     Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { configure = true }) { Text("Sağlayıcılar") }
+                    if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
+                    TextButton(onClick = { configure = true }) { Text("Model ekle") }
                 }
-                if (ready.isEmpty()) Text("Henüz model yok. Kendi DeepSeek veya Kimi anahtarını ekle.")
+                if (ready.isEmpty()) Text("Henüz model yok. Kendi API anahtarınla DeepSeek veya Kimi ekleyebilirsin.")
                 if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
                 LazyColumn(Modifier.weight(1f)) {
                     items(chat.turns) { t ->
@@ -286,7 +291,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         }
     }
     if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true }, { onSessionEnd(true) })
-    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Modeller ve sağlayıcılar") },
+    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Model eklentileri") },
         text = { Column {
             Text("APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }

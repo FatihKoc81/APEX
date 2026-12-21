@@ -1,3 +1,5 @@
+import { DATA_DELETION_PATH, dataDeletionPage } from "./dataDeletionPage.js";
+import { playMode, playRouterFromEnv } from "./playAccess.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import compression from "compression";
 import cors from "cors";
@@ -180,6 +182,15 @@ export function createApp() {
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render / Cloudflare sit in front of the service.
   app.use(cors({ origin: false }));
+  app.get(DATA_DELETION_PATH, (_req, res) => {
+    res.set({
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    }).type("html").send(dataDeletionPage);
+  });
+  if (playMode()) app.use(playRouterFromEnv()); // must precede legacy auth, credentials and callbacks
   app.use((req, res, next) => {
     const id = String(req.header("x-request-id") || randomUUID()).slice(0, 64);
     (req as any).requestId = id;

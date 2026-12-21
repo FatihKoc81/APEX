@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js";
+import { connectorToolDefs, executeConnectorTool, isConnectorTool } from "./connectorTools.js";
 import { executePhoneTool, phoneToolDef } from "./phone.js";
 import { log, sanitizeError } from "./logger.js";
 import { activeModels, chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
@@ -24,6 +25,8 @@ export function providerStatus() {
 }
 
 const githubTools = [...githubToolDefs, phoneToolDef];
+// Eklentiler (owner 2026-12-20): Kimi's lanes also get the connected services; send/post/add-event become in-app confirmations.
+const taskTools = () => [...githubTools, ...connectorToolDefs({ writes: true })];
 
 /** Thrown by the tool loop; `toolsExecuted` tells callers whether a fallback would repeat writes. */
 export class ToolLoopError extends Error {
@@ -40,7 +43,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
  for(let round=0;round<16;round++) {
    let data:any;
    try {
-     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(cfg.id==="kimi"?providerTimeoutMs("kimi"):120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:cfg.id==="kimi"?1:0.1,messages,tools:githubTools,tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
+     const send=()=>fetch(`${cfg.baseUrl}/chat/completions`,{method:"POST",signal:AbortSignal.timeout(cfg.id==="kimi"?providerTimeoutMs("kimi"):120_000),headers:{authorization:`Bearer ${cfg.key}`,"content-type":"application/json"},body:JSON.stringify({model:cfg.model,temperature:cfg.id==="kimi"?1:0.1,messages,tools:taskTools(),tool_choice:"auto",...(cfg.id==="amazon_ergo"?{reasoning_effort:"medium",max_tokens:8192}:{})})});
      let response=await send();
      data=await response.json().catch(()=>({}));
      // Retired model (e.g. Groq dropped llama-3.3-70b-versatile): switch to an available one; safe because nothing ran yet in this round.
@@ -55,7 +58,7 @@ export async function askWithTools(system:string,prompt:string,provider:Provider
    const calls=message.tool_calls||[]; if(!calls.length) return finalText||"(Yürütücü metin yanıtı üretmedi)";
    for(const call of calls) {
      let result:string;
-     try { const args=JSON.parse(call.function.arguments||"{}"); result=call.function.name==="phone_command"?await executePhoneTool(args):await executeGithubTool(call.function.name,args,ctx); }
+     try { const args=JSON.parse(call.function.arguments||"{}"); result=call.function.name==="phone_command"?await executePhoneTool(args):isConnectorTool(call.function.name)?await executeConnectorTool(call.function.name,args):await executeGithubTool(call.function.name,args,ctx); }
      catch(e:any) { result=JSON.stringify({success:false,error:e.message||String(e)}); }
      toolsExecuted=true;
      // Which tool ran and whether it worked (no arguments or file contents).

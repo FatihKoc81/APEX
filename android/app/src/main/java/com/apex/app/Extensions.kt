@@ -54,7 +54,7 @@ fun ExtensionsDialog(activity: Activity, deviceToken: String, onEnroll: () -> Un
     var busy by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(reload, deviceToken, GithubLink.connected.value) {
+    LaunchedEffect(reload, deviceToken, GithubLink.connected.value, Links.version.value) {
         if (deviceToken.isBlank()) { error = "Önce bu cihazı yetkilendir."; return@LaunchedEffect }
         Thread {
             try {
@@ -98,6 +98,7 @@ fun ExtensionsDialog(activity: Activity, deviceToken: String, onEnroll: () -> Un
             activity.runOnUiThread {
                 busy = null
                 if (ok && ext.id == "github") GithubLink.forget(activity)
+                if (ok && ext.id != "github") Links.forget(activity, ext.id)
                 Toast.makeText(activity, if (ok) "${ext.name} bağlantısı kesildi." else "Bağlantı kesilemedi, tekrar dene.", Toast.LENGTH_LONG).show()
                 reload++
             }

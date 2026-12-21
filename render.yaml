@@ -34,6 +34,17 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
+      # Eklentiler (sahip 2026-12-20): Google (Gmail/Takvim/Drive), Slack girişleri ve web araması. Adımlar: docs/EKLENTILER.md
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: SLACK_CLIENT_ID
+        sync: false
+      - key: SLACK_CLIENT_SECRET
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
       - key: CLOUDFLARE_ACCOUNT_ID
         sync: false
       - key: CLOUDFLARE_AI_TOKEN

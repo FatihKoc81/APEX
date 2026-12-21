@@ -11,6 +11,8 @@ import { orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
 import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { listSkills, skillFor } from "./skills.js";
+import { applyLinksHeader, finishLink, LinkError } from "./oauthLinks.js";
+import { cancelPending, chatWithConnectors, confirmPending, listPending, wantsConnectors } from "./connectorTools.js";
 import { ConnectorError, connectorConnectUrl, disconnectConnector, listConnectors } from "./connectors.js";
 import { applyLinkHeader, finishGithubOAuth, githubAuthorizeUrl, githubLinkStatus, githubOAuthConfigured, GithubLinkError, unlinkGithub } from "./githubAuth.js";
 import { expandAttachments } from "./files.js";
@@ -188,7 +190,12 @@ export function createApp() {
   // The app's sealed GitHub link (see githubAuth.ts) rides on every authenticated request.
   app.use((req, _res, next) => {
     const blob = req.header("x-apex-github");
-    if (blob && deviceFromRequest(req)) applyLinkHeader(blob);
+    const links = req.header("x-apex-links");
+    if ((blob || links) && deviceFromRequest(req)) {
+      if (blob) applyLinkHeader(blob);
+      // Eklentiler (Google, Slack): the app sends every sealed link it holds; a missing one means it was disconnected.
+      if (links) applyLinksHeader(links);
+    }
     next();
   });
 
@@ -224,6 +231,32 @@ export function createApp() {
     try { res.json(disconnectConnector(String(req.params.id))); }
     catch (e: any) { if (e instanceof ConnectorError) return res.status(e.status).json({ error: e.message, code: e.code }); throw e; }
   });
+  // Owner confirms what a model may not do alone: send mail, add an event, post to Slack.
+  app.get("/actions", requireDevice, (_req, res) => res.json({ actions: listPending() }));
+  app.post("/actions/:id/confirm", requireDevice, rateLimit({ name: "action-confirm", windowMs: 60_000, max: 20, key: deviceKey }), async (req, res) => {
+    const r = await confirmPending(String(req.params.id));
+    res.status(r.ok ? 200 : 409).json(r.ok ? { ok: true, message: r.message } : { error: r.message, code: "action_failed" });
+  });
+  app.post("/actions/:id/cancel", requireDevice, (req, res) => res.json({ ok: cancelPending(String(req.params.id)) }));
+  for (const kind of ["google", "slack"] as const) {
+    app.get(`/auth/${kind}/callback`, rateLimit({ name: `${kind}-callback`, windowMs: 10 * 60_000, max: 20 }), async (req, res) => {
+      res.setHeader("content-type", "text/html; charset=utf-8"); res.setHeader("cache-control", "no-store"); res.setHeader("referrer-policy", "no-referrer");
+      const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+      const page = (title: string, body: string, link?: string) => res.send(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>APEX</title></head>`
+        + `<body style="background:#000;color:#fff;font-family:sans-serif;text-align:center;padding:48px 20px"><h1 style="font-size:28px">${esc(title)}</h1><p style="color:#bbb">${esc(body)}</p>`
+        + (link ? `<p><a href="${esc(link)}" style="display:inline-block;margin-top:24px;padding:14px 28px;border-radius:24px;background:#fff;color:#000;text-decoration:none;font-weight:600">APEX'e dön</a></p><script>location.href=${JSON.stringify(link)}</script>` : "")
+        + `</body></html>`);
+      if (req.query.error) return page("Bağlanmadı", "İzin verilmedi. İstersen APEX'ten tekrar dene.");
+      try {
+        const { id, blob, account } = await finishLink(kind, String(req.query.code || ""), String(req.query.state || ""));
+        log.info("link_connected", { id });
+        return page("Bağlandı ✓", account ? `Hesap: ${account}` : "", `apex://link?c=${encodeURIComponent(id)}&t=${encodeURIComponent(blob)}`);
+      } catch (e: any) {
+        if (!(e instanceof LinkError)) log.warn("link_failed", { kind, error: sanitizeError(e) });
+        return page("Bağlanamadı", e instanceof LinkError ? e.message : "Servise ulaşılamadı, tekrar dene.");
+      }
+    });
+  }
   app.get("/auth/github/status", requireDevice, (_req, res) => res.json({ ...githubLinkStatus(), oauthConfigured: githubOAuthConfigured() }));
   app.post("/auth/github/link", requireDevice, rateLimit({ name: "github-link", windowMs: 10 * 60_000, max: 10, key: deviceKey }), (_req, res) => {
     if (!githubOAuthConfigured()) return res.status(503).json({ error: "Render ortamına GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET eklenmeli.", code: "github_oauth_not_configured" });
@@ -358,6 +391,16 @@ export function createApp() {
         log.info("chat.task_started", { requestId: (req as any).requestId, taskId: id, uploads: uploads.length });
         return res.json({ reply: "Emrini aldım, görev olarak başlattım. İlerlemeyi burada göreceksin; bitince sonucu ve bağlantıları yazacağım.",
           provider: "apex", providerLabel: "APEX Görev", model: "", latencyMs: 0, fallbackUsed: false, attempts: [], files: [], taskId: id });
+      }
+      // Eklentiler in chat: mail, calendar, Drive, Slack, web search — when connected and the message is about them.
+      if (!voice && !screen && !images.length && (wantsConnectors(order) || skillFor(order)?.id === "ara")) {
+        try {
+          const t = await chatWithConnectors(messages, SYSTEM_PROMPT + FILE_PROMPT, body.provider);
+          log.info("chat.connectors", { requestId: (req as any).requestId, provider: t.provider, tools: t.toolsUsed.length, pending: t.pendingActions.length });
+          const out = extractFiles(t.reply);
+          return res.json({ reply: out.text || "Tamam.", provider: t.provider, providerLabel: t.providerLabel, model: t.model, latencyMs: 0, fallbackUsed: false,
+            attempts: [], files: out.files, pendingActions: t.pendingActions });
+        } catch (e: any) { log.warn("chat.connectors_failed", { error: sanitizeError(e) }); /* falls back to a plain answer */ }
       }
       const auto = !body.provider || body.provider === "auto";
       const provider = voice && auto ? voiceProvider() : screen && auto ? visionProvider() : body.provider;

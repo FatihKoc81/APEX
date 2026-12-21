@@ -1063,3 +1063,11 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   always draws (free engine Cloudflare Flux → Pollinations; "Open yapsın" → OpenAI, paid). Lebrel is active again as
   "DeepSeek V4.1 Sansürsüz" (pick-only, `lebrel/deepseek-v4.1-flash-uncensored`, free window 18:00-22:00 TRT); picking it no
   longer sends pictures to the unfiltered SDXL path (only an active Heretic lane would, and Heretic is removed).
+- 2026-12-21 (owner: "Bunlar niye bekliyor. Onları da aç." + "Sağ üstteki 4 butonu birleştir. Tek buton olsun."): Gmail, Google
+  Takvim, Google Drive, Slack (`oauthLinks.ts`: Google OAuth with offline refresh, Slack user token; sealed blobs in the app's
+  `x-apex-links` header, `Links.kt`, deep link `apex://link?c=&t=`, callbacks `/auth/google/callback`, `/auth/slack/callback`) and
+  Web araması (Tavily, `TAVILY_API_KEY`, 1000 free searches/month). `connectorTools.ts`: read tools + gmail_draft +
+  drive_create_doc run at once; gmail_send, calendar_create, slack_post only create pending actions (`/actions`, confirm/cancel)
+  shown in the app as "Onayını bekliyor" cards (`PendingActions.kt`). Chat uses the tools when something is connected and the
+  message is about mail/calendar/Drive/Slack/web (`wantsConnectors`, skill `/ara`); task executors get the same tools.
+  Owner setup steps: docs/EKLENTILER.md. Header: D/V/Ş/S merged into one grid button with a menu (`MediaMenuButton`).

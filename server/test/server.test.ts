@@ -8,7 +8,7 @@ process.env.DATABASE_PATH = ":memory:";
 process.env.APEX_ENROLLMENT_CODE = "test-invite-code";
 process.env.APEX_ADMIN_TOKEN = "test-admin";
 process.env.APEX_ENROLL_RATE_PER_15MIN = "1000";
-const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL", "APEX_VOICE_PROVIDER_ORDER", "GITHUB_TOKEN", "GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET"];
+const PROVIDER_ENV = ["APEX_APPROVED_PAID_PROVIDERS", "APEX_EXECUTOR_ORDER", "OPENAI_API_KEY", "OPENAI_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREELLMAPI_API_KEY", "FREELLMAPI_BASE_URL", "FREELLMAPI_ENABLED", "OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "NINEROUTER_API_KEY", "NINEROUTER_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AMAZON_ERGO_BASE_URL", "AMAZON_ERGO_MODEL", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "APEX_REVOKED_PAID_PROVIDERS", "APEX_PROVIDER_ORDER", "EVREN_API_KEY", "FK_EVREN_API_KEY", "EVREN_BASE_URL", "EVREN_FREE_UNTIL", "DEEPSEEK_V41_MODEL", "MUSE_EMBER_MODEL", "APEX_VOICE_PROVIDER_ORDER", "GITHUB_TOKEN", "GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "TAVILY_API_KEY"];
 for (const k of PROVIDER_ENV) delete process.env[k];
 
 const llm = await import("../src/llm.js");
@@ -1639,15 +1639,15 @@ test("Eklentiler: GitHub first; connect, coming-soon and the task prompt say wha
   assert.equal(list[0].id, "github");
   assert.equal(list[0].state, "unavailable", "no OAuth app on the server yet");
   assert.ok(list[0].tools.includes("write_files"));
-  assert.ok(list.filter(c => c.state === "coming_soon").map(c => c.id).includes("gmail"));
+  assert.deepEqual(list.map(c => c.id), ["github", "gmail", "google_calendar", "google_drive", "web_search", "slack"]);
+  assert.ok(list.every(c => c.state === "unavailable"), "no OAuth apps / search key on the server yet");
   r = await post("/connectors/github/connect", token, {});
   assert.equal(r.status, 503);
   r = await post("/connectors/gmail/connect", token, {});
-  assert.equal(r.status, 409);
-  assert.match((await r.json()).error, /yakında/);
+  assert.equal(r.status, 503);
+  assert.match((await r.json()).error, /GOOGLE_OAUTH_CLIENT_ID/);
   const { connectorsPrompt } = await import("../src/connectors.js");
-  assert.match(connectorsPrompt(), /BAĞLI DEĞİL: GitHub/);
-  assert.match(connectorsPrompt(), /HENÜZ YOK \(yakında\): Gmail/);
+  assert.match(connectorsPrompt(), /BAĞLI DEĞİL: GitHub, Gmail/);
 
   process.env.GITHUB_OAUTH_CLIENT_ID = "cid"; process.env.GITHUB_OAUTH_CLIENT_SECRET = "csecret";
   r = await post("/connectors/github/connect", token, {});
@@ -1718,4 +1718,124 @@ test("Görsel skill draws on the free engine; picking DeepSeek Sansürsüz never
     globalThis.fetch = realFetch;
     delete process.env.LEBREL_API_KEY; delete process.env.HERETIC_API_KEY; delete process.env.APEX_IMAGE_URL;
   }
+});
+
+// ---- Eklentiler: Google, Slack, web search (owner 2026-12-20 "Bunlar niye bekliyor. Onları da aç.") -------------
+
+test("Google link: connect URL asks offline access with the service's own scopes; the sealed blob round-trips in x-apex-links", async () => {
+  const links = await import("../src/oauthLinks.js");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "gid"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "gsecret";
+  const token = await enroll();
+  const r = await post("/connectors/gmail/connect", token, {});
+  assert.equal(r.status, 200);
+  const url = new URL((await r.json()).url);
+  assert.equal(url.host, "accounts.google.com");
+  assert.equal(url.searchParams.get("access_type"), "offline");
+  assert.match(url.searchParams.get("scope")!, /gmail\.readonly/);
+  assert.doesNotMatch(url.searchParams.get("scope")!, /calendar/);
+  assert.equal(url.searchParams.get("redirect_uri"), "https://apex-oknl.onrender.com/auth/google/callback");
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any, init: any) => {
+    const s = String(u);
+    if (s.startsWith(base)) return realFetch(u, init);
+    if (s === "https://oauth2.googleapis.com/token") return new Response(JSON.stringify({ access_token: "ya29.secret", refresh_token: "1//refresh", expires_in: 3600 }), { status: 200 });
+    if (s.startsWith("https://openidconnect.googleapis.com/")) return new Response(JSON.stringify({ email: "fatih@example.com" }), { status: 200 });
+    return new Response("no", { status: 500 });
+  }) as any;
+  try {
+    const cb = await realFetch(`${base}/auth/google/callback?code=c1&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
+    const html = await cb.text();
+    assert.match(html, /Bağlandı/);
+    assert.ok(!html.includes("ya29.secret") && !html.includes("1//refresh"), "tokens only inside the sealed blob");
+    const blob = decodeURIComponent(html.match(/apex:\/\/link\?c=gmail&amp;t=([^"&]+)/)![1]);
+    assert.equal(links.openLink(blob)!.link.refresh, "1//refresh");
+    links.unlink("gmail");
+    const header = Buffer.from(JSON.stringify({ gmail: blob })).toString("base64url");
+    const list = await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${token}`, "x-apex-links": header } })).json();
+    const gm = list.connectors.find((c: any) => c.id === "gmail");
+    assert.equal(gm.state, "connected"); assert.equal(gm.account, "fatih@example.com");
+    // The app stops sending it → disconnected.
+    const after = await (await fetch(`${base}/connectors`, { headers: { authorization: `Bearer ${token}`, "x-apex-links": Buffer.from("{}").toString("base64url") } })).json();
+    assert.equal(after.connectors.find((c: any) => c.id === "gmail").state, "not_connected");
+  } finally { globalThis.fetch = realFetch; links.unlink("gmail"); }
+});
+
+test("a send is never done by the model: gmail_send becomes a pending action the owner confirms", async () => {
+  const links = await import("../src/oauthLinks.js");
+  const tools = await import("../src/connectorTools.js");
+  links._setLinkForTest("gmail", { token: "tok", account: "f@x.com", expiresAt: Date.now() + 3600_000 });
+  const realFetch = globalThis.fetch;
+  const sent: any[] = [];
+  globalThis.fetch = (async (u: any, init: any) => {
+    const s = String(u);
+    if (s.startsWith(base)) return realFetch(u, init);
+    if (s.endsWith("/messages/send")) { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({ id: "m1" }), { status: 200 }); }
+    return new Response("{}", { status: 404 });
+  }) as any;
+  try {
+    const created: any[] = [];
+    const out = JSON.parse(await tools.executeConnectorTool("gmail_send", { to: "ali@example.com", subject: "Toplantı", body: "Yarın 10'da." }, created));
+    assert.equal(out.status, "pending_owner_confirmation");
+    assert.equal(sent.length, 0, "nothing sent before the owner confirms");
+    assert.equal(created[0].title, "E-posta gönder: ali@example.com");
+    const token = await enroll();
+    const pending = (await (await fetch(`${base}/actions`, { headers: { authorization: `Bearer ${token}` } })).json()).actions;
+    assert.equal(pending.length, 1); assert.ok(!("args" in pending[0]));
+    const c = await post(`/actions/${created[0].id}/confirm`, token, {});
+    assert.equal(c.status, 200);
+    assert.equal(sent.length, 1);
+    assert.match(Buffer.from(sent[0].raw, "base64url").toString("utf8"), /To: ali@example.com[\s\S]*Yarın 10'da\./);
+    assert.equal((await post(`/actions/${created[0].id}/confirm`, token, {})).status, 409, "confirming twice does not send twice");
+  } finally { globalThis.fetch = realFetch; links._setLinkForTest("gmail", null); }
+});
+
+test("chat about mail uses the Gmail tools and reports the pending send", async () => {
+  const links = await import("../src/oauthLinks.js");
+  links._setLinkForTest("gmail", { token: "tok", account: "f@x.com", expiresAt: Date.now() + 3600_000 });
+  process.env.OPENAI_API_KEY = "sk";
+  const realFetch = globalThis.fetch;
+  let round = 0;
+  globalThis.fetch = (async (u: any, init: any) => {
+    const s = String(u);
+    if (s.startsWith(base)) return realFetch(u, init);
+    if (s === "https://api.openai.com/v1/chat/completions") {
+      const b = JSON.parse(init.body);
+      assert.ok(b.tools.some((t: any) => t.function.name === "gmail_search"));
+      round++;
+      if (round === 1) return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "gmail_search", arguments: JSON.stringify({ query: "is:unread" }) } }] } }] });
+      if (round === 2) return Response.json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "gmail_send", arguments: JSON.stringify({ to: "ali@example.com", subject: "Re", body: "Tamam" }) } }] } }] });
+      return Response.json({ model: "gpt", choices: [{ message: { role: "assistant", content: "Ali'den 1 okunmamış posta var; cevabı onayına sundum." } }] });
+    }
+    if (s.includes("/gmail/v1/users/me/messages?")) return Response.json({ messages: [{ id: "a1" }] });
+    if (s.includes("/gmail/v1/users/me/messages/a1")) return Response.json({ snippet: "Yarın?", payload: { headers: [{ name: "From", value: "Ali <ali@example.com>" }, { name: "Subject", value: "Toplantı" }] } });
+    return new Response("{}", { status: 404 });
+  }) as any;
+  try {
+    const token = await enroll();
+    const r = await post("/chat", token, { messages: [{ role: "user", content: "Okunmamış maillerime bak, Ali'ye tamam diye cevap yaz" }] });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.match(j.reply, /onayına sundum/);
+    assert.equal(j.pendingActions.length, 1);
+    assert.equal(j.pendingActions[0].title, "E-posta gönder: ali@example.com");
+  } finally { globalThis.fetch = realFetch; links._setLinkForTest("gmail", null); }
+});
+
+test("web search uses Tavily with the server key", async () => {
+  const tools = await import("../src/connectorTools.js");
+  process.env.TAVILY_API_KEY = "tvly-test";
+  const realFetch = globalThis.fetch;
+  let auth = "";
+  globalThis.fetch = (async (u: any, init: any) => {
+    assert.equal(String(u), "https://api.tavily.com/search");
+    auth = init.headers.authorization;
+    return Response.json({ answer: "Cevap", results: [{ title: "T", url: "https://a.example/x", content: "özet", score: 0.9 }] });
+  }) as any;
+  try {
+    const out = JSON.parse(await tools.executeConnectorTool("web_search", { query: "bugün dolar" }));
+    assert.equal(auth, "Bearer tvly-test");
+    assert.equal(out.result.results[0].url, "https://a.example/x");
+    assert.equal(tools.wantsConnectors("bugün dolar kaç tl"), true);
+  } finally { globalThis.fetch = realFetch; }
 });

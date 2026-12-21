@@ -287,6 +287,7 @@ internal val http = OkHttpClient.Builder()
     .callTimeout(180, TimeUnit.SECONDS)
     .addInterceptor(ServerFallback.interceptor)
     .addInterceptor(GithubLink.interceptor)
+    .addInterceptor(Links.interceptor)
     .build()
 
 internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -398,12 +399,14 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         GithubLink.load(this)
+        Links.load(this)
         GithubLink.handleIntent(this, intent)
+        Links.handleIntent(this, intent)
         handleWake(intent)
         setContent { ApexHome() }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!GithubLink.handleIntent(this, intent)) handleWake(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!GithubLink.handleIntent(this, intent) && !Links.handleIntent(this, intent)) handleWake(intent) }
 
     /** "Hey APEX" from [WakeService]: show over the lock screen, turn the screen on, start voice mode. */
     private fun handleWake(i: Intent?) {
@@ -784,6 +787,7 @@ fun ApexHome() {
                     ui(gen) { taskEvents = visible.takeLast(10) }
                     if (taskStatus in listOf("completed", "blocked", "failed", "paused", "cancelled")) {
                         val result = task.optString("result").trim()
+                        PendingActions.refresh(activity, deviceToken)
                         ui(gen) {
                             if (taskStatus == "completed" && result.isNotBlank()) chatMessages.add(ChatMsg("assistant", result, "görev"))
                             else chatMessages.add(ChatMsg("assistant", "Görev durumu: $taskStatus • ${task.optString("error")}", error = taskStatus != "completed"))
@@ -1104,6 +1108,8 @@ fun ApexHome() {
                 }
                 ui(gen) {
                     chatMessages.add(ChatMsg("assistant", answer.ifBlank { "(Boş yanıt)" }, provider = label, files = outFiles))
+                    // Mail to send / event to add / Slack message: shown as a card that waits for the owner's Onayla.
+                    PendingActions.addFrom(result.optJSONArray("pendingActions"))
                     // The server turned the order into an agent task: follow it in this chat.
                     val taskId = result.optString("taskId")
                     if (taskId.isNotBlank()) mainHandler.post { if (chatGen[0] == gen) pollTask(taskId, message) }
@@ -1939,6 +1945,7 @@ fun ApexHome() {
                         }
                     }
                 }
+                PendingActionCards(activity, deviceToken)
                 // Single pill composer: + inside on the left, text, mic, and a white action
                 // button (voice mode when empty, send when there is text, spinner while waiting).
                 val canSend = command.isNotBlank() || attachmentUri != null
@@ -2055,7 +2062,8 @@ fun ApexHome() {
                     Spacer(Modifier.weight(1f))
                     // Video (formerly NEXORA); a new chat is the drawer's "Sohbet" pill.
                     // V (video) and D (dubbing) share one outlined frame (owner request 2026-11-27).
-                    MediaPill(
+                    // Owner 2026-12-21: "Sağ üstteki 4 butonu birleştir. Tek buton olsun." → one button, D/V/Ş/S in its menu.
+                    MediaMenuButton(
                         onVideo = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true },
                         onDub = { historyOpen = true },
                         onPoem = { if (deviceToken.isBlank()) enrollmentOpen = true else poemOpen = true },
@@ -2234,6 +2242,35 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Uni
                     fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
                 )
             )
+        }
+    }
+}
+
+/**
+ * One header button for D (dublaj), V (video), Ş (şiirler), S (sesimle çevir) (owner 2026-12-21: "Sağ üstteki 4 butonu
+ * birleştir. Tek buton olsun."): the same steel-to-accent frame, a grid glyph, and a small menu with the four.
+ */
+@Composable
+internal fun MediaMenuButton(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Unit, onVoice: () -> Unit = {}) {
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
+    val shape = RoundedCornerShape(12.dp)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(40.dp).clip(shape).border(androidx.compose.foundation.BorderStroke(1.5.dp, brush), shape)
+                .clickable { open = true }.semantics { contentDescription = "Dublaj, video, şiir, ses" },
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xFFD5D8DC), modifier = Modifier.size(22.dp)) }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            containerColor = Color(0xFF1B1B1B), shape = RoundedCornerShape(12.dp)) {
+            listOf(Triple("D", "Dublaj", onDub), Triple("V", "Video", onVideo), Triple("Ş", "Şiirler", onPoem), Triple("S", "Sesimle çevir", onVoice))
+                .forEach { (letter, label, action) ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        leadingIcon = { LetterBadge(letter, AccentBlue, null, 26.dp) },
+                        text = { Text(label, color = TextMain, fontSize = 15.sp) },
+                        onClick = { open = false; action() }
+                    )
+                }
         }
     }
 }

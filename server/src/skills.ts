@@ -61,6 +61,12 @@ export const SKILLS: Skill[] = [
     instructions: "SKILL gorsel: görsel çizilir (images.ts).",
   },
   {
+    id: "ara", name: "Web'de ara", task: false, needs: ["web_search"],
+    description: "Güncel bilgiyi internetten arar, kaynaklarıyla birlikte özetler.",
+    prefill: "/ara ",
+    instructions: "SKILL ara: web_search aracıyla ara, en fazla 5 kaynağa dayan, her bilginin yanına kaynağını yaz.",
+  },
+  {
     id: "belge", name: "Belge yaz", task: false, needs: [],
     description: "Rapor, mektup, dilekçe, sözleşme taslağı gibi belgeleri yazar ve dosya olarak verir.",
     prefill: "/belge ",

@@ -302,7 +302,7 @@ data class ChatMsg(
     val files: List<OutFile> = emptyList(),
 )
 
-data class ProviderInfo(val id: String, val label: String, val configured: Boolean, val model: String, val healthy: Boolean, val lastError: String)
+data class ProviderInfo(val id: String, val label: String, val configured: Boolean, val model: String, val healthy: Boolean, val lastError: String, val effort: String = "")
 
 /** HTTP error carrying the server's JSON `code`, so the UI can react (e.g. re-enroll on 401). */
 class ApiException(val status: Int, val code: String, message: String) : Exception(message)
@@ -646,6 +646,8 @@ fun ApexHome() {
                         model = o.optString("model"),
                         healthy = o.optBoolean("healthy", true),
                         lastError = if (o.isNull("lastError")) "" else o.optString("lastError"),
+                        // Owner 2026-12-21: "Deepseek Low, Muse Max modda çalışacak. Sabit." — shown, not changeable.
+                        effort = if (o.isNull("effort")) "" else o.optString("effort"),
                     )
                 }
                 activity.runOnUiThread {

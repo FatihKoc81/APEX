@@ -3,7 +3,7 @@ import { executeGithubTool, githubToolDefs, type ToolContext } from "./github.js
 import { connectorToolDefs, executeConnectorTool, isConnectorTool } from "./connectorTools.js";
 import { executePhoneTool, phoneToolDef } from "./phone.js";
 import { log, sanitizeError } from "./logger.js";
-import { activeModels, chat, discoverModel, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
+import { activeModels, chat, discoverModel, effortStatus, MODEL_GONE_RE, providerConfigs, providerHealth, type Attachment, type ProviderId } from "./llm.js";
 dotenv.config();
 
 export type ProviderName = ProviderId;
@@ -20,6 +20,7 @@ export function providerStatus() {
     sourceEnv: c.keyEnv,
     missing: c.missing,
     model: c.model,
+    ...effortStatus(c.id, c.baseUrl),
     ...providerHealth(c.id),
   }));
 }

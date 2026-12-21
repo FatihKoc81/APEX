@@ -119,6 +119,15 @@ export function followUpOrder(messages: { role: string; content: string }[]): st
   return prev ? `${prev.content}\n\n${last}` : null;
 }
 
+/** Why a picked model did not answer, in plain Turkish. */
+export function fallbackNote(label: string, id: string, kind?: string): string {
+  const why = kind === "quota" ? (id === "lebrel" ? "bakiyesi yok; ücretsiz olarak yalnız 18:00–22:00 arası cevap veriyor"
+      : "kotası ya da bakiyesi bitti")
+    : kind === "timeout" ? "zamanında cevap vermedi" : kind === "auth" ? "anahtarı geçersiz" : kind === "rate_limit" ? "şu an çok yoğun"
+    : kind ? "şu an hata veriyor" : "şu an kullanılamıyor";
+  return `${label} şu an cevap veremedi (${why}).`;
+}
+
 export function isTaskOrder(text: string): boolean {
   // Skiller (owner 2026-12-20): "/apk ARENA" runs as a task; chat skills ("/ozetle …") stay a normal answer.
   const skill = skillFor(text);
@@ -410,6 +419,14 @@ export function createApp() {
           : screen ? { system: SCREEN_VOICE_PROMPT, maxTokens: 400, timeoutMs: 25_000 }
           : { system: SYSTEM_PROMPT + FILE_PROMPT + (skillFor(order) ? " " + skillFor(order)!.instructions : "") }),
       });
+      // Owner 2026-12-21: "Neden sansürsüz deepseek seçtiğim halde Openai cevap veriyor" — a picked model that could not answer
+      // is never swapped silently: the reply says which model failed, why, and which one answered instead.
+      const picked = body.provider && body.provider !== "auto" ? body.provider : null;
+      if (picked && result.provider !== picked && !voice && !screen) {
+        const failed = result.attempts.find(a => a.provider === picked && !a.ok);
+        const pickedLabel = providerConfigs().find(c => c.id === picked)?.label ?? picked;
+        result.reply = `_${fallbackNote(pickedLabel, picked, failed?.errorKind)} Bu cevabı ${result.providerLabel} verdi._\n\n${result.reply}`;
+      }
       if (voice || screen) return res.json({ ...result, files: [] });
       // Files the model wrote as ```dosya:name blocks become downloadable files.
       const out = extractFiles(result.reply);

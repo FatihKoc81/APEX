@@ -1839,3 +1839,46 @@ test("web search uses Tavily with the server key", async () => {
     assert.equal(tools.wantsConnectors("bugün dolar kaç tl"), true);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("a picked model that fails is not swapped silently; DeepSeek Low and Muse Max are sent", async () => {
+  process.env.LEBREL_API_KEY = "lk"; process.env.OPENAI_API_KEY = "ok";
+  const realFetch = globalThis.fetch;
+  const bodies: Record<string, any> = {};
+  globalThis.fetch = (async (u: any, init: any) => {
+    const s = String(u);
+    if (s.startsWith(base)) return realFetch(u, init);
+    if (s.startsWith("https://attested.lebrel.ai/")) { bodies.lebrel = JSON.parse(init.body); return new Response(JSON.stringify({ error: { message: "insufficient prepaid credit" } }), { status: 402 }); }
+    if (s.startsWith("https://api.openai.com/")) return Response.json({ model: "gpt-4.1-mini", choices: [{ message: { content: "Merhaba!" } }] });
+    return new Response("{}", { status: 404 });
+  }) as any;
+  try {
+    const token = await enroll();
+    const j = await (await post("/chat", token, { provider: "lebrel", messages: [{ role: "user", content: "Selam" }] })).json();
+    assert.equal(j.provider, "openai");
+    assert.match(j.reply, /^_DeepSeek V4\.1 Sansürsüz şu an cevap veremedi \(bakiyesi yok; ücretsiz olarak yalnız 18:00–22:00 arası cevap veriyor\)\. Bu cevabı OpenAI \/ ChatGPT verdi\._/);
+    assert.equal(bodies.lebrel.reasoning_effort, "low");
+  } finally { globalThis.fetch = realFetch; delete process.env.LEBREL_API_KEY; }
+  assert.deepEqual(llm.openAIBody("muse_ember", "meta/muse-ember-1.1:free", [], 2048, "https://openrouter.ai/api/v1").reasoning, { effort: "max" });
+  assert.ok((llm.openAIBody("muse_ember", "m", [], 2048, "https://openrouter.ai/api/v1").max_tokens as number) >= 32768);
+  assert.equal(llm.openAIBody("deepseek_v41", "deepseek-v4.1-flash", [], 16, "https://evren-llmapi.ssyz.org.tr/v1").reasoning_effort, "low");
+  const ds = llm.openAIBody("deepseek_v41", "deepseek-flash", [], 16, "https://api.deepseek.com/v1");
+  assert.equal(ds.reasoning_effort, "low"); assert.deepEqual(ds.thinking, { type: "enabled" });
+  assert.deepEqual(llm.openAIBody("deepseek_v41", "deepseek/deepseek-v4.1-flash", [], 16, "https://openrouter.ai/api/v1").reasoning, { effort: "low" });
+});
+
+test("a gateway that rejects the effort setting gets the request again without it, and the status says so", async () => {
+  process.env.EVREN_API_KEY = "ek";
+  const realFetch = globalThis.fetch;
+  const sent: any[] = [];
+  globalThis.fetch = (async (_u: any, init: any) => {
+    const b = JSON.parse(init.body); sent.push(b);
+    if (b.reasoning_effort) return new Response(JSON.stringify({ error: { message: "Unrecognized request argument: reasoning_effort" } }), { status: 400 });
+    return Response.json({ model: "deepseek-v4.1-flash", choices: [{ message: { content: "Tamam" } }] });
+  }) as any;
+  try {
+    const r = await llm.chat({ messages: [{ role: "user", content: "Selam" }], provider: "deepseek_v41", strict: true });
+    assert.equal(r.reply, "Tamam");
+    assert.equal(sent.length, 2); assert.equal(sent[1].reasoning_effort, undefined);
+    assert.deepEqual(llm.effortStatus("deepseek_v41", "https://evren-llmapi.ssyz.org.tr/v1"), { effort: "low", effortApplied: false });
+  } finally { globalThis.fetch = realFetch; }
+});

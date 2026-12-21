@@ -379,7 +379,20 @@ export function alternateRoles(messages: any[]): any[] {
   return out;
 }
 
-export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number) {
+/**
+ * Fixed thinking levels (owner 2026-12-21: "Deepseek Low, Muse Max modda çalışacak. Sabit."). Not changeable from the app.
+ * Lebrel's uncensored DeepSeek is the same V4.1 Flash family, so it runs Low too.
+ */
+export const FIXED_EFFORT: Partial<Record<ProviderId, "low" | "max">> = { deepseek_v41: "low", lebrel: "low", muse_ember: "max" };
+/** Routes that answered 400 to the effort setting: sent without it from then on (see callOpenAIOnce). */
+const effortRejected = new Set<string>();
+export const effortKey = (provider: ProviderId, baseUrl?: string) => `${provider}@${baseUrl ?? ""}`;
+export function effortStatus(provider: ProviderId, baseUrl?: string): { effort: string | null; effortApplied: boolean | null } {
+  const e = FIXED_EFFORT[provider];
+  return { effort: e ?? null, effortApplied: e ? !effortRejected.has(effortKey(provider, baseUrl)) : null };
+}
+
+export function openAIBody(provider: ProviderId, model: string, messages: any[], maxTokens: number, baseUrl?: string) {
   const body: Record<string, unknown> = { model, messages: alternateRoles(messages), temperature: 0.3, max_tokens: provider === "amazon_ergo" ? Math.max(maxTokens, 8192) : provider === "kimi" ? Math.max(maxTokens, 16384) : Math.max(maxTokens, 1024), stream: false };
   // Ergo always reasons; AWS requires a non-none reasoning effort and at least 8,192 output tokens.
   if (provider === "amazon_ergo") body.reasoning_effort = "medium";
@@ -388,6 +401,14 @@ export function openAIBody(provider: ProviderId, model: string, messages: any[],
   if (provider === "kimi") { body.temperature = 1; const effort = env("KIMI_REASONING_EFFORT"); if (effort) body.reasoning_effort = effort; }
   // gpt-oss and Gemini 3 flash think at length by default (gemini-3.7-flash took >19 s for "tamam").
   if ((/gpt-oss/i.test(model) && provider !== "openrouter") || (provider === "gemini" && /gemini-3/i.test(model))) body.reasoning_effort = "low";
+  const effort = FIXED_EFFORT[provider];
+  if (effort && !effortRejected.has(effortKey(provider, baseUrl))) {
+    if (baseUrl?.startsWith("https://openrouter.ai")) body.reasoning = { effort };   // OpenRouter's unified reasoning setting
+    else body.reasoning_effort = effort;                                            // DeepSeek API, EVREN, Lebrel (OpenAI form)
+    if (baseUrl?.startsWith("https://api.deepseek.com")) body.thinking = { type: "enabled" };
+    // Max effort spends most of max_tokens on thinking (OpenRouter reserves ~95%): leave room for the answer.
+    if (effort === "max") body.max_tokens = Math.max(Number(body.max_tokens) || 0, 32768);
+  }
   return body;
 }
 
@@ -410,13 +431,23 @@ async function callOpenAIOnce(cfg: ProviderConfig, model: string, input: CallInp
   try {
     response = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST", headers, signal: input.signal,
-      body: JSON.stringify(openAIBody(cfg.id, model, msgs, input.maxTokens)),
+      body: JSON.stringify(openAIBody(cfg.id, model, msgs, input.maxTokens, cfg.baseUrl)),
     });
   } catch (e: any) {
     if (input.signal.aborted) throw new ProviderError(cfg.id, "timeout", "Zaman aşımı");
     throw new ProviderError(cfg.id, "network", e?.cause?.code || e?.message || "Ağ hatası");
   }
-  const raw = await response.text();
+  let raw = await response.text();
+  // A gateway that does not take the fixed effort answers 400 about it: say so in the log and status, never fake it,
+  // and send the request again without the setting.
+  const key = effortKey(cfg.id, cfg.baseUrl);
+  if (response.status === 400 && FIXED_EFFORT[cfg.id] && !effortRejected.has(key) && /reasoning|effort|thinking/i.test(raw)) {
+    effortRejected.add(key);
+    log.warn("llm.effort_unsupported", { provider: cfg.id, baseUrl: cfg.baseUrl, effort: FIXED_EFFORT[cfg.id] });
+    response = await fetch(`${cfg.baseUrl}/chat/completions`, { method: "POST", headers, signal: input.signal,
+      body: JSON.stringify(openAIBody(cfg.id, model, msgs, input.maxTokens, cfg.baseUrl)) });
+    raw = await response.text();
+  }
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* non-JSON error page */ }
   if (!response.ok) {

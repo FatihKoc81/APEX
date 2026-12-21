@@ -1071,3 +1071,11 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   shown in the app as "Onayını bekliyor" cards (`PendingActions.kt`). Chat uses the tools when something is connected and the
   message is about mail/calendar/Drive/Slack/web (`wantsConnectors`, skill `/ara`); task executors get the same tools.
   Owner setup steps: docs/EKLENTILER.md. Header: D/V/Ş/S merged into one grid button with a menu (`MediaMenuButton`).
+- 2026-12-21 (owner: "Deepseek Low, Muse Max modda çalışacak. Sabit." / "Neden sansürsüz deepseek seçtiğim halde Openai cevap
+  veriyor"): `FIXED_EFFORT` (llm.ts) deepseek_v41 low, lebrel low (same V4.1 Flash family), muse_ember max; OpenAI form
+  `reasoning_effort` (EVREN, Lebrel, DeepSeek + `thinking: enabled`), OpenRouter `reasoning: {effort}`; max gets ≥32768
+  max_tokens. A route that answers 400 about reasoning/effort/thinking is retried without it and marked (`effortStatus`,
+  `/providers` effort/effortApplied; picker shows "• Low"/"• Max"). Muse :free on OpenRouter listed no endpoints on
+  2026-12-21 (paid one does; needs APEX_APPROVED_PAID_PROVIDERS=muse_ember). Cause of the OpenAI answer: Lebrel answered 402
+  "insufficient prepaid credit" at 03:46 TRT (outside its free 18-22 window) and chat fell back silently. Now a picked model
+  that fails gets a note at the top of the reply (`fallbackNote`): which model failed, why, who answered.

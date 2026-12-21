@@ -59,7 +59,8 @@ fun ModelListPopup(providers: List<ProviderInfo>, selected: String, onRetry: () 
         ) {
             ModelRow("Otomatik", "En hızlı çalışan, sorun olursa yedeğe geçer", selected == "auto", true) { onPick("auto") }
             ready.forEach { p ->
-                ModelRow(p.label, p.model.ifBlank { p.id } + if (!p.healthy) " • sorunlu" else "", selected == p.id, p.healthy) { onPick(p.id) }
+                val effort = p.effort.takeIf { it.isNotBlank() }?.let { " • " + it.replaceFirstChar { c -> c.uppercase() } }.orEmpty()
+                ModelRow(p.label, p.model.ifBlank { p.id } + effort + if (!p.healthy) " • sorunlu" else "", selected == p.id, p.healthy) { onPick(p.id) }
             }
             if (ready.isEmpty()) Row(Modifier.fillMaxWidth().clickable { waited = false; onRetry() }.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {

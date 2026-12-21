@@ -278,7 +278,7 @@ export async function chatWithConnectors(messages: { role: "user" | "assistant";
   const created: PendingAction[] = [], used: string[] = [];
   let model = cfg.model;
   for (let round = 0; round < 6; round++) {
-    const body: any = { ...openAIBody(cfg.id, cfg.model, msgs, 2048), tools, tool_choice: "auto" };
+    const body: any = { ...openAIBody(cfg.id, cfg.model, msgs, 2048, cfg.baseUrl), tools, tool_choice: "auto" };
     const r = await fetch(`${cfg.baseUrl}/chat/completions`, { method: "POST", signal: AbortSignal.timeout(90_000),
       headers: { authorization: `Bearer ${cfg.key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     const data: any = await r.json().catch(() => ({}));

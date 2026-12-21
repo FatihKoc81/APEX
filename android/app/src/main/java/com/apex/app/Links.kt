@@ -39,7 +39,7 @@ object Links {
     val interceptor = Interceptor { chain ->
         val req = chain.request()
         val h = header
-        if (h != null && req.url.toString().startsWith(BuildConfig.API_BASE_URL.trimEnd('/')))
+        if (h != null && PlayOrigin.owns(req.url))
             chain.proceed(req.newBuilder().header("x-apex-links", h).build())
         else chain.proceed(req)
     }

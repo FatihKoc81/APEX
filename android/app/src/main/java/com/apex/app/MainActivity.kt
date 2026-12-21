@@ -119,13 +119,14 @@ internal val http = OkHttpClient.Builder()
     .readTimeout(150, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
     .callTimeout(180, TimeUnit.SECONDS)
-    .addInterceptor(ServerFallback.interceptor)
+    .followRedirects(false)
+    .followSslRedirects(false)
     .addInterceptor(GithubLink.interceptor)
     .addInterceptor(Links.interceptor)
     .build()
 
 internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
-internal fun apiUrl(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+internal fun apiUrl(path: String) = PlayOrigin.url(path)
 
 data class ChatMsg(
     val role: String,                // "user" | "assistant"
@@ -232,22 +233,18 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        GithubLink.load(this)
-        Links.load(this)
-        GithubLink.handleIntent(this, intent)
-        Links.handleIntent(this, intent)
-        setContent { ApexHome() }
+        setContent { PlayAccountGate(this) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!GithubLink.handleIntent(this, intent)) Links.handleIntent(this, intent)
+        if (PlaySessionStore.ownerToken(this).isNotBlank() && !GithubLink.handleIntent(this, intent)) Links.handleIntent(this, intent)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ApexHome() {
+internal fun ApexHome(session: PlaySession, onSessionEnd: (Boolean) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
     val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var command by remember { mutableStateOf("") }
@@ -324,10 +321,8 @@ fun ApexHome() {
     var providerTestResult by remember { mutableStateOf("") }
     var providerTestBusy by remember { mutableStateOf(false) }
     var taskEvents by remember { mutableStateOf(listOf<String>()) }
-    var deviceToken by remember { mutableStateOf(prefs.getString("device_token", "") ?: "") }
-    var inviteCode by remember { mutableStateOf("") }
-    var enrollmentOpen by remember { mutableStateOf(false) }
-    var enrollmentBusy by remember { mutableStateOf(false) }
+    val deviceToken = session.token
+    var accountSettingsOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     fun persist() = saveHistory(prefs, chatMessages.toList())
@@ -422,36 +417,7 @@ fun ApexHome() {
             "Sohbeti paylaş"))
     }
 
-    fun handleAuthLoss() {
-        prefs.edit().remove("device_token").apply()
-        deviceToken = ""
-        enrollmentOpen = true
-        status = "CİHAZ YETKİSİ GEÇERSİZ • YENİDEN YETKİLENDİRİN"
-    }
-
-    fun enrollThisDevice() {
-        if (inviteCode.isBlank()) { status = "DAVET KODU GEREKLİ"; return }
-        enrollmentBusy = true
-        Thread {
-            try {
-                val payload = JSONObject().put("inviteCode", inviteCode.trim()).put("deviceName", android.os.Build.MODEL ?: "Android cihaz").toString()
-                val req = Request.Builder().url(apiUrl("/auth/enroll")).post(payload.toRequestBody(JSON_TYPE)).build()
-                val result = http.newCall(req).execute().use { response ->
-                    val raw = response.body?.string() ?: "{}"
-                    if (!response.isSuccessful) throw readError(response.code, raw)
-                    JSONObject(raw)
-                }
-                val token = result.getString("token")
-                prefs.edit().putString("device_token", token).putString("device_id", result.optString("id")).apply()
-                activity.runOnUiThread {
-                    deviceToken = token; inviteCode = ""; enrollmentOpen = false; enrollmentBusy = false
-                    status = "BU CİHAZ APEX'E YETKİLENDİRİLDİ"
-                }
-            } catch (e: Exception) {
-                activity.runOnUiThread { enrollmentBusy = false; status = "YETKİLENDİRME BAŞARISIZ • ${e.message}" }
-            }
-        }.start()
-    }
+    fun handleAuthLoss() = onSessionEnd(false)
 
     fun refreshProviders() {
         val token = deviceToken
@@ -815,7 +781,7 @@ fun ApexHome() {
         val extrasToSend = if (fresh != null) extraUris else earlier?.second ?: emptyList()
         if (fresh != null) { lastAttach[0] = fresh to extraUris; lastAttachAt[0] = System.currentTimeMillis() }
         if (text.isBlank() && fileToSend == null) { status = "ÖNCE BİR MESAJ YAZIN"; return }
-        if (deviceToken.isBlank()) { status = "ÖNCE BU CİHAZI YETKİLENDİRİN"; enrollmentOpen = true; return }
+        if (deviceToken.isBlank()) { status = "OTURUM GEÇERSİZ"; onSessionEnd(false); return }
         val message = text.ifBlank { if (extrasToSend.isEmpty()) "Eklediğim dosyayı incele." else "Eklediğim dosyaları incele." }
         // "Aşkıma mesaj at. Seni seviyorum yaz.": APEX sends it from this phone (SMS), or opens WhatsApp with the text.
         if (!isRetry && fileToSend == null && parseMessageOrder(message) != null) {
@@ -992,25 +958,7 @@ fun ApexHome() {
 
     LaunchedEffect(deviceToken) { watchDubsForGallery(activity.applicationContext, prefs, deviceToken) }
 
-    LaunchedEffect(deviceToken) {
-        if (deviceToken.isNotBlank()) { refreshProviders(); GithubLink.refreshStatus(activity, deviceToken) }
-        else Thread {
-            try {
-                val req = Request.Builder().url(apiUrl("/auth/status")).get().build()
-                val result = http.newCall(req).execute().use { response ->
-                    val raw = response.body?.string() ?: "{}"
-                    if (!response.isSuccessful) throw readError(response.code, raw)
-                    JSONObject(raw)
-                }
-                activity.runOnUiThread {
-                    status = if (result.optBoolean("enrollmentConfigured")) "BU CİHAZ HENÜZ YETKİLENDİRİLMEDİ • DAVET KODU GEREKLİ"
-                    else "SUNUCUDA DAVET KODU TANIMLI DEĞİL • YÖNETİCİ AYARI GEREKLİ"
-                }
-            } catch (e: Exception) {
-                activity.runOnUiThread { status = "YETKİ SUNUCUSUNA ULAŞILAMIYOR • ${e.message}" }
-            }
-        }.start()
-    }
+    LaunchedEffect(deviceToken) { refreshProviders(); GithubLink.refreshStatus(activity, deviceToken) }
     LaunchedEffect(tts) {
         tts.language = Locale("tr", "TR")
         tts.setSpeechRate(1.05f)
@@ -1436,7 +1384,7 @@ fun ApexHome() {
         }.start()
     }
     startWhisper = start@{
-        if (deviceToken.isBlank()) { enrollmentOpen = true; return@start }
+        if (deviceToken.isBlank()) { onSessionEnd(false); return@start }
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pendingWhisper[0] = true; audioPermission.launch(Manifest.permission.RECORD_AUDIO); return@start
         }
@@ -1455,7 +1403,7 @@ fun ApexHome() {
     }
 
     fun startVoiceMode() {
-        if (deviceToken.isBlank()) { enrollmentOpen = true; return }
+        if (deviceToken.isBlank()) { onSessionEnd(false); return }
         tts.stop(); VoiceTts.stop(); liveVoice = true; voiceState = "listening"; voiceCaption = ""; voiceRms = 0f
         startVoiceCapture?.invoke()
     }
@@ -1486,30 +1434,22 @@ fun ApexHome() {
     val selectedLabel = if (selectedProvider == "auto") "Otomatik" else providers.firstOrNull { it.id == selectedProvider }?.label ?: selectedProvider
 
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF000000), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
-        if (enrollmentOpen) {
-            AlertDialog(
-                onDismissRequest = { if (!enrollmentBusy) enrollmentOpen = false },
-                title = { Text("Cihaz yetkilendirme") },
-                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Yönetici tarafından verilen davet kodunu girin. Kod yalnızca bu cihazı kaydetmek için kullanılır.")
-                    OutlinedTextField(value = inviteCode, onValueChange = { inviteCode = it }, label = { Text("Davet kodu") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                } },
-                confirmButton = { TextButton(onClick = { enrollThisDevice() }, enabled = !enrollmentBusy) { Text(if (enrollmentBusy) "BAĞLANIYOR..." else "YETKİLENDİR") } },
-                dismissButton = { TextButton(onClick = { enrollmentOpen = false }, enabled = !enrollmentBusy) { Text("İPTAL") } }
-            )
+        if (accountSettingsOpen) {
+            PlaySettings(activity, session, { accountSettingsOpen = false },
+                { accountSettingsOpen = false; connectorsOpen = true }, { onSessionEnd(true) })
         }
         if (skillsOpen) {
-            SkillsDialog(activity, deviceToken, onEnroll = { skillsOpen = false; enrollmentOpen = true },
+            SkillsDialog(activity, deviceToken, onEnroll = { skillsOpen = false; onSessionEnd(false) },
                 onPick = { s -> skillsOpen = false; command = s.prefill + command.removePrefix(s.prefill) },
                 onDismiss = { skillsOpen = false })
         }
         if (extensionsOpen) {
-            ExtensionsDialog(activity, deviceToken, onEnroll = { extensionsOpen = false; enrollmentOpen = true }, onDismiss = { extensionsOpen = false })
+            ExtensionsDialog(activity, deviceToken, onEnroll = { extensionsOpen = false; onSessionEnd(false) }, onDismiss = { extensionsOpen = false })
         }
         if (connectorsOpen) {
             AlertDialog(onDismissRequest = { connectorsOpen = false }, title = { Text("Yapay zekâ sağlayıcıları") },
                 text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (providers.isEmpty()) Text("Sağlayıcı listesi henüz alınmadı. Cihazı yetkilendirip bağlantıları yenileyin.", color = Color.LightGray)
+                    if (providers.isEmpty()) Text("Sağlayıcı listesi henüz alınmadı. Bağlantıları yenileyin.", color = Color.LightGray)
                     providers.forEach { p ->
                         val state = when { !p.configured -> "Anahtar yok"; !p.healthy -> "Geçici olarak devre dışı"; else -> "Hazır" }
                         val color = when { !p.configured -> Color.Gray; !p.healthy -> ErrorRed; else -> Color(0xFF48D597) }
@@ -1520,7 +1460,7 @@ fun ApexHome() {
                     Text("API anahtarları yalnızca sunucuda tutulur.", color = Color.Gray, fontSize = 11.sp)
                 } },
                 confirmButton = { TextButton(onClick = { connectorsOpen = false }) { Text("Kapat") } },
-                dismissButton = { TextButton(onClick = { if (deviceToken.isBlank()) enrollmentOpen = true else testProviders() }, enabled = !providerTestBusy) { Text(if (providerTestBusy) "TEST EDİLİYOR…" else "BAĞLANTIYI TEST ET") } })
+                dismissButton = { TextButton(onClick = { if (deviceToken.isBlank()) onSessionEnd(false) else testProviders() }, enabled = !providerTestBusy) { Text(if (providerTestBusy) "TEST EDİLİYOR…" else "BAĞLANTIYI TEST ET") } })
         }
         if (projectInfoOpen) {
             AlertDialog(onDismissRequest = { projectInfoOpen = false }, title = { Text("Projeye ekle") },
@@ -1557,7 +1497,7 @@ fun ApexHome() {
                         Text("Sana nasıl hitap edeyim?", modifier = Modifier.padding(bottom = 8.dp))
                         OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("Ad") })
                         Spacer(Modifier.height(16.dp))
-                        OutlinedButton(onClick = { nameDialog = false; if (deviceToken.isBlank()) enrollmentOpen = true else refreshProviders() }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { nameDialog = false; if (deviceToken.isBlank()) onSessionEnd(false) else refreshProviders() }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Bağlantıları yenile")
@@ -1632,7 +1572,6 @@ fun ApexHome() {
                                     val ghLabel = "Eklentiler" + if (GithubLink.connected.value) " • GitHub bağlı" else " • GitHub bağlı değil"
                                     DrawerRow(Icons.Default.Extension, ghLabel) { closeDrawer(); extensionsOpen = true }
                                 }
-                                item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
                                 item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Google Play’de aç") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
                                 item(key = "privacy-policy") {
                                     DrawerRow(Icons.Outlined.VerifiedUser, "Gizlilik Politikası") {
@@ -1675,16 +1614,7 @@ fun ApexHome() {
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            // Owner 2026-12-03: APEX calls him "Efendim", but the avatar shows his real initials (FK)
-                            // in a green rounded rectangle.
-                            Surface(color = Color.Transparent, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
-                                onClick = { closeDrawer(); nameInput = userName; nameDialog = true }, modifier = Modifier.size(54.dp)) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(AvatarGreen), contentAlignment = Alignment.Center) {
-                                        Text(initials(OWNER_FULL_NAME), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                }
-                            }
+                            PlayProfileAvatar(session.displayName) { closeDrawer(); accountSettingsOpen = true }
                         }
                     }
                 }
@@ -1878,10 +1808,10 @@ fun ApexHome() {
                     // V (video) and D (dubbing) share one outlined frame (owner request 2026-11-27).
                     // Owner 2026-12-21: "Sağ üstteki 4 butonu birleştir. Tek buton olsun." → one button, D/V/Ş/S in its menu.
                     MediaMenuButton(
-                        onVideo = { if (deviceToken.isBlank()) enrollmentOpen = true else videoOpen = true },
+                        onVideo = { if (deviceToken.isBlank()) onSessionEnd(false) else videoOpen = true },
                         onDub = { historyOpen = true },
-                        onPoem = { if (deviceToken.isBlank()) enrollmentOpen = true else poemOpen = true },
-                        onVoice = { if (deviceToken.isBlank()) enrollmentOpen = true else sesOpen = true }
+                        onPoem = { if (deviceToken.isBlank()) onSessionEnd(false) else poemOpen = true },
+                        onVoice = { if (deviceToken.isBlank()) onSessionEnd(false) else sesOpen = true }
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -1904,7 +1834,7 @@ fun ApexHome() {
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (deviceToken.isBlank()) {
-                            SheetRow(Icons.Outlined.VerifiedUser, "Önce bu cihazı yetkilendir", "Davet koduyla giriş") { historyOpen = false; enrollmentOpen = true }
+                            SheetRow(Icons.Outlined.VerifiedUser, "Oturumu yenile", "Google ile giriş") { historyOpen = false; onSessionEnd(false) }
                         } else DubPanel(token = deviceToken, prefs = prefs, onClose = { historyOpen = false }, onAuthLoss = { historyOpen = false; handleAuthLoss() },
                             order = mediaOrder as? MediaOrder.Dub, orderUri = mediaOrderUri, onOrderTaken = { mediaOrder = null; mediaOrderUri = null })
                     }
@@ -2110,8 +2040,6 @@ private val DrawerColor = Color(0xFF212121)
 private val DrawerSelected = Color(0xFF424242)
 internal val AccentBlue = Color(0xFF2F6BF2)
 private val AvatarGreen = Color(0xFF1FA463)
-/** The owner's real name for the avatar initials; the greeting keeps the chosen form of address ("Efendim"). */
-private const val OWNER_FULL_NAME = "Fatih Koç"
 internal val CardColor = Color(0xFF303030)
 internal val CardBorder = Color(0xFF424242)
 internal val TextMain = Color(0xFFECECEC)

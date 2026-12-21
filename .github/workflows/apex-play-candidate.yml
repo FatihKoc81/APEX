@@ -1,13 +1,13 @@
 name: APEX Google Play candidate
 on:
   push:
-    branches: [prepare/apex-play-store]
+    branches: [prepare/apex-play-store, prepare/apex-play-google-android]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   bundle:
-    if: github.ref == 'refs/heads/prepare/apex-play-store'
+    if: github.ref == 'refs/heads/prepare/apex-play-store' || github.ref == 'refs/heads/prepare/apex-play-google-android'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

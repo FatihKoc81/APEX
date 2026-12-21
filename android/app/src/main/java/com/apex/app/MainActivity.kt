@@ -1951,7 +1951,7 @@ fun ApexHome() {
                     Surface(color = CardColor, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) {
                         Row(Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             // Owner 2026-12-03: the picked photo/video itself is shown, not only "eklendi".
-                            val thumb = remember(attachmentUri) { attachmentUri?.let { attachmentThumbnail(it) } }
+                            val thumb = attachmentUri?.let { attachmentThumbnail(it) }
                             val firstIsVideo = remember(attachmentUri) {
                                 attachmentUri?.let { attachmentInfo(it).second.startsWith("video/") } == true
                             }

@@ -44,12 +44,19 @@ jobs:
           "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/capture.jks" --ks-pass pass:capture-only \
             --out "$RUNNER_TEMP/capture.apk" "$RUNNER_TEMP/capture-aligned.apk"
           "$build_tools/apksigner" verify "$RUNNER_TEMP/capture.apk"
-      - name: Enable Android emulator hardware acceleration
+      - name: Choose Android emulator acceleration
+        id: acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -w /dev/kvm
+          sudo udevadm settle
+          if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+          if [ -c /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'flags=-accel auto' >> "$GITHUB_OUTPUT"
+          else
+            echo 'flags=-accel off' >> "$GITHUB_OUTPUT"
+          fi
       - name: Stage the capture script outside the checkout
         run: |
           cat > "$RUNNER_TEMP/apex-capture.sh" <<'CAPTURE'
@@ -89,7 +96,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none'
+          emulator-boot-timeout: 960
+          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none ${{ steps.acceleration.outputs.flags }}'
           disable-animations: true
           script: bash "$RUNNER_TEMP/apex-capture.sh"
       - name: Enforce Google Play PNG format without changing visible pixels

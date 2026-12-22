@@ -47,7 +47,7 @@ cd android && gradle assembleDebug        # Android SDK gerekir (CI'da var)
 - Ses: her zaman sahibin KENDİ sesi (klonu); başka birinin sesi yüklenmez/taklit edilmez. Dublajda yalnız baş karakter (en çok
   konuşan) sahibin sesi ve yüzü olur; yalnız konuşma değişir, müzik/efekt korunur. Dudak senkronu yok (kaldırıldı).
 - Ücretli sağlayıcı yalnız onaylıysa (`PAID_PROVIDERS`, `APEX_APPROVED_PAID_PROVIDERS`); ayrıntı GECMIS.md "hierarchy".
-- Termux/telefon köprüsü ve FreeLLMAPI kapalı (pil); yalnız env ile açılır.
+- Termux telefon komut köprüsü kaldırıldı. FreeLLMAPI ayarı ayrıdır ve değiştirilmedi.
 
 ## CLAUDE – KOTA KORUMA VE VERİMLİ ÇALIŞMA PROTOKOLÜ (sahip kararı 2026-11-27)
 Gereksiz açıklama, uzun plan, her küçük iş için onay, tekrar okuma/analiz, gereksiz araştırma yok. Yalnız gerekli dosyalar

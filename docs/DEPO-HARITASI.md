@@ -15,7 +15,6 @@ Hangi iş hangi depoda — önce buraya bak, sonra yalnız o deponun CLAUDE.md's
 | NOVA | `NOVA` | Video çeviri/ses motoru Android (erken) | `v0.x` |
 | Hız | `Hiz` | Hız göstergesi Android | `apk-<n>` |
 | Video otomasyon | `VIDEO-OTOMASYON` | Eski video/dublaj hattı (APEX/media'ya taşındı; TikTok doğrulama sayfaları için duruyor) | – |
-| Telefon köprüsü | `-TERMUX-COMMAND-BRIDGE` | Termux komut köprüsü (kapalı, 2026-12-07) | – |
 | OmniRoute | `OmniRoute` | Başkasının yapay zekâ yönlendirici projesinin çatalı; kuralları `AGENTS.md` | – |
 | – | `reset-night-temp` | Boş deneme deposu | – |
 

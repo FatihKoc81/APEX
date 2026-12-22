@@ -1,4 +1,4 @@
-import { DATA_DELETION_PATH, dataDeletionPage } from "./dataDeletionPage.js";
+import { DATA_DELETION_PATH, dataDeletionPage, PLAY_DELETION_SCRIPT_PATH, playDataDeletionPage, playDeletionScript } from "./dataDeletionPage.js";
 import { playMode, playRouterFromEnv } from "./playAccess.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import compression from "compression";
@@ -182,7 +182,23 @@ export function createApp() {
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render / Cloudflare sit in front of the service.
   app.use(cors({ origin: false }));
-  app.get(DATA_DELETION_PATH, (_req, res) => {
+  const isPlay = playMode();
+  if (isPlay) app.get(PLAY_DELETION_SCRIPT_PATH, (_req, res) => {
+    res.set({ "cache-control": "no-store", "x-content-type-options": "nosniff" })
+      .type("application/javascript").send(playDeletionScript);
+  });
+  const ownerSetupPath = "/privacy/owner-setup";
+  const enableOwnerSetup = isPlay && process.env.APEX_PLAY_OWNER_BOOTSTRAP === "true";
+  app.get(enableOwnerSetup ? [DATA_DELETION_PATH, ownerSetupPath] : DATA_DELETION_PATH, (req, res) => {
+    if (isPlay) {
+      return res.set({
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; style-src https://accounts.google.com/gsi/style; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        "cross-origin-opener-policy": "same-origin-allow-popups",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-content-type-options": "nosniff",
+      }).type("html").send(playDataDeletionPage(process.env.APEX_PLAY_GOOGLE_CLIENT_ID?.trim() || "", req.path === ownerSetupPath));
+    }
     res.set({
       "cache-control": "no-store",
       "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -190,7 +206,7 @@ export function createApp() {
       "x-content-type-options": "nosniff",
     }).type("html").send(dataDeletionPage);
   });
-  if (playMode()) app.use(playRouterFromEnv()); // must precede legacy auth, credentials and callbacks
+  if (isPlay) app.use(playRouterFromEnv()); // must precede legacy auth, credentials and callbacks
   app.use((req, res, next) => {
     const id = String(req.header("x-request-id") || randomUUID()).slice(0, 64);
     (req as any).requestId = id;

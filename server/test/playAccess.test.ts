@@ -167,3 +167,38 @@ test("150 parallel test identities sign in and never see owner models", async ()
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test("explicit bootstrap reveals only the verified owner's own subject and grants no privileges", async () => {
+  const dir=mkdtempSync(join(tmpdir(),"apex-play-owner-"));
+  const config={dbPath:join(dir,"play.db"),key:Buffer.alloc(32,37),googleClientId:"123-synthetic.apps.googleusercontent.com"};
+  assert.throws(()=>createPlayAccess({...config,ownerSub:""}),/configuration incomplete/);
+  assert.throws(()=>createPlayAccess({...config,ownerSub:"owner-verified",ownerBootstrap:true}),/configuration incomplete/);
+  let claims={iss:"https://accounts.google.com",nonce:"",sub:"owner-verified",email:"fatihkoc7@gmail.com",email_verified:true};
+  const access=createPlayAccess({...config,ownerSub:"",ownerBootstrap:true},{
+    verify:async ()=>claims,modelFetch:async()=>{throw Error("unexpected model request");},
+  });
+  const app=express();
+  app.use(access.router);
+  app.use((_req,res)=>res.sendStatus(500));
+  const srv=app.listen(0,"127.0.0.1");
+  await new Promise<void>(r=>srv.once("listening",r));
+  const base="http://127.0.0.1:"+(srv.address() as AddressInfo).port;
+  const post=(path:string,body:unknown)=>fetch(base+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  async function signIn(email:string, verified:boolean) {
+    const {nonce}=await (await post("/play/auth/challenge",{})).json();
+    claims={...claims,nonce,email,email_verified:verified};
+    return post("/play/auth/google",{idToken:"synthetic-proof",role:"owner",email:"fatihkoc7@gmail.com"});
+  }
+  try {
+    const owner=await (await signIn("fatihkoc7@gmail.com",true)).json();
+    assert.equal(owner.ownerEnrollmentSubject,"owner-verified");
+    assert.equal(owner.account.role,"member");
+    assert.equal((await fetch(base+"/providers",{headers:{Authorization:"Bearer "+owner.token}})).status,403);
+    const member=await (await signIn("member@example.test",true)).json();
+    assert.equal(member.ownerEnrollmentSubject,undefined);
+    assert.equal((await signIn("fatihkoc7@gmail.com",false)).status,401);
+  } finally {
+    await new Promise<void>(r=>srv.close(()=>r()));
+    rmSync(dir,{recursive:true,force:true});
+  }
+});

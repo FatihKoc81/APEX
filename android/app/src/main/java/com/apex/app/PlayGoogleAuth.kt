@@ -135,9 +135,11 @@ internal object PlayAccountApi {
     private fun displayName(response: JSONObject): String? = response.getJSONObject("account")
         .optString("displayName").trim().take(80).takeIf { it.isNotBlank() && it != "null" }
 
-    suspend fun signIn(activity: Activity): PlaySession {
+    private suspend fun googleIdToken(activity: Activity, purpose: String? = null, session: PlaySession? = null): String {
         check(configured)
-        val nonce = call("POST", "/play/auth/challenge", body = JSONObject()).getString("nonce")
+        val challenge = JSONObject()
+        if (purpose != null) challenge.put("purpose", purpose)
+        val nonce = call("POST", "/play/auth/challenge", session?.token, challenge).getString("nonce")
         require(nonce.isNotBlank())
         val option = GetSignInWithGoogleOption.Builder(BuildConfig.PLAY_GOOGLE_CLIENT_ID).setNonce(nonce).build()
         val credential = CredentialManager.create(activity).getCredential(
@@ -146,8 +148,11 @@ internal object PlayAccountApi {
         if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
             throw IOException("Google kimliği alınamadı.")
         }
-        val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", idToken))
+        return GoogleIdTokenCredential.createFrom(credential.data).idToken
+    }
+
+    suspend fun signIn(activity: Activity): PlaySession {
+        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", googleIdToken(activity)))
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
         val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data))
@@ -163,6 +168,14 @@ internal object PlayAccountApi {
     }
     suspend fun revoke(session: PlaySession) {
         call("POST", "/play/auth/logout", session.token, JSONObject())
+    }
+
+    suspend fun deleteAccount(activity: Activity, session: PlaySession) {
+        require(session.active() && session.access != PlayAccess.DENIED)
+        val idToken = googleIdToken(activity, purpose = "delete", session = session)
+        val response = call("POST", "/play/auth/delete-account", session.token,
+            JSONObject().put("confirm", true).put("idToken", idToken))
+        if (response.opt("ok") != true) throw IOException("Sunucu hesap silme işlemini doğrulamadı.")
     }
 
     suspend fun clearGoogleState(context: Context) {

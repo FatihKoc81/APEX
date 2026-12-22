@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd: (Boolean) -> Unit) {
+internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd: (Boolean) -> Unit, onAccountDeleted: () -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
     val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var command by remember { mutableStateOf("") }
@@ -1436,7 +1436,7 @@ internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF000000), surface = Color(0xFF303030), primary = Color(0xFFECECEC), secondary = Violet)) {
         if (accountSettingsOpen) {
             PlaySettings(activity, session, { accountSettingsOpen = false },
-                { accountSettingsOpen = false; onAddModel() }, { onSessionEnd(true) })
+                { accountSettingsOpen = false; onAddModel() }, { onSessionEnd(true) }, onAccountDeleted)
         }
         if (skillsOpen) {
             SkillsDialog(activity, deviceToken, onEnroll = { skillsOpen = false; onSessionEnd(false) },

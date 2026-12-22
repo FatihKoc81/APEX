@@ -182,7 +182,7 @@ export interface VideoStream { size: number; stream: Readable }
 export async function streamArtifactFile(artifactId: number, name: string | ((entry: string) => boolean), notFound: DubError, prefetched?: Response): Promise<VideoStream> {
   const res = prefetched ?? await gh(`actions/artifacts/${artifactId}/zip`);
   if (!res.ok || !res.body) throw new DubError(502, "dub_download_failed", `Video indirilemedi (HTTP ${res.status}).`);
-  const file = join(tmpdir(), `apex-art-${randomBytes(8).toString("hex")}.zip`);
+  const file = join(process.env.APEX_PLAY_OWNER_SCRATCH || tmpdir(), `apex-art-${randomBytes(8).toString("hex")}.zip`);
   const drop = () => { fsp.unlink(file).catch(() => {}); };
   try {
     await pipeline(Readable.fromWeb(res.body as any), createWriteStream(file));

@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd: (Boolean) -> Unit, onAccountDeleted: () -> Unit) {
+internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd: (Boolean) -> Unit, onAccountDeleted: (Boolean) -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as ComponentActivity
     val prefs = remember { activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE) }
     var command by remember { mutableStateOf("") }

@@ -15,7 +15,9 @@ export interface PlayStore {
   providers(sub: string): Promise<Provider[]>;
   setProvider(sessionHash: string, sub: string, id: Provider, value: string | null, now: number): Promise<boolean>;
   provider(sub: string, id: Provider): Promise<string | null>;
-  deleteAccount(nonceHash: string, sub: string, now: number): Promise<boolean>;
+  deleteAccount(nonceHash: string, sub: string, now: number, eraseOwner?: boolean): Promise<boolean>;
+  ownerErasePending?(): Promise<boolean>;
+  finishOwnerErase?(): Promise<void>;
   close(): void;
 }
 
@@ -155,6 +157,7 @@ type Pointer = { account:string };
 const doc=(c:string,h:string)=>"apexPlay"+c+"/"+h;
 const accountKey=(sub:string)=>createHash("sha256").update("https://accounts.google.com:"+sub).digest("hex");
 const MAX_SESSIONS=24;
+const ownerEraseMarker=doc("Maintenance","owner-erase-v1");
 
 export function firestorePlayStore(db: FirestoreTransport): PlayStore {
   const nonce=(h:string)=>doc("Challenges",h);
@@ -170,6 +173,7 @@ export function firestorePlayStore(db: FirestoreTransport): PlayStore {
     async signIn(hash,now,sid,s){return db.transaction(async tx=>{
       const c=await tx.get<Challenge>(nonce(hash));
       if(!valid(c,now,"signin"))return false;
+      if(s.owner && await tx.get(ownerEraseMarker))return false;
       const id=accountKey(s.sub);
       const old=await tx.get<Account>(acc(id));
       if(old&&old.sub!==s.sub)throw Error("Account storage mismatch");
@@ -202,14 +206,18 @@ export function firestorePlayStore(db: FirestoreTransport): PlayStore {
       if(value===null)delete a.keys[id];else a.keys[id]=value;
       tx.set(acc(key),a);return true;
     });},
-    async deleteAccount(h,sub,now){return db.transaction(async tx=>{
+    async deleteAccount(h,sub,now,eraseOwner=false){return db.transaction(async tx=>{
       const c=await tx.get<Challenge>(nonce(h));
       if(!valid(c,now,"delete"))return false;
       const id=accountKey(sub), a=await tx.get<Account>(acc(id));
       if(a&&a.sub!==sub)throw Error("Account storage mismatch");
       for(const sid of Object.keys(a?.sessions??{}))tx.remove(sess(sid));
-      tx.remove(acc(id));tx.remove(nonce(h));return true;
+      tx.remove(acc(id));tx.remove(nonce(h));
+      if(eraseOwner)tx.set(ownerEraseMarker,{pending:true});
+      return true;
     });},
+    async ownerErasePending(){ return Boolean(await db.get(ownerEraseMarker)); },
+    async finishOwnerErase(){ await db.transaction(async tx=>{tx.remove(ownerEraseMarker);}); },
     close(){},
   };
 }

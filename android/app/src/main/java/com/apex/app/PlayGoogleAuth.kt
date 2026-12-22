@@ -36,7 +36,7 @@ internal fun playAccess(role: String, legacyOwner: Boolean, byokText: Boolean): 
     else -> PlayAccess.DENIED
 }
 
-internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null) {
+internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false) {
     fun active(now: Long = System.currentTimeMillis()): Boolean = expiresAt > now
 }
 
@@ -83,7 +83,7 @@ internal object PlaySessionStore {
             val cipher = Cipher.getInstance(MODE)
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key(false)), GCMParameterSpec(128, bytes, 0, IV_BYTES))
             val json = JSONObject(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8))
-            PlaySession(json.getString("token"), json.getLong("expiresAt"), PlayAccess.valueOf(json.getString("access")), json.optString("displayName").takeIf { it.isNotBlank() })
+            PlaySession(json.getString("token"), json.getLong("expiresAt"), PlayAccess.valueOf(json.getString("access")), json.optString("displayName").takeIf { it.isNotBlank() }, json.optBoolean("review"))
                 .takeIf { it.token.isNotBlank() && it.active() && it.access != PlayAccess.DENIED }
         }.getOrNull().also { if (it == null) clear(context) }
     }
@@ -92,7 +92,7 @@ internal object PlaySessionStore {
         val cipher = Cipher.getInstance(MODE)
         cipher.init(Cipher.ENCRYPT_MODE, checkNotNull(key(true)))
         require(cipher.iv.size == IV_BYTES)
-        val json = JSONObject().put("token", session.token).put("expiresAt", session.expiresAt).put("access", session.access.name).put("displayName", session.displayName.orEmpty())
+        val json = JSONObject().put("token", session.token).put("expiresAt", session.expiresAt).put("access", session.access.name).put("displayName", session.displayName.orEmpty()).put("review", session.review)
         val value = Base64.encodeToString(cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, value).commit()
     }.getOrDefault(false)
@@ -153,29 +153,52 @@ internal object PlayAccountApi {
 
     suspend fun signIn(activity: Activity): PlaySession {
         val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", googleIdToken(activity)))
+        return parseSession(data, expectReview = false)
+    }
+
+    suspend fun reviewAvailable(): Boolean = configured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+
+    suspend fun signInForReview(code: String): PlaySession {
+        require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
+        val data = call("POST", "/play/auth/review", body = JSONObject().put("code", code))
+        return parseSession(data, expectReview = true)
+    }
+
+    private fun parseSession(data: JSONObject, expectReview: Boolean): PlaySession {
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
-        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data))
+        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"))
         require(session.token.isNotBlank() && session.access != PlayAccess.DENIED)
+        require(session.review == expectReview && (!session.review || session.access == PlayAccess.MEMBER))
         return session
     }
 
     suspend fun resume(session: PlaySession): PlaySession {
         val data = call("GET", "/play/auth/me", session.token)
-        val validated = session.copy(access = access(data), displayName = displayName(data))
+        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"))
         require(validated.active() && validated.access != PlayAccess.DENIED)
+        require(!validated.review || validated.access == PlayAccess.MEMBER)
         return validated
     }
     suspend fun revoke(session: PlaySession) {
         call("POST", "/play/auth/logout", session.token, JSONObject())
     }
 
-    suspend fun deleteAccount(activity: Activity, session: PlaySession) {
-        require(session.active() && session.access != PlayAccess.DENIED)
+    suspend fun deleteAccount(activity: Activity, session: PlaySession): Boolean {
+        require(session.active() && session.access != PlayAccess.DENIED && !session.review)
         val idToken = googleIdToken(activity, purpose = "delete", session = session)
         val response = call("POST", "/play/auth/delete-account", session.token,
             JSONObject().put("confirm", true).put("idToken", idToken))
         if (response.opt("ok") != true) throw IOException("Sunucu hesap silme işlemini doğrulamadı.")
+        return !response.optBoolean("deletionPending")
+    }
+
+    suspend fun deleteReviewAccount(session: PlaySession, code: String) {
+        require(session.active() && session.review && session.access == PlayAccess.MEMBER)
+        require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
+        val response = call("POST", "/play/auth/review/delete-account", session.token,
+            JSONObject().put("confirm", true).put("code", code))
+        if (response.opt("ok") != true) throw IOException("İnceleme hesabı silinemedi.")
     }
 
     suspend fun clearGoogleState(context: Context) {
@@ -190,7 +213,7 @@ internal object PlayAccountApi {
         call("DELETE", "/play/providers/${requireProvider(id)}", session.token)
     }
     suspend fun chat(session: PlaySession, id: String, messages: org.json.JSONArray): String =
-        call("POST", "/play/chat", session.token, JSONObject().put("provider", requireProvider(id)).put("messages", messages))
+        call("POST", "/play/chat", session.token, JSONObject().put("provider", if (session.review) id.also { require(it == "review-groq") } else requireProvider(id)).put("messages", messages))
             .getString("text")
 
     private fun requireProvider(id: String): String {

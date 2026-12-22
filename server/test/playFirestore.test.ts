@@ -116,3 +116,57 @@ test("Firestore transport reuses transaction selector, commits atomically and fa
   assert.deepEqual(payloads[1],{transaction:"transaction_test",writes:[{delete:"projects/apex-play-test/databases/(default)/documents/"+p}]});
   refuse=true;await assert.rejects(()=>transport.get(p),/account store unavailable/);
 });
+
+test("owner erase marker is atomic with identity deletion and blocks owner, but not member sign-in",async()=>{
+  const {mock} = fixture();
+  const store=firestorePlayStore(mock);
+  const owner={sub:"owner-test",owner:true,expires:900};
+  const member={sub:"member-test",owner:false,expires:900};
+  await store.issue("o",900,"signin",1);
+  assert.equal(await store.signIn("o",1,"owner-session",owner),true);
+  await store.issue("m",900,"signin",1);
+  assert.equal(await store.signIn("m",1,"member-session",member),true);
+  assert.equal(await store.deleteAccount("missing",owner.sub,1,true),false);
+  assert.equal(await store.ownerErasePending!(),false);
+  await store.issue("d",900,"delete",1);
+  assert.equal(await store.deleteAccount("d",owner.sub,1,true),true);
+  assert.equal(await store.ownerErasePending!(),true);
+  assert.equal(await store.find("owner-session",1),null);
+  assert.equal((await store.find("member-session",1))?.sub,member.sub);
+  await store.issue("o2",900,"signin",1);
+  assert.equal(await store.signIn("o2",1,"new-owner",owner),false);
+  await store.finishOwnerErase!();
+  assert.equal(await store.signIn("o2",1,"new-owner",owner),true);
+});
+
+test("owner deletion over HTTP acknowledges pending purge, revokes old routes and gates re-entry", async()=>{
+  const {mock}=fixture();
+  const store=firestorePlayStore(mock);
+  let held=false, restart=false, nonce="", purpose="signin";
+  const app=express();
+  const router=createPlayAccess({store,key:Buffer.alloc(32,12),googleClientId:AUD,ownerSub:"owner-test"},{
+    verify:async()=>({iss:"https://accounts.google.com",sub:"owner-test",email:"fatihkoc7@gmail.com",email_verified:true,nonce}),
+    modelFetch:async()=>{throw Error("network forbidden");},
+    ownerLifecycle:{enabled:()=>true,quiescing:()=>held,hold:()=>!held&&(held=true),release:()=>{held=false;},restart:()=>{restart=true;}}
+  });
+  app.use(router.router);app.get("/owner-synthetic",(_req,res)=>res.json({ok:true}));
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise<void>(r=>server.once("listening",r));
+  const origin="http://127.0.0.1:"+(server.address() as AddressInfo).port;
+  const post=(p:string,body:object)=>fetch(origin+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  async function challenge(){nonce=(await (await post("/play/auth/challenge",{purpose})).json()).nonce;}
+  const idToken="only-synthetic-proof";
+  try {
+    await challenge();
+    const token=(await (await post("/play/auth/google",{idToken})).json()).token;
+    const owner=()=>fetch(origin+"/owner-synthetic",{headers:{Authorization:"Bearer "+token}});
+    assert.equal((await owner()).status,200);
+    purpose="delete";await challenge();
+    const deletion=await post("/play/auth/delete-account",{confirm:true,idToken});
+    assert.equal(deletion.status,202);assert.deepEqual(await deletion.json(),{ok:true,deletionPending:true});
+    assert.equal(restart,true);assert.equal(await store.ownerErasePending!(),true);
+    assert.equal((await owner()).status,401);
+    purpose="signin";await challenge();
+    assert.equal((await post("/play/auth/google",{idToken})).status,503);
+  } finally {server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+});

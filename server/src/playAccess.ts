@@ -1,5 +1,6 @@
+import { playOwnerEraseEnabled, playOwnerQuiescing, holdPlayOwner, releasePlayOwner, restartPlayOwnerAfterDeletion } from "./playOwnerState.js";
 // Opt-in Play-only auth boundary. Mount before all legacy middleware/routes.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { OAuth2Client } from "google-auth-library";
@@ -10,6 +11,11 @@ const ISSUER = "https://accounts.google.com";
 const OWNER_EMAIL = "fatihkoc7@gmail.com";
 const SESSION_SECONDS = 12 * 60 * 60;
 const NONCE_SECONDS = 300;
+const REVIEW_SUB = "review:google-play";
+const REVIEW_PROVIDER = "review-groq";
+const REVIEW_SECONDS = 3600;
+const REVIEW_URL = "https://api.groq.com/openai/v1/chat/completions";
+type ReviewConfig = { codeDigest: Buffer; providerKey: string; model: string };
 const ownKeys = {
   deepseek: { label: "DeepSeek", defaultModel: "deepseek-chat", origin: "https://api.deepseek.com/v1/chat/completions" },
   kimi: { label: "Kimi", defaultModel: "kimi-k3.1-pro", origin: "https://api.moonshot.ai/v1/chat/completions" },
@@ -17,7 +23,11 @@ const ownKeys = {
 type Provider = keyof typeof ownKeys;
 type Claims = { iss?: string; sub?: string; email?: string; email_verified?: boolean; nonce?: unknown; name?: unknown };
 type ModelCall = typeof fetch;
-type Dependencies = { verify: (token: string, clientId: string) => Promise<Claims>; modelFetch: ModelCall };
+type OwnerLifecycle = { enabled():boolean; quiescing():boolean; hold():boolean; release():void; restart():void };
+type Dependencies = { verify: (token: string, clientId: string) => Promise<Claims>; modelFetch: ModelCall; ownerLifecycle?: OwnerLifecycle };
+const defaultOwnerLifecycle:OwnerLifecycle={
+  enabled:playOwnerEraseEnabled, quiescing:playOwnerQuiescing, hold:holdPlayOwner, release:releasePlayOwner, restart:restartPlayOwnerAfterDeletion
+};
 const google = new OAuth2Client();
 const deps: Dependencies = {
   async verify(token, clientId) {
@@ -40,18 +50,22 @@ const randomValue = () => randomBytes(32).toString("base64url");
 const bearer = /^Bearer (apxplay1\.[A-Za-z0-9_-]{43})$/i;
 function err(res: Response, status: number, code: string) { return res.status(status).json({ error: code, code }); }
 function presentation(p: Principal) {
-  return { account: { role: p.owner ? "owner" : "member", ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: true } };
+  return { account: { role: p.owner ? "owner" : "member", ...(p.sub === REVIEW_SUB ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: true } };
 }
 function isProvider(value: string): value is Provider { return Object.hasOwn(ownKeys, value); }
 
 // Nothing unlocked by an unverified email. Include owner subject in current configuration
 // check as well as the original verified evidence carried by the session.
-export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; key: Buffer; googleClientId: string; ownerSub: string; ownerBootstrap?: boolean }, use: Dependencies = deps) {
+export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; key: Buffer; googleClientId: string; ownerSub: string; ownerBootstrap?: boolean; review?: ReviewConfig }, use: Dependencies = deps) {
   if ((!config.store && (!config.dbPath || !isAbsolute(config.dbPath))) || config.key.length !== 32 ||
       !/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.googleClientId) ||
       (config.ownerBootstrap ? config.ownerSub !== "" : !/^[A-Za-z0-9_-]{6,255}$/.test(config.ownerSub))) throw Error("APEX Play identity configuration incomplete");
   const store = config.store ?? sqlitePlayStore(config.dbPath!);
   const key = config.key;
+  const ownerLifecycle=use.ownerLifecycle??defaultOwnerLifecycle;
+  const review = config.review;
+  if(review && (review.codeDigest.length!==32 || !/^gsk_[A-Za-z0-9_-]{16,200}$/.test(review.providerKey) ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]{1,127}$/.test(review.model))) throw Error("APEX Play review configuration incomplete");
   function aad(sub: string, provider: Provider) { return Buffer.from(JSON.stringify(["apex-play-byok-v1", ISSUER, sub, provider])); }
   function seal(value: string, sub: string, provider: Provider) {
     const iv = randomBytes(12);
@@ -81,7 +95,8 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   async function find(req: Request) {
     const hash = sessionHash(req);
     const user = hash ? await store.find(hash, now()) : null;
-    return hash && user ? {...user, hash, owner:user.owner && user.sub===config.ownerSub} : null;
+    return hash && user && (user.sub!==REVIEW_SUB || review) ?
+      {...user, hash, owner:user.sub!==REVIEW_SUB && user.owner && user.sub===config.ownerSub} : null;
   }
   async function verifiedGoogle(value: unknown) {
     if (typeof value !== "string" || value.length < 12 || value.length > 8192) return null;
@@ -106,12 +121,47 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     if(typeof token !== "string" || token.length < 12 || token.length > 8192)return err(res,400,"invalid_id_token");
     const c=await verifiedGoogle(token);
     if(!c)return err(res,401,"google_identity_invalid");
+    if(c.owner && ownerLifecycle.quiescing())return err(res,503,"owner_erase_pending");
     const time=now(), opaque="apxplay1."+randomValue();
     const row={sub:c.sub,owner:c.owner,displayName:c.displayName,expires:time+SESSION_SECONDS};
     if(!await store.signIn(digest(c.nonce),time,digest(opaque),row))return err(res,401,"google_challenge_invalid");
     return res.json({token:opaque,expiresIn:SESSION_SECONDS,...presentation(row),
       ...(config.ownerBootstrap && c.ownerEmail ? { ownerEnrollmentSubject: c.sub } : {})});
   }));
+  function validReviewCode(code:unknown) {
+    return Boolean(review && typeof code==="string" && /^[A-Za-z0-9_-]{43,96}$/.test(code) &&
+      timingSafeEqual(createHash("sha256").update(code).digest(),review.codeDigest));
+  }
+  r.get("/play/auth/options", (_req,res) => res.json({reviewAccess: Boolean(review)}));
+  r.post("/play/auth/review",
+    rateLimit({name:"play-review-ip",windowMs:60000,max:5}),
+    rateLimit({name:"play-review-global",windowMs:60000,max:35,key:()=>"review"}),
+    json, route(async(req,res)=>{
+      if(!review)return err(res,404,"review_unavailable");
+      const code=req.body?.code;
+      if(!validReviewCode(code))
+        return err(res,401,"review_code_invalid");
+      const time=now(), nonceHash=digest(randomValue()), opaque="apxplay1."+randomValue();
+      const row={sub:REVIEW_SUB,owner:false,displayName:"Play Review",expires:time+REVIEW_SECONDS};
+      await store.issue(nonceHash,time+NONCE_SECONDS,"signin",time);
+      if(!await store.signIn(nonceHash,time,digest(opaque),row))return err(res,503,"review_unavailable");
+      return res.json({token:opaque,expiresIn:REVIEW_SECONDS,...presentation(row)});
+    }));
+  r.post("/play/auth/review/delete-account",
+    rateLimit({name:"play-review-delete-ip",windowMs:60000,max:4}),
+    rateLimit({name:"play-review-delete-global",windowMs:60000,max:12,key:()=>"review"}),
+    json, route(async(req,res)=>{
+      if(!review)return err(res,404,"review_unavailable");
+      const a=await find(req);
+      if(!a)return err(res,401,"play_auth_required");
+      if(a.sub!==REVIEW_SUB || a.owner)return err(res,403,"review_account_required");
+      if(req.body?.confirm!==true)return err(res,400,"confirmation_required");
+      if(!validReviewCode(req.body?.code))return err(res,401,"review_code_invalid");
+      const time=now(), proof=digest(randomValue());
+      await store.issue(proof,time+NONCE_SECONDS,"delete",time);
+      if(!await store.deleteAccount(proof,a.sub,time))return err(res,503,"review_unavailable");
+      return res.json({ok:true});
+    }));
   r.get("/play/auth/me", route(async (req, res) => {
     const a=await find(req);
     return a ? res.json(presentation(a)) : err(res, 401, "play_auth_required");
@@ -131,18 +181,39 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       if(!a)return err(res,401,"play_auth_required");
       if(c.sub!==a.sub)return err(res,403,"account_subject_mismatch");
     }
-    if(!await store.deleteAccount(digest(c.nonce),c.sub,now()))return err(res,401,"google_challenge_invalid");
-    return res.json({ok:true});
+    if(c.sub!==config.ownerSub) {
+      if(!await store.deleteAccount(digest(c.nonce),c.sub,now()))return err(res,401,"google_challenge_invalid");
+      return res.json({ok:true});
+    }
+    if(!ownerLifecycle.enabled())return err(res,503,"owner_erase_unavailable");
+    if(!ownerLifecycle.hold())return err(res,503,"owner_erase_pending");
+    try {
+      if(!await store.deleteAccount(digest(c.nonce),c.sub,now(),true)) {
+        ownerLifecycle.release();
+        return err(res,401,"google_challenge_invalid");
+      }
+      // Stop the entire process, including background workers. The replacement process
+      // must remove local data before any writer (including the SQLite import) can start.
+      res.once("finish",()=>ownerLifecycle.restart());
+      res.once("close",()=>ownerLifecycle.restart());
+      return res.status(202).json({ok:true,deletionPending:true});
+    } catch(e) {
+      // A network error can hide a successful commit. Never reopen owner routes until recovery.
+      ownerLifecycle.restart();
+      throw e;
+    }
   }));
   r.get("/play/providers", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
+    if(a.sub===REVIEW_SUB) return res.json({providers:[{id:REVIEW_PROVIDER,label:"Groq · Play Review",defaultModel:review!.model,configured:true}]});
     const stored=await store.providers(a.sub);
     res.json({ providers: Object.entries(ownKeys).map(([id, item]) => ({ id, label: item.label, defaultModel: item.defaultModel, configured: stored.includes(id as Provider) })) });
   }));
   r.put("/play/providers/:id", json, route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
+    if(a.sub===REVIEW_SUB)return err(res,403,"review_provider_read_only");
     const id=String(req.params.id),value=req.body?.apiKey;
     if(!isProvider(id)||typeof value!=="string"||!/^[!-~]{8,512}$/.test(value))return err(res,400,"invalid_provider_key");
     if(!await store.setProvider(a.hash,a.sub,id,seal(value,a.sub,id),now()))return err(res,401,"play_auth_required");
@@ -151,11 +222,13 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.delete("/play/providers/:id", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
+    if(a.sub===REVIEW_SUB)return err(res,403,"review_provider_read_only");
     const id=String(req.params.id);
     if(!isProvider(id))return err(res,400,"invalid_provider");
     if(!await store.setProvider(a.hash,a.sub,id,null,now()))return err(res,401,"play_auth_required");
     return res.json({ok:true});
   }));
+  const reviewBudget=rateLimit({name:"play-review-model",windowMs:3600000,max:12,key:()=>"review"});
   const chatCaller=new WeakMap<Request,Principal>();
   r.post("/play/chat", rateLimit({name:"play-chat-ip",windowMs:60000,max:90}),
     route(async (req,res,next)=>{
@@ -164,23 +237,30 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       chatCaller.set(req,a);next();
     }),
     rateLimit({name:"play-byok-chat",windowMs:60000,max:25,key:req=>chatCaller.get(req)?.sub??req.ip??"unknown"}),
+    (req,res,next)=>{
+      if(chatCaller.get(req)?.sub!==REVIEW_SUB)return next();
+      return reviewBudget(req,res,next);
+    },
     json, route(async (req,res)=>{
     const a=chatCaller.get(req);
     if(!a)return err(res,401,"play_auth_required");
     const id = req.body?.provider;
     const list = req.body?.messages;
-    if (typeof id !== "string" || !isProvider(id) || !Array.isArray(list) || list.length === 0 || list.length > 20 ||
+    const isReview = a.sub===REVIEW_SUB;
+    if (typeof id !== "string" || (isReview ? id!==REVIEW_PROVIDER : !isProvider(id)) || !Array.isArray(list) || list.length === 0 || list.length > 20 ||
         list.some(x => x == null || !["user", "assistant"].includes(x.role) || typeof x.content !== "string" || !x.content.trim() || x.content.length > 8000))
       return err(res, 400, "invalid_chat");
     if (new TextEncoder().encode(JSON.stringify(list)).length > 64_000) return err(res, 413, "chat_too_large");
-    const sealed=await store.provider(a.sub,id);
-    if(!sealed)return err(res,409,"add_provider_key");
+    const normalProvider = !isReview && isProvider(id) ? id : undefined;
+    const sealed=normalProvider ? await store.provider(a.sub,normalProvider) : undefined;
+    if(normalProvider && !sealed)return err(res,409,"add_provider_key");
     try {
-      const item = ownKeys[id];
+      const item = isReview ? {origin:REVIEW_URL, defaultModel:review!.model} : ownKeys[normalProvider!];
+      const providerKey = isReview ? review!.providerKey : open(sealed!, a.sub, normalProvider!);
       const messages = list.map(x => ({ role: x.role, content: x.content }));
       const result = await use.modelFetch(item.origin, { method: "POST", redirect: "error", signal: AbortSignal.timeout(50000),
-        headers: { Authorization: "Bearer " + open(sealed, a.sub, id), "Content-Type": "application/json" },
-        body: JSON.stringify({ model: item.defaultModel, messages, max_tokens: 2048, stream: false }) });
+        headers: { Authorization: "Bearer " + providerKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: item.defaultModel, messages, max_tokens: isReview ? 256 : 2048, stream: false }) });
       if (!result.ok) return err(res, 502, "byok_provider_rejected");
       const read = await result.json() as { choices?: { message?: { content?: unknown } }[] };
       const out = read.choices?.[0]?.message?.content;
@@ -194,6 +274,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     const a = await find(req);
     if (!a) return err(res, 401, "play_auth_required");
     if (!a.owner) return err(res, 403, "owner_only");
+    if (ownerLifecycle.quiescing()) return err(res,503,"owner_erase_pending");
     if (/^\/(?:play|admin|apk)(?:\/|$)|^\/auth\/(?:status|enroll)(?:\/|$)|\/callback(?:\/|$)|^\/dub\/(?:source|voice|face)(?:\/|$)/i.test(req.path))
       return err(res, 404, "unavailable_in_play");
     trusted.set(req, { id: "play-owner:" + digest(ISSUER + ":" + a.sub), name: "APEX Play owner" });
@@ -217,6 +298,12 @@ export function playRouterFromEnv() {
   if(storage && storage !== "firestore" && storage !== "sqlite") throw Error("Unknown APEX Play storage");
   if(process.env.NODE_ENV==="production" && storage!=="firestore") throw Error("Production APEX Play requires durable Firestore storage");
   const store=storage==="firestore"?firestorePlayStoreFromEnv():undefined;
-  return createPlayAccess({ dbPath, store, key, googleClientId: process.env.APEX_PLAY_GOOGLE_CLIENT_ID?.trim() || "",
+  const reviewEnabled = process.env.APEX_PLAY_REVIEW_ENABLED === "true";
+  const reviewHash = process.env.APEX_PLAY_REVIEW_CODE_SHA256?.trim() || "";
+  if(reviewEnabled && !/^[0-9a-f]{64}$/i.test(reviewHash)) throw Error("APEX Play review code digest missing");
+  const review = reviewEnabled ? { codeDigest: Buffer.from(reviewHash,"hex"),
+    providerKey: process.env.APEX_PLAY_REVIEW_GROQ_KEY?.trim() || "",
+    model: process.env.APEX_PLAY_REVIEW_GROQ_MODEL?.trim() || "" } : undefined;
+  return createPlayAccess({ dbPath, store, key, review, googleClientId: process.env.APEX_PLAY_GOOGLE_CLIENT_ID?.trim() || "",
     ownerBootstrap: process.env.APEX_PLAY_OWNER_BOOTSTRAP === "true", ownerSub: process.env.APEX_PLAY_OWNER_SUB?.trim() || "" }).router;
 }

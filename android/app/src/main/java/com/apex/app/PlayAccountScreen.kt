@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,6 +21,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import kotlinx.coroutines.CancellationException
@@ -38,6 +40,15 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var busy by remember { mutableStateOf(PlayAccountApi.configured) }
     var error by remember { mutableStateOf<String?>(null) }
     var ownerExtensionsOpen by remember { mutableStateOf(false) }
+    var reviewAvailable by remember { mutableStateOf(false) }
+    var reviewDialog by remember { mutableStateOf(false) }
+    var reviewCode by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        if (!PlayAccountApi.configured) return@LaunchedEffect
+        try { reviewAvailable = PlayAccountApi.reviewAvailable() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { }
+    }
     suspend fun accept(value: PlaySession) {
         if (!withContext(Dispatchers.IO) { PlaySessionStore.save(activity, value) }) {
             runCatching { PlayAccountApi.revoke(value) }
@@ -67,7 +78,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         finally { busy = false }
     }
 
-    fun finishSession(revoke: Boolean, deleted: Boolean) {
+    fun finishSession(revoke: Boolean, deleted: Boolean, pending: Boolean = false) {
         val old = session ?: return
         session = null; ownerExtensionsOpen = false; busy = true; error = null
         if (old.access == PlayAccess.OWNER) {
@@ -89,17 +100,20 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                     listOf("gmail", "google_calendar", "google_drive", "slack").forEach { Links.forget(activity, it) }
                 }
                 if (revoke) PlayAccountApi.revoke(old)
-                if (deleted) android.widget.Toast.makeText(activity, "APEX hesabın silindi.", android.widget.Toast.LENGTH_LONG).show()
+                if (deleted) android.widget.Toast.makeText(activity,
+                    if (pending) "Silme talebi alındı. Sunucudaki son temizleme sürüyor." else "APEX hesabın silindi.",
+                    android.widget.Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                error = if (deleted) "Hesap silindi; bu telefondaki bazı veriler temizlenemedi."
+                error = if (pending) "Silme talebi alındı; bu telefondaki bazı veriler temizlenemedi."
+                else if (deleted) "Hesap silindi; bu telefondaki bazı veriler temizlenemedi."
                 else "Bu telefonda çıkış yapıldı; sunucu oturumunun sonlandırıldığı doğrulanamadı."
             }
             finally { runCatching { PlayAccountApi.clearGoogleState(activity) }; busy = false }
         }
     }
     fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
-    fun closeDeletedAccount() = finishSession(revoke = false, deleted = true)
+    fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
 
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF090909))) {
         val current = session
@@ -109,6 +123,26 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         }
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
+            if (reviewDialog) AlertDialog(
+                onDismissRequest = { if (!busy) { reviewDialog = false; reviewCode = "" } },
+                title = { Text("Google Play inceleme girişi") },
+                text = { Column {
+                    Text("Yalnızca Google Play inceleme ekibi içindir. Normal hesaplar Google ile giriş yapar.")
+                    OutlinedTextField(reviewCode, { reviewCode = it.take(96) }, enabled = !busy, singleLine = true,
+                        label = { Text("İnceleme kodu") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                } },
+                confirmButton = { TextButton(enabled = !busy && reviewCode.trim().length in 43..96, onClick = {
+                    val code = reviewCode.trim()
+                    reviewCode = ""; busy = true; error = null
+                    scope.launch {
+                        try { accept(PlayAccountApi.signInForReview(code)); reviewDialog = false }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { error = "İnceleme girişi tamamlanamadı. Kodu kontrol edip yeniden dene." }
+                        finally { busy = false }
+                    }
+                }) { Text("İncelemeye başla") } },
+                dismissButton = { TextButton(enabled = !busy, onClick = { reviewDialog = false; reviewCode = ""; error = null }) { Text("Vazgeç") } })
             val drawer = rememberDrawerState(DrawerValue.Closed)
             ModalNavigationDrawer(drawerState = drawer, drawerContent = {
                 ModalDrawerSheet {
@@ -127,6 +161,10 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                                 finally { busy = false }
                             }
                         }) { Icon(Icons.Outlined.Person, null); Spacer(Modifier.width(8.dp)); Text("Giriş yap") }
+                        if (reviewAvailable) TextButton(enabled = !busy, onClick = {
+                            reviewCode = ""; error = null; reviewDialog = true
+                            scope.launch { drawer.close() }
+                        }) { Text("Google Play inceleme girişi") }
                     }
                 }
             }) {
@@ -174,17 +212,18 @@ internal fun PlayProfileAvatar(displayName: String?, onClick: () -> Unit) {
 
 @Composable
 internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, close: () -> Unit, models: () -> Unit,
-    logout: () -> Unit, onAccountDeleted: () -> Unit) {
+    logout: () -> Unit, onAccountDeleted: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     var deleteBusy by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    var reviewDeleteCode by remember { mutableStateOf("") }
     var logOutConfirm by remember { mutableStateOf(false) }
     var privacy by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = close, title = { Text("Ayarlar") }, text = {
         Column(Modifier.fillMaxWidth()) {
             Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
-            Text("Hesap · Google ile giriş")
+            Text(if (session.review) "Google Play inceleme hesabı" else "Hesap · Google ile giriş")
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             TextButton(onClick = models) { Text("Model eklentileri") }
             TextButton(onClick = { privacy = true }) { Text("Veri kontrolleri") }
@@ -193,12 +232,12 @@ internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, clo
     }, confirmButton = { TextButton(onClick = close) { Text("Kapat") } })
     if (logOutConfirm) AlertDialog(
         onDismissRequest = { logOutConfirm = false }, title = { Text("Oturum kapatılsın mı?") },
-        text = { Text("Bu telefonda Google ile yeniden giriş yapman gerekecek.") },
+        text = { Text(if (session.review) "Yeniden inceleme koduyla giriş yapabilirsin." else "Bu telefonda Google ile yeniden giriş yapman gerekecek.") },
         confirmButton = { TextButton(onClick = logout) { Text("Oturumu kapat") } },
         dismissButton = { TextButton(onClick = { logOutConfirm = false }) { Text("Vazgeç") } })
     if (privacy) AlertDialog(onDismissRequest = { privacy = false }, title = { Text("Veri kontrolleri") },
         text = { Column {
-            Text("APEX hesabını kalıcı olarak silebilir veya silme sayfasını web tarayıcısında açabilirsin.")
+            Text(if (session.review) "Bu geçici inceleme hesabında kişisel Google hesabı kullanılmaz. Normal kullanıcılar için hesap silme sayfasını açabilirsin." else "APEX hesabını kalıcı olarak silebilir veya silme sayfasını web tarayıcısında açabilirsin.")
             TextButton(onClick = {
                 runCatching {
                     val url = PlayOrigin.url("/privacy/data-deletion")
@@ -209,33 +248,39 @@ internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, clo
             }) { Text("Web sayfasını aç") }
         } },
         confirmButton = { TextButton(onClick = {
-            privacy = false; deleteConfirm = true; deleteError = null
-        }) { Text("Hesabı sil", color = MaterialTheme.colorScheme.error) } },
+            privacy = false; deleteConfirm = true; deleteError = null; reviewDeleteCode = ""
+        }) { Text(if (session.review) "İnceleme hesabını sil" else "Hesabı sil", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { privacy = false }) { Text("Vazgeç") } })
     if (deleteConfirm) AlertDialog(
-        onDismissRequest = { if (!deleteBusy) deleteConfirm = false },
+        onDismissRequest = { if (!deleteBusy) { deleteConfirm = false; reviewDeleteCode = "" } },
         title = { Text("APEX hesabın kalıcı olarak silinsin mi?") },
         text = { Column {
-            Text("Bu işlem geri alınamaz. APEX hesabın, oturumların ve bağlı model anahtarların silinir. Google hesabın silinmez. Aynı Google hesabını yeniden doğrulaman gerekir.")
+            Text(if (session.review) "Bu işlem inceleme hesabını ve oturumlarını siler. Aynı inceleme koduyla daha sonra temiz bir hesap açabilirsin." else "Bu işlem geri alınamaz. APEX hesabın, oturumların ve bağlı model anahtarların silinir. Google hesabın silinmez. Aynı Google hesabını yeniden doğrulaman gerekir.")
+            if (session.review) OutlinedTextField(reviewDeleteCode, { reviewDeleteCode = it.take(96) },
+                enabled = !deleteBusy, singleLine = true, label = { Text("İnceleme kodu") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
             if (deleteBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
             deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         } },
-        confirmButton = { TextButton(enabled = !deleteBusy, onClick = {
+        confirmButton = { TextButton(enabled = !deleteBusy && (!session.review || reviewDeleteCode.trim().length in 43..96), onClick = {
+            val code = reviewDeleteCode.trim(); reviewDeleteCode = ""
             deleteBusy = true; deleteError = null
             scope.launch {
                 try {
-                    PlayAccountApi.deleteAccount(activity, session)
-                    onAccountDeleted()
+                    val complete = if (session.review) { PlayAccountApi.deleteReviewAccount(session, code); true }
+                        else PlayAccountApi.deleteAccount(activity, session)
+                    onAccountDeleted(!complete)
                 } catch (e: CancellationException) { throw e }
                 catch (_: GetCredentialCancellationException) { }
                 catch (e: PlayHttpError) {
-                    deleteError = if (e.status == 403) "Bu APEX hesabına bağlı Google hesabını seç."
+                    deleteError = if (session.review) "İnceleme hesabı silinemedi. Kodu kontrol et."
+                    else if (e.status == 403) "Bu APEX hesabına bağlı Google hesabını seç."
                     else "Silme işlemi doğrulanamadı. Daha sonra tekrar dene."
                 } catch (_: Exception) { deleteError = "Silme işlemi doğrulanamadı. Bağlantını kontrol et." }
                 finally { deleteBusy = false }
             }
-        }) { Text("Google ile doğrula ve sil", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(enabled = !deleteBusy, onClick = { deleteConfirm = false }) { Text("Vazgeç") } })
+        }) { Text(if (session.review) "Kodla doğrula ve sil" else "Google ile doğrula ve sil", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(enabled = !deleteBusy, onClick = { deleteConfirm = false; reviewDeleteCode = "" }) { Text("Vazgeç") } })
 
 }
 
@@ -245,7 +290,7 @@ private data class MemberChat(val id: String = UUID.randomUUID().toString(), val
 
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, onSessionEnd: (Boolean) -> Unit,
-    onAccountDeleted: () -> Unit, onBack: (() -> Unit)? = null) {
+    onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var settings by remember { mutableStateOf(false) }
@@ -267,7 +312,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         val data = PlayAccountApi.providers(session)
         providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
             val id = it.getString("id")
-            if (id !in setOf("deepseek", "kimi")) null
+            if (if (session.review) id != "review-groq" else id !in setOf("deepseek", "kimi")) null
             else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
         }
         if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
@@ -312,9 +357,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Menüyü aç") }
                     Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
                     if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
-                    TextButton(onClick = { configure = true }) { Text("Model ekle") }
+                    TextButton(onClick = { configure = true }) { Text(if (session.review) "İnceleme modeli" else "Model ekle") }
                 }
-                if (ready.isEmpty()) Text("Henüz model yok. Kendi API anahtarınla DeepSeek veya Kimi ekleyebilirsin.")
+                if (ready.isEmpty()) Text(if (session.review) "İnceleme modeli yükleniyor." else "Henüz model yok. Kendi API anahtarınla DeepSeek veya Kimi ekleyebilirsin.")
                 if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
                 LazyColumn(Modifier.weight(1f)) {
                     items(chat.turns) { t ->
@@ -347,13 +392,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         { onSessionEnd(true) }, onAccountDeleted)
     if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Model eklentileri") },
         text = { Column {
-            Text("APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
+            Text(if (session.review) "Bu hesaba yalnızca Google Play inceleme modeli tanımlıdır." else "APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
             providers.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(p.label, modifier = Modifier.weight(1f))
-                    TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
-                    if (p.configured) TextButton(enabled = !busy, onClick = {
+                    if (!session.review) TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
+                    if (p.configured && !session.review) TextButton(enabled = !busy, onClick = {
                         request("Anahtar kaldırılamadı.") { PlayAccountApi.removeProvider(session, p.id); refresh() }
                     }) { Text("Kaldır") }
                 }

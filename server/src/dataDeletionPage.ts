@@ -151,7 +151,7 @@ export const playDeletionScript = `"use strict";
       if (!response.ok || result.ok !== true) throw new Error();
       finished = true;
       confirm.hidden = true;
-      status.textContent = "APEX hesabınız ve sunucudaki ilişkili hesap verileri silindi.";
+      status.textContent = result.deletionPending === true ? "Silme isteğiniz kabul edildi. Sunucudaki veriler yeniden başlatma sırasında temizlenecek." : "APEX hesabınız ve sunucudaki ilişkili hesap verileri silindi.";
     } catch {
       reset("Silme işlemi doğrulanamadı. Yeniden doğrulayarak tekrar deneyin.");
     }

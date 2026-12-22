@@ -117,6 +117,49 @@ test("Firestore transport reuses transaction selector, commits atomically and fa
   refuse=true;await assert.rejects(()=>transport.get(p),/account store unavailable/);
 });
 
+test("startup and transactions use only the exact owner erase marker REST path", async()=>{
+  const marker="apexPlayMaintenance/owner-erase-v1";
+  const docPrefix="projects/apex-play-test/databases/(default)/documents";
+  const base="https://firestore.googleapis.com/v1/"+docPrefix;
+  const requested:{url:string; method:string; body?:any}[]=[];
+  let pending=false;
+  const transport=restFirestore({project:"apex-play-test",accessToken:async()=>"fixture-token",fetch:async(input,opts)=>{
+    const url=String(input), method=opts?.method??"GET", body=opts?.body ? JSON.parse(String(opts.body)):undefined;
+    requested.push({url,method,body});
+    if(url===base+":beginTransaction" && method==="POST")return Response.json({transaction:"marker_tx"});
+    if(url===base+":commit" && method==="POST") {
+      assert.equal(body.transaction,"marker_tx");
+      for(const w of body.writes) {
+        if(w.update?.name===docPrefix+"/"+marker) {
+          assert.deepEqual(JSON.parse(w.update.fields.payload.stringValue),{pending:true});
+          pending=true;
+        }
+        if(w.delete===docPrefix+"/"+marker)pending=false;
+      }
+      return Response.json({});
+    }
+    assert.ok(url===base+"/"+marker || url===base+"/"+marker+"?transaction=marker_tx",url);
+    assert.equal(method,"GET");
+    return pending ? Response.json({fields:{payload:{stringValue:'{"pending":true}'}}}) : new Response(null,{status:404});
+  }});
+  const store=firestorePlayStore(transport);
+  assert.equal(await store.ownerErasePending!(),false);
+  await transport.transaction(async tx=>{assert.equal(await tx.get(marker),null);tx.set(marker,{pending:true});});
+  assert.equal(await store.ownerErasePending!(),true);
+  await store.finishOwnerErase!();
+  assert.equal(await store.ownerErasePending!(),false);
+  assert.deepEqual(requested.map(r=>r.url.slice(base.length)),[
+    "/"+marker,":beginTransaction","/"+marker+"?transaction=marker_tx",":commit",
+    "/"+marker,":beginTransaction",":commit","/"+marker
+  ]);
+  assert.deepEqual(requested[6].body.writes,[{delete:docPrefix+"/"+marker}]);
+  const count=requested.length;
+  for(const p of ["apexPlayMaintenance/owner-erase-v2","apexPlayMaintenance/"+"a".repeat(64),marker+"/nested","apexPlayAccounts/synthetic"]) {
+    await assert.rejects(()=>transport.get(p),/Invalid APEX Play storage document/);
+  }
+  assert.equal(requested.length,count,"bad document names never reach the REST transport");
+});
+
 test("owner erase marker is atomic with identity deletion and blocks owner, but not member sign-in",async()=>{
   const {mock} = fixture();
   const store=firestorePlayStore(mock);

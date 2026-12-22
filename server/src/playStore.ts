@@ -87,7 +87,7 @@ export function restFirestore(options: { project: string; accessToken: () => Pro
   const db = "projects/" + options.project + "/databases/(default)";
   const base = "https://firestore.googleapis.com/v1/" + db + "/documents";
   const path = (p: string) => {
-    if (!/^apexPlay(?:Challenges|Accounts|Sessions)\/[0-9a-f]{64}$/.test(p)) throw Error("Invalid APEX Play storage document");
+    if (p !== ownerEraseMarker && !/^apexPlay(?:Challenges|Accounts|Sessions)\/[0-9a-f]{64}$/.test(p)) throw Error("Invalid APEX Play storage document");
     return p;
   };
   async function request<T>(suffix: string, method="GET", data?: object): Promise<T|null> {

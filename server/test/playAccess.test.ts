@@ -8,7 +8,7 @@ import express from "express";
 import Database from "better-sqlite3";
 import { createPlayAccess, ownerFromPlay } from "../src/playAccess.js";
 
-test("Play auth blocks all legacy, paid and connector paths for members; BYOK remains isolated", async () => {
+test("Public Play sees only free Groq; verified owner BYOK and private routes stay isolated", async () => {
   const dir=mkdtempSync(join(tmpdir(),"apex-play-test-"));
   const dbPath=join(dir,"play.db");
   const aud="123456-synthetic.apps.googleusercontent.com";
@@ -16,7 +16,8 @@ test("Play auth blocks all legacy, paid and connector paths for members; BYOK re
   type Claim={nonce:string;sub:string;email:string;iss:string;email_verified:boolean;name?:string};
   const claims=new Map<string,Claim>();
   const calls:{url:string;key:string|null;redirect:unknown;body:any}[]=[];
-  const guard=createPlayAccess({dbPath,key:Buffer.alloc(32,99),googleClientId:aud,ownerSub},{
+  const publicKey="gsk_fixture_public_never_real_secret";
+  const guard=createPlayAccess({dbPath,key:Buffer.alloc(32,99),publicGroq:{providerKey:publicKey,model:"fixture-free-model"},googleClientId:aud,ownerSub},{
     verify:async(token, audience)=>{
       assert.equal(audience,aud);
       const payload=claims.get(token);
@@ -73,36 +74,30 @@ test("Play auth blocks all legacy, paid and connector paths for members; BYOK re
     assert.equal((await request("/admin/providers/test","POST",O)).status,404);
     assert.deepEqual(await (await request("/providers","GET",O)).json(),{owner:true});
     const providers=(await (await request("/play/providers","GET",A)).json()).providers;
-    assert.deepEqual(providers.map((p:any)=>[p.id,p.configured]),[["deepseek",false],["kimi",false]]);
-    const input={provider:"deepseek",messages:[{role:"user",content:"Fixture",ignored:"do not pass"}],origin:"https://evil.invalid/"};
-    assert.equal((await request("/play/chat","POST",A,input)).status,409);
-    assert.equal(calls.length,0);
-    assert.equal((await request("/play/providers/deepseek","PUT",A,{apiKey:"synthetic-key-tenant-a"})).status,200);
-    assert.equal((await request("/play/providers/deepseek","PUT",B,{apiKey:"synthetic-key-tenant-b"})).status,200);
-    assert.equal((await request("/play/providers/kimi","PUT",B,{apiKey:"synthetic-key-tenant-kimi"})).status,200);
-    assert.equal((await request("/play/providers/custom","PUT",B,{apiKey:"synthetic-key"})).status,400);
+    assert.deepEqual(providers.map((p:any)=>[p.id,p.configured]),[["groq",true]]);
+    assert.equal(JSON.stringify(providers).includes(publicKey),false);
+    const input={provider:"groq",messages:[{role:"user",content:"Fixture",ignored:"do not pass"}],origin:"https://unused.invalid/"};
+    assert.equal((await request("/play/chat","POST",A,{...input,provider:"deepseek"})).status,400);
+    assert.equal((await request("/play/chat","POST",B,{...input,provider:"kimi"})).status,400);
+    assert.equal((await request("/play/providers/deepseek","PUT",A,{apiKey:"synthetic-key-tenant-a"})).status,404);
+    assert.equal((await request("/play/providers/deepseek","DELETE",B)).status,404);
     assert.equal((await request("/play/chat","POST",A,input)).status,200);
     assert.equal((await request("/play/chat","POST",B,input)).status,200);
-    assert.equal((await request("/play/chat","POST",A,{...input,provider:"kimi"})).status,409);
-    assert.equal((await request("/play/chat","POST",B,{...input,provider:"kimi"})).status,200);
+    const ownerProviders=(await (await request("/play/providers","GET",O)).json()).providers;
+    assert.deepEqual(ownerProviders.map((p:any)=>[p.id,p.configured]),[["groq",true],["deepseek",false],["kimi",false]]);
     assert.equal((await request("/play/providers/deepseek","PUT",O,{apiKey:"synthetic-key-owner-extension"})).status,200);
-    assert.equal((await request("/play/chat","POST",O,input)).status,200);
+    assert.equal((await request("/play/chat","POST",O,{...input,provider:"deepseek"})).status,200);
     assert.deepEqual(calls.map(x=>[x.url,x.key,x.redirect]),[
-      ["https://api.deepseek.com/v1/chat/completions","Bearer synthetic-key-tenant-a","error"],
-      ["https://api.deepseek.com/v1/chat/completions","Bearer synthetic-key-tenant-b","error"],
-      ["https://api.moonshot.ai/v1/chat/completions","Bearer synthetic-key-tenant-kimi","error"],
+      ["https://api.groq.com/openai/v1/chat/completions", "Bearer "+publicKey, "error"],
+      ["https://api.groq.com/openai/v1/chat/completions", "Bearer "+publicKey, "error"],
       ["https://api.deepseek.com/v1/chat/completions","Bearer synthetic-key-owner-extension","error"],
     ]);
     assert.deepEqual(calls[0].body.messages,[{role:"user",content:"Fixture"}]);
     const db=new Database(dbPath);
-    assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM play_provider_keys").all()),/synthetic-key-tenant/);
-    db.prepare("UPDATE play_provider_keys SET sealed=(SELECT sealed FROM play_provider_keys WHERE sub=? AND provider=?) WHERE sub=? AND provider=?")
-      .run("tenant-second","deepseek","tenant-first","deepseek");
+    assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM play_provider_keys").all()),/synthetic-key-owner/);
     db.close();
-    assert.equal((await request("/play/chat","POST",A,input)).status,502);
-    assert.equal(calls.length,4);
-    assert.equal((await request("/play/providers/deepseek","DELETE",A)).status,200);
-    assert.equal((await request("/play/chat","POST",A,input)).status,409);
+    assert.equal((await request("/play/providers/deepseek","DELETE",O)).status,200);
+    assert.equal((await request("/play/chat","POST",O,{...input,provider:"deepseek"})).status,409);
     assert.equal((await request("/play/auth/logout","POST",B)).status,200);
     assert.equal((await request("/play/providers","GET",B)).status,401);
   }finally{
@@ -148,7 +143,8 @@ test("150 parallel test identities sign in and never see owner models", async ()
     assert.equal(signin.status,200);
     const {account,token,capabilities}=await signin.json();
     assert.equal(account.role,owner?"owner":"member");
-    assert.equal(capabilities.byokText,true);
+    assert.equal(capabilities.byokText,owner);
+    assert.equal(capabilities.groqText,true);
     const authenticated={...headers,Authorization:"Bearer "+token};
     const ready=await fetch(origin+"/play/providers",{headers:authenticated});
     assert.equal(ready.status,200);

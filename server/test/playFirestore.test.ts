@@ -34,7 +34,7 @@ test("Firestore accounts: durable routes, encrypted keys, exact subjects, fresh 
   const {docs,mock}=fixture();
   const claims=new Map<string,any>();
   const modelKeys:string[]=[];
-  const make=()=>createPlayAccess({store:firestorePlayStore(mock),key:Buffer.alloc(32,15),googleClientId:AUD,ownerSub:"owner-verified"},
+  const make=()=>createPlayAccess({store:firestorePlayStore(mock),key:Buffer.alloc(32,15),publicGroq:{providerKey:"gsk_fixture_public_firestore_key",model:"fixture-free"},googleClientId:AUD,ownerSub:"owner-verified"},
   {verify:async(token,aud)=>{assert.equal(aud,AUD);const row=claims.get(token);if(!row)throw Error("invalid");return row;},
    modelFetch:async(_u,opts)=>{modelKeys.push(new Headers(opts?.headers).get("Authorization")!);return new Response(JSON.stringify({choices:[{message:{content:"Synthetic answer"}}]}));}});
   const router=make(), app=express();
@@ -64,15 +64,38 @@ test("Firestore accounts: durable routes, encrypted keys, exact subjects, fresh 
     const owner=await login("owner-verified","fatihkoc7@gmail.com"), spoof=await login("member-spoof","fatihkoc7@gmail.com");
     assert.equal((await req("/providers","GET",owner)).status,200);
     assert.equal((await req("/providers","GET",spoof)).status,403);
-    assert.equal((await req("/play/providers/deepseek","PUT",a,{apiKey:"synthetic-member-alpha"})).status,200);
-    assert.equal((await req("/play/providers/deepseek","PUT",b,{apiKey:"synthetic-member-beta"})).status,200);
-    assert(!JSON.stringify([...docs]).includes("synthetic-member-alpha"));
+    assert.equal((await req("/play/providers/deepseek","PUT",a,{apiKey:"synthetic-member-alpha"})).status,404);
+    assert.equal((await req("/play/providers/deepseek","PUT",b,{apiKey:"synthetic-member-beta"})).status,404);
+    assert.equal((await req("/play/providers/deepseek","PUT",owner,{apiKey:"synthetic-owner-key"})).status,200);
+    assert(!JSON.stringify([...docs]).includes("synthetic-owner-key"));
     const anotherStorage=firestorePlayStore(mock);
-    assert.ok(await anotherStorage.provider("member-alpha","deepseek"));
-    const chat={provider:"deepseek",messages:[{role:"user",content:"test"}]};
-    assert.equal((await req("/play/chat","POST",a,chat)).status,200);
+    assert.ok(await anotherStorage.provider("owner-verified","deepseek"));
+    // Old closed-test builds supported member BYOK. Seed a prior stored value at
+    // the storage boundary to verify the migration hides it and deletion erases it.
+    const record = [...docs.entries()].find(([path,value]) =>
+      path.startsWith("apexPlayAccounts/") && (value as {sub?:string}).sub === "member-alpha");
+    assert.ok(record);
+    const [path,value]=record;
+    docs.set(path,{...(value as object),keys:{deepseek:"sealed-fixture"}});
+    assert.equal(await anotherStorage.provider("member-alpha","deepseek"),"sealed-fixture");
+    const legacy={provider:"deepseek",messages:[{role:"user",content:"test"}]};
+    assert.equal((await req("/play/chat","POST",a,legacy)).status,400);
+    assert.equal((await req("/play/chat","POST",b,legacy)).status,400);
+    assert.equal((await req("/play/chat","POST",owner,legacy)).status,200);
+    const chat={...legacy,provider:"groq",messages:[{role:"user",content:"Synthetic prompt must not be reported"}]};
+    const answerA=await req("/play/chat","POST",a,chat);
+    assert.equal(answerA.status,200);
+    const {reportId}=await answerA.json();
+    assert.match(reportId,/^[A-Za-z0-9_-]{43}$/);
+    assert.equal(docs.has("apexPlayModeration/content-reports-v1"),false,"no report before opt-in");
+    assert.equal((await req("/play/report","POST",b,{reportId,confirm:true})).status,404);
+    assert.equal((await req("/play/report","POST",a,{reportId,confirm:false})).status,400);
+    assert.equal((await req("/play/report","POST",a,{reportId,confirm:true,text:"client substitution"})).status,200);
+    const queue=docs.get("apexPlayModeration/content-reports-v1") as {reports:{text:string}[]};
+    assert.deepEqual(queue.reports.map(r=>r.text),["Synthetic answer"]);
+    assert.equal((await req("/play/report","POST",a,{reportId,confirm:true})).status,404);
     assert.equal((await req("/play/chat","POST",b,chat)).status,200);
-    assert.deepEqual(modelKeys,["Bearer synthetic-member-alpha","Bearer synthetic-member-beta"]);
+    assert.deepEqual(modelKeys,["Bearer synthetic-owner-key","Bearer gsk_fixture_public_firestore_key","Bearer gsk_fixture_public_firestore_key"]);
     const wrong=await id("member-beta","delete");
     assert.equal((await req("/play/auth/delete-account","POST",a,{confirm:true,idToken:wrong})).status,403);
     const loginNonce=await id("member-alpha","signin");
@@ -86,6 +109,7 @@ test("Firestore accounts: durable routes, encrypted keys, exact subjects, fresh 
     assert.equal((await req("/play/auth/me","GET",otherA)).status,401);
     assert.equal((await req("/play/auth/me","GET",b)).status,200);
     assert.equal(await anotherStorage.provider("member-alpha","deepseek"),null);
+    assert.equal(docs.has("apexPlayModeration/content-reports-v1"),false,"deletion removes submitted response");
     assert.equal([...docs].filter(([_,v])=>JSON.stringify(v).includes("member-alpha")).length,0);
     const reuse=await id("member-replay","signin");
     const tries=await Promise.all([1,2].map(()=>req("/play/auth/google","POST",undefined,{idToken:reuse})));
@@ -106,6 +130,7 @@ test("Firestore transport reuses transaction selector, commits atomically and fa
     if(refuse)return new Response('{"error":{"status":"PERMISSION_DENIED"}}',{status:403});
     if(url.endsWith(":beginTransaction"))return Response.json({transaction:"transaction_test"});
     if(url.includes("?transaction="))return Response.json({fields:{payload:{stringValue:'{"purpose":"delete"}'}}});
+    if(url.endsWith("/apexPlayModeration/content-reports-v1"))return Response.json({fields:{payload:{stringValue:'{"reports":[]}'}}});
     return Response.json({});
   }});
   const p="apexPlayChallenges/"+"a".repeat(64);
@@ -114,6 +139,8 @@ test("Firestore transport reuses transaction selector, commits atomically and fa
   });
   assert.deepEqual(urls.map(v=>v.split("/documents")[1]),[":beginTransaction","/"+p+"?transaction=transaction_test",":commit"]);
   assert.deepEqual(payloads[1],{transaction:"transaction_test",writes:[{delete:"projects/apex-play-test/databases/(default)/documents/"+p}]});
+  assert.ok(await transport.get("apexPlayModeration/content-reports-v1"));
+  await assert.rejects(()=>transport.get("apexPlayModeration/other"),/Invalid APEX Play storage document/);
   refuse=true;await assert.rejects(()=>transport.get(p),/account store unavailable/);
 });
 

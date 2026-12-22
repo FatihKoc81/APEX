@@ -225,7 +225,7 @@ internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, clo
             Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
             Text(if (session.review) "Google Play inceleme hesabı" else "Hesap · Google ile giriş")
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            TextButton(onClick = models) { Text("Model eklentileri") }
+            TextButton(onClick = models) { Text(if (session.access == PlayAccess.OWNER) "Model eklentileri" else "Ücretsiz model") }
             TextButton(onClick = { privacy = true }) { Text("Veri kontrolleri") }
             TextButton(onClick = { logOutConfirm = true }) { Text("Oturumu kapat", color = MaterialTheme.colorScheme.error) }
         }
@@ -285,7 +285,7 @@ internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, clo
 }
 
 private data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
-private data class MemberTurn(val role: String, val text: String)
+private data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
 private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList())
 
 @Composable
@@ -304,6 +304,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
+    var reported by remember { mutableStateOf(setOf<String>()) }
+    val owner = session.access == PlayAccess.OWNER && !session.review
     val chat = chats.first { it.id == chatId }
     val ready = providers.filter { it.configured }
     val active = ready.firstOrNull { it.id == chosen }
@@ -312,7 +315,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         val data = PlayAccountApi.providers(session)
         providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
             val id = it.getString("id")
-            if (id !in setOf("deepseek", "kimi") && !(session.review && id == "review-groq")) null
+            if (id != "groq" && !(owner && id in setOf("deepseek", "kimi"))) null
             else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
         }
         if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
@@ -323,7 +326,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         scope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
-            catch (e: PlayHttpError) { if (e.status == 401) onSessionEnd(false) else notice = error }
+            catch (e: PlayHttpError) { if (e.status == 401) onSessionEnd(false) else notice = if (e.status == 429) "Kullanım sınırına ulaştın. Biraz sonra tekrar dene." else error }
             catch (_: Exception) { notice = error }
             finally { busy = false }
         }
@@ -357,30 +360,42 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Menüyü aç") }
                     Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
                     if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
-                    TextButton(onClick = { configure = true }) { Text("Model ekle") }
+                    TextButton(onClick = { configure = true }) { Text(if (owner) "Model ekle" else "Ücretsiz") }
                 }
-                if (ready.isEmpty()) Text(if (session.review) "İnceleme modeli yükleniyor." else "Henüz model yok. Kendi API anahtarınla DeepSeek veya Kimi ekleyebilirsin.")
+                if (ready.isEmpty()) Text("Ücretsiz model şu anda hazır değil.")
                 if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
                 LazyColumn(Modifier.weight(1f)) {
                     items(chat.turns) { t ->
                         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            Column(Modifier.padding(10.dp)) { Text(if (t.role == "user") "Sen" else "APEX"); Text(t.text) }
+                            Column(Modifier.padding(10.dp)) {
+                                Text(if (t.role == "user") "Sen" else "APEX")
+                                Text(t.text)
+                                if (t.role == "assistant" && t.reportId != null) {
+                                    if (t.reportId in reported) Text("Bildirildi", style = MaterialTheme.typography.labelSmall)
+                                    else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir") }
+                                }
+                            }
                         }
                     }
                 }
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(input, { input = it.take(8_000) }, Modifier.weight(1f), enabled = active != null,
+                    OutlinedTextField(input, { input = it.take(if (owner && active?.id != "groq") 8_000 else 4_000) }, Modifier.weight(1f), enabled = active != null,
                         label = { Text("Mesaj") }, maxLines = 4)
                     TextButton(enabled = !busy && input.isNotBlank() && active != null, onClick = {
                         val provider = active ?: return@TextButton
                         val submitted = input.trim()
                         val currentId = chat.id
                         val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
-                        val data = JSONArray(turns.map { JSONObject().put("role", it.role).put("content", it.text) })
-                        request("Mesaj gönderilemedi. Sağlayıcını ve anahtarını kontrol et.") {
+                        fun encode(t: List<MemberTurn>) = JSONArray(t.map { JSONObject().put("role", it.role).put("content", it.text) })
+                        var context = turns
+                        val bytes = if (provider.id == "groq") 8_000 else 64_000
+                        while (context.size > 1 && encode(context).toString().toByteArray(Charsets.UTF_8).size > bytes) context = context.drop(1)
+                        val data = encode(context)
+                        if (data.toString().toByteArray(Charsets.UTF_8).size > bytes) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return@TextButton }
+                        request(if (owner && provider.id != "groq") "Mesaj gönderilemedi. Sağlayıcını ve anahtarını kontrol et." else "Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
                             val reply = PlayAccountApi.chat(session, provider.id, data)
-                            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply)) else it }
+                            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
                             if (chatId == currentId && input.trim() == submitted) input = ""
                         }
                     }) { Text("Gönder") }
@@ -388,17 +403,34 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
             }
         }
     }
+    reportTarget?.let { selected ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) reportTarget = null },
+            title = { Text("Bu yanıtı bildir?") },
+            text = { Text("Yalnızca seçtiğin APEX yanıtının ilk 1.600 karakteri incelenmek üzere geliştiriciye gönderilir. Mesajların ve diğer sohbetlerin eklenmez.") },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                val id = selected.reportId ?: return@TextButton
+                reportTarget = null
+                request("Yanıt bildirilemedi. Bildirme süresi dolmuş olabilir.") {
+                    PlayAccountApi.report(session, id)
+                    reported = reported + id
+                    notice = "Yanıt bildirildi."
+                }
+            }) { Text("Bildir") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
+        )
+    }
     if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true },
         { onSessionEnd(true) }, onAccountDeleted)
-    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Model eklentileri") },
+    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text(if (owner) "Model eklentileri" else "Ücretsiz Groq") },
         text = { Column {
-            Text(if (session.review) "İnceleme modeli için anahtar veya ödeme gerekmez. DeepSeek veya Kimi isteğe bağlıdır ve kendi sağlayıcı anahtarını gerektirir. Bu anahtar bu oturum için geçicidir." else "APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
+            Text(if (owner) "Sahip çalışma alanında, kendi sağlayıcı hesabından ek modeller bağlayabilirsin." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
             providers.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(p.label, modifier = Modifier.weight(1f))
-                    if (p.id != "review-groq") TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
-                    if (p.configured && p.id != "review-groq") TextButton(enabled = !busy, onClick = {
+                    if (owner && p.id != "groq") TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
+                    if (owner && p.configured && p.id != "groq") TextButton(enabled = !busy, onClick = {
                         request("Anahtar kaldırılamadı.") { PlayAccountApi.removeProvider(session, p.id); refresh() }
                     }) { Text("Kaldır") }
                 }

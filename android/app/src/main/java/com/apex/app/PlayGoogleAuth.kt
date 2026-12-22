@@ -30,9 +30,9 @@ import javax.crypto.spec.GCMParameterSpec
 internal enum class PlayAccess { OWNER, MEMBER, DENIED }
 
 /** Consume only trusted session claims returned by the backend, never Google email/role claims from the client. */
-internal fun playAccess(role: String, legacyOwner: Boolean, byokText: Boolean): PlayAccess = when {
+internal fun playAccess(role: String, legacyOwner: Boolean, memberChat: Boolean): PlayAccess = when {
     role == "owner" && legacyOwner -> PlayAccess.OWNER
-    role == "member" && !legacyOwner && byokText -> PlayAccess.MEMBER
+    role == "member" && !legacyOwner && memberChat -> PlayAccess.MEMBER
     else -> PlayAccess.DENIED
 }
 
@@ -106,6 +106,8 @@ internal object PlaySessionStore {
     fun ownerToken(context: Context): String = load(context)?.takeIf { it.access == PlayAccess.OWNER }?.token.orEmpty()
 }
 
+internal data class PlayChatReply(val text: String, val reportId: String?)
+
 internal class PlayHttpError(val status: Int) : IOException("Play sunucusu isteği kabul etmedi.")
 
 internal object PlayAccountApi {
@@ -129,7 +131,7 @@ internal object PlayAccountApi {
     private fun access(response: JSONObject): PlayAccess {
         val account = response.getJSONObject("account")
         val capabilities = response.getJSONObject("capabilities")
-        return playAccess(account.getString("role"), capabilities.optBoolean("legacyOwner"), capabilities.optBoolean("byokText"))
+        return playAccess(account.getString("role"), capabilities.optBoolean("legacyOwner"), capabilities.optBoolean("groqText") || capabilities.optBoolean("byokText"))
     }
 
     private fun displayName(response: JSONObject): String? = response.getJSONObject("account")
@@ -207,17 +209,23 @@ internal object PlayAccountApi {
 
     suspend fun providers(session: PlaySession) = call("GET", "/play/providers", session.token).getJSONArray("providers")
     suspend fun saveProvider(session: PlaySession, id: String, apiKey: String) {
-        call("PUT", "/play/providers/${requireProvider(id)}", session.token, JSONObject().put("apiKey", apiKey))
+        call("PUT", "/play/providers/${requireOwnerProvider(session, id)}", session.token, JSONObject().put("apiKey", apiKey))
     }
     suspend fun removeProvider(session: PlaySession, id: String) {
-        call("DELETE", "/play/providers/${requireProvider(id)}", session.token)
+        call("DELETE", "/play/providers/${requireOwnerProvider(session, id)}", session.token)
     }
-    suspend fun chat(session: PlaySession, id: String, messages: org.json.JSONArray): String =
-        call("POST", "/play/chat", session.token, JSONObject().put("provider", if (session.review) id.also { require(it == "review-groq") } else requireProvider(id)).put("messages", messages))
-            .getString("text")
+    suspend fun chat(session: PlaySession, id: String, messages: org.json.JSONArray): PlayChatReply {
+        val response = call("POST", "/play/chat", session.token, JSONObject().put("provider", if (id == "groq") id else requireOwnerProvider(session, id)).put("messages", messages))
+        return PlayChatReply(response.getString("text"), response.optString("reportId").takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) })
+    }
 
-    private fun requireProvider(id: String): String {
-        require(id in setOf("deepseek", "kimi"))
+    suspend fun report(session: PlaySession, reportId: String) {
+        require(reportId.matches(Regex("[A-Za-z0-9_-]{43}")))
+        check(call("POST", "/play/report", session.token, JSONObject().put("reportId", reportId).put("confirm", true)).optBoolean("ok"))
+    }
+
+    private fun requireOwnerProvider(session: PlaySession, id: String): String {
+        require(session.access == PlayAccess.OWNER && !session.review && id in setOf("deepseek", "kimi"))
         return id
     }
 }

@@ -5,7 +5,7 @@ import { isAbsolute, resolve } from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { OAuth2Client } from "google-auth-library";
 import { rateLimit } from "./rateLimit.js";
-import { firestorePlayStoreFromEnv, sqlitePlayStore, type PlayStore, type Principal } from "./playStore.js";
+import { firestorePlayStoreFromEnv, sqlitePlayStore, playReportAccountKey, type PlayStore, type Principal } from "./playStore.js";
 
 const ISSUER = "https://accounts.google.com";
 const OWNER_EMAIL = "fatihkoc7@gmail.com";
@@ -14,10 +14,13 @@ const NONCE_SECONDS = 300;
 const REVIEW_SUB_PREFIX = "review:google-play:";
 const isReviewSubject = (sub: string) => /^review:google-play:[A-Za-z0-9_-]{43}$/.test(sub);
 const REVIEW_SESSION_LIMIT = 2200;
-const REVIEW_PROVIDER = "review-groq";
+const PLAY_PROVIDER = "groq";
 const REVIEW_SECONDS = 3600;
 const REVIEW_URL = "https://api.groq.com/openai/v1/chat/completions";
-type ReviewConfig = { codeDigest: Buffer; providerKey: string; model: string };
+type GroqConfig = { providerKey: string; model: string };
+type ReviewConfig = GroqConfig & { codeDigest: Buffer };
+const validGroq = (c: GroqConfig) =>
+  /^gsk_[A-Za-z0-9_-]{16,200}$/.test(c.providerKey) && /^[A-Za-z0-9][A-Za-z0-9._/-]{1,127}$/.test(c.model);
 const ownKeys = {
   deepseek: { label: "DeepSeek", defaultModel: "deepseek-chat", origin: "https://api.deepseek.com/v1/chat/completions" },
   kimi: { label: "Kimi", defaultModel: "kimi-k3.1-pro", origin: "https://api.moonshot.ai/v1/chat/completions" },
@@ -40,45 +43,49 @@ const deps: Dependencies = {
   },
   modelFetch: (...args) => fetch(...args),
 };
-const trusted = new WeakMap<Request, { id: string; name: string }>();
+
 export function playMode() {
   const mode = process.env.APEX_AUTH_MODE;
   if (mode && mode !== "legacy" && mode !== "google-play") throw Error("Unknown APEX_AUTH_MODE");
   return mode === "google-play";
 }
+const trusted = new WeakMap<Request, { id:string; name:string }>();
 export const ownerFromPlay = (req: Request) => trusted.get(req) ?? null;
 const digest = (str: string) => createHash("sha256").update(str).digest("hex");
 const randomValue = () => randomBytes(32).toString("base64url");
 const bearer = /^Bearer (apxplay1\.[A-Za-z0-9_-]{43})$/i;
 function err(res: Response, status: number, code: string) { return res.status(status).json({ error: code, code }); }
 function presentation(p: Principal) {
-  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: true } };
+  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: p.owner, groqText: true } };
 }
-function isProvider(value: string): value is Provider { return Object.hasOwn(ownKeys, value); }
 
 // Nothing unlocked by an unverified email. Include owner subject in current configuration
 // check as well as the original verified evidence carried by the session.
-export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; key: Buffer; googleClientId: string; ownerSub: string; ownerBootstrap?: boolean; review?: ReviewConfig }, use: Dependencies = deps) {
-  if ((!config.store && (!config.dbPath || !isAbsolute(config.dbPath))) || config.key.length !== 32 ||
+export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; key?: Buffer; publicGroq?: GroqConfig; googleClientId: string; ownerSub: string; ownerBootstrap?: boolean; review?: ReviewConfig }, use: Dependencies = deps) {
+  if ((!config.store && (!config.dbPath || !isAbsolute(config.dbPath))) ||
       !/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.googleClientId) ||
       (config.ownerBootstrap ? config.ownerSub !== "" : !/^[A-Za-z0-9_-]{6,255}$/.test(config.ownerSub))) throw Error("APEX Play identity configuration incomplete");
   const store = config.store ?? sqlitePlayStore(config.dbPath!);
-  const key = config.key;
   const ownerLifecycle=use.ownerLifecycle??defaultOwnerLifecycle;
   const review = config.review;
-  if(review && (review.codeDigest.length!==32 || !/^gsk_[A-Za-z0-9_-]{16,200}$/.test(review.providerKey) ||
-    !/^[A-Za-z0-9][A-Za-z0-9._/-]{1,127}$/.test(review.model))) throw Error("APEX Play review configuration incomplete");
+  const publicGroq = config.publicGroq;
+  if (review && (review.codeDigest.length !== 32 || !validGroq(review))) throw Error("APEX Play review configuration incomplete");
+  if (publicGroq && !validGroq(publicGroq)) throw Error("APEX Play public Groq configuration incomplete");
+  if (review && publicGroq && (review.providerKey === publicGroq.providerKey || review.model !== publicGroq.model))
+    throw Error("APEX Play public and review require distinct keys and identical models");
+  const key = config.key;
+  const isProvider = (value:string): value is Provider => Object.hasOwn(ownKeys,value);
   function aad(sub: string, provider: Provider) { return Buffer.from(JSON.stringify(["apex-play-byok-v1", ISSUER, sub, provider])); }
   function seal(value: string, sub: string, provider: Provider) {
     const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const cipher = createCipheriv("aes-256-gcm", key!, iv);
     cipher.setAAD(aad(sub, provider));
     const body = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
     return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
   }
   function open(value: string, sub: string, provider: Provider) {
     const b = Buffer.from(value, "base64url");
-    const decipher = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12));
+    const decipher = createDecipheriv("aes-256-gcm", key!, b.subarray(0, 12));
     decipher.setAAD(aad(sub, provider));
     decipher.setAuthTag(b.subarray(12, 28));
     return Buffer.concat([decipher.update(b.subarray(28)), decipher.final()]).toString("utf8");
@@ -88,17 +95,36 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.get("/health", (_req, res) => res.json({ ok: true, service: "APEX Play" }));
   const json = express.json({ limit: "96kb" });
   const now = () => Math.floor(Date.now() / 1000);
-  // Review code grants distinct synthetic identities per login, never a shared key store.
-  // Keep any optional BYOK ciphertext in memory only, until expiry, logout or deletion.
+  // Review code grants distinct short-lived synthetic identities per login.
   type Caller = Principal & {hash:string; expires:number};
-  const reviewSessions = new Map<string,{account:Caller; keys:Map<Provider,string>}>();
+  const reviewSessions = new Map<string,Caller>();
   const pruneReviewSessions = () => {
     const time = now();
-    for (const [hash,row] of reviewSessions) if (row.account.expires <= time) reviewSessions.delete(hash);
+    for (const [hash,row] of reviewSessions) if (row.expires <= time) reviewSessions.delete(hash);
   };
   const reviewSweep = review ? setInterval(pruneReviewSessions, 30000).unref() : undefined;
-  const reviewKeySet = (a: Caller) => isReviewSubject(a.sub) && a.expires > now() ?
-    reviewSessions.get(a.hash)?.keys : undefined;
+  const tickets = new Map<string,{hash:string; account:string; text:string; expires:number}>();
+  const reviewOperations=new Map<string,Promise<unknown>>();
+  async function withReviewLock<T>(hash:string, work:()=>Promise<T>) {
+    const run=(reviewOperations.get(hash)??Promise.resolve()).catch(()=>{}).then(work);
+    reviewOperations.set(hash,run);
+    try {return await run;} finally {if(reviewOperations.get(hash)===run)reviewOperations.delete(hash);}
+  }
+  function forgetTickets(field:"hash"|"account", value:string) {
+    for(const [id,row] of tickets)if(row[field]===value)tickets.delete(id);
+  }
+  function issueReportTicket(caller:Caller,text:string) {
+    if (!store.submitReport) return undefined;
+    for (const [id,ticket] of tickets) if(ticket.expires<=now())tickets.delete(id);
+    if(tickets.size>=400)tickets.delete(tickets.keys().next().value!);
+    const id=randomValue();
+    tickets.set(id,{hash:caller.hash,account:playReportAccountKey(caller.sub),text:text.slice(0,1600),expires:now()+1800});
+    return id;
+  }
+  const reportSweep=setInterval(()=>{
+    for(const [id,ticket] of tickets)if(ticket.expires<=now())tickets.delete(id);
+  },30_000).unref();
+  const retentionSweep=store.purgeReports ? setInterval(()=>{void store.purgeReports!(now()).catch(()=>{});},6*3_600_000).unref() : undefined;
   const route = (handler: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
     (req: Request, res: Response, next: NextFunction) => { void handler(req,res,next).catch(next); };
   function sessionHash(req: Request) {
@@ -110,7 +136,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     if (!hash) return null;
     const reviewer = reviewSessions.get(hash);
     if (reviewer) {
-      if (reviewer.account.expires > now()) return reviewer.account;
+      if (reviewer.expires > now()) return reviewer;
       reviewSessions.delete(hash);
       return null;
     }
@@ -165,7 +191,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       if(reviewSessions.size >= REVIEW_SESSION_LIMIT)return err(res,503,"review_unavailable");
       const opaque="apxplay1."+randomValue(), hash=digest(opaque);
       const row={sub:REVIEW_SUB_PREFIX+randomValue(),owner:false,displayName:"Play Review",expires:now()+REVIEW_SECONDS,hash};
-      reviewSessions.set(hash,{account:row,keys:new Map()});
+      reviewSessions.set(hash,row);
       return res.json({token:opaque,expiresIn:REVIEW_SECONDS,...presentation(row)});
     }));
   r.post("/play/auth/review/delete-account",
@@ -178,8 +204,14 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       if(!isReviewSubject(a.sub) || a.owner)return err(res,403,"review_account_required");
       if(req.body?.confirm!==true)return err(res,400,"confirmation_required");
       if(!validReviewCode(req.body?.code))return err(res,401,"review_code_invalid");
-      if(!reviewSessions.delete(a.hash))return err(res,401,"play_auth_required");
-      return res.json({ok:true});
+      return withReviewLock(a.hash,async()=>{
+        if(!reviewSessions.has(a.hash))return err(res,401,"play_auth_required");
+        const id=playReportAccountKey(a.sub);
+        await store.purgeReports?.(now(),id);
+        reviewSessions.delete(a.hash);
+        forgetTickets("account",id);
+        return res.json({ok:true});
+      });
     }));
   r.get("/play/auth/me", route(async (req, res) => {
     const a=await find(req);
@@ -188,8 +220,9 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.post("/play/auth/logout", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
-    if(isReviewSubject(a.sub)) reviewSessions.delete(a.hash);
+    if(isReviewSubject(a.sub)) await withReviewLock(a.hash,async()=>{reviewSessions.delete(a.hash);});
     else await store.logout(a.hash);
+    forgetTickets("hash",a.hash);
     return res.json({ok:true});
   }));
   r.post("/play/auth/delete-account", rateLimit({name:"play-delete-account",windowMs:60000,max:5}), json, route(async (req,res)=>{
@@ -203,6 +236,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     }
     if(c.sub!==config.ownerSub) {
       if(!await store.deleteAccount(digest(c.nonce),c.sub,now()))return err(res,401,"google_challenge_invalid");
+      forgetTickets("account",playReportAccountKey(c.sub));
       return res.json({ok:true});
     }
     if(!ownerLifecycle.enabled())return err(res,503,"owner_erase_unavailable");
@@ -214,6 +248,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       }
       // Stop the entire process, including background workers. The replacement process
       // must remove local data before any writer (including the SQLite import) can start.
+      forgetTickets("account",playReportAccountKey(c.sub));
       res.once("finish",()=>ownerLifecycle.restart());
       res.once("close",()=>ownerLifecycle.restart());
       return res.status(202).json({ok:true,deletionPending:true});
@@ -223,87 +258,124 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       throw e;
     }
   }));
+  const groqFor = (principal: Principal) => isReviewSubject(principal.sub) ? review : publicGroq;
   r.get("/play/providers", route(async (req, res) => {
-    const a=await find(req);
-    if(!a)return err(res,401,"play_auth_required");
-    const isReview = isReviewSubject(a.sub);
-    const stored = isReview ? Array.from(reviewKeySet(a)?.keys() ?? []) : await store.providers(a.sub);
-    const providers: {id:string;label:string;defaultModel:string;configured:boolean}[] = Object.entries(ownKeys).map(([id, item]) => ({ id, label: item.label, defaultModel: item.defaultModel, configured: stored.includes(id as Provider) }));
-    if(isReview) providers.unshift({id:REVIEW_PROVIDER,label:"Groq · Play Review",defaultModel:review!.model,configured:true});
-    res.json({ providers });
+    const caller = await find(req);
+    if (!caller) return err(res,401,"play_auth_required");
+    const groq = groqFor(caller);
+    const providers: {id:string;label:string;defaultModel:string;configured:boolean}[] =
+      groq ? [{id:PLAY_PROVIDER,label:"Groq",defaultModel:groq.model,configured:true}] : [];
+    if (caller.owner && key?.length===32) {
+      const stored=await store.providers(caller.sub);
+      providers.push(...Object.entries(ownKeys).map(([id,item])=>({id,label:item.label,defaultModel:item.defaultModel,configured:stored.includes(id as Provider)})));
+    }
+    return res.json({providers});
   }));
-  r.put("/play/providers/:id", json, route(async (req, res) => {
-    const a=await find(req);
-    if(!a)return err(res,401,"play_auth_required");
-    const id=String(req.params.id),value=req.body?.apiKey;
-    if(isReviewSubject(a.sub) && id===REVIEW_PROVIDER)return err(res,403,"review_provider_read_only");
+  // BYOK stays in the verified private-owner workspace. Public and review accounts
+  // cannot register, modify, delete or use provider credentials.
+  r.put("/play/providers/:id", json, route(async(req,res)=>{
+    const caller=await find(req);
+    if(!caller)return err(res,401,"play_auth_required");
+    if(!caller.owner || key?.length!==32)return err(res,404,"unavailable_in_play");
+    const id=String(req.params.id), value=req.body?.apiKey;
     if(!isProvider(id)||typeof value!=="string"||!/^[!-~]{8,512}$/.test(value))return err(res,400,"invalid_provider_key");
-    if(isReviewSubject(a.sub)) {
-      const keys = reviewKeySet(a);
-      if(!keys)return err(res,401,"play_auth_required");
-      keys.set(id,seal(value,a.sub,id));
-      return res.json({ok:true});
-    }
-    if(!await store.setProvider(a.hash,a.sub,id,seal(value,a.sub,id),now()))return err(res,401,"play_auth_required");
+    if(!await store.setProvider(caller.hash,caller.sub,id,seal(value,caller.sub,id),now()))return err(res,401,"play_auth_required");
     return res.json({ok:true});
   }));
-  r.delete("/play/providers/:id", route(async (req, res) => {
-    const a=await find(req);
-    if(!a)return err(res,401,"play_auth_required");
+  r.delete("/play/providers/:id", route(async(req,res)=>{
+    const caller=await find(req);
+    if(!caller)return err(res,401,"play_auth_required");
+    if(!caller.owner || key?.length!==32)return err(res,404,"unavailable_in_play");
     const id=String(req.params.id);
-    if(isReviewSubject(a.sub) && id===REVIEW_PROVIDER)return err(res,403,"review_provider_read_only");
     if(!isProvider(id))return err(res,400,"invalid_provider");
-    if(isReviewSubject(a.sub)) {
-      const keys = reviewKeySet(a);
-      if(!keys)return err(res,401,"play_auth_required");
-      keys.delete(id);
-      return res.json({ok:true});
-    }
-    if(!await store.setProvider(a.hash,a.sub,id,null,now()))return err(res,401,"play_auth_required");
+    if(!await store.setProvider(caller.hash,caller.sub,id,null,now()))return err(res,401,"play_auth_required");
     return res.json({ok:true});
   }));
-  const reviewBudget=rateLimit({name:"play-review-model",windowMs:3600000,max:12,key:()=>"review"});
-  const chatCaller=new WeakMap<Request,Caller>();
-  r.post("/play/chat", rateLimit({name:"play-chat-ip",windowMs:60000,max:90}),
+  const callers = new WeakMap<Request, Caller>();
+  const budget = (name:string, windowMs:number, max:number, key:(req:Request)=>string) => rateLimit({name,windowMs,max,key});
+  const hourlyPerAccount = budget("play-groq-account",3_600_000,6,req=>callers.get(req)!.sub);
+  const publicMinute = budget("play-public-minute",60_000,4,()=>"public");
+  const publicDay = budget("play-public-daily",86_400_000,48,()=>"public");
+  const reviewHour = budget("play-review-hourly",3_600_000,12,()=>"review");
+  const reviewDay = budget("play-review-daily",86_400_000,48,()=>"review");
+  const ownerMinute = budget("play-owner-byok",60_000,25,req=>callers.get(req)!.sub);
+  r.post("/play/chat", rateLimit({name:"play-chat-ip",windowMs:60_000,max:30}),
     route(async (req,res,next)=>{
+      const caller = await find(req);
+      if (!caller) return err(res,401,"play_auth_required");
+      callers.set(req,caller);
+      return next();
+    }), json, (req,res,next)=>{
+      const id = req.body?.provider, a=callers.get(req)!;
+      const own = id !== PLAY_PROVIDER;
+      if (own && (!a.owner || key?.length!==32 || typeof id!=="string" || !isProvider(id))) return err(res,400,"invalid_chat");
+      const list = req.body?.messages;
+      if (!Array.isArray(list) || list.length === 0 || list.length > 20 ||
+          list.some(x => x == null || !["user","assistant"].includes(x.role) || typeof x.content !== "string" ||
+            !x.content.trim() || x.content.length > (own?8_000:4_000))) return err(res,400,"invalid_chat");
+      if (new TextEncoder().encode(JSON.stringify(list)).length > (own?64_000:8_000)) return err(res,413,"chat_too_large");
+      return next();
+    }, (req,res,next)=> {
+      if(req.body.provider!==PLAY_PROVIDER)return ownerMinute(req,res,next);
+      return hourlyPerAccount(req,res,()=>{
+      if (isReviewSubject(callers.get(req)!.sub))
+        return reviewHour(req,res,()=>reviewDay(req,res,next));
+      return publicMinute(req,res,()=>publicDay(req,res,next));
+      });
+    }, route(async (req,res)=>{
+      const caller = callers.get(req)!;
+      if (isReviewSubject(caller.sub) && (!reviewSessions.has(caller.hash) || caller.expires <= now()))
+        return err(res,401,"play_auth_required");
+      const id = String(req.body.provider);
+      const groq = groqFor(caller);
+      const provider = id===PLAY_PROVIDER ? undefined : isProvider(id) ? id : undefined;
+      if(id===PLAY_PROVIDER && !groq)return err(res,503,"groq_not_configured");
+      if(provider && (!caller.owner || key?.length!==32))return err(res,403,"owner_only");
+      const sealed=provider ? await store.provider(caller.sub,provider) : undefined;
+      if(provider && !sealed)return err(res,409,"add_provider_key");
+      try {
+        const messages = req.body.messages.map((x:{role:string;content:string})=>({role:x.role,content:x.content}));
+        const apiKey=provider ? open(sealed!,caller.sub,provider) : groq!.providerKey;
+        const model=provider ? ownKeys[provider].defaultModel : groq!.model;
+        const result = await use.modelFetch(provider ? ownKeys[provider].origin : REVIEW_URL,{method:"POST",redirect:"error",signal:AbortSignal.timeout(50_000),
+          headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},
+          body:JSON.stringify({model,messages,max_tokens:provider?2048:256,stream:false})});
+        if (!result.ok) return err(res,result.status===429?429:502,"groq_provider_rejected");
+        const payload = await result.json() as {choices?:{message?:{content?:unknown}}[]};
+        const text = payload.choices?.[0]?.message?.content;
+        if (typeof text !== "string" || !text.trim()) return err(res,502,"groq_provider_invalid_response");
+        const stillActive=isReviewSubject(caller.sub) ? reviewSessions.has(caller.hash) && caller.expires>now()
+          : Boolean(await store.find(caller.hash,now()).catch(()=>null));
+        return res.json({text,provider:id,reportId:stillActive ? issueReportTicket(caller,text) : undefined});
+      } catch { return err(res,502,"groq_provider_unavailable"); }
+    }));
+  const reporting = new WeakMap<Request,Caller>();
+  r.post("/play/report", rateLimit({name:"play-report-ip",windowMs:60_000,max:8}),json,
+    route(async(req,res,next)=>{
       const a=await find(req);
       if(!a)return err(res,401,"play_auth_required");
-      chatCaller.set(req,a);next();
-    }),
-    rateLimit({name:"play-byok-chat",windowMs:60000,max:25,key:req=>chatCaller.get(req)?.sub??req.ip??"unknown"}),
-    json, (req,res,next)=>{
-      if(req.body?.provider!==REVIEW_PROVIDER || !isReviewSubject(chatCaller.get(req)?.sub ?? ""))return next();
-      return reviewBudget(req,res,next);
-    },
-    route(async (req,res)=>{
-    const a=chatCaller.get(req);
-    if(!a)return err(res,401,"play_auth_required");
-    const id = req.body?.provider;
-    const list = req.body?.messages;
-    const isReview = isReviewSubject(a.sub);
-    const useReviewModel = isReview && id===REVIEW_PROVIDER;
-    if (typeof id !== "string" || (!useReviewModel && !isProvider(id)) || !Array.isArray(list) || list.length === 0 || list.length > 20 ||
-        list.some(x => x == null || !["user", "assistant"].includes(x.role) || typeof x.content !== "string" || !x.content.trim() || x.content.length > 8000))
-      return err(res, 400, "invalid_chat");
-    if (new TextEncoder().encode(JSON.stringify(list)).length > 64_000) return err(res, 413, "chat_too_large");
-    if(isReview && !reviewKeySet(a))return err(res,401,"play_auth_required");
-    const normalProvider = !useReviewModel && isProvider(id) ? id : undefined;
-    const sealed=normalProvider ? (isReview ? reviewKeySet(a)?.get(normalProvider) : await store.provider(a.sub,normalProvider)) : undefined;
-    if(normalProvider && !sealed)return err(res,409,"add_provider_key");
-    try {
-      const item = useReviewModel ? {origin:REVIEW_URL, defaultModel:review!.model} : ownKeys[normalProvider!];
-      const providerKey = useReviewModel ? review!.providerKey : open(sealed!, a.sub, normalProvider!);
-      const messages = list.map(x => ({ role: x.role, content: x.content }));
-      const result = await use.modelFetch(item.origin, { method: "POST", redirect: "error", signal: AbortSignal.timeout(50000),
-        headers: { Authorization: "Bearer " + providerKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: item.defaultModel, messages, max_tokens: useReviewModel ? 256 : 2048, stream: false }) });
-      if (!result.ok) return err(res, 502, "byok_provider_rejected");
-      const read = await result.json() as { choices?: { message?: { content?: unknown } }[] };
-      const out = read.choices?.[0]?.message?.content;
-      if (typeof out !== "string" || !out.trim()) return err(res, 502, "byok_provider_invalid_response");
-      return res.json({ text: out, provider: id });
-    } catch { return err(res, 502, "byok_provider_unavailable"); }
-  }));
+      const id=req.body?.reportId;
+      const ticket=typeof id==="string"&&/^[A-Za-z0-9_-]{43}$/.test(id) ? tickets.get(id) : undefined;
+      if(!ticket || ticket.expires<=now() || ticket.hash!==a.hash)return err(res,404,"report_unavailable");
+      if(req.body?.confirm !== true)return err(res,400,"confirmation_required");
+      reporting.set(req,a);
+      return next();
+    }),rateLimit({name:"play-report-account",windowMs:3_600_000,max:4,key:req=>reporting.get(req)!.sub}),
+    rateLimit({name:"play-report-global",windowMs:3_600_000,max:40,key:()=>"all"}),
+    route(async(req,res)=>{
+      const a=reporting.get(req)!, id=String(req.body.reportId);
+      const save=async()=>{
+        const reviewer=isReviewSubject(a.sub);
+        if(reviewer && (!reviewSessions.has(a.hash)||a.expires<=now()))return err(res,401,"play_auth_required");
+        const ticket=tickets.get(id);
+        if(!ticket || ticket.hash!==a.hash || ticket.expires<=now())return err(res,404,"report_unavailable");
+        if(!store.submitReport || !await store.submitReport({id,account:ticket.account,text:ticket.text,at:now()},reviewer ? undefined : a.hash))
+          return err(res,503,"report_queue_unavailable");
+        tickets.delete(id);
+        return res.json({ok:true});
+      };
+      return isReviewSubject(a.sub) ? withReviewLock(a.hash,save) : save();
+    }));
   // Allow a narrow authenticated bridge for the existing private owner client. The
   // public Play router never accepts legacy device bearer tokens, basic auth, or API keys.
   r.use(route(async (req, res, next) => {
@@ -321,7 +393,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     if(e?.type==="entity.too.large")return err(res,413,"invalid_play_request");
     return err(res,503,"play_account_store_unavailable");
   });
-  return { router: r, close: () => { if(reviewSweep)clearInterval(reviewSweep); reviewSessions.clear(); store.close(); } };
+  return { router: r, close: () => { if(reviewSweep)clearInterval(reviewSweep); clearInterval(reportSweep); if(retentionSweep)clearInterval(retentionSweep); tickets.clear(); reviewSessions.clear(); store.close(); } };
 }
 
 export function playRouterFromEnv() {
@@ -329,7 +401,6 @@ export function playRouterFromEnv() {
   if (dbPath && process.env.DATABASE_PATH && resolve(dbPath) === resolve(process.env.DATABASE_PATH)) {
     throw Error("Play account storage must not be the legacy database");
   }
-  const key = Buffer.from(process.env.APEX_PLAY_BYOK_KEY_B64?.trim() || "", "base64");
   const storage = process.env.APEX_PLAY_STORAGE?.trim();
   if(storage && storage !== "firestore" && storage !== "sqlite") throw Error("Unknown APEX Play storage");
   if(process.env.NODE_ENV==="production" && storage!=="firestore") throw Error("Production APEX Play requires durable Firestore storage");
@@ -340,6 +411,11 @@ export function playRouterFromEnv() {
   const review = reviewEnabled ? { codeDigest: Buffer.from(reviewHash,"hex"),
     providerKey: process.env.APEX_PLAY_REVIEW_GROQ_KEY?.trim() || "",
     model: process.env.APEX_PLAY_REVIEW_GROQ_MODEL?.trim() || "" } : undefined;
-  return createPlayAccess({ dbPath, store, key, review, googleClientId: process.env.APEX_PLAY_GOOGLE_CLIENT_ID?.trim() || "",
+  const publicKey = process.env.APEX_PLAY_PUBLIC_GROQ_API_KEY?.trim() || "";
+  const publicModel = process.env.APEX_PLAY_PUBLIC_GROQ_MODEL?.trim() || "";
+  const publicGroq = publicKey || publicModel ? {providerKey:publicKey,model:publicModel} : undefined;
+  if (process.env.NODE_ENV === "production" && !publicGroq) throw Error("APEX Play public Groq configuration required");
+  const key = Buffer.from(process.env.APEX_PLAY_BYOK_KEY_B64?.trim() || "", "base64");
+  return createPlayAccess({ dbPath, store, key, publicGroq, review, googleClientId: process.env.APEX_PLAY_GOOGLE_CLIENT_ID?.trim() || "",
     ownerBootstrap: process.env.APEX_PLAY_OWNER_BOOTSTRAP === "true", ownerSub: process.env.APEX_PLAY_OWNER_SUB?.trim() || "" }).router;
 }

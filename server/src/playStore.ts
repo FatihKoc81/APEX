@@ -7,6 +7,10 @@ export type Purpose = "signin" | "delete";
 export type Provider = "deepseek" | "kimi";
 export type Principal = { sub: string; owner: boolean; displayName?: string };
 export type Session = Principal & { expires: number };
+export type PlayReport = {id:string; account:string; text:string; at:number};
+const REPORT_LIMIT = 80;
+const REPORT_TTL = 30 * 86_400;
+const activeReports = (reports:PlayReport[], now:number) => reports.filter(r=>r.at > now - REPORT_TTL);
 export interface PlayStore {
   issue(nonceHash: string, expires: number, purpose: Purpose, now: number): Promise<void>;
   signIn(nonceHash: string, now: number, hash: string, session: Session): Promise<boolean>;
@@ -16,6 +20,8 @@ export interface PlayStore {
   setProvider(sessionHash: string, sub: string, id: Provider, value: string | null, now: number): Promise<boolean>;
   provider(sub: string, id: Provider): Promise<string | null>;
   deleteAccount(nonceHash: string, sub: string, now: number, eraseOwner?: boolean): Promise<boolean>;
+  submitReport?(row:PlayReport, sid?:string): Promise<boolean>;
+  purgeReports?(now:number, account?:string): Promise<void>;
   ownerErasePending?(): Promise<boolean>;
   finishOwnerErase?(): Promise<void>;
   close(): void;
@@ -27,6 +33,7 @@ export function sqlitePlayStore(path: string): PlayStore {
   db.exec(`
     CREATE TABLE IF NOT EXISTS play_challenges (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, purpose TEXT NOT NULL DEFAULT 'signin');
     CREATE TABLE IF NOT EXISTS play_sessions (hash TEXT PRIMARY KEY, sub TEXT NOT NULL, owner_claim INTEGER NOT NULL, expires INTEGER NOT NULL, display_name TEXT);
+    CREATE TABLE IF NOT EXISTS play_content_reports (id TEXT PRIMARY KEY, account TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS play_provider_keys (sub TEXT NOT NULL, provider TEXT NOT NULL, sealed TEXT NOT NULL, PRIMARY KEY(sub,provider));
   `);
   const cols = (t: string) => (db.pragma("table_info("+t+")") as {name:string}[]).map(x=>x.name);
@@ -55,10 +62,20 @@ export function sqlitePlayStore(path: string): PlayStore {
       return true;
     })(); },
     async provider(sub,id){ return (db.prepare("SELECT sealed FROM play_provider_keys WHERE sub=? AND provider=?").get(sub,id) as {sealed:string}|undefined)?.sealed??null; },
+    async submitReport(row,sid){ return db.transaction(()=>{
+      if(sid && accountKey(find(sid,row.at)?.sub ?? "") !== row.account)return false;
+      db.prepare("DELETE FROM play_content_reports WHERE at<=?").run(row.at-REPORT_TTL);
+      if(db.prepare("SELECT id FROM play_content_reports WHERE id=?").get(row.id))return true;
+      if((db.prepare("SELECT COUNT(*) AS n FROM play_content_reports").get() as {n:number}).n>=REPORT_LIMIT)return false;
+      db.prepare("INSERT INTO play_content_reports(id,account,text,at) VALUES (?,?,?,?)").run(row.id,row.account,row.text,row.at);
+      return true;
+    })(); },
+    async purgeReports(now,account){db.prepare("DELETE FROM play_content_reports WHERE at<=? OR account=?").run(now-REPORT_TTL,account??"");},
     async deleteAccount(nonce,sub,now){ return db.transaction(()=>{
       if(!consume(nonce,now,"delete"))return false;
       db.prepare("DELETE FROM play_provider_keys WHERE sub=?").run(sub);
       db.prepare("DELETE FROM play_sessions WHERE sub=?").run(sub);
+      db.prepare("DELETE FROM play_content_reports WHERE account=?").run(accountKey(sub));
       return true;
     })(); },
     close(){ db.close(); },
@@ -87,7 +104,7 @@ export function restFirestore(options: { project: string; accessToken: () => Pro
   const db = "projects/" + options.project + "/databases/(default)";
   const base = "https://firestore.googleapis.com/v1/" + db + "/documents";
   const path = (p: string) => {
-    if (p !== ownerEraseMarker && !/^apexPlay(?:Challenges|Accounts|Sessions)\/[0-9a-f]{64}$/.test(p)) throw Error("Invalid APEX Play storage document");
+    if ((p !== "apexPlayMaintenance/owner-erase-v1" && p !== "apexPlayModeration/content-reports-v1") && !/^apexPlay(?:Challenges|Accounts|Sessions)\/[0-9a-f]{64}$/.test(p)) throw Error("Invalid APEX Play storage document");
     return p;
   };
   async function request<T>(suffix: string, method="GET", data?: object): Promise<T|null> {
@@ -157,6 +174,8 @@ type Pointer = { account:string };
 const doc=(c:string,h:string)=>"apexPlay"+c+"/"+h;
 const accountKey=(sub:string)=>createHash("sha256").update("https://accounts.google.com:"+sub).digest("hex");
 const MAX_SESSIONS=24;
+export const playReportAccountKey=accountKey;
+const reportInbox=doc("Moderation","content-reports-v1");
 const ownerEraseMarker=doc("Maintenance","owner-erase-v1");
 
 export function firestorePlayStore(db: FirestoreTransport): PlayStore {
@@ -206,11 +225,34 @@ export function firestorePlayStore(db: FirestoreTransport): PlayStore {
       if(value===null)delete a.keys[id];else a.keys[id]=value;
       tx.set(acc(key),a);return true;
     });},
+    async submitReport(row,sid){return db.transaction(async tx=>{
+      if(sid) {
+        const a=await tx.get<Account>(acc(row.account));
+        if(!a || a.sessions[sid]?.expires<=row.at || !a.sessions[sid])return false;
+      }
+      const queue=activeReports((await tx.get<{reports:PlayReport[]}>(reportInbox))?.reports??[],row.at);
+      if(queue.some(r=>r.id===row.id))return true;
+      if(queue.length>=REPORT_LIMIT)return false;
+      tx.set(reportInbox,{reports:[...queue,row]});
+      return true;
+    });},
+    async purgeReports(now,account){await db.transaction(async tx=>{
+      const current=await tx.get<{reports:PlayReport[]}>(reportInbox);
+      if(!current)return;
+      const reports=activeReports(current.reports,now).filter(r=>r.account!==account);
+      if(reports.length===current.reports.length)return;
+      if(reports.length)tx.set(reportInbox,{reports}); else tx.remove(reportInbox);
+    });},
     async deleteAccount(h,sub,now,eraseOwner=false){return db.transaction(async tx=>{
       const c=await tx.get<Challenge>(nonce(h));
       if(!valid(c,now,"delete"))return false;
       const id=accountKey(sub), a=await tx.get<Account>(acc(id));
       if(a&&a.sub!==sub)throw Error("Account storage mismatch");
+      const queue=await tx.get<{reports:PlayReport[]}>(reportInbox);
+      if(queue) {
+        const remaining=activeReports(queue.reports,now).filter(r=>r.account!==id);
+        if(remaining.length)tx.set(reportInbox,{reports:remaining}); else tx.remove(reportInbox);
+      }
       for(const sid of Object.keys(a?.sessions??{}))tx.remove(sess(sid));
       tx.remove(acc(id));tx.remove(nonce(h));
       if(eraseOwner)tx.set(ownerEraseMarker,{pending:true});

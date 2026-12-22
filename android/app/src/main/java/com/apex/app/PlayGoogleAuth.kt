@@ -36,7 +36,7 @@ internal fun playAccess(role: String, legacyOwner: Boolean, memberChat: Boolean)
     else -> PlayAccess.DENIED
 }
 
-internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false) {
+internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false) {
     fun active(now: Long = System.currentTimeMillis()): Boolean = expiresAt > now
 }
 
@@ -83,7 +83,7 @@ internal object PlaySessionStore {
             val cipher = Cipher.getInstance(MODE)
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key(false)), GCMParameterSpec(128, bytes, 0, IV_BYTES))
             val json = JSONObject(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8))
-            PlaySession(json.getString("token"), json.getLong("expiresAt"), PlayAccess.valueOf(json.getString("access")), json.optString("displayName").takeIf { it.isNotBlank() }, json.optBoolean("review"))
+            PlaySession(json.getString("token"), json.getLong("expiresAt"), PlayAccess.valueOf(json.getString("access")), json.optString("displayName").takeIf { it.isNotBlank() }, json.optBoolean("review"), json.optBoolean("reviewVision"))
                 .takeIf { it.token.isNotBlank() && it.active() && it.access != PlayAccess.DENIED }
         }.getOrNull().also { if (it == null) clear(context) }
     }
@@ -92,7 +92,7 @@ internal object PlaySessionStore {
         val cipher = Cipher.getInstance(MODE)
         cipher.init(Cipher.ENCRYPT_MODE, checkNotNull(key(true)))
         require(cipher.iv.size == IV_BYTES)
-        val json = JSONObject().put("token", session.token).put("expiresAt", session.expiresAt).put("access", session.access.name).put("displayName", session.displayName.orEmpty()).put("review", session.review)
+        val json = JSONObject().put("token", session.token).put("expiresAt", session.expiresAt).put("access", session.access.name).put("displayName", session.displayName.orEmpty()).put("review", session.review).put("reviewVision", session.reviewVision)
         val value = Base64.encodeToString(cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, value).commit()
     }.getOrDefault(false)
@@ -169,7 +169,8 @@ internal object PlayAccountApi {
     private fun parseSession(data: JSONObject, expectReview: Boolean): PlaySession {
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
-        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"))
+        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"))
+        require(!session.reviewVision || (session.review && session.access == PlayAccess.MEMBER && session.token.startsWith("apxreview1.")))
         require(session.token.isNotBlank() && session.access != PlayAccess.DENIED)
         require(session.review == expectReview && (!session.review || session.access == PlayAccess.MEMBER))
         return session
@@ -177,7 +178,8 @@ internal object PlayAccountApi {
 
     suspend fun resume(session: PlaySession): PlaySession {
         val data = call("GET", "/play/auth/me", session.token)
-        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"))
+        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"))
+        require(!validated.reviewVision || (validated.review && validated.access == PlayAccess.MEMBER && validated.token.startsWith("apxreview1.")))
         require(validated.active() && validated.access != PlayAccess.DENIED)
         require(!validated.review || validated.access == PlayAccess.MEMBER)
         return validated

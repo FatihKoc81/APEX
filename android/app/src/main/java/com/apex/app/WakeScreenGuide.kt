@@ -22,17 +22,19 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Short, user-triggered, guidance-only conversation. It never opens an activity. */
-internal class WakeScreenGuide(private val context: Context, private val permitted: () -> Boolean) {
+internal class WakeScreenGuide(private val context: Context, private val reviewMode: () -> Boolean, private val permitted: () -> Boolean) {
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger()
     private var speech: SpeechRecognizer? = null // main thread only
     private var tts: TextToSpeech? = null // main thread only
     @Volatile private var voiceReady = false
+    @Volatile private var engineReady = false
     @Volatile private var request: Call? = null
 
     init {
         tts = TextToSpeech(context.applicationContext) { result ->
             if (result == TextToSpeech.SUCCESS) {
+                engineReady = true
                 val status = tts?.setLanguage(Locale.forLanguageTag("tr-TR"))
                 voiceReady = status != null && status >= TextToSpeech.LANG_AVAILABLE
             }
@@ -52,22 +54,23 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
 
     fun close() {
         cancel()
-        main.post { tts?.shutdown(); tts = null; voiceReady = false }
+        main.post { tts?.shutdown(); tts = null; voiceReady = false; engineReady = false }
     }
 
     private fun allowed(session: Int) = generation.get() == session && permitted()
 
     fun runSession() {
         val session = generation.get()
-        val prefs = context.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
-        val token = PlaySessionStore.ownerToken(context)
+        val reviewing = reviewMode()
+        val token = if (reviewing) ReviewVoiceScope.wakeSession()?.token.orEmpty() else PlaySessionStore.ownerToken(context)
         if (!allowed(session)) return
         if (token.isBlank()) { say(session, "Önce APEX’te bu cihazı yetkilendirmen gerekiyor."); return }
-        if (!say(session, "Dinliyorum efendim.")) return
+        if (!say(session, if (reviewing) "I am listening. Say capture screen to inspect the screen." else "Dinliyorum efendim.")) return
 
         val history = mutableListOf<Pair<String, String>>()
         // Continue the current APEX chat, not the archive. Only recent text is used.
-        runCatching {
+        if (!reviewing) runCatching {
+            val prefs = context.getSharedPreferences("apex_device_auth", Context.MODE_PRIVATE)
             val recent = JSONArray(prefs.getString("chat_history", "[]"))
             for (i in (recent.length() - 6).coerceAtLeast(0) until recent.length()) {
                 val note = recent.optJSONObject(i) ?: continue
@@ -85,36 +88,39 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
             if (!allowed(session)) return
             val spoken = listen(session)?.trim()?.take(1200) ?: return
             if (spoken.isBlank()) return
-            val command = screenGuideCommand(spoken)
+            val command = if (reviewing) reviewScreenGuideCommand(spoken) else screenGuideCommand(spoken)
             if (command == ScreenGuideCommand.STOP) return
             if (command == ScreenGuideCommand.CAPTURE) {
                 frame = null
                 projection = ScreenShare.service
-                if (projection == null) {
-                    say(session, "Ekranı göremiyorum. APEX menüsünden ekran paylaşımını başlatıp Android’de izin ver, sonra tekrar çek de.")
+                if (projection == null || (reviewing && ReviewVoiceScope.projectionSession()?.token != token)) {
+                    say(session, if (reviewing) "Start screen sharing in the menu and confirm Android permission, then say capture screen." else "Ekranı göremiyorum. APEX menüsünden ekran paylaşımını başlatıp Android’de izin ver, sonra tekrar çek de.")
                     return
                 }
-                frame = projection?.captureJpegBase64(freshOnly = true)
+                frame = projection?.captureJpegBase64(freshOnly = true)?.let { if (reviewing) boundedReviewImage(it) else it }
                 capturedAt = SystemClock.elapsedRealtime()
                 if (frame == null) {
-                    if (!say(session, "Bu ekranın görüntüsünü alamadım. Ekran korumalı olabilir. Uygunsa tekrar çek de.")) return
+                    if (!say(session, if (reviewing) "I could not capture this screen. It may be protected. Try another screen." else "Bu ekranın görüntüsünü alamadım. Ekran korumalı olabilir. Uygunsa tekrar çek de.")) return
                     return@repeat
                 }
             }
             val image = frame
             if (image == null || projection !== ScreenShare.service || SystemClock.elapsedRealtime() - capturedAt > 120_000) {
                 frame = null
-                if (!say(session, "Ekranı göndermem için çek de.")) return
+                if (!say(session, if (reviewing) "Say capture screen to send one screenshot." else "Ekranı göndermem için çek de.")) return
                 return@repeat
             }
             if (!allowed(session) || projection !== ScreenShare.service) return
-            val reply = runCatching { guide(session, token, history, spoken, image, command) }.getOrNull()
-            if (!allowed(session)) return
+            if (reviewing && ReviewVoiceScope.projectionSession()?.token != token) return
+            val reply = runCatching {
+                if (reviewing) reviewGuide(session, token, spoken, image) else guide(session, token, history, spoken, image, command)
+            }.getOrNull()
+            if (reviewing) frame = null  // each reviewer request needs a new explicit capture
+            if (!allowed(session) || (reviewing && ReviewVoiceScope.projectionSession()?.token != token)) return
             if (reply.isNullOrBlank()) {
-                if (!say(session, "Ekran için şu anda sunucudan yanıt alamadım.")) return
+                if (!say(session, if (reviewing) "The screen guide is unavailable right now." else "Ekran için şu anda sunucudan yanıt alamadım.")) return
             } else {
-                history.add("user" to spoken)
-                history.add("assistant" to reply)
+                if (!reviewing) { history.add("user" to spoken); history.add("assistant" to reply) }
                 if (!say(session, reply)) return
             }
         }
@@ -150,6 +156,53 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
         }
     }
 
+    private val reviewHttp = okhttp3.OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false)
+        .callTimeout(60, TimeUnit.SECONDS).build()
+
+    private fun reviewGuide(session: Int, token: String, spoken: String, image: String): String? {
+        if (!allowed(session) || ReviewVoiceScope.projectionSession()?.token != token) return null
+        val body = JSONObject().put("consent", true).put("image", image).put("spoken",
+            if (reviewScreenGuideCommand(spoken) == ScreenGuideCommand.CAPTURE)
+                "Briefly describe what is visible on the screen and which visible controls could help me." else spoken)
+        val call = reviewHttp.newCall(Request.Builder().url(PlayOrigin.url("/play/review/vision"))
+            .header("Authorization", "Bearer $token")
+            .post(body.toString().toRequestBody(JSON_TYPE)).build())
+        request = call
+        try {
+            if (!allowed(session) || ReviewVoiceScope.projectionSession()?.token != token) { call.cancel(); return null }
+            return call.execute().use { response ->
+                if (response.code == 401) ReviewVoiceScope.clear()
+                if (!response.isSuccessful || !allowed(session) || ReviewVoiceScope.projectionSession()?.token != token) null
+                else {
+                    val responseBody = JSONObject(response.body?.string().orEmpty())
+                    val text = responseBody.optString("reply").take(1200)
+                    ReviewVoiceScope.rememberReport(token, responseBody.optString("reportId").takeIf { it.isNotBlank() }, text)
+                    text
+                }
+            }
+        } finally { request = null }
+    }
+
+    private fun boundedReviewImage(raw: String): String? {
+        if (raw.length <= 700_000) return raw
+        val decoded = android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(decoded, 0, decoded.size) ?: return null
+        try {
+            for (max in listOf(1280, 960, 640)) {
+                val scale = minOf(1f, max.toFloat() / maxOf(bitmap.width, bitmap.height))
+                val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap,
+                    maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
+                try {
+                    val output = java.io.ByteArrayOutputStream()
+                    if (scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, output) && output.size() <= 525_000)
+                        return android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP)
+                } finally { if (scaled !== bitmap) scaled.recycle() }
+            }
+            return null
+        } finally { bitmap.recycle() }
+    }
+
     private fun listen(session: Int): String? {
         val done = CountDownLatch(1)
         var text: String? = null
@@ -177,7 +230,7 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
                 recognizer.setRecognitionListener(listener)
                 recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (reviewMode()) "en-US" else "tr-TR")
                     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
             }.onFailure { done.countDown() }
         }
@@ -190,15 +243,17 @@ internal class WakeScreenGuide(private val context: Context, private val permitt
 
     private fun say(session: Int, text: String): Boolean {
         val deadline = SystemClock.elapsedRealtime() + 1500
-        while (!voiceReady && allowed(session) && SystemClock.elapsedRealtime() < deadline) {
+        fun ttsReady() = if (reviewMode()) engineReady else voiceReady
+        while (!ttsReady() && allowed(session) && SystemClock.elapsedRealtime() < deadline) {
             try { Thread.sleep(60) } catch (_: InterruptedException) { return false }
         }
-        if (!voiceReady || !allowed(session)) return false
+        if (!ttsReady() || !allowed(session)) return false
         val done = CountDownLatch(1)
         val id = "hey-apex-$session-${SystemClock.elapsedRealtime()}"
         main.post {
             val engine = tts
             if (engine == null || !allowed(session)) { done.countDown(); return@post }
+            if (reviewMode() && engine.setLanguage(Locale.US) < TextToSpeech.LANG_AVAILABLE) { done.countDown(); return@post }
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) { if (utteranceId == id) done.countDown() }

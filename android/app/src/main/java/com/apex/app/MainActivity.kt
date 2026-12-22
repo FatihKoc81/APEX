@@ -1062,12 +1062,17 @@ internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd
     // "Hey APEX" (owner 2026-12-04): drawer switch, pref hey_apex; the service is (re)started whenever APEX opens.
     var heyApex by remember { mutableStateOf(prefs.getBoolean("hey_apex", false)) }
     val heyState by WakeService.state.collectAsState()
+    val heyProgress by WakeService.modelProgress.collectAsState()
     fun heyStart() {
-        WakeService.start(activity)
-        toast(activity, "Hey APEX yalnız ekran açık ve kilit kaldırılmışken dinler.")
+        if (runCatching { WakeService.start(activity) }.isSuccess)
+            toast(activity, "Hey APEX yalnız ekran açık ve kilit kaldırılmışken dinler.")
+        else {
+            WakeService.state.value = "error"
+            toast(activity, "Hey APEX başlatılamadı. Uygulama açıkken tekrar dene.")
+        }
     }
-    val heyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        if (r[Manifest.permission.RECORD_AUDIO] == true) heyStart()
+    val heyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) heyStart()
         else { heyApex = false; prefs.edit().putBoolean("hey_apex", false).apply(); toast(activity, "Hey APEX için mikrofon izni gerekli") }
     }
     fun setHeyApex(on: Boolean) {
@@ -1581,7 +1586,10 @@ internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd
                             if (query.isEmpty()) {
                                 item(key = "m0h") {
                                     val heyLabel = if (!heyApex) "Hey APEX: kapalı" else when (heyState) {
-                                        "download" -> "Hey APEX: model indiriliyor…"; "error" -> "Hey APEX: hata (dokun, tekrar dene)"
+                                        "preparing" -> if (heyProgress > 0) "Hey APEX: model hazırlanıyor %$heyProgress" else "Hey APEX: model hazırlanıyor…"
+                                        "error" -> "Hey APEX: hata (dokun, tekrar dene)"
+                                        "listening" -> "Hey APEX: dinliyor"
+                                        "screen_paused", "paused" -> "Hey APEX: beklemede"
                                         else -> "Hey APEX: açık" }
                                     DrawerRow(Icons.Default.RecordVoiceOver, heyLabel) { setHeyApex(!heyApex || heyState == "error") }
                                     if (heyApex) DrawerRow(
@@ -1812,10 +1820,11 @@ internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd
                     )
                 ).padding(bottom = 18.dp)
             ) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 4.dp).height(HeaderHeight), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { drawerKeyboard?.hide(); drawerFocus.clearFocus(force = true); scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }) {
-                        TwoLineMenuIcon(TextMain)
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = ApexHeaderMargin).height(HeaderHeight), verticalAlignment = Alignment.CenterVertically) {
+                    ApexHeaderButton(label = "Menüyü aç", onClick = { drawerKeyboard?.hide(); drawerFocus.clearFocus(force = true); scope.launch { drawerState.open() }; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }) {
+                        TwoLineMenuIcon(Color.White)
                     }
+                    Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f, fill = false)) {
                         Row(
                             Modifier.clip(RoundedCornerShape(10.dp)).clickable { modelMenu = true; if (deviceToken.isNotBlank() && providers.isEmpty()) refreshProviders() }
@@ -1843,7 +1852,6 @@ internal fun ApexHome(session: PlaySession, onAddModel: () -> Unit, onSessionEnd
                         onPoem = { if (deviceToken.isBlank()) onSessionEnd(false) else poemOpen = true },
                         onVoice = { if (deviceToken.isBlank()) onSessionEnd(false) else sesOpen = true }
                     )
-                    Spacer(Modifier.width(8.dp))
                 }
             }
 
@@ -2026,20 +2034,10 @@ internal fun MediaPill(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Uni
  */
 @Composable
 internal fun MediaMenuButton(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () -> Unit, onVoice: () -> Unit = {}) {
-    val brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFF2F2F2), Color(0xFF9AA0A6), AccentBlue))
-    // Owner 2026-12-21: "Sol üstteki APEX yazısı ile aynı büyüklükte olsun. Bi tık geniş, dikdörtgen. Köşeleri yuvarla."
-    // Visible frame as tall as the 19 sp "APEX" title (26 dp), a little wider than tall; the touch area stays 44 dp tall.
-    val shape = RoundedCornerShape(8.dp)
     var open by remember { mutableStateOf(false) }
     Box {
-        Box(
-            Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).clickable { open = true }.padding(horizontal = 2.dp)
-                .semantics { contentDescription = "Dublaj, video, şiir, ses" },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(Modifier.size(width = 38.dp, height = 26.dp).border(androidx.compose.foundation.BorderStroke(1.2.dp, brush), shape),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Default.Apps, contentDescription = null, tint = Color(0xFFD5D8DC), modifier = Modifier.size(16.dp)) }
+        ApexHeaderButton(label = "Dublaj, video, şiir, ses", onClick = { open = true }) {
+            Icon(Icons.Default.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false },
             containerColor = Color(0xFF1B1B1B), shape = RoundedCornerShape(12.dp)) {
@@ -2052,6 +2050,22 @@ internal fun MediaMenuButton(onVideo: () -> Unit, onDub: () -> Unit, onPoem: () 
                     )
                 }
         }
+    }
+}
+
+internal val ApexHeaderMargin = 20.dp
+
+@Composable
+internal fun ApexHeaderButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(48.dp).semantics { contentDescription = label },
+        shape = CircleShape,
+        color = CardColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+    ) {
+        Box(contentAlignment = Alignment.Center) { icon() }
     }
 }
 

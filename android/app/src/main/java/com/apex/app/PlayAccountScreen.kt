@@ -59,6 +59,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
             Links.load(activity)
             if (!GithubLink.handleIntent(activity, activity.intent)) Links.handleIntent(activity, activity.intent)
         }
+        ReviewVoiceScope.bind(value)
         session = value
     }
     LaunchedEffect(Unit) {
@@ -80,7 +81,12 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
 
     fun finishSession(revoke: Boolean, deleted: Boolean, pending: Boolean = false) {
         val old = session ?: return
+        ReviewVoiceScope.clear()
         session = null; ownerExtensionsOpen = false; busy = true; error = null
+        if (old.review) {
+            activity.stopService(Intent(activity, WakeService::class.java))
+            ScreenShare.stop(activity)
+        }
         if (old.access == PlayAccess.OWNER) {
             http.dispatcher.cancelAll()
             activity.stopService(Intent(activity, WakeService::class.java))
@@ -307,6 +313,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
     var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
     var reported by remember { mutableStateOf(setOf<String>()) }
     val owner = session.access == PlayAccess.OWNER && !session.review
+    DisposableEffect(session.token) {
+        onDispose {
+            if (session.review && ReviewVoiceScope.matches(session)) {
+                ReviewVoiceScope.disableWake(session.token)
+                activity.stopService(Intent(activity, WakeService::class.java))
+                ScreenShare.stop(activity)
+            }
+        }
+    }
     val chat = chats.first { it.id == chatId }
     val ready = providers.filter { it.configured }
     val active = ready.firstOrNull { it.id == chosen }
@@ -336,6 +351,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         ModalDrawerSheet {
             Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
                 Text("APEX", style = MaterialTheme.typography.headlineSmall)
+                if (session.reviewVision && session.review && session.access == PlayAccess.MEMBER) ReviewVoiceControls(activity, session)
                 LazyColumn(Modifier.weight(1f)) {
                     items(chats, key = { it.id }) { item ->
                         TextButton(onClick = { chatId = item.id; input = ""; scope.launch { drawer.close() } }) {
@@ -356,8 +372,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
     }) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Menüyü aç") }
+                Row(Modifier.fillMaxWidth().padding(horizontal = ApexHeaderMargin - 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ApexHeaderButton(label = "Menüyü aç", onClick = { scope.launch { drawer.open() } }) {
+                        Icon(Icons.Default.Menu, contentDescription = null, tint = Color.White)
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
                     if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
                     TextButton(onClick = { configure = true }) { Text(if (owner) "Model ekle" else "Ücretsiz") }

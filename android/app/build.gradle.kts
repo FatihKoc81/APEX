@@ -1,3 +1,11 @@
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -22,7 +30,65 @@ val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all
 require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
 require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
 
+// Bundled at build time from the official Apache-licensed Vosk model (never fetched
+// when Hey APEX starts). Offline release builds set APEX_WAKE_MODEL_ARCHIVE.
+val wakeAssets = layout.buildDirectory.dir("generated/apexWakeAssets")
+val wakeLocalArchive = providers.environmentVariable("APEX_WAKE_MODEL_ARCHIVE")
+val prepareWakeAsset = tasks.register("prepareWakeAsset") {
+    val fileName = "vosk-model-small-en-us-0.15.zip"
+    val expectedSize = 41_205_931L
+    val expectedSha = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
+    val output = wakeAssets.map { it.file("wake/$fileName") }
+    inputs.property("modelDigest", expectedSha)
+    inputs.files(wakeLocalArchive.map { file(it) })
+    outputs.file(output)
+    doLast {
+        val archive = output.get().asFile
+        archive.parentFile.mkdirs()
+        val temp = File(archive.parentFile, "$fileName.part")
+        val local = wakeLocalArchive.orNull?.let { file(it) }
+        var connection: HttpURLConnection? = null
+        try {
+            val input = if (local != null) local.inputStream() else {
+                check(!gradle.startParameter.isOffline) { "Set APEX_WAKE_MODEL_ARCHIVE to the pinned Vosk archive for offline builds." }
+                val c = URI("https://alphacephei.com/vosk/models/$fileName").toURL().openConnection() as HttpURLConnection
+                connection = c
+                c.connectTimeout = 20_000; c.readTimeout = 30_000
+                c.instanceFollowRedirects = false
+                check(c.responseCode == 200) { "Official Vosk model download failed: HTTP ${c.responseCode}" }
+                c.inputStream
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
+            var bytes = 0L
+            input.use { stream ->
+                temp.outputStream().use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        check(System.nanoTime() <= deadline) { "Official Vosk model transfer timed out." }
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        bytes += n
+                        check(bytes <= expectedSize) { "Unexpected Vosk archive length." }
+                        digest.update(buf, 0, n)
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            check(bytes == expectedSize && digest.digest().joinToString("") { "%02x".format(it) } == expectedSha) {
+                "Official Vosk model failed the pinned SHA-256 and length check."
+            }
+            Files.move(temp.toPath(), archive.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            connection?.disconnect()
+            temp.delete()
+        }
+    }
+}
+
 android {
+    sourceSets.getByName("main").assets.srcDir(wakeAssets)
     namespace = "com.apex.app"
     compileSdk = 36
     defaultConfig {
@@ -64,6 +130,8 @@ android {
     // youtubedl-android runs libpython.so etc. as executables, so they must be extracted to disk.
     packaging { jniLibs { useLegacyPackaging = true } }
 }
+tasks.named("preBuild").configure { dependsOn(prepareWakeAsset) }
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream
  */
 class ScreenShareService : Service() {
     private var projection: MediaProjection? = null
+    private var reviewProjectionToken: String? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
@@ -47,6 +48,7 @@ class ScreenShareService : Service() {
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
             else @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_DATA)
         if (data == null) { stopSelf(); return START_NOT_STICKY }
+        reviewProjectionToken = ReviewVoiceScope.projectionSession()?.token
 
         // Must be in the foreground with the mediaProjection type before getMediaProjection().
         val notification = buildNotification()
@@ -146,6 +148,7 @@ class ScreenShareService : Service() {
     }
 
     override fun onDestroy() {
+        reviewProjectionToken?.let { ReviewVoiceScope.stopProjection(it) }
         ScreenShare.active.value = false
         ScreenShare.service = null
         try { display?.release() } catch (_: Exception) {}

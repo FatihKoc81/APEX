@@ -26,13 +26,14 @@ import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.zip.ZipInputStream
+import java.io.IOException
+import java.util.UUID
 
 /** Offline phrase detector. The microphone is idle while the screen is off or locked. */
 class WakeService : Service() {
     @Volatile private var running = false
+    @Volatile private var reviewMode = false
+    @Volatile private var reviewToken: String? = null
     @Volatile private var covered = false
     @Volatile private var screenOff = false
     private var worker: Thread? = null
@@ -59,11 +60,11 @@ class WakeService : Service() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(screenEvents, filter)
-        guide = WakeScreenGuide(this) { ready() && !voiceActive }
+        guide = WakeScreenGuide(this, { reviewMode }) { ready() && !voiceActive }
     }
 
     private fun ready() = running && canUseHeyApex(
-        enabled = getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false),
+        enabled = if (reviewMode) reviewToken != null && ReviewVoiceScope.wakeSession()?.token == reviewToken else getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false),
         screenOn = !screenOff && getSystemService(PowerManager::class.java).isInteractive,
         locked = getSystemService(KeyguardManager::class.java).let { it.isKeyguardLocked || it.isDeviceLocked },
         covered = covered,
@@ -73,19 +74,33 @@ class WakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> {
-                getSharedPreferences("apex_device_auth", MODE_PRIVATE).edit().putBoolean("hey_apex", false).apply()
-                stopEverything(); stopSelf(); return START_NOT_STICKY
+            ACTION_STOP, ACTION_STOP_REVIEW -> {
+                if (reviewMode) { ReviewVoiceScope.disableWake(reviewToken); ScreenShare.stop(this) }
+                else if (intent?.action == ACTION_STOP) getSharedPreferences("apex_device_auth", MODE_PRIVATE).edit().putBoolean("hey_apex", false).apply()
+                stopEverything()
+                getSystemService(NotificationManager::class.java).cancel(NOTE)
+                stopSelf(); return START_NOT_STICKY
             }
             ACTION_RESUME -> paused = false
+            ACTION_START_REVIEW -> {
+                val candidate = ReviewVoiceScope.wakeSession()
+                if (candidate == null || (worker?.isAlive == true && (!reviewMode || reviewToken != candidate.token))) {
+                    candidate?.let { ReviewVoiceScope.disableWake(it.token) }
+                    stopSelf(); return START_NOT_STICKY
+                }
+                reviewMode = true
+                reviewToken = candidate.token
+            }
         }
-        if (!getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false)) {
+        if (if (reviewMode) reviewToken == null || ReviewVoiceScope.wakeSession()?.token != reviewToken else !getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        notify("Hey APEX açık. Yalnız ekran açık ve kilit kaldırılmışken dinler.")
         if (worker?.isAlive != true) {
             running = true
+            modelProgress.value = 0
+            state.value = "preparing"
+            startForegroundNotice("Ses modeli hazırlanıyor…")
             worker = Thread { loop() }.apply { start() }
             val sm = getSystemService(SENSOR_SERVICE) as SensorManager
             sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { sensor ->
@@ -100,48 +115,63 @@ class WakeService : Service() {
                 sm.registerListener(l, sensor, SensorManager.SENSOR_DELAY_NORMAL)
             }
         }
-        return START_STICKY
+        return if (reviewMode) START_NOT_STICKY else START_STICKY
     }
 
     override fun onDestroy() {
-        stopEverything()
+        stopEverything(preserveError = state.value == "error")
+        if (reviewMode) { ReviewVoiceScope.disableWake(reviewToken); ScreenShare.stop(this) }
         unregisterReceiver(screenEvents)
         guide?.close()
         guide = null
         super.onDestroy()
     }
 
-    private fun stopEverything() {
+    private fun stopEverything(preserveError: Boolean = false) {
         running = false
         worker?.interrupt(); worker = null
         guide?.cancel()
         proximity?.let { runCatching { (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(it) } }; proximity = null
-        state.value = "off"
+        if (!preserveError) state.value = "off"
     }
 
     private fun loop() {
-        val model = try { loadModel() } catch (e: Exception) {
-            state.value = "error"; notify("Hey APEX modeli indirilemedi: ${e.message ?: "bağlantı"}"); running = false; return
+        val model = try { loadModel() } catch (_: InterruptedException) { return } catch (e: Exception) {
+            if (alive()) {
+                android.util.Log.w("ApexWakeService", "Bundled wake model could not be initialized", e)
+                publish("error", "Ses modeli açılamadı. Hey APEX’e dokunarak tekrar deneyin.")
+                running = false
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf()
+            }
+            return
         }
-        try { detect(model) } finally { model.close() }
+        try {
+            if (!alive()) return
+            modelProgress.value = 100
+            publish("ready", "Hey APEX hazır. Ekran açık ve kilit kaldırılmışken dinler.")
+            detect(model)
+        } finally { model.close() }
     }
+
+    private fun alive() = running && !Thread.currentThread().isInterrupted
 
     private fun detect(model: Model) {
         val rate = 16000
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val buf = ByteArray(maxOf(min, 4096))
         while (running) {
+            if (reviewMode && (reviewToken == null || ReviewVoiceScope.wakeSession()?.token != reviewToken)) { stopSelf(); return }
             if (!ready()) {
-                state.value = "screen_paused"
+                publish("screen_paused", "Hey APEX beklemede. Ekran kapalı, kilitli veya örtülü.")
                 if (!waitFor(250)) return
                 continue
             }
             if (paused || voiceActive) {
-                state.value = "paused"
+                publish("paused", "Hey APEX beklemede. Uygulamada sesli sohbet açık.")
                 if (!waitFor(250)) return
                 continue
             }
-            state.value = "listening"
             val rec = try {
                 @Suppress("MissingPermission")
                 AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, buf.size * 2)
@@ -154,6 +184,7 @@ class WakeService : Service() {
             try {
                 if (!ready() || paused) continue
                 rec.startRecording()
+                publish("listening", "Hey APEX dinliyor. Durdurmak için Kapat’a dokun.")
                 while (ready() && !paused) {
                     val n = rec.read(buf, 0, buf.size)
                     if (!ready() || paused) break
@@ -173,7 +204,7 @@ class WakeService : Service() {
                 runCatching { rec.stop() }; rec.release(); recognizer.close()
             }
             if (heard && ready() && !paused) {
-                state.value = "woke"
+                publish("woke", "Hey APEX uyandı.")
                 guide?.runSession()
             }
         }
@@ -191,55 +222,102 @@ class WakeService : Service() {
         }
     }
 
-    private fun notify(text: String) {
+    private fun notice(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey APEX", NotificationManager.IMPORTANCE_MIN))
+        val legacy = nm.getNotificationChannel(OLD_CHANNEL)
+        // Existing user-customized or blocked channel choices take precedence.
+        val channel = if (legacy != null && (legacy.importance == NotificationManager.IMPORTANCE_NONE ||
+            (Build.VERSION.SDK_INT >= 29 && legacy.hasUserSetImportance()))) OLD_CHANNEL else CHANNEL
+        if (nm.getNotificationChannel(channel) == null)
+            nm.createNotificationChannel(NotificationChannel(channel, "Hey APEX", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 6, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 8, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("APEX")
-            .setContentText(text).setOngoing(true).setContentIntent(open).setShowWhen(false).setVisibility(Notification.VISIBILITY_SECRET)
+        val stop = PendingIntent.getService(this, 8, Intent(this, WakeService::class.java).setAction(if (reviewMode) ACTION_STOP_REVIEW else ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("APEX")
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentIntent(open).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(Notification.Action.Builder(null, "Kapat", stop).build()).build()
+    }
+
+    private fun startForegroundNotice(text: String) {
+        val n = notice(text)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NOTE, n)
     }
 
-    /** vosk-model-small-en-us-0.15 (~40 MB) downloaded once into filesDir. */
-    private fun loadModel(): Model {
-        val dir = File(filesDir, "vosk-en")
-        val ready = File(dir, ".ok")
-        if (!ready.exists()) {
-            state.value = "download"; notify("Hey APEX modeli indiriliyor (40 MB, bir kez)")
-            dir.deleteRecursively(); dir.mkdirs()
-            val c = URL(MODEL_URL).openConnection() as HttpURLConnection
-            c.connectTimeout = 20_000; c.readTimeout = 60_000
-            if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
-            ZipInputStream(c.inputStream.buffered()).use { zip ->
-                while (true) {
-                    val e = zip.nextEntry ?: break
-                    val rel = e.name.substringAfter('/', "")
-                    if (rel.isEmpty() || rel.contains("..")) continue
-                    val out = File(dir, rel)
-                    if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) } }
+    private fun publish(value: String, text: String, force: Boolean = false) {
+        if (!alive() || (!force && state.value == value)) return
+        state.value = value
+        runCatching { getSystemService(NotificationManager::class.java).notify(NOTE, notice(text)) }
+    }
+
+    private fun loadModel(): Model = synchronized(MODEL_LOCK) {
+        if (!alive()) throw InterruptedException()
+        val root = File(filesDir, "wake-model")
+        if (!root.isDirectory && !root.mkdirs()) throw IOException("Ses modeli klasörü açılamadı.")
+        val current = File(root, "en-us-0.15")
+        val marker = File(current, ".verified")
+        if (runCatching { marker.readText() == MODEL_SHA256 }.getOrDefault(false) &&
+            WakeModelArchive.hasRequiredFiles(current, REQUIRED_FILES)) {
+            try { return@synchronized Model(current.absolutePath) } catch (_: Exception) { current.deleteRecursively() }
+        }
+        val stage = File(root, "stage-" + UUID.randomUUID())
+        if (!stage.mkdir()) throw IOException("Ses modeli hazırlanamıyor.")
+        try {
+            val input = "wake/$MODEL_FOLDER.zip"
+            publish("preparing", "Paket içindeki ses modeli doğrulanıyor…", force = true)
+            WakeModelArchive.verify(assets.open(input), MODEL_BYTES, MODEL_SHA256, ::alive)
+            WakeModelArchive.unpack(assets.open(input), stage, MODEL_FOLDER, REQUIRED_FILES, MODEL_OUTPUT_BYTES, ::alive) { written ->
+                val pct = (written * 90 / MODEL_OUTPUT_BYTES).toInt().coerceIn(0, 90)
+                if (pct / 10 > modelProgress.value / 10) {
+                    modelProgress.value = pct
+                    publish("preparing", "Cihazda ses modeli hazırlanıyor: %$pct", force = true)
                 }
             }
-            ready.writeText("1")
+            if (!alive()) throw InterruptedException()
+            modelProgress.value = 95
+            publish("preparing", "Ses modeli açılıyor…", force = true)
+            // Vosk's native loader, not merely successful unzip, validates the staged model.
+            Model(stage.absolutePath).close()
+            if (!alive()) throw InterruptedException()
+            File(stage, ".verified").writeText(MODEL_SHA256)
+            if (current.exists() && !current.deleteRecursively()) throw IOException("Eski ses modeli kaldırılamadı.")
+            if (!stage.renameTo(current)) throw IOException("Ses modeli cihazda kaydedilemedi.")
+            return@synchronized Model(current.absolutePath)
+        } finally {
+            if (stage.exists()) stage.deleteRecursively()
         }
-        return Model(dir.absolutePath)
     }
 
     companion object {
         private const val ACTION_STOP = "stop"
+        private const val ACTION_STOP_REVIEW = "review_stop"
         private const val ACTION_RESUME = "resume"
-        private const val CHANNEL = "hey_apex"
+        private const val ACTION_START_REVIEW = "review_start"
+        private const val OLD_CHANNEL = "hey_apex"
+        private const val CHANNEL = "hey_apex_status"
         private const val NOTE = 4711
-        private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+        private const val MODEL_FOLDER = "vosk-model-small-en-us-0.15"
+        private const val MODEL_BYTES = 41_205_931L
+        private const val MODEL_OUTPUT_BYTES = 70_898_967L
+        private const val MODEL_SHA256 = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
+        private val MODEL_LOCK = Any()
+        private val REQUIRED_FILES = setOf("am/final.mdl", "conf/mfcc.conf", "graph/HCLr.fst", "graph/Gr.fst", "ivector/final.ie")
         private const val MIN_CONF = 0.7
         @Volatile var paused = false
         /** APEX voice mode holds the microphone (set by the UI). */
         @Volatile var voiceActive = false
-        /** off / download / listening / paused / woke / error */
+        val modelProgress = MutableStateFlow(0)
+        /** off / preparing / ready / listening / screen_paused / paused / woke / error */
         val state = MutableStateFlow("off")
 
         fun start(context: Context) { paused = false; context.startForegroundService(Intent(context, WakeService::class.java)) }
+        internal fun startReview(context: Context, session: PlaySession): Boolean {
+            if (!ReviewVoiceScope.enableWake(session)) return false
+            paused = false
+            return runCatching {
+                context.startForegroundService(Intent(context, WakeService::class.java).setAction(ACTION_START_REVIEW))
+                true
+            }.getOrElse { ReviewVoiceScope.disableWake(session.token); false }
+        }
         fun stop(context: Context) { context.startService(Intent(context, WakeService::class.java).setAction(ACTION_STOP)) }
         /** Voice mode ended: listen for "Hey APEX" again. */
         fun resume(context: Context) {

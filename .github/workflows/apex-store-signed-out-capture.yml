@@ -69,7 +69,7 @@ jobs:
           adb shell am broadcast -a com.android.systemui.demo -e command enter
           adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1000
           adb shell input keyevent 82
-          adb shell wm size 1080x2400
+          adb shell wm size 1080x1920
           adb shell wm density 420
           adb install "$RUNNER_TEMP/capture.apk"
           adb shell pm clear com.fatihkoc.apexassistant
@@ -87,7 +87,7 @@ jobs:
           adb exec-out cat /sdcard/apex-window.xml > "$RUNNER_TEMP/drawer.xml"
           python3 -c 'import sys,xml.etree.ElementTree as E; assert any(p.get("text")=="Giriş yap" for p in E.parse(sys.argv[1]).iter("node"))' "$RUNNER_TEMP/drawer.xml"
           adb exec-out screencap -p > store-capture/02-apex-yan-menu.png
-          python3 -c 'import pathlib,struct; fs=list(pathlib.Path("store-capture").glob("*.png")); assert len(fs)==2; data=[f.read_bytes() for f in sorted(fs)]; assert data[0]!=data[1]; assert all(d.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II",d[16:24])==(1080,2400) for d in data)'
+          python3 -c 'import pathlib,struct; fs=list(pathlib.Path("store-capture").glob("*.png")); assert len(fs)==2; data=[f.read_bytes() for f in sorted(fs)]; assert data[0]!=data[1]; assert all(d.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II",d[16:24])==(1080,1920) for d in data)'
           CAPTURE
       - name: Capture actual signed-out app (no Google account, no login request)
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
@@ -110,7 +110,7 @@ jobs:
           for path in sorted(Path("store-capture").glob("*.png")):
               with Image.open(path) as source:
                   source.load()
-                  assert source.size == (1080, 2400)
+                  assert source.size == (1080, 1920)
                   if "A" in source.getbands():
                       assert source.getchannel("A").getextrema() == (255, 255), "Unexpected transparency"
                   rgb = source.convert("RGB")

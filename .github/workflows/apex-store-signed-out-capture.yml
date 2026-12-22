@@ -1,0 +1,152 @@
+name: APEX signed-out Android store capture
+on:
+  push:
+    branches: ['scratch/apex-store-signed-out-capture']
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/scratch/apex-store-signed-out-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e0ede10e84f0ee9dc4156abcb4ae17794332b85
+          persist-credentials: false
+      - name: Confirm candidate checkout
+        run: test "$(git rev-parse HEAD)" = 0e0ede10e84f0ee9dc4156abcb4ae17794332b85
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - name: Build exact release code for isolated capture, not for distribution
+        working-directory: android
+        run: |
+          gradle assembleRelease --stacktrace \
+            -PAPEX_PLAY_ACCOUNT_API_ORIGIN=https://apex-screenshot.invalid \
+            -PAPEX_PLAY_GOOGLE_CLIENT_ID=123456789000-offlinecapture.apps.googleusercontent.com \
+            -PAPEX_API_BASE_URL=https://apex-screenshot.invalid/ \
+            -PAPEX_API_FALLBACK_URL=https://apex-screenshot.invalid/
+          apk="$(find app/build/outputs/apk/release -name '*-unsigned.apk' -print -quit)"
+          test -n "$apk"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/capture.jks" -storepass capture-only \
+            -alias capture -keypass capture-only -keyalg RSA -keysize 2048 -validity 1 \
+            -dname 'CN=Ephemeral APEX screenshot runner' -noprompt
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$build_tools/zipalign" -P 16 -f 4 "$apk" "$RUNNER_TEMP/capture-aligned.apk"
+          "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/capture.jks" --ks-pass pass:capture-only \
+            --out "$RUNNER_TEMP/capture.apk" "$RUNNER_TEMP/capture-aligned.apk"
+          "$build_tools/apksigner" verify "$RUNNER_TEMP/capture.apk"
+      - name: Enable Android emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -w /dev/kvm
+      - name: Stage the capture script outside the checkout
+        run: |
+          cat > "$RUNNER_TEMP/apex-capture.sh" <<'CAPTURE'
+          #!/usr/bin/env bash
+          set -eux
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd connectivity airplane-mode enable
+          adb shell settings put global sysui_demo_allowed 1
+          adb shell am broadcast -a com.android.systemui.demo -e command enter
+          adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1000
+          adb shell input keyevent 82
+          adb shell wm size 1080x2400
+          adb shell wm density 420
+          adb install "$RUNNER_TEMP/capture.apk"
+          adb shell pm clear com.fatihkoc.apexassistant
+          adb shell am start -W -n com.fatihkoc.apexassistant/com.apex.app.MainActivity
+          sleep 4
+          mkdir -p store-capture
+          adb shell uiautomator dump /sdcard/apex-window.xml >/dev/null
+          adb exec-out cat /sdcard/apex-window.xml > "$RUNNER_TEMP/home.xml"
+          python3 -c 'import re,sys,xml.etree.ElementTree as E; n=list(E.parse(sys.argv[1]).iter("node")); assert any("Başlamak için menüden giriş yap." in p.get("text","") for p in n); assert not any("Play giriş ayarları hazır değil" in p.get("text","") for p in n); p=next(p for p in n if p.get("content-desc")=="Menüyü aç"); x,y,X,Y=map(int,re.findall(r"\d+",p.attrib["bounds"])); print((x+X)//2,(y+Y)//2)' "$RUNNER_TEMP/home.xml" > "$RUNNER_TEMP/tap.txt"
+          adb exec-out screencap -p > store-capture/01-apex-baslangic.png
+          read -r x y < "$RUNNER_TEMP/tap.txt"
+          adb shell input tap "$x" "$y"
+          sleep 2
+          adb shell uiautomator dump /sdcard/apex-window.xml >/dev/null
+          adb exec-out cat /sdcard/apex-window.xml > "$RUNNER_TEMP/drawer.xml"
+          python3 -c 'import sys,xml.etree.ElementTree as E; assert any(p.get("text")=="Giriş yap" for p in E.parse(sys.argv[1]).iter("node"))' "$RUNNER_TEMP/drawer.xml"
+          adb exec-out screencap -p > store-capture/02-apex-yan-menu.png
+          python3 -c 'import pathlib,struct; fs=list(pathlib.Path("store-capture").glob("*.png")); assert len(fs)==2; data=[f.read_bytes() for f in sorted(fs)]; assert data[0]!=data[1]; assert all(d.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II",d[16:24])==(1080,2400) for d in data)'
+          CAPTURE
+      - name: Capture actual signed-out app (no Google account, no login request)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none'
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/apex-capture.sh"
+      - name: Enforce Google Play PNG format without changing visible pixels
+        run: |
+          python3 -m venv "$RUNNER_TEMP/image-tools"
+          "$RUNNER_TEMP/image-tools/bin/python" -m pip --disable-pip-version-check install 'Pillow==11.3.0'
+          "$RUNNER_TEMP/image-tools/bin/python" - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for path in sorted(Path("store-capture").glob("*.png")):
+              with Image.open(path) as source:
+                  source.load()
+                  assert source.size == (1080, 2400)
+                  if "A" in source.getbands():
+                      assert source.getchannel("A").getextrema() == (255, 255), "Unexpected transparency"
+                  rgb = source.convert("RGB")
+              rgb.save(path, optimize=True)
+              with Image.open(path) as written:
+                  assert written.mode == "RGB"
+          PY
+      - name: Encrypt PNGs for review; private key never leaves reviewer workspace
+        run: |
+          cat > "$RUNNER_TEMP/capture-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENzCCAp+gAwIBAgIUZKj2vEZKu48zlXWt1o+n1E9sBjEwDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgQVBFWCBvbmUtb2ZmIHNjcmVlbnNob3QgYXJ0aWZhY3Qw
+          HhcNMjYxMjIyMDkwMzMyWhcNMjYxMjI0MDkwMzMyWjArMSkwJwYDVQQDDCBBUEVY
+          IG9uZS1vZmYgc2NyZWVuc2hvdCBhcnRpZmFjdDCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAMWvUMatbV9kMt+pz6Txd4xsEn0Xqx5Hr/t/DvEW5TWUw9ne
+          ZzWxG/y+keMi/BwvQBt3hRHHT1hOkrUCG6R45mNs96ngD5Jk15sWkHZ+qxd6EjHv
+          aKPXOx7gYUd3/uX3pWJpdxPf2EvrAMfQsaDsEBgY5Ir40pyjqK/9rFdUsvf3TGk+
+          AYSx/Gg+Z2wG0cXYjPTTmJGFG/D8L4mBClYZ3VzLqQztR7TQguEaBJYtewpVJnjj
+          1b7M+RgGp9WOhDxJz1RdVey5ts7LeVZka/g8okrsqEgygkemNkmNzSVwHVMukGN8
+          785/KlfXRpzul8UIldsSn0KvYVgKv98cDRc2XmikOpWY/mgnB1+9zNDnRsppoDty
+          iz7dB9J02PS5ylMWcrFUKAIwtG5XHnDjd8iIPIuZmLdABNEKjmE62QTJFVXHYSrB
+          yQ9cudRju/X9VCeLNfYmWMBEgKTK2xg5H80qAuhA8YfyVk0N+GIYET0vPhpazBge
+          vgCYA69OnWrXpBEGbwIDAQABo1MwUTAdBgNVHQ4EFgQUwO44W6FGWYNgsymcCJKt
+          YqdQ2uUwHwYDVR0jBBgwFoAUwO44W6FGWYNgsymcCJKtYqdQ2uUwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAi3/IkdFl2V9SDiOe/K+a0GsZQEbi
+          YcB/RPnTixyC+7vvAWAMLe4jNQjhp8MOZO54hYzRj5BWB7brweNzLwPDhVJlrKQh
+          mSUEF2dbaMAeUbHZAmUUObs8TZifVwdCWo1ROOV1E3ax7p6O2CwYKdrhopeQ3NqQ
+          PcEBhrJPhAw2Wx3k+gn8n+fUO2F3aHQ0ooW9dZ2O0FocZo4o+dS/nSQh7TpVQjLd
+          JQZmqfBLNMGaEzuhoHuANq5yFcjTV8eg+pwWBWhUzmK13CxJ8yyCvvYcMk4kzWtj
+          rSVZdC/jVHElfcYnO5c4K0u3Smv9VFmEa+Ptm7vAsagca+AI7W1L/6hh8ekppZz+
+          /jZ5Iy6ZTN0NU4UVV1jmqIj9wBYsY7CvEodfDFqxYXP7lXp35OVQnccydEVNHICK
+          CZYDTb9NDWpxPsjsijzUPbRgM3B0Ur6f1LMCCNohmfPD4GkwUyYtsU1uvIaGMqku
+          fWyrZU7ZGEq5Fzkke5hrwY57pfDG37FzutrR
+          -----END CERTIFICATE-----
+          CERT
+          python3 -m zipfile -c "$RUNNER_TEMP/apex-two-screens.zip" store-capture/*.png
+          openssl cms -encrypt -aes256 -binary -in "$RUNNER_TEMP/apex-two-screens.zip" \
+            -outform DER -out "$RUNNER_TEMP/apex-two-screens.zip.enc" "$RUNNER_TEMP/capture-recipient.pem"
+          rm -f "$RUNNER_TEMP/apex-two-screens.zip" store-capture/*.png
+      - name: Preserve only encrypted screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apex-play-signed-out-screens-encrypted
+          path: ${{ runner.temp }}/apex-two-screens.zip.enc
+          if-no-files-found: error
+          retention-days: 1

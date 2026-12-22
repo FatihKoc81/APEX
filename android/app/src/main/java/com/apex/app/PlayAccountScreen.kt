@@ -312,7 +312,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         val data = PlayAccountApi.providers(session)
         providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
             val id = it.getString("id")
-            if (if (session.review) id != "review-groq" else id !in setOf("deepseek", "kimi")) null
+            if (id !in setOf("deepseek", "kimi") && !(session.review && id == "review-groq")) null
             else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
         }
         if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
@@ -357,7 +357,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Menüyü aç") }
                     Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
                     if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
-                    TextButton(onClick = { configure = true }) { Text(if (session.review) "İnceleme modeli" else "Model ekle") }
+                    TextButton(onClick = { configure = true }) { Text("Model ekle") }
                 }
                 if (ready.isEmpty()) Text(if (session.review) "İnceleme modeli yükleniyor." else "Henüz model yok. Kendi API anahtarınla DeepSeek veya Kimi ekleyebilirsin.")
                 if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
@@ -392,13 +392,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         { onSessionEnd(true) }, onAccountDeleted)
     if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Model eklentileri") },
         text = { Column {
-            Text(if (session.review) "Bu hesaba yalnızca Google Play inceleme modeli tanımlıdır." else "APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
+            Text(if (session.review) "İnceleme modeli için anahtar veya ödeme gerekmez. DeepSeek veya Kimi isteğe bağlıdır ve kendi sağlayıcı anahtarını gerektirir. Bu anahtar bu oturum için geçicidir." else "APEX içinde ücretli paket yok. Model kullanımı kendi sağlayıcı hesabına aittir.")
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
             providers.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(p.label, modifier = Modifier.weight(1f))
-                    if (!session.review) TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
-                    if (p.configured && !session.review) TextButton(enabled = !busy, onClick = {
+                    if (p.id != "review-groq") TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
+                    if (p.configured && p.id != "review-groq") TextButton(enabled = !busy, onClick = {
                         request("Anahtar kaldırılamadı.") { PlayAccountApi.removeProvider(session, p.id); refresh() }
                     }) { Text("Kaldır") }
                 }

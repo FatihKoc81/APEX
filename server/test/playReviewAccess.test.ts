@@ -8,7 +8,7 @@ import { AddressInfo } from "node:net";
 import express from "express";
 import { createPlayAccess, ownerFromPlay } from "../src/playAccess.js";
 
-test("isolated review sessions use only capped configured real-provider protocol and cannot access Google/owner data", async () => {
+test("review sessions isolate BYOK, cap the free provider, and cannot access Google/owner data", async () => {
   const dir=mkdtempSync(join(tmpdir(),"apex-review-test-"));
   const code="F".repeat(43), providerKey="gsk_fixture_fake_not_a_real_credential";
   const ownerSub="fixture-owner", claims=new Map<string,any>();
@@ -49,11 +49,10 @@ test("isolated review sessions use only capped configured real-provider protocol
     assert.equal((await (await req("/play/auth/me","GET",undefined,rider)).json()).account.review,true);
     assert.equal((await req("/tasks","POST",{},rider)).status,403);
     assert.equal((await req("/providers","GET",undefined,rider)).status,403);
-    assert.equal((await req("/play/providers/deepseek","PUT",{apiKey:"fixture-value"},rider)).status,403);
     assert.equal((await req("/play/providers/review-groq","DELETE",undefined,rider)).status,403);
     assert.equal(bridgeCalls,0);
     const reviewProviders=await (await req("/play/providers","GET",undefined,rider)).json();
-    assert.deepEqual(reviewProviders.providers.map((x:any)=>[x.id,x.configured]),[["review-groq",true]]);
+    assert.deepEqual(reviewProviders.providers.map((x:any)=>[x.id,x.configured]),[["review-groq",true],["deepseek",false],["kimi",false]]);
     assert.equal(JSON.stringify(reviewProviders).includes(providerKey),false);
     const member=await (await google("fixture-member","user@example.test")).json();
     assert.equal((await req("/play/chat","POST",{provider:"review-groq",messages:[{role:"user",content:"fixture"}]},member.token)).status,400);
@@ -65,8 +64,31 @@ test("isolated review sessions use only capped configured real-provider protocol
     assert.equal(upstream.length,12);
     assert.deepEqual(upstream[0],{url:"https://api.groq.com/openai/v1/chat/completions",auth:"Bearer "+providerKey,
       body:{model:"fixture-groq-model",max_tokens:256,stream:false,messages:[{role:"user",content:"Fixture"}]}});
+    const deepseek="/play/providers/deepseek", kimi="/play/providers/kimi";
+    const byokChat=(provider:string,token:string)=>req("/play/chat","POST",{...input,provider},token);
+    assert.equal((await req(deepseek,"PUT",{apiKey:"fixture-review-key-one"},rider)).status,200);
+    assert.equal((await req(deepseek,"PUT",{apiKey:"fixture-review-key-two"},rider)).status,200);
+    assert.equal((await req(kimi,"PUT",{apiKey:"fixture-review-key-three"},r2.token)).status,200);
+    const list1=await (await req("/play/providers","GET",undefined,rider)).json();
+    const list2=await (await req("/play/providers","GET",undefined,r2.token)).json();
+    assert.deepEqual(list1.providers.map((x:any)=>[x.id,x.configured]),[["review-groq",true],["deepseek",true],["kimi",false]]);
+    assert.deepEqual(list2.providers.map((x:any)=>[x.id,x.configured]),[["review-groq",true],["deepseek",false],["kimi",true]]);
+    assert.equal(JSON.stringify([list1,list2]).includes("fixture-review-key"),false);
+    assert.equal((await byokChat("deepseek",r2.token)).status,409);
+    assert.equal((await byokChat("deepseek",member.token)).status,409);
+    assert.equal((await byokChat("deepseek",rider)).status,200);
+    assert.equal(upstream.at(-1)?.auth,"Bearer fixture-review-key-two");
+    assert.equal(upstream.at(-1)?.url,"https://api.deepseek.com/v1/chat/completions");
+    assert.equal((await byokChat("kimi",r2.token)).status,200);
+    assert.equal(upstream.at(-1)?.auth,"Bearer fixture-review-key-three");
+    assert.equal(upstream.at(-1)?.url,"https://api.moonshot.ai/v1/chat/completions");
+    assert.equal((await req(deepseek,"DELETE",undefined,rider)).status,200);
+    assert.equal((await byokChat("deepseek",rider)).status,409);
+    assert.equal((await req(deepseek,"PUT",{apiKey:"fixture-key-before-logout"},rider)).status,200);
     assert.equal((await req("/play/auth/logout","POST",{},rider)).status,200);
     assert.equal((await req("/play/auth/me","GET",undefined,rider)).status,401);
+    assert.equal((await byokChat("deepseek",rider)).status,401);
+    assert.equal((await byokChat("kimi",r2.token)).status,200);
     assert.equal((await req("/play/auth/me","GET",undefined,member.token)).status,200);
     const del="/play/auth/review/delete-account";
     assert.equal((await req(del,"POST",{code,confirm:true},owner.token)).status,403);
@@ -76,7 +98,12 @@ test("isolated review sessions use only capped configured real-provider protocol
     assert.equal((await req("/play/auth/me","GET",undefined,r2.token)).status,401);
     assert.equal((await req("/play/auth/me","GET",undefined,member.token)).status,200);
     assert.equal((await req("/play/auth/me","GET",undefined,owner.token)).status,200);
-    assert.equal((await req("/play/auth/review","POST",{code})).status,200,"review credential survives account deletion");
+    const freshResponse=await req("/play/auth/review","POST",{code});
+    assert.equal(freshResponse.status,200,"review credential survives account deletion");
+    const fresh=await freshResponse.json();
+    assert.equal((await byokChat("kimi",fresh.token)).status,409);
+    assert.equal((await byokChat("deepseek",fresh.token)).status,409);
+    assert.equal((await byokChat("kimi",r2.token)).status,401);
     for(let i=0;i<4;i++)await req("/play/auth/review","POST",{code:"X".repeat(43)});
     assert.equal((await req("/play/auth/review","POST",{code})).status,429);
   } finally { await new Promise<void>(done=>server.close(()=>done()));guard.close();rmSync(dir,{force:true,recursive:true}); }

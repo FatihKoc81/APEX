@@ -11,7 +11,9 @@ const ISSUER = "https://accounts.google.com";
 const OWNER_EMAIL = "fatihkoc7@gmail.com";
 const SESSION_SECONDS = 12 * 60 * 60;
 const NONCE_SECONDS = 300;
-const REVIEW_SUB = "review:google-play";
+const REVIEW_SUB_PREFIX = "review:google-play:";
+const isReviewSubject = (sub: string) => /^review:google-play:[A-Za-z0-9_-]{43}$/.test(sub);
+const REVIEW_SESSION_LIMIT = 2200;
 const REVIEW_PROVIDER = "review-groq";
 const REVIEW_SECONDS = 3600;
 const REVIEW_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -50,7 +52,7 @@ const randomValue = () => randomBytes(32).toString("base64url");
 const bearer = /^Bearer (apxplay1\.[A-Za-z0-9_-]{43})$/i;
 function err(res: Response, status: number, code: string) { return res.status(status).json({ error: code, code }); }
 function presentation(p: Principal) {
-  return { account: { role: p.owner ? "owner" : "member", ...(p.sub === REVIEW_SUB ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: true } };
+  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: true } };
 }
 function isProvider(value: string): value is Provider { return Object.hasOwn(ownKeys, value); }
 
@@ -86,17 +88,35 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.get("/health", (_req, res) => res.json({ ok: true, service: "APEX Play" }));
   const json = express.json({ limit: "96kb" });
   const now = () => Math.floor(Date.now() / 1000);
+  // Review code grants distinct synthetic identities per login, never a shared key store.
+  // Keep any optional BYOK ciphertext in memory only, until expiry, logout or deletion.
+  type Caller = Principal & {hash:string; expires:number};
+  const reviewSessions = new Map<string,{account:Caller; keys:Map<Provider,string>}>();
+  const pruneReviewSessions = () => {
+    const time = now();
+    for (const [hash,row] of reviewSessions) if (row.account.expires <= time) reviewSessions.delete(hash);
+  };
+  const reviewSweep = review ? setInterval(pruneReviewSessions, 30000).unref() : undefined;
+  const reviewKeySet = (a: Caller) => isReviewSubject(a.sub) && a.expires > now() ?
+    reviewSessions.get(a.hash)?.keys : undefined;
   const route = (handler: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
     (req: Request, res: Response, next: NextFunction) => { void handler(req,res,next).catch(next); };
   function sessionHash(req: Request) {
     const t = bearer.exec(req.get("Authorization") || "")?.[1];
     return t ? digest(t) : null;
   }
-  async function find(req: Request) {
+  async function find(req: Request): Promise<Caller | null> {
     const hash = sessionHash(req);
-    const user = hash ? await store.find(hash, now()) : null;
-    return hash && user && (user.sub!==REVIEW_SUB || review) ?
-      {...user, hash, owner:user.sub!==REVIEW_SUB && user.owner && user.sub===config.ownerSub} : null;
+    if (!hash) return null;
+    const reviewer = reviewSessions.get(hash);
+    if (reviewer) {
+      if (reviewer.account.expires > now()) return reviewer.account;
+      reviewSessions.delete(hash);
+      return null;
+    }
+    const user = await store.find(hash, now());
+    if (!user || user.sub === "review:google-play" || isReviewSubject(user.sub)) return null;
+    return {...user, hash, owner:user.owner && user.sub===config.ownerSub};
   }
   async function verifiedGoogle(value: unknown) {
     if (typeof value !== "string" || value.length < 12 || value.length > 8192) return null;
@@ -141,10 +161,11 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       const code=req.body?.code;
       if(!validReviewCode(code))
         return err(res,401,"review_code_invalid");
-      const time=now(), nonceHash=digest(randomValue()), opaque="apxplay1."+randomValue();
-      const row={sub:REVIEW_SUB,owner:false,displayName:"Play Review",expires:time+REVIEW_SECONDS};
-      await store.issue(nonceHash,time+NONCE_SECONDS,"signin",time);
-      if(!await store.signIn(nonceHash,time,digest(opaque),row))return err(res,503,"review_unavailable");
+      pruneReviewSessions();
+      if(reviewSessions.size >= REVIEW_SESSION_LIMIT)return err(res,503,"review_unavailable");
+      const opaque="apxplay1."+randomValue(), hash=digest(opaque);
+      const row={sub:REVIEW_SUB_PREFIX+randomValue(),owner:false,displayName:"Play Review",expires:now()+REVIEW_SECONDS,hash};
+      reviewSessions.set(hash,{account:row,keys:new Map()});
       return res.json({token:opaque,expiresIn:REVIEW_SECONDS,...presentation(row)});
     }));
   r.post("/play/auth/review/delete-account",
@@ -154,12 +175,10 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       if(!review)return err(res,404,"review_unavailable");
       const a=await find(req);
       if(!a)return err(res,401,"play_auth_required");
-      if(a.sub!==REVIEW_SUB || a.owner)return err(res,403,"review_account_required");
+      if(!isReviewSubject(a.sub) || a.owner)return err(res,403,"review_account_required");
       if(req.body?.confirm!==true)return err(res,400,"confirmation_required");
       if(!validReviewCode(req.body?.code))return err(res,401,"review_code_invalid");
-      const time=now(), proof=digest(randomValue());
-      await store.issue(proof,time+NONCE_SECONDS,"delete",time);
-      if(!await store.deleteAccount(proof,a.sub,time))return err(res,503,"review_unavailable");
+      if(!reviewSessions.delete(a.hash))return err(res,401,"play_auth_required");
       return res.json({ok:true});
     }));
   r.get("/play/auth/me", route(async (req, res) => {
@@ -169,7 +188,8 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.post("/play/auth/logout", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
-    await store.logout(a.hash);
+    if(isReviewSubject(a.sub)) reviewSessions.delete(a.hash);
+    else await store.logout(a.hash);
     return res.json({ok:true});
   }));
   r.post("/play/auth/delete-account", rateLimit({name:"play-delete-account",windowMs:60000,max:5}), json, route(async (req,res)=>{
@@ -206,30 +226,44 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   r.get("/play/providers", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
-    if(a.sub===REVIEW_SUB) return res.json({providers:[{id:REVIEW_PROVIDER,label:"Groq · Play Review",defaultModel:review!.model,configured:true}]});
-    const stored=await store.providers(a.sub);
-    res.json({ providers: Object.entries(ownKeys).map(([id, item]) => ({ id, label: item.label, defaultModel: item.defaultModel, configured: stored.includes(id as Provider) })) });
+    const isReview = isReviewSubject(a.sub);
+    const stored = isReview ? Array.from(reviewKeySet(a)?.keys() ?? []) : await store.providers(a.sub);
+    const providers: {id:string;label:string;defaultModel:string;configured:boolean}[] = Object.entries(ownKeys).map(([id, item]) => ({ id, label: item.label, defaultModel: item.defaultModel, configured: stored.includes(id as Provider) }));
+    if(isReview) providers.unshift({id:REVIEW_PROVIDER,label:"Groq · Play Review",defaultModel:review!.model,configured:true});
+    res.json({ providers });
   }));
   r.put("/play/providers/:id", json, route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
-    if(a.sub===REVIEW_SUB)return err(res,403,"review_provider_read_only");
     const id=String(req.params.id),value=req.body?.apiKey;
+    if(isReviewSubject(a.sub) && id===REVIEW_PROVIDER)return err(res,403,"review_provider_read_only");
     if(!isProvider(id)||typeof value!=="string"||!/^[!-~]{8,512}$/.test(value))return err(res,400,"invalid_provider_key");
+    if(isReviewSubject(a.sub)) {
+      const keys = reviewKeySet(a);
+      if(!keys)return err(res,401,"play_auth_required");
+      keys.set(id,seal(value,a.sub,id));
+      return res.json({ok:true});
+    }
     if(!await store.setProvider(a.hash,a.sub,id,seal(value,a.sub,id),now()))return err(res,401,"play_auth_required");
     return res.json({ok:true});
   }));
   r.delete("/play/providers/:id", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
-    if(a.sub===REVIEW_SUB)return err(res,403,"review_provider_read_only");
     const id=String(req.params.id);
+    if(isReviewSubject(a.sub) && id===REVIEW_PROVIDER)return err(res,403,"review_provider_read_only");
     if(!isProvider(id))return err(res,400,"invalid_provider");
+    if(isReviewSubject(a.sub)) {
+      const keys = reviewKeySet(a);
+      if(!keys)return err(res,401,"play_auth_required");
+      keys.delete(id);
+      return res.json({ok:true});
+    }
     if(!await store.setProvider(a.hash,a.sub,id,null,now()))return err(res,401,"play_auth_required");
     return res.json({ok:true});
   }));
   const reviewBudget=rateLimit({name:"play-review-model",windowMs:3600000,max:12,key:()=>"review"});
-  const chatCaller=new WeakMap<Request,Principal>();
+  const chatCaller=new WeakMap<Request,Caller>();
   r.post("/play/chat", rateLimit({name:"play-chat-ip",windowMs:60000,max:90}),
     route(async (req,res,next)=>{
       const a=await find(req);
@@ -237,30 +271,32 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
       chatCaller.set(req,a);next();
     }),
     rateLimit({name:"play-byok-chat",windowMs:60000,max:25,key:req=>chatCaller.get(req)?.sub??req.ip??"unknown"}),
-    (req,res,next)=>{
-      if(chatCaller.get(req)?.sub!==REVIEW_SUB)return next();
+    json, (req,res,next)=>{
+      if(req.body?.provider!==REVIEW_PROVIDER || !isReviewSubject(chatCaller.get(req)?.sub ?? ""))return next();
       return reviewBudget(req,res,next);
     },
-    json, route(async (req,res)=>{
+    route(async (req,res)=>{
     const a=chatCaller.get(req);
     if(!a)return err(res,401,"play_auth_required");
     const id = req.body?.provider;
     const list = req.body?.messages;
-    const isReview = a.sub===REVIEW_SUB;
-    if (typeof id !== "string" || (isReview ? id!==REVIEW_PROVIDER : !isProvider(id)) || !Array.isArray(list) || list.length === 0 || list.length > 20 ||
+    const isReview = isReviewSubject(a.sub);
+    const useReviewModel = isReview && id===REVIEW_PROVIDER;
+    if (typeof id !== "string" || (!useReviewModel && !isProvider(id)) || !Array.isArray(list) || list.length === 0 || list.length > 20 ||
         list.some(x => x == null || !["user", "assistant"].includes(x.role) || typeof x.content !== "string" || !x.content.trim() || x.content.length > 8000))
       return err(res, 400, "invalid_chat");
     if (new TextEncoder().encode(JSON.stringify(list)).length > 64_000) return err(res, 413, "chat_too_large");
-    const normalProvider = !isReview && isProvider(id) ? id : undefined;
-    const sealed=normalProvider ? await store.provider(a.sub,normalProvider) : undefined;
+    if(isReview && !reviewKeySet(a))return err(res,401,"play_auth_required");
+    const normalProvider = !useReviewModel && isProvider(id) ? id : undefined;
+    const sealed=normalProvider ? (isReview ? reviewKeySet(a)?.get(normalProvider) : await store.provider(a.sub,normalProvider)) : undefined;
     if(normalProvider && !sealed)return err(res,409,"add_provider_key");
     try {
-      const item = isReview ? {origin:REVIEW_URL, defaultModel:review!.model} : ownKeys[normalProvider!];
-      const providerKey = isReview ? review!.providerKey : open(sealed!, a.sub, normalProvider!);
+      const item = useReviewModel ? {origin:REVIEW_URL, defaultModel:review!.model} : ownKeys[normalProvider!];
+      const providerKey = useReviewModel ? review!.providerKey : open(sealed!, a.sub, normalProvider!);
       const messages = list.map(x => ({ role: x.role, content: x.content }));
       const result = await use.modelFetch(item.origin, { method: "POST", redirect: "error", signal: AbortSignal.timeout(50000),
         headers: { Authorization: "Bearer " + providerKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: item.defaultModel, messages, max_tokens: isReview ? 256 : 2048, stream: false }) });
+        body: JSON.stringify({ model: item.defaultModel, messages, max_tokens: useReviewModel ? 256 : 2048, stream: false }) });
       if (!result.ok) return err(res, 502, "byok_provider_rejected");
       const read = await result.json() as { choices?: { message?: { content?: unknown } }[] };
       const out = read.choices?.[0]?.message?.content;
@@ -285,7 +321,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     if(e?.type==="entity.too.large")return err(res,413,"invalid_play_request");
     return err(res,503,"play_account_store_unavailable");
   });
-  return { router: r, close: () => store.close() };
+  return { router: r, close: () => { if(reviewSweep)clearInterval(reviewSweep); reviewSessions.clear(); store.close(); } };
 }
 
 export function playRouterFromEnv() {

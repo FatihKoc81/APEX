@@ -57,6 +57,11 @@ internal object PlayOrigin {
         .resolve(path)?.takeIf(::owns)?.toString() ?: throw IllegalArgumentException("Geçersiz Play sunucu yolu.")
 }
 
+// An isolated reviewer does not authenticate via Google, so its availability
+// depends only on the validated dedicated HTTPS origin and server capability.
+internal fun playReviewConfigured(origin: HttpUrl?) = origin != null
+internal fun playGoogleConfigured(origin: HttpUrl?, clientId: String) = playReviewConfigured(origin) && clientId.isNotBlank()
+
 /** AES/GCM key lives in Android Keystore; storage contains only ciphertext and a fresh nonce. */
 internal object PlaySessionStore {
     private const val PREFS = "apex_play_session"
@@ -117,7 +122,8 @@ internal object PlayAccountApi {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
 
-    val configured: Boolean get() = PlayOrigin.configured != null && BuildConfig.PLAY_GOOGLE_CLIENT_ID.isNotBlank()
+    val reviewConfigured: Boolean get() = playReviewConfigured(PlayOrigin.configured)
+    val configured: Boolean get() = playGoogleConfigured(PlayOrigin.configured, BuildConfig.PLAY_GOOGLE_CLIENT_ID)
 
     private suspend fun call(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject =
         withContext(Dispatchers.IO) {
@@ -145,7 +151,12 @@ internal object PlayAccountApi {
         val challenge = JSONObject()
         if (purpose != null) challenge.put("purpose", purpose)
         val nonce = call("POST", "/play/auth/challenge", session?.token, challenge).getString("nonce")
-        require(nonce.isNotBlank())
+        return googleTokenForNonce(activity, nonce)
+    }
+
+    suspend fun signInChallenge(): String = call("POST", "/play/auth/challenge", body=JSONObject()).getString("nonce")
+    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {
+        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
         val option = GetSignInWithGoogleOption.Builder(BuildConfig.PLAY_GOOGLE_CLIENT_ID).setNonce(nonce).build()
         val credential = CredentialManager.create(activity).getCredential(
             context = activity, request = GetCredentialRequest.Builder().addCredentialOption(option).build()
@@ -157,13 +168,17 @@ internal object PlayAccountApi {
     }
 
     suspend fun signIn(activity: Activity): PlaySession {
-        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", googleIdToken(activity)))
+        return signInWithGoogleToken(googleIdToken(activity))
+    }
+    suspend fun signInWithGoogleToken(idToken:String):PlaySession {
+        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", idToken))
         return parseSession(data, expectReview = false)
     }
 
-    suspend fun reviewAvailable(): Boolean = configured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+    suspend fun reviewAvailable(): Boolean = reviewConfigured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
 
     suspend fun signInForReview(code: String): PlaySession {
+        check(reviewConfigured)
         require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
         val data = call("POST", "/play/auth/review", body = JSONObject().put("code", code))
         return parseSession(data, expectReview = true)

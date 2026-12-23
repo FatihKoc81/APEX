@@ -26,6 +26,11 @@ require(playAccountOrigin.isEmpty() || Regex("^https://[A-Za-z0-9.-]+/?$").match
 require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$").matches(playGoogleClientId)) {
     "Use the Google Web application OAuth client ID (not a Google client secret)."
 }
+// Explicit Play candidates must be functional even before signing. An upload-key
+// signature applied after an unsigned CI build cannot repair missing OAuth config.
+require(playVersionCode == null || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) {
+    "Set the verified Play account origin and public Google OAuth client ID for every Play candidate, signed or unsigned."
+}
 val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
 require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
 require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
@@ -94,7 +99,7 @@ android {
     defaultConfig {
         // Kept from the NEXORA era on purpose: changing it would make installed
         // apps unable to update in place (Android treats it as a different app).
-        applicationId = "com.fatihkoc.apexassistant"
+        applicationId = "com.fatihkoc.apexassistant.test"
         minSdk = 26
         targetSdk = 36
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.

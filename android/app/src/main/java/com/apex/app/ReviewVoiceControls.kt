@@ -11,9 +11,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 /** Same real Android FGS services and consent flows; no access to owner integrations or history. */
 @Composable
 internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySession) {
-    var requested by remember(session.token) { mutableStateOf(false) }
+    var requested by remember(session.token) { mutableStateOf(ReviewVoiceScope.wakeSession()?.token == session.token) }
     val state by WakeService.state.collectAsState()
     val progress by WakeService.modelProgress.collectAsState()
     val lastReport by ReviewVoiceScope.report.collectAsState()
@@ -55,13 +55,13 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
         }
     }
     val label = when {
-        !requested || state == "off" || state == "error" -> "Hey APEX: başlat"
+        !requested || state == "off" || state == "error" -> "Hey APEX: kapalı"
         state == "preparing" -> "Hey APEX: model hazırlanıyor %$progress"
         state == "listening" -> "Hey APEX: dinliyor – kapat"
         else -> "Hey APEX: açık – kapat"
     }
-    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-        if (!ReviewVoiceScope.matches(session)) return@TextButton
+    PlayDrawerIconRow(Icons.Default.RecordVoiceOver, label, onClick = {
+        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
         if (requested && state != "off" && state != "error") {
             requested = false; ReviewVoiceScope.disableWake(session.token); ScreenShare.stop(activity)
             activity.stopService(android.content.Intent(activity, WakeService::class.java))
@@ -77,9 +77,9 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
                     }
                 }.show()
         }
-    }) { Text(label) }
+    })
     lastReport?.takeIf { ReviewVoiceScope.matches(session) }?.let { ticket ->
-        TextButton(modifier = Modifier.fillMaxWidth(), enabled = !reporting, onClick = {
+        PlayDrawerIconRow(Icons.Outlined.Flag, "Son sesli yanıtı bildir", enabled = !reporting, onClick = {
             AlertDialog.Builder(activity)
                 .setTitle("Son sesli yanıtı bildir?")
                 .setMessage("Yalnız aşağıdaki yapay zekâ yanıtı incelenmek üzere gönderilir. Ekran görüntüsü, ses kaydı ve konuştuğun soru gönderilmez.\n\n" + ticket.text)
@@ -99,10 +99,10 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
                         }
                     }
                 }.show()
-        }) { Text("Son sesli yanıtı bildir") }
+        })
     }
-    if (requested && state != "off" && state != "error") TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-        if (!ReviewVoiceScope.matches(session)) return@TextButton
+    if (requested && state != "off" && state != "error") PlayDrawerIconRow(Icons.Default.RecordVoiceOver, if (ScreenShare.active.value) "Hey APEX: ekran paylaşımını durdur" else "Hey APEX: ekran paylaşımını başlat", onClick = {
+        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
         if (ScreenShare.active.value) { ReviewVoiceScope.stopProjection(session.token); ScreenShare.stop(activity) }
         else {
             AlertDialog.Builder(activity)
@@ -116,5 +116,5 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
                     }
                 }.show()
         }
-    }) { Text(if (ScreenShare.active.value) "Ekran paylaşımını durdur" else "Ekran paylaşımını başlat") }
+    })
 }

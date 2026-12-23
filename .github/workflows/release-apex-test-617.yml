@@ -35,6 +35,9 @@ jobs:
           github-token: ${{ github.token }}
           name: apex-test-617-signed
           path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
       - name: Verify exact Test APK and dedicated certificate, then stage direct asset
         shell: bash
         run: |
@@ -43,8 +46,8 @@ jobs:
           echo '53adf63d757a04c1fd3859c082d2dbca48f12a22f64ce6e2d12b85a2bbeb5e67  verified-test/APEX-Test-617.apk' | sha256sum --check --strict
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$SDK"
-          apksigner=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)
-          aapt=$(find "$SDK/build-tools" -type f -name aapt | sort -V | tail -1)
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
           test -x "$apksigner" && test -x "$aapt"
           actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-617.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
           test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634

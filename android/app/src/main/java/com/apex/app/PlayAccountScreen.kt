@@ -619,7 +619,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             }
             ownerPendingApproval=null;ownerLastIngress=null
             updateChat(currentId,turns+MemberTurn("assistant",result.text))
-            if(result.kind=="command"){ownerTaskRefresh++;ownerTaskMode=false}
+            if(result.kind=="command"){OwnerTaskNotifications.recordReceipt(activity,result);ownerTaskRefresh++;ownerTaskMode=false}
             if(chat.id==currentId&&input.trim()==submitted)input=""
         }
     }
@@ -809,7 +809,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             check(spoken.isNotBlank())
             val routed=owner.api.ingress(owner.session,OwnerIngressRequest(spoken,"realtime","auto",
                 turns.dropLast(1).map{OwnerIngressTurn(it.role,it.text)},temporary,freeOnly=true))
-            if(routed.kind=="command")ownerTaskRefresh++
+            if(routed.kind=="command"){OwnerTaskNotifications.recordReceipt(activity,routed);ownerTaskRefresh++}
             routed.text
         }
         else {var context=turns

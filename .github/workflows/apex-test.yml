@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85c5c2d3f66ad9f92dcd7157312d5123000a7381
+          ref: b19212ddad4432709928a71e22e48232dc466aed
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -42,6 +42,14 @@ jobs:
               }
 
           """+s[b:];p.write_text(s)
+          p=Path('android/app/src/main/java/com/apex/app/PlayAccountScreen.kt');s=p.read_text();old='Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra';assert s.count(old)==1;p.write_text(s.replace(old,'Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).setClass(activity,FixtureDictationActivity::class.java).putExtra'))
+          p=Path('android/app/src/main/java/com/apex/app/FixtureDictationActivity.kt');p.write_text("""package com.apex.app
+          class FixtureDictationActivity:android.app.Activity(){
+              override fun onCreate(state:android.os.Bundle?){super.onCreate(state)
+                  setResult(RESULT_OK,android.content.Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,arrayListOf("microphone fixture")));finish()
+              }
+          }""")
+          p=Path('android/app/src/main/AndroidManifest.xml');s=p.read_text();assert '</application>' in s;p.write_text(s.replace('</application>','<activity android:name=".FixtureDictationActivity" android:exported="false" /></application>'))
           PYTHON
       - name: Fetch pinned wake model and build separate unsigned fixture candidate
         working-directory: android
@@ -98,7 +106,7 @@ jobs:
             with open(TRACE,'a')as f:f.write(kind+'\n')
           def claims():return {'account':{'role':'member','review':False,'displayName':'Fixture member'},'capabilities':{'legacyOwner':False,'byokText':False,'groqText':True,'reviewVision':True}}
           fixture_settings={'taskBudgetUsd':0,'dailyBudgetUsd':0,'maxTasks':2,'maxAgents':3,'dailySpentUsd':0}
-          request_tasks={}
+          request_tasks={};receipts={}
           def fixture_task(i,prompt):
            return {'id':i,'prompt':prompt,'status':'running','priority':5,'progress':20,'spentUsd':0,'reservedUsd':0,'budgetUsd':0,'estimatedSpend':False,'steps':[{'id':'plan','role':'plan','provider':'kimi','status':'completed','attempts':1,'dependsOn':[]},{'id':'review','role':'review','provider':'muse_ember','status':'running','attempts':1,'dependsOn':['plan']}],'created':'2026-12-24T00:00:00Z','updated':'2026-12-24T00:00:00Z','apks':[]}
           class API(http.server.BaseHTTPRequestHandler):
@@ -149,14 +157,19 @@ jobs:
              n=secrets.token_urlsafe(32);nonces.add(n);trace('CHALLENGE');return self.reply(200,{'nonce':n,**({'routingMarker':marker}if self.path=='/owner-test/challenge'else{})})
             if self.path=='/owner-test/login':return self.exchange(d,True)
             if self.path=='/play/auth/google':return self.exchange(d,False)
+            if self.path=='/owner-test/task-notification':
+             i=d['id'];r=d['receipt'];trace('RECEIPT_POLL')
+             if receipts.get(i)!=r:return self.reply(403,{'error':'fixture_denied'})
+             status=tasks[i]['status']
+             return self.reply(200,{'status':status if status in ['completed','failed','cancelled'] else 'pending'})
             if self.path=='/owner-test/ingress' and t in owner_tokens:
              assert d.get('source') in ['text','microphone','realtime'] and len(d['requestId'])==36
              trace('INGRESS_'+d['source'].upper());prompt=d['text']
              if prompt.startswith('coordinate task'):
               if d.get('temporary'):return self.reply(200,{'kind':'clarify','text':'Private fixture command refused'})
               i=request_tasks.get(d['requestId'])
-              if not i:i='multi_'+secrets.token_hex(16);request_tasks[d['requestId']]=i;tasks[i]=fixture_task(i,prompt)
-              trace('TASK_START');return self.reply(200,{'kind':'command','id':i,'status':tasks[i]['status'],'text':'Aldım, başlıyorum'})
+              if not i:i='multi_'+secrets.token_hex(16);request_tasks[d['requestId']]=i;tasks[i]=fixture_task(i,prompt);tasks[i]['status']='failed' if prompt.endswith('three') else 'running';receipts[i]=secrets.token_urlsafe(32)
+              trace('TASK_START');return self.reply(200,{'kind':'command','id':i,'status':tasks[i]['status'],'text':'Aldım, başlıyorum','receipt':receipts[i]})
              if prompt=='Selam' and not d.get('approvePaid'):trace('PAID_GATE');return self.reply(200,{'kind':'approval','action':'paid_chat','requestId':d['requestId'],'text':'Fixture paid chat approval'})
              if prompt=='Selam':assert d.get('approvePaid') is True;trace('PAID_CONFIRM')
              return self.reply(200,{'kind':'chat','provider':'muse_ember' if prompt!='Selam' else 'openai','text':'Fixture owner reply' if prompt!='Selam' else 'Fixture paid reply'})
@@ -165,7 +178,7 @@ jobs:
              if a=='pause':task['status']='paused'
              elif a=='resume':task['status']='running'
              elif a=='priority':task['priority']=d['priority']
-             elif a=='retry':task['status']='running'
+             elif a=='retry':task['status']='completed';task['progress']=100;task['result']='Fixture task passed';task['steps'][1]['status']='completed';receipts[i]=secrets.token_urlsafe(32);task['receipt']=receipts[i]
              trace('CONTROL_'+a.upper());return self.reply(200,task)
             if self.path=='/owner-test/chat'and t in owner_tokens:
              assert d.get('provider')=='muse_ember' or d.get('approvePaid')is True;trace('OWNER_CHAT');
@@ -271,11 +284,14 @@ jobs:
               click(r'^Model seç$','automatic model picker');click(r'^Otomatik$','automatic');enter('Selam');click(r'^Gönder$','automatic text');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Bu isteği onayla$','exact paid chat consent');see(r'Fixture paid reply','paid fixture text',90);done('automatic chat approval')
               enter('coordinate task one');click(r'^Gönder$','first command');see(r'Aldım, başlıyorum','first task acknowledged',90)
               enter('coordinate task two');click(r'^Gönder$','second command');see(r'Aldım, başlıyorum','second command acknowledged',90);done('second command accepted while first running')
+              click(r'^Dikte et$','owner microphone');click(r'^Devam$','dictation consent');see(r'microphone fixture','recognized transcript auto sent',90);done('actual Android result callback automatically submits microphone source')
+              enter('coordinate task three');click(r'^Gönder$','third failed command');see(r'Aldım, başlıyorum','third accepted',90)
               click(r'^Menüyü aç$','owner drawer');click(r'^Görevler$','task dashboard');see(r'coordinate task one','first live task',90);see(r'coordinate task two','second live task',90);shot('622-task-list.png')
               click(r'^coordinate task one$','first task detail');see(r'^Çalışıyor$','first running');click(r'^Durdur$','pause');see(r'^Duraklatıldı$','paused',90);click(r'^Devam et$','resume');see(r'^Çalışıyor$','resumed',90)
               click(r'^Artır$','priority raise');see(r'^Öncelik: 6$','priority updated');shot('622-task-detail.png');done('pause resume priority and honest state')
               click(r'^Görev ayarları$','settings');see(r'^Eşzamanlı görev sayısı$','parallel tasks');see(r'^Eşzamanlı ajan sayısı$','parallel agents');shot('622-budget-settings.png');click(r'^Kaydet$','save settings');see(r'^Görev ayrıntıları$','settings closed',90);done('budget and concurrency settings saved')
-              click(r'^Görevlere dön$','task list');click(r'^Kapat$','close dashboard')
+              click(r'^Görevlere dön$','task list');click(r'^Bildirimleri aç$','enable notification');click(r'^Allow$|^İzin ver$','grant notification permission');see(r'^Bildirimleri kapat$','notifications enabled');click(r'^coordinate task three$','failed task');see(r'^Başarısız$','third failed');click(r'^Yeniden dene$','retry failed task');see(r'^Tamamlandı$','retry completion',90);await_pred('completion notification',lambda:'APEX · Görevler' in adb('shell','dumpsys','notification','--noredact'),90);done('retry completed and private notification delivered')
+              click(r'^Görevlere dön$','task list after retry');click(r'^Kapat$','close dashboard')
               adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session restored',90)
               click(r'^Menüyü aç$','owner drawer after restart');click(r'^Görevler$','live tasks after restart');see(r'coordinate task one','restored task one');see(r'coordinate task two','restored task two');done('server task list across process restart')
               click(r'^Kapat$','close live tasks');click(r'^Menüyü aç$','owner menu');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm switch')
@@ -342,7 +358,7 @@ jobs:
           sleep 2
           kill -0 "$fixture_pid"
           python3 "$FIX/smoke.py"
-          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS INGRESS_TEXT PAID_GATE PAID_CONFIRM TASK_START TASK_LIST TASK_POLL CONTROL_PAUSE CONTROL_RESUME CONTROL_PRIORITY SETTINGS_GET SETTINGS_SAVE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS INGRESS_TEXT INGRESS_MICROPHONE CONTROL_RETRY PAID_GATE PAID_CONFIRM TASK_START TASK_LIST TASK_POLL CONTROL_PAUSE CONTROL_RESUME CONTROL_PRIORITY SETTINGS_GET SETTINGS_SAVE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
           ! grep -qx OWNER_BALANCES "$FIX/routes.log"
           echo 'PASS: owner balance endpoint not called'
           echo 'PASS: native enrollment, owner image only and ordinary member exact fixture routes'

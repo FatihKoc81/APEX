@@ -104,7 +104,7 @@ internal fun OwnerTasksDialog(
                     detail=latest;onTaskUpdated(latest);localError="Onay isteği değişti. Yeni isteği incele.";return@launch
                 }
                 val updated=api.multiTaskControl(session,task.id,action,approvalId,budget,priority)
-                detail=updated;onTaskUpdated(updated)
+                detail=updated;onTaskUpdated(updated);updated.receipt?.let{OwnerTaskNotifications.recordReceipt(activity,OwnerIngressReply("command","",updated.id,receipt=it))}
                 approvalDialog=null;onRefresh()
             }catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
             finally{controlBusy=false}
@@ -146,7 +146,7 @@ internal fun OwnerTasksDialog(
                         Text(if(notify)"Bildirimleri kapat"else "Bildirimleri aç")
                     }
                 }
-                if(notify)Text("Arka planda Android’in izin verdiği aralıklarla, oturum geçerliyken denetlenir.",fontSize=11.sp,color=TasksMuted)
+                if(notify)Text("Arka planda Android’in izin verdiği aralıklarla denetlenir; sonuçları açmak için oturum gerekir.",fontSize=11.sp,color=TasksMuted)
                 if(initialTasks.isEmpty()&&!loading)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                     Text(if(error==null)"Henüz görev yok. Sohbete emrini yaz veya söyle."else"Liste alınamadı.",color=TasksMuted,modifier=Modifier.padding(18.dp))
                 }else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){

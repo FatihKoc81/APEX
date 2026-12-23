@@ -477,6 +477,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var tempChat by remember(sessionKey){mutableStateOf(MemberChat())}
     var temporaryInfo by remember{mutableStateOf(false)}
     var voiceOpen by remember(sessionKey){mutableStateOf(false)}
+    var voiceAutoStart by remember(sessionKey){mutableStateOf(false)}
+    var voiceTrialSummary by remember(sessionKey){mutableStateOf<String?>(null)}
     var realtimeOpen by remember(sessionKey){mutableStateOf(false)}
     var autoDictation by remember(sessionKey){mutableStateOf(false)}
     var chatId by remember(sessionKey) { mutableStateOf(chats.first().id) }
@@ -761,8 +763,23 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
     if(temporaryInfo)AlertDialog(onDismissRequest={temporaryInfo=false},title={Text("Gizli oturum")},text={Text("Bu geçici sohbet normal geçmişe eklenmez. Önceki sohbet metinleri kullanılmaz, kapatıldığında bu cihazdaki geçici konuşma silinir. Model sağlayıcısı ve sunucu kendi veri işleme ve saklama kurallarını uygulayabilir; tamamen anonim değildir. Kimi görevleri ve medya üretimi geçici oturumda kapalıdır.")},confirmButton={TextButton(onClick={temporaryInfo=false}){Text("Anladım")}})
-    if(realtimeOpen&&owner!=null)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{realtimeOpen=false;voiceOpen=true})
-    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false}){turns->
+    if(realtimeOpen&&owner!=null)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{automatically->realtimeOpen=false;voiceAutoStart=automatically;voiceOpen=true})
+    LaunchedEffect(voiceOpen,voiceAutoStart,sessionKey){
+        if(voiceOpen&&voiceAutoStart&&owner!=null){
+            repeat(3){
+                val report=runCatching{owner.api.realtimeStatus(owner.session).optJSONObject("report")}.getOrNull()
+                if(report!=null){
+                    val amount=report.optDouble("knownCostUsd",Double.NaN)
+                    if(amount.isFinite()&&amount>=0){
+                        voiceTrialSummary="Deneme kullanımı: yaklaşık "+String.format(java.util.Locale.US,"%.4f",amount)+" USD"+(if(report.optBoolean("complete"))" (ölçülen tokenlar)"else" (eksik ölçüm; son fatura değişebilir)")
+                    }
+                    if(report.optString("state")!="started")return@LaunchedEffect
+                }
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+    }
+    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false;voiceAutoStart=false;voiceTrialSummary=null},autoStart=voiceAutoStart,showFreeLabel=owner!=null,trialSummary=voiceTrialSummary){turns->
         check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")
         if(owner!=null){val prompt=turns.joinToString("\n"){(if(it.role=="user")"Sen: "else "APEX: ")+it.text}.takeLast(3900);owner.api.chatDetailed(owner.session,free.id,prompt,false,true).text}
         else {var context=turns

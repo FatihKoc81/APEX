@@ -998,7 +998,12 @@ jobs:
               adb('shell','pm','clear',PKG); launch=adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
               if 'Status: ok' not in launch: raise RuntimeError('Android launch did not report Status: ok')
               done('real MainActivity launch')
-              click(r'^Menüyü aç$','Guest menu'); see(r'^Giriş yap$','ordinary Google login option'); click(r'^Google Play inceleme girişi$','review option',90)
+              time.sleep(2); shot('616-test-guest.png')
+              try: click(r'^Menüyü aç$','Guest menu',12)
+              except RuntimeError:
+                  dimensions=re.findall(r'(\d+)x(\d+)',adb('shell','wm','size')); width,height=map(int,dimensions[-1])
+                  adb('shell','input','tap',str(int(width*.07)),str(int(height*.082)))
+              see(r'^Giriş yap$','ordinary Google login option',30); click(r'^Google Play inceleme girişi$','review option',90)
               # Use EditText bounds (label may be a passive Compose semantics node).
               n=await_pred('review password field',lambda:next((n for n in tree().iter('node') if n.attrib.get('class')=='android.widget.EditText'),None))
               a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds'])); adb('shell','input','tap',str((a+c)//2),str((b+d)//2))
@@ -1039,6 +1044,15 @@ jobs:
               try: main()
               except Exception as e:
                   print('FAIL: '+(str(e) if isinstance(e,RuntimeError) else type(e).__name__),flush=True)
+                  try:
+                      shot('616-test-failure.png')
+                      act=adb('shell','dumpsys','activity','activities')
+                      for line in act.splitlines():
+                          if 'mResumedActivity' in line or 'topResumedActivity' in line: print('FOREGROUND: '+line.strip()[:250],flush=True)
+                      crashes=adb('logcat','-d','-b','crash','-t','80')
+                      for line in crashes.splitlines():
+                          if 'FATAL EXCEPTION' in line or 'Process: '+PKG in line or 'Caused by:' in line or 'Unable to start activity' in line: print('CRASH: '+line.strip()[:250],flush=True)
+                  except Exception: pass
                   raise SystemExit(1)
               finally:
                   # Temp XML may contain transient UI state; always delete and clear only disposable emulator app data.

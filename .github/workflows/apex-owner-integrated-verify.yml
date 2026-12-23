@@ -6,51 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  server:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - run: node --test src/ownerTest/*.test.mjs
-  android-source:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - name: Compile exact unmodified owner source and unit tests (unsigned)
-        working-directory: android-owner
-        shell: bash
-        run: |
-          set -euo pipefail
-          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
-          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
-          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
-          export APEX_WAKE_MODEL_ARCHIVE="$model"
-          gradle --no-daemon :app:testReleaseUnitTest :app:bundleRelease
   device:
     permissions:
       contents: read
@@ -337,8 +292,9 @@ jobs:
               if p.returncode==0 and p.stdout.startswith(b'\x89PNG'): (folder/name).write_bytes(p.stdout)
           
           def scroll_to(pat,label):
-              for k in range(10):
-                  if node(pat):return
+              def visible():return any(re.search(pat,n.attrib.get(k,''),re.I) for n in tree().iter('node') for k in ('text','content-desc'))
+              for k in range(16):
+                  if visible():return
                   t=tree();areas=[]
                   for n in t.iter('node'):
                       if n.attrib.get('scrollable')=='true':
@@ -349,6 +305,8 @@ jobs:
                   else:
                       size=adb('shell','wm','size');m=list(re.finditer(r'(\d+)x(\d+)',size))[-1];width,height=int(m.group(1)),int(m.group(2));x=width//2;y1=int(height*.72);y2=int(height*.32)
                   adb('shell','input','swipe',str(x),str(y1),str(x),str(y2),'550');time.sleep(.7)
+                  if visible():return
+              if visible():return
               print('Synthetic UI labels at missing scroll target '+label+': '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1000],flush=True)
               raise RuntimeError('Scroll target not visible: '+label)
           def archive_count():

@@ -35,7 +35,7 @@ export function createGeminiTurnGate({route,emit,emitAudio,fail,token,lease,temp
  const start=()=>{if(closed||speaking)return;const prev=t;clear(prev);t=fresh();speaking=true;t.seenInput=prev.seenInput;emit({type:'speech_started'});};
  const end=()=>{if(closed)return;speaking=false;emit({type:'speech_stopped'});};
  const schedule=x=>{if(x!==t||closed||!x.complete||x.processing||x.decision)return;if(x.timer)clearTimeout(x.timer);const remaining=Math.max(0,waitMs-(Date.now()-x.completedAt));const delay=trim(x.text)?Math.min(450,remaining):remaining;x.timer=setTimeout(()=>{if(x!==t||closed||x.processing||x.decision)return;x.timer=null;if(trim(x.text)&&x.seenInput&&!speaking){x.final=true;void decide(x);return;}x.decision={kind:'clarify',text:'Sesini tam anlayamadım, tekrar söyler misin?'};clear(x);if(!speaking)say(x.decision.text);finish(x);},delay);x.timer.unref?.();};
- return {input(bytes){if(!closed&&Buffer.isBuffer(bytes)){for(let i=0;i+1<bytes.length;i+=2)if(Math.abs(bytes.readInt16LE(i))>8){t.seenInput=true;break;}}},start,end,interrupt(){if(closed)return;skipCompletion=true;if(!speaking)start();},close(){closed=true;clear(t);},
+ return {input(bytes){if(!closed&&Buffer.isBuffer(bytes)){for(let i=0;i+1<bytes.length;i+=2)if(Math.abs(bytes.readInt16LE(i))>0){t.seenInput=true;break;}}},start,end,interrupt(){if(closed)return;skipCompletion=true;if(!speaking)start();},close(){closed=true;clear(t);},
   transcription(part){if(closed||!part||typeof part!=='object'||t.done)return;if(t.final||skipCompletion||!t.seenInput)return;
    if(typeof part.text==='string'&&part.text.length){const piece=part.text;if(piece.startsWith(t.text)&&t.text.length)t.text=piece;else t.text+=piece;}
    if(t.text.length>MAX_TEXT){fail('protocol');return;}

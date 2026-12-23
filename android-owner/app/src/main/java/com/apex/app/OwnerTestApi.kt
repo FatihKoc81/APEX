@@ -1,0 +1,156 @@
+package com.apex.app
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+
+internal class OwnerHttpError(val status:Int,val code:String):IOException("Kişisel istek tamamlanamadı ($status).")
+internal fun ownerFailureText(e:Throwable):String=when(e){is OwnerHttpError->when(e.code){ "owner_auth_required"->"Kişisel oturum sona erdi. Google ile yeniden giriş yap."; "provider_auth"->"Model sağlayıcısı bağlantıyı reddetti. Sağlayıcı ayarını kontrol et."; "provider_balance"->"Sağlayıcı kredi/limit engeli bildirdi."; "provider_rate_limit","daily_or_concurrency_limit"->"Kullanım sınırına ulaşıldı. Biraz sonra tekrar dene."; "provider_model_unavailable","provider_not_configured"->"Model şu anda kullanılamıyor. Başka hazır model seç."; "provider_empty_response"->"Model boş yanıt verdi. Tekrar dene."; "provider_network","provider_upstream"->"Model sağlayıcısına ulaşılamadı. Tekrar dene."; else->when(e.status){401,403->"Kişisel oturum doğrulanamadı. Google ile yeniden giriş yap.";429->"Kullanım sınırı dolmuş olabilir. Biraz sonra tekrar dene.";else->"Kişisel model bağlantısı hazır değil. Tekrar dene veya başka model seç."}};else->"Kişisel model bağlantısı tamamlanamadı. İnternetini kontrol edip tekrar dene."}
+internal data class OwnerChatReply(val text:String,val model:String?,val fallback:Boolean)
+
+/** A separately reviewed origin must be pinned at build time. Never accepts the Play or personal URL from UI. */
+internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: String): HttpUrl? =
+    if (packageName != "com.fatihkoc.apexassistant.test" || pinnedHost.isBlank()) null else
+        raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == pinnedHost && it.port == 443 &&
+            it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }
+
+internal data class OwnerTestSession(val token: String, val expiresAt: Long, val displayName:String?=null) {
+    fun active(now: Long = System.currentTimeMillis()) = token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}")) && expiresAt > now
+}
+internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {
+    require(id.matches(Regex("task_[A-Za-z0-9_-]{43}")))
+    return "/owner-test/tasks/$id" + if (cancel) "/cancel" else ""
+}
+internal val ownerTestModelIds = setOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember")
+internal data class OwnerGatewayChallenge(val nonce:String,val routingMarker:String)
+internal data class OwnerNativeEnrollment(val routingMarker:String,val session:OwnerTestSession?)
+internal data class OwnerMediaOutput(val mime:String,val bytes:ByteArray)
+internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
+    companion object {
+        fun create(packageName: String, pinnedOrigin: String, pinnedHost: String): OwnerTestApi? =
+            ownerTestOrigin(packageName,pinnedOrigin,pinnedHost)?.let { OwnerTestApi(it) }
+    }
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
+    private val jsonType = "application/json".toMediaType()
+    internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        check(session == null || session.active())
+        val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
+        val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
+            .method(method, body?.toString()?.toRequestBody(jsonType)).build()
+        http.newCall(request).execute().use { response ->
+            if(!response.isSuccessful){val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
+            JSONObject(response.body?.string().orEmpty())
+        }
+    }
+    suspend fun downloadTaskApk(context:android.content.Context,session:OwnerTestSession,id:String,artifact:OwnerTaskArtifact):android.net.Uri = withContext(Dispatchers.IO){
+        check(session.active()&&context.packageName=="com.fatihkoc.apexassistant.test"&&ownerPrivateApk(id,artifact.url))
+        val sha=artifact.sha256?.lowercase(java.util.Locale.ROOT)?:error("APK doğrulama bilgisi eksik.")
+        require(sha.matches(Regex("[a-f0-9]{64}")))
+        val url=checkNotNull(origin.resolve(artifact.url))
+        require(url.host==origin.host&&url.scheme=="https"&&url.port==origin.port)
+        val dir=java.io.File(context.filesDir,"apex-files/owner-apks").apply{mkdirs()}
+        val file=java.io.File(dir,"$sha.apk")
+        val temp=java.io.File.createTempFile("download-", ".partial",dir)
+        try{
+            val req=Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()
+            http.newCall(req).execute().use{response->
+                if(!response.isSuccessful)throw OwnerHttpError(response.code,"")
+                val body=checkNotNull(response.body)
+                require(body.contentLength()<=256L*1024*1024)
+                val digest=java.security.MessageDigest.getInstance("SHA-256")
+                var total=0L
+                body.byteStream().use{input->temp.outputStream().use{output->
+                    val buffer=ByteArray(64*1024)
+                    while(true){
+                        val n=input.read(buffer);if(n<0)break
+                        total+=n;require(total<=256L*1024*1024)
+                        digest.update(buffer,0,n);output.write(buffer,0,n)
+                    }
+                }}
+                require(total>0&&digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==sha)
+                require(session.active())
+                if(file.exists())require(file.delete())
+                require(temp.renameTo(file))
+                androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".paylas",file)
+            }
+        }finally{if(temp.exists())temp.delete()}
+    }
+    suspend fun realtimeStatus(session:OwnerTestSession)=call("GET","/owner-test/realtime/status",session)
+    fun realtimeSocket(session:OwnerTestSession,voice:String,listener:okhttp3.WebSocketListener):okhttp3.WebSocket {
+        require(session.active()&&voice in realtime621Voices.map{it.first})
+        val url=checkNotNull(origin.resolve("/owner-test/realtime/socket"));check(url.host==origin.host&&url.isHttps&&url.port==origin.port)
+        val request=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").header("X-Apex-Voice",voice)
+            .header("X-Apex-Realtime-Consent","yes").build()
+        return http.newWebSocket(request,listener)
+    }
+    suspend fun challenge(): OwnerGatewayChallenge {
+        val reply=call("POST","/owner-test/challenge",body=JSONObject());val nonce=reply.getString("nonce");val marker=reply.getString("routingMarker")
+        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&marker.matches(Regex("[a-f0-9]{64}")))
+        return OwnerGatewayChallenge(nonce,marker)
+    }
+    suspend fun enrollmentChallenge(code:String):String {
+        require(code.matches(Regex("[A-Za-z0-9_-]{43}")))
+        return call("POST","/owner-test/enroll/challenge",body=JSONObject().put("challenge",code)).getString("nonce").also{require(it.matches(Regex("[A-Za-z0-9_-]{43}")))}
+    }
+    suspend fun nativeEnrollment(idToken:String,nonce:String):OwnerNativeEnrollment {
+        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val reply=call("POST","/owner-test/enroll/native-verify",body=JSONObject().put("idToken",idToken).put("nonce",nonce));require(reply.optBoolean("ok"));val marker=reply.getString("routingMarker");require(marker.matches(Regex("[a-f0-9]{64}")))
+        val session=if(reply.has("token")){val expiry=reply.getLong("expiresIn");require(expiry in 1..1800);OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+expiry*1000).also{require(it.active())}}else null
+        return OwnerNativeEnrollment(marker,session)
+    }
+    suspend fun exchangeGoogleToken(token: String): OwnerTestSession {
+        val reply = call("POST", "/owner-test/login", body=JSONObject().put("idToken",token))
+        val ttl = reply.getLong("expiresIn"); require(ttl in 1..1800)
+        return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000).also { require(it.active()) }
+    }
+    suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
+    suspend fun models(session: OwnerTestSession) = configuration(session).getJSONArray("providers")
+    suspend fun media(session:OwnerTestSession,kind:String,prompt:String,approvedPaid:Boolean):OwnerMediaOutput {
+        require(approvedPaid&&kind=="image"&&prompt.isNotBlank()&&prompt.length<=1500)
+        val reply=call("POST","/owner-test/media",session,JSONObject().put("kind",kind).put("prompt",prompt).put("approvePaid",true)); val mime=reply.getString("mime");val encoded=reply.getString("data");require(encoded.length<=2_800_000)
+        val bytes=Base64.getDecoder().decode(encoded);require(bytes.size in 16..2_097_152)
+        require(mime=="image/jpeg"&&bytes[0].toInt() and 255==255&&bytes[1].toInt() and 255==216)
+        return OwnerMediaOutput(mime,bytes)
+    }
+    suspend fun chatDetailed(session:OwnerTestSession,provider:String,prompt:String,approvedPaid:Boolean,automatic:Boolean=false):OwnerChatReply {
+        require(provider in ownerTestModelIds && prompt.isNotBlank() && prompt.length<=4000)
+        val r=call("POST","/owner-test/chat",session,JSONObject().put("provider",provider).put("prompt",prompt).put("approvePaid",approvedPaid).put("automatic",automatic))
+        return OwnerChatReply(r.getString("text"),r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))},r.optBoolean("fallback"))
+    }
+    suspend fun chat(session:OwnerTestSession,provider:String,prompt:String,approvedPaid:Boolean):String=chatDetailed(session,provider,prompt,approvedPaid).text
+    suspend fun balances(session:OwnerTestSession):Map<String,String>{
+        val a=call("GET","/owner-test/balances",session).optJSONArray("balances")?:return emptyMap()
+        return (0 until a.length()).mapNotNull{i->val row=a.optJSONObject(i)?:return@mapNotNull null;val id=row.optString("id");val c=row.optJSONObject("credit")?:return@mapNotNull null;val amount=c.optString("amount");val currency=c.optString("currency");val kind=c.optString("kind");if(id !in ownerTestModelIds||!amount.matches(Regex("[0-9]{1,12}\\.[0-9]{2}"))||currency !in setOf("USD","CNY")||kind !in setOf("key_limit","account_balance"))null else id to (if(kind=="key_limit")"Anahtar limiti: $amount $currency"else "$amount $currency")}.toMap()
+    }
+    suspend fun startTask(session: OwnerTestSession,prompt:String,approvedPaid:Boolean): String {
+        require(approvedPaid && prompt.isNotBlank() && prompt.length<=4000)
+        return call("POST","/owner-test/tasks",session,JSONObject().put("prompt",prompt).put("approvePaid",true)).getString("id").also { ownerTestTaskPath(it) }
+    }
+    suspend fun socialStatus(session:OwnerTestSession)=call("GET","/owner-test/social/status",session)
+    suspend fun socialConfigure(session:OwnerTestSession,body:JSONObject)=call("POST","/owner-test/social/configure",session,body)
+    suspend fun socialPreview(session:OwnerTestSession)=call("POST","/owner-test/social/preview",session,JSONObject())
+    suspend fun downloadSocialPreview(session:OwnerTestSession,id:String,destination:java.io.File):Boolean {
+        require(id.matches(Regex("preview-\\d{4}-\\d{2}-\\d{2}T\\d{2}")))
+        return downloadOwnerFile(session,"/owner-test/social/preview/$id",destination,28L*1024*1024,"ftyp")
+    }
+    private suspend fun downloadOwnerFile(session:OwnerTestSession,path:String,destination:java.io.File,max:Long,magic:String):Boolean=withContext(Dispatchers.IO){
+        require(session.active());val url=checkNotNull(origin.resolve(path));require(url.host==origin.host&&url.isHttps)
+        val request=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").get().build()
+        val result=try{http.newCall(request).execute().use{response->if(!response.isSuccessful)return@use false;val body=response.body?:return@use false;if(body.contentLength()>max)return@use false;var total=0L;body.byteStream().use{src->destination.outputStream().use{out->val b=ByteArray(32768);while(true){val n=src.read(b);if(n<0)break;total+=n;require(total<=max);out.write(b,0,n)}}};if(total<16)return@use false;destination.inputStream().use{val b=ByteArray(8);require(it.read(b)==8);require(String(b,if(magic=="ftyp")4 else 0,4,Charsets.US_ASCII)==magic)};true}}catch(_:Exception){false}
+        if(!result)destination.delete();result
+    }
+    suspend fun task(session:OwnerTestSession,id:String)=call("GET",ownerTestTaskPath(id),session)
+    suspend fun cancelTask(session:OwnerTestSession,id:String){call("POST",ownerTestTaskPath(id,true),session,JSONObject())}
+    suspend fun logout(session:OwnerTestSession){try { call("POST","/owner-test/logout",session,JSONObject()) } finally { http.dispatcher.cancelAll() }}
+}

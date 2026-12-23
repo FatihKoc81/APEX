@@ -29,3 +29,7 @@ jobs:
       - name: Tests
         working-directory: server
         run: npm test
+
+      - name: Owner gateway and task tests
+        working-directory: server
+        run: node --test src/ownerTest/*.test.mjs

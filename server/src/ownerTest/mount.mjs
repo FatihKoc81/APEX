@@ -1,6 +1,7 @@
 // This module is inert unless specifically mounted by reviewed owner-service branch.
 // Uses packages already installed in APEX server; no credentials in source or requests from APK.
 import express from 'express';
+import {configureOwnerRealtime} from './realtime.mjs';
 import {createOwnerMultiEngine,createEncryptedMultiStore} from './multi-engine.mjs';
 import {createOwnerMultiAdapter} from './multi-adapter.mjs';
 import {OAuth2Client,GoogleAuth} from 'google-auth-library';
@@ -87,6 +88,8 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
    r.get('/owner-test/task-settings',multiHandler(()=>engine.settings()));
    r.put('/owner-test/task-settings',parser,multiHandler(async req=>{const v=await engine.settings(req.body??{});return v??{status:400,body:{error:'invalid_settings'}};}));
  }
+ const voice=configureOwnerRealtime({store,ownerHash:hash('apex-realtime:'+ownerSub),providerConfigs,env,commandIngress:null});
+ r.get('/owner-test/realtime/status',async(req,res)=>{const token=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'')?.[1];res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});try{if(!token||!await store.auth(token))return res.status(401).json({error:'owner_auth_required'});return res.json(voice.status());}catch{return res.status(503).json({error:'owner_test_unavailable'});}});
  const handler=async(req,res)=>{const match=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'');if(req.path==='/owner-test/logout'&&match&&multiEngine){try{if(await store.auth(match[1]))await multiEngine.revokeNotifications(hash(match[1]));}catch{return res.set('Cache-Control','no-store').status(503).json({error:'logout_retry_required'});}}const reply=await service.handle({method:req.method,path:req.path,token:match?.[1],body:req.body??{},ip:req.ip||'unknown'});res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).status(reply.status).json(reply.body);};
  r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.get('/owner-test/balances',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);
  const previews=createOwnerSocialPreviewCache();

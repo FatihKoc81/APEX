@@ -1,0 +1,174 @@
+package com.apex.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.UUID
+
+/**
+ * Scoped multi-agent APIs. This is deliberately additive: legacy owner task methods,
+ * ordinary member routes and the pinned owner origin remain unchanged.
+ */
+internal data class OwnerIngressTurn(val role:String,val content:String)
+internal data class OwnerIngressRequest(
+    val text:String,val source:String,val provider:String,
+    val history:List<OwnerIngressTurn> = emptyList(),val temporary:Boolean = false,
+    val requestId:String = UUID.randomUUID().toString(),val forceCommand:Boolean = false,
+    val classifyOnly:Boolean = false,val freeOnly:Boolean = false
+) {
+    fun valid() = text.isNotBlank() && text.length<=4000 &&
+        source in setOf("text","microphone","realtime") &&
+        (provider=="auto"||provider in ownerTestModelIds) &&
+        ownerMultiUuid(requestId) && history.size<=20 &&
+        history.all{it.role in setOf("user","assistant")}
+    fun sameSubmission(other:OwnerIngressRequest)=copy(requestId=other.requestId)==other
+}
+internal data class OwnerIngressReply(
+    val kind:String,val text:String,val id:String?=null,val status:String?=null,
+    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null
+)
+internal data class OwnerTaskApproval(val id:String,val action:String,val description:String)
+internal data class OwnerTaskStep(
+    val id:String,val role:String,val provider:String,val status:String,val attempts:Int,
+    val text:String?,val branch:String?,val error:String?,val dependsOn:List<String>
+)
+internal data class OwnerTaskArtifact(val name:String,val url:String,val sha256:String?)
+internal data class OwnerTaskView(
+    val id:String,val prompt:String,val status:String,val priority:Int,
+    val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
+    val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null
+)
+internal data class OwnerTaskSettings(
+    val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
+    val dailySpentUsd:Double?=null
+){
+    fun valid() = taskBudgetUsd.isFinite()&&dailyBudgetUsd.isFinite()&&taskBudgetUsd>=0&&dailyBudgetUsd>=0&&
+        taskBudgetUsd<=dailyBudgetUsd&&dailyBudgetUsd<=10000&&maxTasks in 1..4&&maxAgents in 1..6
+}
+internal fun ownerMultiUuid(value:String)=value.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))
+internal fun ownerMultiTaskPath(id:String):String{
+    require(ownerMultiUuid(id)||id.matches(Regex("task_[A-Za-z0-9_-]{43}"))||id.matches(Regex("multi_[A-Za-z0-9_-]{32}")))
+    return "/owner-test/tasks/$id"
+}
+internal val ownerTaskStates=setOf("queued","running","paused","waiting_approval","completed","failed","cancelled")
+internal val ownerApprovalActions=setOf("budget","paid_task","paid_chat","spend","delete","external_message","external_share","purchase")
+internal fun ownerTaskAllowedControls(status:String):Set<String> = when(status){
+    "queued","running"->setOf("pause","cancel","priority")
+    "paused"->setOf("resume","cancel","priority")
+    "waiting_approval"->setOf("approve","cancel","priority")
+    "failed","cancelled"->setOf("retry")
+    else->emptySet()
+}
+internal fun ownerPrivateApk(id:String,url:String):Boolean=runCatching{
+    val path=ownerMultiTaskPath(id)
+    url.startsWith(path+"/apk/")&&url.removePrefix(path+"/apk/").matches(Regex("[0-9]{1,3}"))
+}.getOrDefault(false)
+internal fun ownerVerifiedApk(url:String):Boolean=runCatching{
+    val u=URI(url)
+    u.scheme=="https"&&u.host=="github.com"&&u.port==-1&&u.userInfo==null&&
+        u.query==null&&u.fragment==null&&
+        u.rawPath.matches(Regex("/FatihKoc81/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.apk"))
+}.getOrDefault(false)
+internal fun boundedOwnerHistory(history:List<OwnerIngressTurn>):List<OwnerIngressTurn>{
+    var bounded=history.filter{it.role in setOf("user","assistant")}.takeLast(12).map{it.copy(content=it.content.takeLast(1500))}
+    while(bounded.isNotEmpty()&&bounded.sumOf{it.content.toByteArray(Charsets.UTF_8).size+40}>5000)bounded=bounded.drop(1)
+    return bounded
+}
+private fun JSONObject.textOrNull(key:String,max:Int=4000):String? =
+    if(isNull(key)||!has(key))null else optString(key).trim().takeIf{it.isNotEmpty()}?.take(max)
+private fun JSONObject.cost(key:String):Double? =
+    if(isNull(key)||!has(key))null else optDouble(key,Double.NaN).takeIf{it.isFinite()&&it>=0}
+private fun JSONArray.objects(limit:Int):List<JSONObject> =(0 until minOf(length(),limit)).mapNotNull{optJSONObject(it)}
+private fun JSONArray.strings(limit:Int):List<String> =(0 until minOf(length(),limit)).mapNotNull{optString(it).takeIf{x->x.isNotBlank()}?.take(100)}
+internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
+    val id=j.getString("id");ownerMultiTaskPath(id)
+    val status=j.getString("status");require(status in ownerTaskStates)
+    val steps=j.optJSONArray("steps")?.objects(100).orEmpty().map{s->
+        OwnerTaskStep(s.getString("id").take(100),s.optString("role").take(100),s.optString("provider").take(80),
+            s.optString("status").take(60),s.optInt("attempts",0).coerceAtLeast(0),
+            s.textOrNull("text",8000),s.textOrNull("branch",300),s.textOrNull("error",1000),
+            s.optJSONArray("dependsOn")?.strings(50).orEmpty())
+    }
+    val approval=j.optJSONObject("approval")?.let{
+        val aid=it.textOrNull("id",200);val action=it.textOrNull("action",60)
+        val desc=it.textOrNull("description",12000)
+        if(aid!=null&&action!=null&&desc!=null)OwnerTaskApproval(aid,action,desc)else null
+    }
+    val apks=j.optJSONArray("apks")?.objects(20).orEmpty().mapNotNull{
+        val url=it.optString("url")
+        val sha=it.textOrNull("sha256",64)?.takeIf{s->s.matches(Regex("[a-fA-F0-9]{64}"))}
+        if(it.optBoolean("verified",false)&&(ownerVerifiedApk(url)||(sha!=null&&ownerPrivateApk(id,url))))
+            OwnerTaskArtifact(it.optString("name","APK").take(150),url,sha)
+        else null
+    }
+    val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()
+    return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
+        progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",false),steps,
+        j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
+}
+internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
+    OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
+        j.getInt("maxAgents"),j.cost("dailySpentUsd")).also{require(it.valid())}
+
+internal suspend fun OwnerTestApi.ingress(
+    session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false
+):OwnerIngressReply{
+    require(request.valid())
+    val history=boundedOwnerHistory(request.history)
+    val payload=JSONObject().put("text",request.text).put("source",request.source)
+        .put("provider",request.provider).put("requestId",request.requestId)
+        .put("temporary",request.temporary).put("approvePaid",approvePaid)
+        .put("forceCommand",request.forceCommand).put("classifyOnly",request.classifyOnly).put("freeOnly",request.freeOnly)
+        .put("history",JSONArray(history.map{JSONObject().put("role",it.role).put("content",it.content)}))
+    val j=call("POST","/owner-test/ingress",session,payload)
+    val kind=j.getString("kind");require(kind in setOf("chat","command","clarify","approval"))
+    val id=j.textOrNull("id",100)
+    if(kind=="command"){require(id!=null);ownerMultiTaskPath(id)}
+    if(kind=="approval")require(j.optString("requestId")==request.requestId)
+    val text=j.textOrNull("text",12000).orEmpty()
+    require(text.isNotBlank()||(kind=="chat"&&request.classifyOnly))
+    return OwnerIngressReply(kind,text,id,j.textOrNull("status",60),
+        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
+}
+internal suspend fun OwnerTestApi.multiTasks(session:OwnerTestSession):List<OwnerTaskView> =
+    call("GET","/owner-test/tasks",session).getJSONArray("tasks").objects(150).map(::parseOwnerTaskView)
+internal suspend fun OwnerTestApi.multiTask(session:OwnerTestSession,id:String):OwnerTaskView =
+    parseOwnerTaskView(call("GET",ownerMultiTaskPath(id),session))
+internal suspend fun OwnerTestApi.multiTaskControl(session:OwnerTestSession,id:String,action:String,
+    approvalId:String?=null,budgetUsd:Double?=null,priority:Int?=null):OwnerTaskView{
+    require(action in setOf("pause","resume","retry","cancel","approve","priority"))
+    require(action!="approve"||!approvalId.isNullOrBlank())
+    require(action!="priority"||(priority!=null&&priority in 0..9))
+    require(budgetUsd==null||(budgetUsd.isFinite()&&budgetUsd>=0&&budgetUsd<=10000))
+    val body=JSONObject().put("action",action)
+    if(approvalId!=null)body.put("approvalId",approvalId)
+    if(budgetUsd!=null)body.put("budgetUsd",budgetUsd)
+    if(priority!=null)body.put("priority",priority)
+    return parseOwnerTaskView(call("POST",ownerMultiTaskPath(id)+"/control",session,body)).also{require(it.id==id)}
+}
+internal suspend fun OwnerTestApi.multiSettings(session:OwnerTestSession):OwnerTaskSettings =
+    parseOwnerTaskSettings(call("GET","/owner-test/task-settings",session))
+internal suspend fun OwnerTestApi.saveMultiSettings(session:OwnerTestSession,value:OwnerTaskSettings):OwnerTaskSettings{
+    require(value.valid())
+    return parseOwnerTaskSettings(call("PUT","/owner-test/task-settings",session,
+        JSONObject().put("taskBudgetUsd",value.taskBudgetUsd).put("dailyBudgetUsd",value.dailyBudgetUsd)
+            .put("maxTasks",value.maxTasks).put("maxAgents",value.maxAgents)))
+}
+internal fun ownerMultiFailureText(e:Throwable):String=when(e){
+    is OwnerHttpError->when(e.code){
+        "owner_auth_required"->"Kişisel oturum sona erdi. Yeniden giriş yap."
+        "budget_exceeded","daily_budget_exceeded","task_budget_exceeded"->"Harcama sınırına ulaşıldı. Görev ayarlarını ve gerekli onayı kontrol et."
+        "approval_required"->"Bu işlem için açık onay gerekli."
+        "task_conflict","invalid_state"->"Görev durumu değişti; yeniden denetle."
+        else->if(e.status==404)"Yeni görev bağlantısı henüz yayında değil. İstek düşürüldü; eski ücretli bağlantıya geçilmedi."else ownerFailureText(e)
+    }
+    else->"Görev bağlantısı doğrulanamadı. Bağlantını kontrol edip tekrar dene."
+}
+
+internal suspend fun OwnerTestApi.completionReceipt(id:String,receipt:String):String{
+    ownerMultiTaskPath(id);require(receipt.matches(Regex("[A-Za-z0-9_-]{43,128}")))
+    val status=call("POST","/owner-test/task-notification",body=JSONObject().put("id",id).put("receipt",receipt)).getString("status")
+    require(status in setOf("pending","completed","failed","cancelled"));return status
+}

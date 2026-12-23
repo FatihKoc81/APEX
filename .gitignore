@@ -19,3 +19,12 @@ livedub/app/build/
 livedub/local.properties
 livedub/app/*.keystore
 livedub/*.apk
+
+android-owner/.gradle/
+android-owner/build/
+android-owner/app/build/
+android-owner/local.properties
+android-owner/**/*.keystore
+android-owner/**/*.jks
+android-owner/**/*.apk
+android-owner/**/*.aab

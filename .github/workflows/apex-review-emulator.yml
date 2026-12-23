@@ -10,7 +10,7 @@ permissions:
   actions: read
 concurrency:
   group: apex-review-fixture-614
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   reviewer-device:
     if: github.ref == 'refs/heads/verify/apex-review-fixture-614' && github.repository == 'FatihKoc81/APEX' && github.event_name == 'push' && github.run_attempt == 1
@@ -38,69 +38,16 @@ jobs:
           keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator
           java -jar bundletool.jar build-apks --bundle="$AAB" --output=candidate.apks --mode=universal --ks=runner-test.jks --ks-key-alias=runner-test --ks-pass=pass:runner-test-only --key-pass=pass:runner-test-only
           unzip -p candidate.apks universal.apk > candidate.apk
-      - name: Prepare disposable API 33 Google APIs emulator (no secret in this step)
-        shell: bash
+      - name: Enable runner KVM access
         run: |
-          set -euo pipefail
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$SDK"
-          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          AVM="$SDK/cmdline-tools/latest/bin/avdmanager"
-          "$MANAGER" --install 'emulator' 'platform-tools' 'system-images;android-33;google_apis;x86_64' >/dev/null
-          export PATH="$SDK/platform-tools:$PATH"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-          echo no | "$AVM" create avd --force -n apex_verify_614 -k 'system-images;android-33;google_apis;x86_64' -d pixel_6
-          "$SDK/emulator/emulator" -avd apex_verify_614 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -wipe-data -writable-system > "$RUNNER_TEMP/apex-emulator.log" 2>&1 &
-          adb wait-for-device
-          for _ in $(seq 1 120); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
-          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
-      - name: Establish emulator-only controlled fixture trust
+      - name: Write local fixture and UI scripts
         shell: bash
         run: |
-          set -euo pipefail
           FIX="$RUNNER_TEMP/apex-fixture"
           mkdir -p "$FIX"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
-          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-play-api.onrender.com' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
-          printf 'subjectAltName=DNS:apex-play-api.onrender.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
-          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
-          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-          adb root
-          adb wait-for-device
-          adb disable-verity
-          adb reboot
-          adb wait-for-device
-          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
-          adb root
-          adb wait-for-device
-          adb remount
-          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
-          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
-          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
-          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
-          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
-          adb reboot
-          adb wait-for-device
-          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
-          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
-          adb shell settings put secure show_ime_with_hard_keyboard 1
-          adb reverse tcp:18443 tcp:18443
-          adb shell settings put global http_proxy 127.0.0.1:18443
-          adb install candidate.apk
-      - name: Write local synthetic fixture and exact candidate UI harness
-        shell: bash
-        run: |
-          FIX="$RUNNER_TEMP/apex-fixture"
           cat > "$FIX/proxy.py" <<'PROXY'
           #!/usr/bin/env python3
           """Disposable TLS/CONNECT fixture. Does not contact real APEX or Groq at all.
@@ -281,10 +228,41 @@ jobs:
                           adb('shell','rm','-f','/sdcard/apex-ui.xml'); adb('shell','am','force-stop',PKG); adb('shell','pm','clear',PKG)
                   except Exception: pass
           PYTHON
-          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
-      - name: Real Android permission smoke using synthetic account; no real credential
-        shell: bash
-        run: |
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-play-api.onrender.com' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-play-api.onrender.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+
           set +x
           set -euo pipefail
           FIX="$RUNNER_TEMP/apex-fixture"
@@ -298,11 +276,20 @@ jobs:
           python3 "$FIX/smoke.py"
           for path in OPTIONS REVIEW_LOGIN PROVIDERS CHAT; do grep -qx "$path" "$FIX/routes.log"; done
           echo 'PASS: exact Android APK reached isolated fixture OPTIONS, REVIEW_LOGIN, PROVIDERS, CHAT'
-      - name: Destroy disposable emulator and fixture
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Remove all disposable fixture files
         if: always()
-        shell: bash
-        run: |
-          set +x
-          adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
-          adb emu kill >/dev/null 2>&1 || true
-          rm -rf "$RUNNER_TEMP/apex-fixture" "$RUNNER_TEMP/apex-emulator.log" runner-test.jks candidate.apk candidate.apks
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks

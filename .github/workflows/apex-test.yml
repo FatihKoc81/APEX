@@ -795,7 +795,11 @@ jobs:
               if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false}){turns->
                   check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")
                   if(owner!=null){val prompt=turns.joinToString("\n"){(if(it.role=="user")"Sen: "else "APEX: ")+it.text}.takeLast(3900);owner.api.chatDetailed(owner.session,free.id,prompt,false,true).text}
-                  else {var context=turns;fun encoded()=JSONArray(context.map{JSONObject().put("role",it.role).put("content",it.text)});while(context.size>1&&encoded().toString().toByteArray(Charsets.UTF_8).size>8000)context=context.drop(minOf(2,context.size-1));PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text}
+                  else {var context=turns
+                      fun encoded():JSONArray { return JSONArray(context.map{JSONObject().put("role",it.role).put("content",it.text)}) }
+                      while(context.size>1&&encoded().toString().toByteArray(Charsets.UTF_8).size>8000)context=context.drop(minOf(2,context.size-1))
+                      PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text
+                  }
               }
               LaunchedEffect(chooseModel,configure){if(owner!=null&&(chooseModel||configure))try{ownerCredits=owner.api.balances(owner.session)}catch(e:CancellationException){throw e}catch(_:Exception){ownerCredits=emptyMap()}}
               if(ownerWakeInfo)AlertDialog(onDismissRequest={ownerWakeInfo=false},title={Text("Hey APEX")},text={Text("Kişisel model oturumunda arka planda sesli uyandırma henüz bağlı değil. Android mikrofon diktesi kullanılabilir.")},confirmButton={TextButton(onClick={ownerWakeInfo=false;dictationConsent=true}){Text("Dikte et")}},dismissButton={TextButton(onClick={ownerWakeInfo=false}){Text("Kapat")}})

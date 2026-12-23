@@ -1,0 +1,80 @@
+name: Publish only verified APEX Test 619 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-619.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-619
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51439431633/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51439431633/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51439431633 --jq .head_sha)" = 006ae97bd6712c22959baa26a30b244241900272
+          test "$(gh api repos/$repo/actions/runs/51446177723 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51446177723 --jq .head_sha)" = 317c22756987e3e645b63f44b23b34c78e32c13b
+          # Combined exact-source evidence: prior device run passed the first four user paths
+          # before a native permission-dialog selector timeout. Focused final device run covers the remainder.
+          test "$(gh api repos/$repo/actions/runs/51440324473 --jq .head_sha)" = 09c4dec1c89525f19774ca18a5735ca19ef5ad58
+          gh api repos/$repo/actions/jobs/158955684818/logs > prior-device.log
+          grep -F 'Z PASS: original shared shell and standard owner Google login' prior-device.log
+          grep -F 'Z PASS: default automatic free request matches user regression' prior-device.log
+          grep -F 'Z PASS: temporary context isolated and cleared' prior-device.log
+          grep -F 'Z PASS: settings search and updater fail closed on disposable signer' prior-device.log
+          grep -F 'RuntimeError: Timed out: deny mic' prior-device.log
+          rm prior-device.log
+          gh api repos/$repo/actions/runs/51439431633/artifacts --jq '.artifacts[] | select(.id==17706689632 and .name=="apex-test-619-signed" and .expired==false and .digest=="sha256:79f4ae12f9b4c36715cdfbe63400a764ea3aac1432fb7fcd2644f86049bb4b16") | .id' | grep -Fx 17706689632
+          if gh api repos/$repo/git/ref/tags/apex-test-619 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51439431633'
+          github-token: ${{ github.token }}
+          name: apex-test-619-signed
+          path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-619.apk
+          echo 'c669d5858b34f4bf62f77db54885c765104ca8641ece5f3c380fc4200b3f02f4  verified-test/APEX-Test-619.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-619.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-619.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='619'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-619.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-619.apk APEX-Test.apk
+          echo 'c669d5858b34f4bf62f77db54885c765104ca8641ece5f3c380fc4200b3f02f4  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-619 APEX-Test.apk --repo FatihKoc81/APEX --target ec666fd0b7cb73d305d1ebc32c249afcb2c7a6a9 --title 'APEX Test 619' --notes 'Bağımsız APEX Test APK. Google Play veya kişisel APEX sürümü değildir. Test paketi: com.fatihkoc.apexassistant.test. Sürüm 619: tam ekran ayarlar, model kredi görünümü, geçici sohbet, Android konuşma modu, güvenli doğrudan Test güncellemesi ve ücretsiz otomatik model düzeltmeleri. SHA-256: c669d5858b34f4bf62f77db54885c765104ca8641ece5f3c380fc4200b3f02f4. Test sertifikası: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-619 --jq .object.sha)" = ec666fd0b7cb73d305d1ebc32c249afcb2c7a6a9
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-619 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-619") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:c669d5858b34f4bf62f77db54885c765104ca8641ece5f3c380fc4200b3f02f4") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-619/APEX-Test.apk'

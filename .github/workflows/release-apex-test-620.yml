@@ -1,0 +1,70 @@
+name: Publish only verified APEX Test 620 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-620.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-620
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51450252610/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51450252610/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51450252610 --jq .head_sha)" = 6609157513ab6919a4fea41815b736f8e287da99
+          test "$(gh api repos/$repo/actions/runs/51450252610 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51450252610 --jq .head_sha)" = 6609157513ab6919a4fea41815b736f8e287da99
+          gh api repos/$repo/actions/runs/51450252610/artifacts --jq '.artifacts[] | select(.id==17711413998 and .name=="apex-test-620-signed" and .expired==false and .digest=="sha256:8d60b8ee7b9d30e65532a9355c6cfe86a08a41db16f24395d3417369f5e7eb45") | .id' | grep -Fx 17711413998
+          if gh api repos/$repo/git/ref/tags/apex-test-620 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51450252610'
+          github-token: ${{ github.token }}
+          name: apex-test-620-signed
+          path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-620.apk
+          echo '4de92ab764ab42764ab71232254836a3983ff41526b16fcd48df0674b2862c11  verified-test/APEX-Test-620.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-620.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-620.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='620'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-620.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-620.apk APEX-Test.apk
+          echo '4de92ab764ab42764ab71232254836a3983ff41526b16fcd48df0674b2862c11  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-620 APEX-Test.apk --repo FatihKoc81/APEX --target 50184d79424e362ca126210a7cb3a514c7ea4263 --title 'APEX Test 620' --notes 'Bağımsız APEX Test APK. Google Play veya kişisel APEX sürümü değildir. Test paketi: com.fatihkoc.apexassistant.test. Sürüm 620: altı modelin tamamı için kompakt, tek listeli görünüm; bakiye göstergeleri ve bakiye sorgusu kaldırıldı. Mevcut model/Kimi ve diğer Test özellikleri korundu. Sunucu değişmedi. SHA-256: 4de92ab764ab42764ab71232254836a3983ff41526b16fcd48df0674b2862c11. Test sertifikası: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-620 --jq .object.sha)" = 50184d79424e362ca126210a7cb3a514c7ea4263
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-620 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-620") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:4de92ab764ab42764ab71232254836a3983ff41526b16fcd48df0674b2862c11") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-620/APEX-Test.apk'

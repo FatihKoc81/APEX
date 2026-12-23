@@ -1,0 +1,41 @@
+name: APEX exact combined Test candidate verification only
+on:
+  push:
+    branches: [verify/apex-ui-616]
+    paths: ['.github/workflows/apex-test-owner-candidate-exact-verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/verify/apex-ui-616'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0fa6a7fd9db2bf3205c3fa9c6b6c88d9ace96fa3
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Verify exact candidate and pinned wake model
+        run: |
+          test "$(git rev-parse HEAD)" = 0fa6a7fd9db2bf3205c3fa9c6b6c88d9ace96fa3
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          echo "APEX_WAKE_MODEL_ARCHIVE=$model" >> "$GITHUB_ENV"
+      - name: Build exact candidate without owner live config or signing
+        working-directory: android
+        env:
+          APEX_PLAY_VERSION_CODE: '617'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease

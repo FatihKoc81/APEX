@@ -4,6 +4,8 @@ import express from 'express';
 import {OAuth2Client,GoogleAuth} from 'google-auth-library';
 import {readFileSync} from 'node:fs';
 import {createOwnerFirestore} from './firestore.mjs';
+import {createFirebaseServerAuth} from './firebase-password-auth.mjs';
+import {ownerEnrollmentFallback} from './enrollment-fallback.mjs';
 import {createOwnerStore,hash} from './store.mjs';
 import {createOwnerMediaAdapter} from './media-adapter.mjs';
 import {createOwnerTestService} from './service.mjs';
@@ -17,15 +19,44 @@ import {hkdfSync} from 'node:crypto';
 import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
 import {mountSocialStudio} from './social/mount.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
- if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return null;
+ if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
  const project=env.APEX_OWNER_TEST_FIRESTORE_PROJECT?.trim(),database=env.APEX_OWNER_TEST_FIRESTORE_DATABASE?.trim()||'(default)';
  const clientId=env.APEX_OWNER_TEST_GOOGLE_CLIENT_ID?.trim(),ownerSub=env.APEX_OWNER_TEST_VERIFIED_SUB?.trim(),ownerEmail=env.APEX_OWNER_TEST_VERIFIED_EMAIL?.trim();
  const key=Buffer.from(env.APEX_OWNER_TEST_DATA_KEY_B64?.trim()||'','base64');
- const file=env.APEX_OWNER_TEST_FIRESTORE_CREDENTIALS_FILE?.trim();if(file!=='/etc/secrets/apex-owner-test-firebase.json'||!project||!clientId||!ownerSub||!ownerEmail||key.length!==32)throw Error('owner_test_gateway_incomplete');
- const credential=JSON.parse(readFileSync(file,'utf8'));if(credential.project_id!==project||!credential.client_email?.endsWith('@'+project+'.iam.gserviceaccount.com')||!credential.private_key?.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('owner_test_storage_identity_mismatch');
- const google=new OAuth2Client(),auth=new GoogleAuth({credentials:{client_email:credential.client_email,private_key:credential.private_key},scopes:['https://www.googleapis.com/auth/datastore']});
- const db=createOwnerFirestore({project,database,accessToken:async()=>await auth.getAccessToken()??''});
+ if(!project||!clientId||!ownerEmail||key.length!==32)throw Error('owner_test_gateway_incomplete');
+ const mode=env.APEX_OWNER_TEST_FIRESTORE_AUTH_MODE?.trim()||'service-account';
+ let auth;
+ if(mode==='firebase-password'){
+   if(project!=='apex-owner-test'||database!=='(default)')throw Error('owner_test_storage_identity_mismatch');
+   auth=createFirebaseServerAuth({project,apiKey:env.APEX_OWNER_TEST_FIREBASE_API_KEY?.trim(),email:env.APEX_OWNER_TEST_FIREBASE_EMAIL?.trim(),password:env.APEX_OWNER_TEST_FIREBASE_PASSWORD,uid:env.APEX_OWNER_TEST_FIREBASE_UID?.trim()});
+ }else if(mode==='service-account'){
+   const file=env.APEX_OWNER_TEST_FIRESTORE_CREDENTIALS_FILE?.trim();if(file!=='/etc/secrets/apex-owner-test-firebase.json')throw Error('owner_test_gateway_incomplete');
+   const credential=JSON.parse(readFileSync(file,'utf8'));if(credential.project_id!==project||!credential.client_email?.endsWith('@'+project+'.iam.gserviceaccount.com')||!credential.private_key?.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('owner_test_storage_identity_mismatch');
+   const serviceAuth=new GoogleAuth({credentials:{client_email:credential.client_email,private_key:credential.private_key},scopes:['https://www.googleapis.com/auth/datastore']});auth={accessToken:async()=>await serviceAuth.getAccessToken()??''};
+ }else throw Error('owner_test_storage_auth_mode_invalid');
+ const google=new OAuth2Client();const db=createOwnerFirestore({project,database,accessToken:auth.accessToken,onAuthRejected:auth.invalidate});
+ const enrollmentEnabled=env.APEX_OWNER_TEST_ENROLL_ENABLED==='true';
+ if(ownerSub&&enrollmentEnabled)throw Error('owner_test_enrollment_already_configured');
+ if(!ownerSub&&!enrollmentEnabled)throw Error('owner_test_verified_subject_missing');
+ if(ownerSub)return makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google});
+ // A single approved deployment may recruit the subject, then lazily activate the exact same owner router.
+ // The enrollment doc is immutable by route, never exposed to clients; server account rules authorize only its exact path.
+ const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true});
+ const outer=express.Router();outer.use(enrollment);
+ let router=null,loading=null;
+ outer.use(async(req,res,next)=>{
+   if(!req.path.startsWith('/owner-test/'))return next();
+   if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
+   try{
+     if(!router){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});})().finally(()=>{loading=null});router=await loading;}
+     if(!router)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
+     return router(req,res,next);
+   }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}
+ });
+ return outer;
+}
+function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}){
  const store=createOwnerStore({db,secretKey:key,ownerSub});
  const adapters=createResidentAdapter({providerConfigs});
  const mediaBase=createOwnerMediaAdapter({providerConfigs,env,ownerHash:hash('owner-media:'+ownerSub)});

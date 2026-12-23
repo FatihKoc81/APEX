@@ -71,7 +71,7 @@ internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,
 @Composable
 internal fun OwnerTasksDialog(
     activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,
-    initialTasks:List<OwnerTaskView>,loading:Boolean,error:String?,onClose:()->Unit,onRefresh:()->Unit,
+    initialTasks:List<OwnerTaskView>,initialNextCursor:String?,loading:Boolean,error:String?,onClose:()->Unit,onRefresh:()->Unit,
     onTaskUpdated:(OwnerTaskView)->Unit
 ){
     val scope=rememberCoroutineScope()
@@ -79,6 +79,32 @@ internal fun OwnerTasksDialog(
     var detail by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
     var localError by remember(session.token){mutableStateOf<String?>(null)}
     var controlBusy by remember(session.token){mutableStateOf(false)}
+    var archiveRows by remember(session.token){mutableStateOf(emptyList<OwnerTaskView>())}
+    var archiveStarted by remember(session.token){mutableStateOf(false)}
+    var archiveNext by remember(session.token){mutableStateOf<String?>(null)}
+    var archiveBusy by remember(session.token){mutableStateOf(false)}
+    var archiveError by remember(session.token){mutableStateOf<String?>(null)}
+    var detailRefresh by remember(session.token){mutableIntStateOf(0)}
+    val archiveCursor=if(archiveStarted)archiveNext else initialNextCursor
+    fun updateTask(value:OwnerTaskView){
+        archiveRows=archiveRows.map{if(it.id==value.id)value else it}
+        onTaskUpdated(value)
+    }
+    fun loadArchive(){
+        val cursor=archiveCursor?:return
+        if(archiveBusy||controlBusy||!session.active())return
+        archiveBusy=true;archiveError=null
+        scope.launch{
+            try{
+                val page=api.multiTaskPage(session,cursor)
+                if(!session.active())return@launch
+                archiveRows=mergeOwnerArchivedTasks(archiveRows,page.tasks)
+                archiveStarted=true;archiveNext=page.nextCursor?.takeIf{it!=cursor}
+                if(page.nextCursor==cursor)archiveError="Arşiv sayfası ilerlemedi. Görevlerin silinmedi."
+            }catch(e:CancellationException){throw e}catch(e:Exception){archiveError=ownerMultiFailureText(e)}
+            finally{archiveBusy=false}
+        }
+    }
     var approvalDialog by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
     var settingsDialog by remember(session.token){mutableStateOf(false)}
     var notify by remember(session.token){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
@@ -98,26 +124,29 @@ internal fun OwnerTasksDialog(
             try{
                 val latest=api.multiTask(session,task.id)
                 if(action !in ownerTaskAllowedControls(latest.status)){
-                    detail=latest;onTaskUpdated(latest);localError="Görev durumu değişti. Yeniden seç.";return@launch
+                    detail=latest;updateTask(latest);localError="Görev durumu değişti. Yeniden seç.";return@launch
                 }
                 if(action=="approve"&&(latest.approval?.id!=approvalId||latest.approval?.description!=task.approval?.description||latest.approval?.action!=task.approval?.action)){
-                    detail=latest;onTaskUpdated(latest);localError="Onay isteği değişti. Yeni isteği incele.";return@launch
+                    detail=latest;updateTask(latest);localError="Onay isteği değişti. Yeni isteği incele.";return@launch
                 }
                 val updated=api.multiTaskControl(session,task.id,action,approvalId,budget,priority)
-                detail=updated;onTaskUpdated(updated);updated.receipt?.let{OwnerTaskNotifications.recordReceipt(activity,OwnerIngressReply("command","",updated.id,receipt=it))}
+                detail=updated;updateTask(updated);updated.receipt?.let{OwnerTaskNotifications.recordReceipt(activity,OwnerIngressReply("command","",updated.id,receipt=it))}
                 approvalDialog=null;onRefresh()
             }catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
             finally{controlBusy=false}
         }
     }
     val selected=selectedId
-    LaunchedEffect(selected,initialTasks){
+    val currentSelected=initialTasks.firstOrNull{it.id==selected}
+    LaunchedEffect(selected,currentSelected,detailRefresh){
         if(selected==null){detail=null;return@LaunchedEffect}
         if(controlBusy)return@LaunchedEffect
-        val row=initialTasks.firstOrNull{it.id==selected}
+        val row=currentSelected?:archiveRows.firstOrNull{it.id==selected}
         if(row!=null)detail=row
-        if(session.active())try{detail=api.multiTask(session,selected);localError=null}
-        catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
+        if(session.active())try{
+            val value=api.multiTask(session,selected);detail=value;localError=null
+            if(currentSelected==null)archiveRows=archiveRows.map{if(it.id==selected)value else it}
+        }catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
     }
     Dialog(onDismissRequest={if(!controlBusy)onClose()},properties=DialogProperties(usePlatformDefaultWidth=false)){
         Column(Modifier.fillMaxSize().background(TasksCanvas).statusBarsPadding().navigationBarsPadding().padding(horizontal=16.dp,vertical=10.dp)){
@@ -129,10 +158,10 @@ internal fun OwnerTasksDialog(
                     Text(if(selectedId==null)"Görevler"else"Görev ayrıntıları",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=21.sp)
                     Text(if(selectedId==null)"Kimi ve uzman ekibi"else"Sunucudaki gerçek görev durumu",color=TasksMuted,fontSize=12.sp)
                 }
-                IconButton(onClick=onRefresh,enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
+                IconButton(onClick={if(selectedId!=null)detailRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
                 IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
             }
-            if(loading||controlBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
+            if(loading||controlBusy||archiveBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
             (localError?:error)?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))}
             if(selectedId==null){
                 Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -147,22 +176,30 @@ internal fun OwnerTasksDialog(
                     }
                 }
                 if(notify)Text("Arka planda Android’in izin verdiği aralıklarla denetlenir; sonuçları açmak için oturum gerekir.",fontSize=11.sp,color=TasksMuted)
-                if(initialTasks.isEmpty()&&!loading)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                if(initialTasks.isEmpty()&&!loading&&archiveRows.isEmpty()&&archiveCursor==null&&!archiveStarted)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                     Text(if(error==null)"Henüz görev yok. Sohbete emrini yaz veya söyle."else"Liste alınamadı.",color=TasksMuted,modifier=Modifier.padding(18.dp))
                 }else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     items(initialTasks,key={it.id}){task->
-                        Surface(onClick={selectedId=task.id;detail=task},color=TasksCard,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,TasksBorder),modifier=Modifier.fillMaxWidth()){
-                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                                    Spacer(Modifier.width(8.dp));Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontSize=12.sp)
-                                }
-                                TaskProgress(task)
-                                Text("Öncelik: ${task.priority} · ${task.steps.size} adım",color=TasksMuted,fontSize=12.sp)
-                                Text((if(task.estimatedSpend)"Tahmini harcama: "else"Harcama: ")+"${ownerTaskDollars(task.spentUsd)}  ·  Ayrılan: ${ownerTaskDollars(task.reservedUsd)}",fontSize=12.sp,color=TasksMuted)
-                                if(task.approval!=null)Text("Onay gereken işlem var.",color=Color(0xffffcb79),fontSize=13.sp)
-                            }
+                        OwnerTaskListCard(task){selectedId=task.id;detail=task}
+                    }
+                    if(archiveStarted){
+                        item("archive-heading"){
+                            Text("Eski görevler",fontWeight=FontWeight.SemiBold,fontSize=18.sp,color=Color.White,modifier=Modifier.padding(top=12.dp))
                         }
+                        val currentIds=initialTasks.mapTo(hashSetOf()){it.id}
+                        items(archiveRows.filter{it.id !in currentIds},key={it.id}){task->
+                            OwnerTaskListCard(task){selectedId=task.id;detail=task}
+                        }
+                    }
+                    if(archiveError!=null)item("archive-error"){
+                        Text(archiveError.orEmpty(),color=Color(0xffffb4a9),fontSize=13.sp)
+                    }
+                    if(archiveCursor!=null)item("archive-more"){
+                        OutlinedButton(onClick={loadArchive()},enabled=!archiveBusy&&!controlBusy,modifier=Modifier.fillMaxWidth()){
+                            Text(if(archiveStarted)"Daha fazla"else"Eski görevler")
+                        }
+                    }else if(archiveStarted)item("archive-end"){
+                        Text("Görev geçmişinin sonu.",fontSize=12.sp,color=TasksMuted,modifier=Modifier.padding(vertical=8.dp))
                     }
                 }
             }else{
@@ -247,6 +284,20 @@ internal fun OwnerTasksDialog(
                     if(budgetApproval)OutlinedTextField(value,{value=it.take(12)},label={Text("Yeni görev bütçesi (USD)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
                 }},confirmButton={TextButton(enabled=!controlBusy&&(!budgetApproval||newBudget!=null),onClick={control(task,"approve",approval.id,if(budgetApproval)newBudget else null)}){Text("Bu işlemi onayla")}},
                 dismissButton={TextButton(enabled=!controlBusy,onClick={approvalDialog=null}){Text("Vazgeç")}})
+        }
+    }
+}
+@Composable private fun OwnerTaskListCard(task:OwnerTaskView,onClick:()->Unit){
+    Surface(onClick=onClick,color=TasksCard,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,TasksBorder),modifier=Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp));Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontSize=12.sp)
+            }
+            TaskProgress(task)
+            Text("Öncelik: ${task.priority} · ${task.steps.size} adım",color=TasksMuted,fontSize=12.sp)
+            Text((if(task.estimatedSpend)"Tahmini harcama: "else"Harcama: ")+"${ownerTaskDollars(task.spentUsd)}  ·  Ayrılan: ${ownerTaskDollars(task.reservedUsd)}",fontSize=12.sp,color=TasksMuted)
+            if(task.approval!=null)Text("Onay gereken işlem var.",color=Color(0xffffcb79),fontSize=13.sp)
         }
     }
 }

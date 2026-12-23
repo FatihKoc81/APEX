@@ -62,4 +62,20 @@ class OwnerMultiContractTest {
         assertFalse(ownerPrivateApk(id,"/owner-test/tasks/multi_"+"B".repeat(32)+"/apk/0"))
         assertFalse(ownerPrivateApk(id,"https://github.com/owner-test/tasks/$id/apk/0"))
     }
+    @Test fun archiveCursorIsOpaqueScopedAndRejectsInjection(){
+        val id="multi_"+"A".repeat(32)
+        assertEquals("/owner-test/tasks",ownerTaskListPath())
+        assertEquals("/owner-test/tasks?cursor=$id",ownerTaskListPath(id))
+        assertEquals(id,ownerTaskArchiveCursor(id))
+        for(value in listOf("",id+"&limit=999",id+"/apk/0","../tasks","task_"+"A".repeat(43),"multi_"+"A".repeat(31))){
+            assertTrue(runCatching{ownerTaskListPath(value)}.isFailure)
+        }
+    }
+    @Test fun archivePagesDeduplicateAndKeepEarlierOrder(){
+        fun row(c:String,status:String)=OwnerTaskView("multi_"+c.repeat(32),c,status,0,100,0.0,0.0,0.0,false,emptyList(),null,null,null,"","",emptyList())
+        val a=row("A","completed");val b=row("B","failed");val c=row("C","completed")
+        val updatedB=b.copy(status="queued")
+        assertEquals(listOf(a,updatedB,c),mergeOwnerArchivedTasks(listOf(a,b),listOf(updatedB,c,c)))
+        assertEquals(listOf(a,b),mergeOwnerArchivedTasks(listOf(a,b),emptyList()))
+    }
 }

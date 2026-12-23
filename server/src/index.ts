@@ -5,6 +5,7 @@ import { generateToneSamples, importAllVoices, listSamples } from "./voicelib.js
 import dotenv from "dotenv";
 dotenv.config();
 import { createApp, VERSION } from "./app.js";
+import { attachOwnerRealtimeUpgrade } from "./ownerTest/realtime.mjs";
 import { workerLoop } from "./worker.js";
 import { providerConfigs } from "./llm.js";
 import { log } from "./logger.js";
@@ -29,11 +30,12 @@ if (process.env.NODE_ENV !== "test" && (process.env.ELEVENLABS_API_KEY || proces
 }, 20_000);
 // The clone service may come up after this server (first deploy) and training sets change: check again every 6 hours (no GPU for /health).
 if (process.env.NODE_ENV !== "test") setInterval(() => { void syncProClone(); }, 6 * 3600_000).unref();
-createApp().listen(port, () => {
+const httpServer = createApp().listen(port, () => {
   const configured = providerConfigs().filter(c => c.configured).map(c => c.id);
   log.info("server.started", { port, version: VERSION, providers: configured, enrollmentConfigured: Boolean(process.env.APEX_ENROLLMENT_CODE?.trim()) });
   if (!configured.length) log.warn("server.no_providers", { hint: "Render ortamına en az bir sağlayıcı API anahtarı ekleyin" });
 });
+attachOwnerRealtimeUpgrade(httpServer);
 startKeepAlive();
 // Bitmemiş görevler önce kalıcı depodan geri yüklenir, sonra işçi başlar (kaldıkları turdan devam ederler).
 void restoreActiveTasks().finally(() => {

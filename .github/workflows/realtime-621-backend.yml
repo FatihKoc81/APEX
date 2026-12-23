@@ -1,0 +1,27 @@
+name: APEX owner Realtime 621 backend verification
+on:
+  push:
+    branches: [candidate/apex-owner-realtime-621]
+    paths: ['server/**','.github/workflows/realtime-621-backend.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - name: Scoped synthetic Realtime and owner tests (no provider traffic)
+        run: node --test --test-concurrency=1 src/ownerTest/*.test.mjs src/ownerTest/social/*.test.mjs
+        working-directory: server
+      - run: npm test
+        working-directory: server

@@ -13,6 +13,7 @@ import {createResidentAdapter} from './resident-adapter.mjs';
 import {hkdfSync} from 'node:crypto';
 import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
 import {mountSocialStudio} from './social/mount.mjs';
+import {configureOwnerRealtime} from './realtime.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
  if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
@@ -70,6 +71,8 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
   const revoked=await fetch('https://apex-play-api.onrender.com/play/auth/logout',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});return revoked.ok;
  },verifyGoogle:async (idToken,audience)=>{const ticket=await google.verifyIdToken({idToken,audience});const payload=ticket.getPayload();if(!payload)throw Error('owner_test_identity_missing');return payload;}});
  const r=express.Router(),parser=express.json({limit:'16kb'});
+ const voice=configureOwnerRealtime({store,ownerHash:hash('apex-realtime:'+ownerSub),providerConfigs,env});
+ r.get('/owner-test/realtime/status',async(req,res)=>{const token=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'')?.[1];res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});try{if(!token||!await store.auth(token))return res.status(401).json({error:'owner_auth_required'});return res.json(voice.status());}catch{return res.status(503).json({error:'owner_test_unavailable'});}});
  const handler=async(req,res)=>{const match=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'');const reply=await service.handle({method:req.method,path:req.path,token:match?.[1],body:req.body??{},ip:req.ip||'unknown'});res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).status(reply.status).json(reply.body);};
  r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.get('/owner-test/balances',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);
  const previews=createOwnerSocialPreviewCache();

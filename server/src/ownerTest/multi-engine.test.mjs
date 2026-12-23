@@ -26,3 +26,21 @@ test('same-file writer lock across simultaneous tasks, different branches and in
  const engine=createOwnerMultiEngine({storage,adapter,repoAdapter});
  try{const a=await engine.ingress({text:'APEX kodunu düzelt',source:'text',requestId:'overlap_a'}),b=await engine.ingress({text:'APEX kodunu düzelt',source:'text',requestId:'overlap_b'});await until(async()=>{await engine.tick();const rows=(await engine.list()).tasks;return started===1&&rows.every(t=>t.steps.some(s=>s.role==='writer'));});assert.equal(started,1);release();await until(async()=>{await engine.tick();return (await engine.list()).tasks.every(x=>x.status==='completed');});assert.equal(peak,1);assert.equal(new Set(branches).size,2);assert.notEqual(a.body.id,b.body.id);}finally{release();engine.close();}
 });
+
+test('competition: explicit model override and quota fallback, distinct writer branches, independent reviews, Kimi integrates winner only',async()=>{
+ const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,12),ownerSub:'competition-owner'});
+ const calls=[],writes=[],reviews=[],integrations=[];let active=0,peak=0,firstFailure=true;
+ const adapter={repo:()=> 'FatihKoc81/APEX',configured:()=>true,estimate:()=>0,call:async(p,c)=>{
+  calls.push({provider:p,role:c.role,instruction:c.instruction,mode:c.mode});
+  if(c.role==='manager')return {text:'competition plan',data:{mode:'competition',steps:[{id:'alternative1',role:'writer',prompt:'solution one',files:['src/a.ts'],dependsOn:[]},{id:'alternative2',role:'writer',prompt:'solution two',files:['src/a.ts'],dependsOn:[]}]},cost:0};
+  if(c.role==='writer'){if(c.instruction==='solution one'&&p==='deepseek_v41'&&firstFailure){firstFailure=false;throw {code:'provider_rate_limit',cost:0};}active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,10));active--;return {text:'patch',data:{patch:[{path:'src/a.ts',old:'old',new:p}]},cost:0};}
+  if(c.role==='review')return {text:'reviewed independently',data:{approved:true},cost:0};
+  if(c.role==='final'&&String(c.instruction).includes('Yarışan'))return {text:'winner selected',data:{winner:'alternative2'},cost:0};
+  return {text:'final verified',cost:0};
+ }};
+ const repoAdapter={list:async()=>['src/a.ts'],read:async()=>[{path:'src/a.ts',content:'old'}],write:async({repo,branch,patch})=>{const proof={repo,branch,sha:patch[0].new==='deepseek_v41'?'d'.repeat(40):'a'.repeat(40)};writes.push(proof);return proof;},review:async(r,proofs)=>{reviews.push(...proofs);return [{files:[{patch:'-old +new'}]}];},integrate:async({proofs})=>{integrations.push(proofs);return {sha:'b'.repeat(40),testsPassed:true,apks:[]};}};
+ const engine=createOwnerMultiEngine({storage,adapter,repoAdapter});
+ try{const r=await engine.ingress({text:'APEX kodunu DeepSeek ile düzelt',source:'text',provider:'deepseek_v41',requestId:'competition_case'});await until(async()=>{await engine.tick();return ['completed','failed'].includes((await engine.detail(r.body.id)).status);});const task=await engine.detail(r.body.id);
+ assert.equal(task.status,'completed',JSON.stringify(task));assert.equal(task.mode,'competition');assert.equal(calls.find(c=>c.role==='writer').provider,'deepseek_v41');assert.ok(calls.some(c=>c.role==='writer'&&c.instruction==='solution one'&&c.provider==='amazon_ergo'));assert.equal(writes.length,2);assert.equal(new Set(writes.map(x=>x.branch)).size,2);assert.equal(peak,1);const ws=task.steps.filter(x=>x.role==='writer');assert.equal(new Set(ws.map(w=>w.provider)).size,2);
+ for(const w of ws){const reviewer=task.steps.find(x=>x.role==='review'&&x.dependsOn.includes(w.id));assert.ok(reviewer);assert.notEqual(reviewer.provider,w.provider);}assert.equal(reviews.length,2);assert.ok(calls.some(c=>c.role==='final'&&c.provider==='kimi'&&String(c.instruction).includes('Yarışan')));assert.equal(integrations.length,1);assert.equal(integrations[0].length,1);assert.ok(integrations[0][0].branch.endsWith('-alternative2'));}finally{engine.close();}
+});

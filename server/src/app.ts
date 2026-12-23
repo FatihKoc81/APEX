@@ -9,7 +9,7 @@ import { createTask, getTask, mergeTask, setTaskControl } from "./worker.js";
 import { issueStatus } from "./issuejobs.js";
 import { restoreTask } from "./taskstore.js";
 import { providerStatus } from "./providers.js";
-import { orgChart, parseLaneOrder } from "./hierarchy.js";
+import { CEO, MANAGERS, orgChart, parseLaneOrder } from "./hierarchy.js";
 import { apkStream } from "./apkbuild.js";
 import { deviceFromRequest, enrollDevice, listDevices, requireAdmin, requireDevice, revokeDevice } from "./auth.js";
 import { listSkills, skillFor } from "./skills.js";
@@ -181,7 +181,7 @@ export function createApp() {
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render / Cloudflare sit in front of the service.
   app.use(cors({ origin: false }));
-  const ownerTestRouter = ownerTestRouterFromEnv(providerConfigs,process.env,{repoAdapter:createOwnerMultiRepoAdapter(),legacyClassify:isTaskOrder});
+  const ownerTestRouter = ownerTestRouterFromEnv(providerConfigs,process.env,{repoAdapter:createOwnerMultiRepoAdapter(),legacyClassify:isTaskOrder,hierarchy:{CEO,MANAGERS}});
   if (ownerTestRouter) app.use(ownerTestRouter);
   app.use((req, res, next) => {
     const id = String(req.header("x-request-id") || randomUUID()).slice(0, 64);

@@ -45,12 +45,14 @@ export function ownerTestRouterFromEnv(providerConfigs,env=process.env,multiDeps
    // It is independently verified again by the owner service and consumes the matching public nonce once.
    try{if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return {requiresSignIn:true};gateway=makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,multiDeps});const reservation=await gateway.store.issue(ip);if(!reservation||!await gateway.store.bindPublicNonce(reservation,nonce))return {requiresSignIn:true};const reply=await gateway.service.handle({method:'POST',path:'/owner-test/login',body:{idToken},ip});return reply.status===200?reply.body:{requiresSignIn:true};}catch{return {requiresSignIn:true};}
  }});
+ const getGateway=async()=>{if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,multiDeps});})().finally(()=>{loading=null});gateway=await loading;}return gateway;};
+ if(env.APEX_OWNER_MULTI_ENABLED==='true'&&env.APEX_OWNER_TEST_GATEWAY_ENABLED==='true')void getGateway().catch(()=>{});
  const outer=express.Router();outer.use(enrollment);
  outer.use(async(req,res,next)=>{
    if(!req.path.startsWith('/owner-test/'))return next();
    if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
    try{
-     if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,multiDeps});})().finally(()=>{loading=null});gateway=await loading;}
+     await getGateway();
      if(!gateway)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
      return gateway.router(req,res,next);
    }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}

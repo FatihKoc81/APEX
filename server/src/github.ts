@@ -5,6 +5,8 @@
 //    task branch `apex/<task>` and open_pull_request opens a PR. APEX Ship reviews it and the
 //    owner merges it (merging stays the owner's approval).
 import dotenv from "dotenv";
+import { AsyncLocalStorage } from "node:async_hooks";
+const ownerMultiToken = new AsyncLocalStorage<string>();
 import { unzipSync } from "fflate";
 import { githubToken } from "./githubAuth.js";
 dotenv.config();
@@ -26,7 +28,7 @@ export type ToolContext = { taskId?: string; uploads?: Upload[]; createdRepos?: 
   /** Named task branch (repolanes.ts: feature/… or fix/…); default apex/<task>. */ branch?: string };
 
 function token() {
-  const t = githubToken();
+  const t = ownerMultiToken.getStore() || githubToken();
   if (!t) throw new Error("GitHub bağlı değil: APEX menüsünden \"GitHub'a Bağlan\"a dokun.");
   return t;
 }
@@ -374,7 +376,7 @@ export function createOwnerMultiRepoAdapter() {
  const head=async(repo:string,branch:string)=>String((await gh("repos/"+repo+"/git/ref/heads/"+encodeURIComponent(branch))).object.sha);
  const evidence=(repo:string,branch:string,sha:string)=>({repo,branch,sha});
  async function list(repo:string){const full=refs(repo);const tree=await gh("repos/"+full+"/git/trees/"+encodeURIComponent(BASE)+"?recursive=1");return (tree.tree??[]).filter((x:any)=>x.type==="blob").map((x:any)=>String(x.path)).filter((p:string)=>{try{return !!pathOk(p,resolveRepo(full).self);}catch{return false;}}).slice(0,300);}
- return {
+ const adapter = {
   list,
   async read(repo:string,branch:string,files:string[]){
    const full=refs(repo),self=resolveRepo(full).self;if(!branchOk(branch)||!Array.isArray(files)||files.length>8)throw new Error("invalid_writer_scope");
@@ -442,5 +444,7 @@ export function createOwnerMultiRepoAdapter() {
    const apks:any[]=[];try{const rels=await gh("repos/"+full+"/releases?per_page=10");for(const r of rels??[]){if(r.draft||!r.tag_name)continue;let tag;try{tag=await gh("repos/"+full+"/commits/"+encodeURIComponent(r.tag_name));}catch{continue;}if(tag.sha!==sha)continue;for(const a of r.assets??[]){if(/\.apk$/i.test(a.name)&&a.state==="uploaded"&&/^sha256:[a-f0-9]{64}$/i.test(a.digest??"")&&String(a.browser_download_url).startsWith("https://github.com/"+full+"/releases/download/"))apks.push({url:a.browser_download_url,name:a.name,sha256:a.digest.slice(7),verified:true});}}}catch{}
    return {sha,branch,testsPassed:true,checks:required.map((x:any)=>({name:x.name,status:x.conclusion})),pr:actual.html_url,apks};
   }
- };
+ }; 
+ // Multi jobs are background owner-only work. Do not inherit mutable member OAuth links.
+ return new Proxy(adapter,{get(target,key,receiver){const value=Reflect.get(target,key,receiver);if(typeof value!=="function")return value;return (...args:any[])=>{const scoped=process.env.APEX_OWNER_MULTI_GITHUB_TOKEN?.trim();if(!scoped)throw Object.assign(new Error("owner_multi_github_unconfigured"),{code:"owner_multi_github_unconfigured",cost:0});return ownerMultiToken.run(scoped,()=>value.apply(target,args));};}});
 }

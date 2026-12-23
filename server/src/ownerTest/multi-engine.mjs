@@ -60,7 +60,7 @@ function planFor(raw,prompt,override,repo){
    if(isWriter(x.role)){if(!repo||!files.length)throw Error('writer_requires_explicit_repo_and_file_scope');for(const p of files){if(writers.has(p)&&mode!=='competition')throw Error('overlapping_file_scope');writers.set(p,id);}}
    const dependsOn=Array.isArray(x.dependsOn)?[...new Set(x.dependsOn)]:[];
    if(dependsOn.some(v=>typeof v!=='string'||v===id))throw Error('invalid_dependency');
-   return {id,role:x.role,prompt:str(x.prompt,1600),dependsOn,files,preferred:PROVIDERS.includes(x.provider)?x.provider:undefined,override:isWriter(x.role)?override:undefined,status:'queued',attempts:0};
+   return {id,role:x.role,prompt:str(x.prompt,1600),dependsOn,files,preferred:PROVIDERS.includes(x.provider)?x.provider:undefined,override:x.role==='review'||x.role==='security'?undefined:override,status:'queued',attempts:0};
  });
  for(const x of steps)if(x.dependsOn.some(id=>!ids.has(id)))throw Error('invalid_dependency');
  const walk=(id,seen)=>{if(seen.has(id))throw Error('cyclic_dependency');const next=new Set([...seen,id]);for(const dep of steps.find(x=>x.id===id).dependsOn)walk(dep,next);};steps.forEach(x=>walk(x.id,new Set()));
@@ -71,16 +71,18 @@ function planFor(raw,prompt,override,repo){
  return {mode,steps};
 }
 function view(t){
- const steps=t.steps??[],done=steps.filter(x=>x.status==='completed').length;
+ const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
  return {id:t.id,prompt:t.prompt,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,apks:t.apks??[],mode:t.mode};
 }
-export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,now=Date.now}){
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,now=Date.now}){
+ const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
+ const routes={...LANES,manager:hierarchy?.CEO?.providers??LANES.manager,final:hierarchy?.CEO?.providers??LANES.final,writer:[...manager('yazilim'),...LANES.writer],test:[...manager('kalite'),...LANES.test],test_writer:[...manager('sistem'),...LANES.test_writer],research:[...manager('gemini'),...LANES.research],security:[...manager('guvenlik'),...LANES.security],analysis:[...manager('gpt'),...LANES.analysis]};
  const instance=uid();let timer=null,ticking=false;const running=new Map();
  const reserve=(s,t,step,cost)=>{const d=budgetDay(s,now());if(cost<0||!Number.isSafeInteger(cost))return false;if(t.spent+t.reserved+cost>t.budget||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return false;t.reserved+=cost;d.reserved+=cost;step.reservation=cost;step.reservationDay=day(now());return true;};
  const settle=(s,t,x,cost,estimated)=>{if(x.reservation===undefined)return;const d=s.daily[x.reservationDay]??(s.daily[x.reservationDay]={spent:0,reserved:0}),r=x.reservation;const realized=Number.isSafeInteger(cost)&&cost>=0?cost:r;t.reserved=Math.max(0,t.reserved-r);d.reserved=Math.max(0,d.reserved-r);t.spent+=realized;d.spent+=realized;if(estimated||cost===undefined||cost>r)t.estimated=true;delete x.reservation;delete x.reservationDay;};
  function requeueExpired(s){for(const [rid,x] of Object.entries(s.chats)){if(x.exp<=now()){if(x.state==='running'){const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=x.cost;}delete s.chats[rid];}}for(const t of s.tasks){for(const x of t.steps??[])if(x.status==='running'&&x.lease<=now()){settle(s,t,x,undefined,true);x.status='queued';x.error='restart_recovered';delete x.lease;delete x.worker;delete x.runId;}
  if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
- const candidates=(x,t)=>{const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...LANES[x.role]])].filter(p=>!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
+ const candidates=(x,t)=>{const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...routes[x.role]])].filter(p=>!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
  const waitApproval=(t,action,description)=>{t.status='waiting_approval';t.approval={id:uid(),action,description};t.updated=now();};
  const prepTask=(t,s)=>{if(FINAL.has(t.status)||t.status==='paused'||t.status==='waiting_approval')return;if(t.approval)return;t.status='running';
    if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
@@ -89,7 +91,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  function context(t,x){const prior=(t.steps??[]).filter(y=>x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,instruction:x.prompt,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof})),needRevision:x.needRevision===true,winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
  async function claim(){
    return storage.tx(s=>{
-     requeueExpired(s);if(Object.keys(s.chats??{}).length>40)for(const k of Object.keys(s.chats).slice(0,-40))delete s.chats[k];const active=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval').sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,s.settings.maxTasks);
+     requeueExpired(s);const active=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval').sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,s.settings.maxTasks);
      let count=s.tasks.reduce((n,t)=>n+jobs(t).filter(x=>x.status==='running').length,0);if(count>=s.settings.maxAgents)return null;
      for(const t of active){prepTask(t,s);for(const x of jobs(t)){
        if(x.status!=='queued'||(x.retryAt??0)>now()||!x.dependsOn.every(id=>t.steps?.find(y=>y.id===id)?.status==='completed'))continue;
@@ -113,6 +115,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  }
  async function run(j){
    let result,failed;
+   const heartbeat=setInterval(()=>void storage.tx(s=>{const t=s.tasks.find(t=>t.id===j.taskId),x=[t?.planning,t?.finalizing,...(t?.steps??[])].find(x=>x?.runId===j.runId);if(x?.worker===instance)x.lease=now()+LEASE_MS;return null;}).catch(()=>{}),20000);heartbeat.unref?.();
    try{
      // Git operations limited to verified, owner-named repo and predeclared files. The model cannot directly execute a tool.
      if(isWriter(j.role)){
@@ -149,7 +152,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        result.proof=evidence;
      }else if(j.role==='manager'&&j.repo&&repoAdapter?.list){const inventory=await repoAdapter.list(j.repo);result=await adapter.call(j.provider,{...j.ctx,inventory},j.limit);}else result=await adapter.call(j.provider,j.ctx,j.limit);
      if(!result||typeof result.text!=='string')throw Object.assign(Error('invalid_model_response'),{code:'invalid_model_response'});
-   }catch(e){failed=e;}
+   }catch(e){failed=e;}finally{clearInterval(heartbeat);}
    await storage.tx(s=>{
      const t=s.tasks.find(x=>x.id===j.taskId);if(!t)return null;const x=[t.planning,t.finalizing,...(t.steps??[])].find(y=>y?.id===j.stepId);if(!x||x.runId!==j.runId)return null;
      settle(s,t,x,result?.cost??failed?.cost,Boolean(result?.estimated));delete x.lease;delete x.worker;delete x.runId;t.updated=now();
@@ -189,7 +192,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  const provider=b.freeOnly===true?'muse_ember':PROVIDERS.includes(b.provider)?b.provider:'openai';if(!adapter.configured(provider))return {status:503,body:{error:'provider_not_configured'}};
  const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'},cost=adapter.estimate(provider,ctx,1024);if(cost===null)return {status:409,body:{error:'provider_price_unknown'}};
  if(cost>0&&b.approvePaid!==true)return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
- const reservation=await storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(old&&old.exp>now())return {duplicate:true};if(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
+ const reservation=await storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
  let result;try{result=await adapter.call(provider,ctx,1024);return {status:200,body:{kind:'chat',text:result.text,provider}};}catch{return {status:502,body:{error:'provider_or_tool_failed'}};}finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):x.cost;x.state='done';return null;}).catch(()=>{});}
  }

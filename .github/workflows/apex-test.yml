@@ -274,10 +274,25 @@ jobs:
                                }
                            }
                        }
-          @@ -194,28 +215,62 @@
+          @@ -194,28 +215,77 @@
                }.uppercase(Locale("tr", "TR"))
            }
            
+          +internal const val APEX_TEST_PACKAGE = "com.fatihkoc.apexassistant.test"
+          +internal const val APEX_TEST_CERT_SHA256 = "99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634"
+          +internal fun testReleaseUrl(packageName: String, version: Int, signerSha256: String): String? =
+          +    if (packageName == APEX_TEST_PACKAGE && version > 0 && signerSha256.replace(":", "").lowercase(Locale.ROOT) == APEX_TEST_CERT_SHA256)
+          +        "https://github.com/FatihKoc81/APEX/releases/tag/apex-test-$version" else null
+          +
+          +@Suppress("DEPRECATION")
+          +private fun actualTestSigner(activity: ComponentActivity): String = runCatching {
+          +    val signatures = if (android.os.Build.VERSION.SDK_INT >= 28)
+          +        activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners
+          +    else activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures
+          +    val signer = signatures?.singleOrNull() ?: return@runCatching ""
+          +    java.security.MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+          +}.getOrDefault("")
+          +
           +private val PlayDrawerColor = Color(0xFF212121)
           +private val PlayDrawerSelected = Color(0xFF424242)
           +private val PlayAvatarGreen = Color(0xFF1FA463)
@@ -343,7 +358,7 @@ jobs:
                AlertDialog(onDismissRequest = close, title = { Text("Ayarlar") }, text = {
                    Column(Modifier.fillMaxWidth()) {
                        Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
-          @@ -282,27 +337,57 @@
+          @@ -282,27 +352,58 @@
            
            private data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
            private data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
@@ -387,6 +402,7 @@ jobs:
           +    var customize by remember { mutableStateOf(false) }
           +    var additions by remember { mutableStateOf(false) }
           +    var dictationConsent by remember { mutableStateOf(false) }
+          +    var testUpdateDialog by remember { mutableStateOf(false) }
           +    val dictation = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
           +        if (result.resultCode == android.app.Activity.RESULT_OK && session.active()) {
           +            result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
@@ -409,7 +425,7 @@ jobs:
                DisposableEffect(session.token) {
                    onDispose {
                        if (ReviewVoiceScope.matches(session)) {
-          @@ -315,13 +400,24 @@
+          @@ -315,13 +416,24 @@
                val chat = chats.first { it.id == chatId }
                val ready = providers.filter { it.configured }
                val active = ready.firstOrNull { it.id == chosen }
@@ -437,7 +453,7 @@ jobs:
                    }
                    if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
                }
-          @@ -336,82 +432,140 @@
+          @@ -336,82 +448,150 @@
                        finally { busy = false }
                    }
                }
@@ -503,7 +519,9 @@ jobs:
           +                        item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
           +                        item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
           +                        item("updates") { PlayDrawerIconRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") {
-          +                            closeDrawer(); runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.fatihkoc.apexassistant"))) }
+          +                            closeDrawer()
+          +                            if (activity.packageName != "com.fatihkoc.apexassistant") testUpdateDialog = true
+          +                            else runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.fatihkoc.apexassistant"))) }
           +                                .recoverCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant"))) }
           +                        } }
           +                        item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
@@ -629,6 +647,14 @@ jobs:
                        }
                    }
                }
+          +    if (testUpdateDialog) {
+          +        val target = remember(testUpdateDialog) { testReleaseUrl(activity.packageName, BuildConfig.VERSION_CODE, actualTestSigner(activity)) }
+          +        AlertDialog(onDismissRequest = { testUpdateDialog = false }, title = { Text("APEX Test güncellemeleri") }, text = {
+          +            Text(if (target != null) "Yüklü Test sürümü: ${BuildConfig.VERSION_CODE}. Bu bağlantı yalnız bu sürümün ayrı Test APK sayfasıdır; Play sürümü ve kişisel APEX değişmez. Yeni Test APK'sını mevcut Test uygulaması üzerine kurabilirsin."
+          +            else "Bu Test paketinin adı veya imzası doğrulanamadı. Güvenlik için güncelleme bağlantısı açılmayacak; Play mağazasına yönlendirilmeyeceksin.")
+          +        }, confirmButton = { if (target != null) TextButton(onClick = { testUpdateDialog = false; runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }.onFailure { notice = "Test indirme sayfası açılamadı." } }) { Text("Test APK sayfasını aç") } },
+          +        dismissButton = { TextButton(onClick = { testUpdateDialog = false }) { Text("Kapat") } })
+          +    }
           +    if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
           +    pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
           +    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true } } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
@@ -636,7 +662,7 @@ jobs:
                reportTarget?.let { selected ->
                    AlertDialog(
                        onDismissRequest = { if (!busy) reportTarget = null },
-          @@ -430,30 +584,12 @@
+          @@ -430,30 +610,12 @@
                    )
                }
                if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true },
@@ -745,8 +771,24 @@ jobs:
           -    }) { Text(if (ScreenShare.active.value) "Ekran paylaşımını durdur" else "Ekran paylaşımını başlat") }
           +    })
            }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -38,6 +38,13 @@
+                   assertEquals("", playInitials(null))
+               }
+           
+          +    @Test fun testUpdatesRequireExactDedicatedPackageAndPinnedCertificate() {
+          +        assertEquals("https://github.com/FatihKoc81/APEX/releases/tag/apex-test-616", testReleaseUrl(APEX_TEST_PACKAGE, 616, APEX_TEST_CERT_SHA256))
+          +        assertNull(testReleaseUrl("com.fatihkoc.apexassistant", 616, APEX_TEST_CERT_SHA256))
+          +        assertNull(testReleaseUrl(APEX_TEST_PACKAGE, 616, "0".repeat(64)))
+          +        assertNull(testReleaseUrl(APEX_TEST_PACKAGE, 0, APEX_TEST_CERT_SHA256))
+          +    }
+          +
+               @Test fun sessionExpiryIsEnforced() {
+                   val fixture = PlaySession("synthetic", 1000, PlayAccess.MEMBER)
+                   assertTrue(fixture.active(999))
           PATCH_visual616
-          echo "8d87788801c6a97e4e3f4edeace7243d6faf4d338d7a234f94927045c168536d  $RUNNER_TEMP/visual616.patch" | sha256sum --check --strict
+          echo "cdf061d779d224a06925f0d15d991e4273b545328dbf6450daa39acc3dfe85b5  $RUNNER_TEMP/visual616.patch" | sha256sum --check --strict
           git apply --check "$RUNNER_TEMP/visual616.patch"
           git apply "$RUNNER_TEMP/visual616.patch"
           git diff --check

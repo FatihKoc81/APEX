@@ -63,6 +63,17 @@ test('mock official publishers: exact account, no secrets in payload, no post on
  requests=[];const mt=createMetricoolTikTokAdapter({getToken:async()=> 'fake',userId:1,blogId:2,mediaHost:'media.example',verifyBrand:async({expectedAccount})=>expectedAccount==='t1',now:clock,fetchImpl:async(u,o)=>{requests.push([String(u),o]);return new Response(JSON.stringify(o.method==='POST'?{id:'123'}:{providers:[{network:'tiktok',status:'PUBLISHED',publicUrl:'https://www.tiktok.com/@fixture/video/1'}]}));}});
  assert.equal(await mt.verify({network:'tiktok',accountId:'t1'}),true);await assert.rejects(mt.submit({...base,binding:{network:'twitter'},publicUrl}));assert.equal((await mt.submit({...base,binding:{network:'tiktok'},publicUrl})).state,'submitted');const b=JSON.parse(requests.at(-1)[1].body);assert.equal(b.providers[0].network,'tiktok');assert.equal(b.autoPublish,true);assert.equal(b.publicationDate.timezone,'Europe/Istanbul');assert.equal((await mt.poll('123',{})).state,'published');
 });
+
+test('one bounded retry only before media or mutation; owner preview saved privately',async()=>{
+ let ms=clock(),calls=0,stored=null;
+ const st=make(memory(),{now:()=>ms});const sch=createSocialScheduler({store:st,now:()=>ms,discover:async()=>++calls===1?[]:[fact],render:mockMedia,savePreview:async({id,media})=>{stored={id,media};}});
+ await sch.configure({enabled:true,mode:'dry-run',platforms:all});
+ assert.equal((await sch.tick()).state,'no_fresh_source');ms+=15*60000;assert.equal((await sch.tick()).state,'complete');assert.equal((await sch.tick()).state,'no_action');assert.equal(calls,2);
+ // new topic required after a completed scheduled slot, so use new fixture for preview
+ const st2=make(memory(),{now:()=>ms});const preview=createSocialScheduler({store:st2,now:()=>ms,discover:async()=>[fact],render:mockMedia,savePreview:async({id,media})=>{stored={id,media};}});
+ const r=await preview.tick({preview:true});assert.equal(r.state,'complete');assert.equal(stored.id,r.id);assert.equal((await preview.status()).recent[0].previewStored,true);
+});
+
 test('real local Turkish TTS + 9:16 MP4 render; no external APIs', {timeout:270000,skip:process.env.SOCIAL_RENDER_TEST!=='1'}, async()=>{
  const media=await renderSocial(fact);assert.equal(media.width,720);assert.equal(media.height,1280);assert.ok(media.duration>=15&&media.duration<=60);assert.ok(media.bytes.length>20000);await writeFile('social-preview.mp4',media.bytes);await writeFile('social-preview.json',JSON.stringify({duration:media.duration,width:media.width,height:media.height,sha256:media.sha256,notice:'LOCAL MOCK SOURCE, NEVER PUBLISHED'},null,2));
 });

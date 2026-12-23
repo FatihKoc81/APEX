@@ -59,7 +59,18 @@ private data class S619Row(val title:String,val detail:String,val icon:ImageVect
  if(switchConfirm)AlertDialog(onDismissRequest={switchConfirm=false},title={Text("Hesap değiştirilsin mi?")},text={Text("Bu cihazdaki mevcut oturum kapanır. Sonra Google hesabını yeniden seçebilirsin. Bağlı hesap ayarları silinmez.")},confirmButton={TextButton(onClick={switchConfirm=false;onSwitchAccount()}){Text("Hesap değiştir")}},dismissButton={TextButton(onClick={switchConfirm=false}){Text("Vazgeç")}})
 }
 @Composable private fun S619Circle(icon:ImageVector,label:String,onClick:()->Unit){Surface(onClick=onClick,shape=CircleShape,color=S619Card,modifier=Modifier.size(42.dp)){Box(contentAlignment=Alignment.Center){Icon(icon,label,tint=S619Text,modifier=Modifier.size(22.dp))}}}
-@Composable internal fun Apex619ModelCard(title:String,subtitle:String,selected:Boolean,ready:Boolean,remainingCredit:String?=null,onClick:()->Unit){
- val credit=remainingCredit?.trim()?.takeIf{it.isNotBlank()}?.take(80)?:"Bilinmiyor"
- Surface(onClick=onClick,color=if(selected)Color(0xFF292929)else S619Card,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,if(selected)Color(0xFF777777)else S619Line),modifier=Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF343434)),contentAlignment=Alignment.Center){Text(title.trim().firstOrNull()?.uppercase()?:"A",fontSize=17.sp,fontWeight=FontWeight.Bold,color=S619Text)};Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(title,fontSize=15.sp,color=S619Text,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis);Text(subtitle,fontSize=11.sp,color=S619Muted,maxLines=2,overflow=TextOverflow.Ellipsis);Text(if(ready)"Bağlı"else "Bağlantı gerekli",fontSize=11.sp,color=if(ready)S619Green else S619Muted)};Column(horizontalAlignment=Alignment.End,modifier=Modifier.padding(start=6.dp).widthIn(max=105.dp)){Text("Kredi",color=S619Muted,fontSize=10.sp);Text(credit,color=S619Text,fontSize=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis);Spacer(Modifier.height(5.dp));Icon(if(selected)Icons.Default.Check else if(!ready)Icons.Default.Lock else Icons.Default.KeyboardArrowRight,if(selected)"Seçili"else if(!ready)"Bağlantı gerekli"else "Seç",tint=if(selected)S619Green else S619Muted,modifier=Modifier.size(18.dp))}}}
+@Composable
+internal fun Apex619ModelCard(title:String,subtitle:String,selected:Boolean,ready:Boolean,onClick:()->Unit){
+ Surface(onClick=onClick,color=if(selected)Color(0xFF303030)else Color.Transparent,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
+  Row(Modifier.defaultMinSize(minHeight=48.dp).padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f).padding(end=8.dp),verticalArrangement=Arrangement.spacedBy(1.dp)){
+    Text(title,fontSize=15.sp,lineHeight=18.sp,color=S619Text,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+    Text(if(ready)subtitle else "Bağlantı gerekli",fontSize=11.sp,lineHeight=13.sp,color=S619Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+   }
+   Box(Modifier.size(22.dp),contentAlignment=Alignment.Center){
+    if(selected)Icon(Icons.Default.Check,"Seçili",tint=S619Text,modifier=Modifier.size(20.dp))
+    else if(!ready)Icon(Icons.Default.Lock,"Bağlantı gerekli",tint=S619Muted,modifier=Modifier.size(16.dp))
+   }
+  }
+ }
 }

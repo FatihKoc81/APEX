@@ -10,8 +10,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+
+internal class OwnerHttpError(val status:Int,val code:String):IOException("Kişisel istek tamamlanamadı ($status).")
+internal fun ownerFailureText(e:Throwable):String=when(e){is OwnerHttpError->when(e.code){ "owner_auth_required"->"Kişisel oturum sona erdi. Google ile yeniden giriş yap."; "provider_auth"->"Model sağlayıcısı bağlantıyı reddetti. Sağlayıcı ayarını kontrol et."; "provider_balance"->"Sağlayıcı kredi/limit engeli bildirdi."; "provider_rate_limit","daily_or_concurrency_limit"->"Kullanım sınırına ulaşıldı. Biraz sonra tekrar dene."; "provider_model_unavailable","provider_not_configured"->"Model şu anda kullanılamıyor. Başka hazır model seç."; "provider_empty_response"->"Model boş yanıt verdi. Tekrar dene."; "provider_network","provider_upstream"->"Model sağlayıcısına ulaşılamadı. Tekrar dene."; else->when(e.status){401,403->"Kişisel oturum doğrulanamadı. Google ile yeniden giriş yap.";429->"Kullanım sınırı dolmuş olabilir. Biraz sonra tekrar dene.";else->"Kişisel model bağlantısı hazır değil. Tekrar dene veya başka model seç."}};else->"Kişisel model bağlantısı tamamlanamadı. İnternetini kontrol edip tekrar dene."}
+internal data class OwnerChatReply(val text:String,val model:String?,val fallback:Boolean)
 
 /** A separately reviewed origin must be pinned at build time. Never accepts the Play or personal URL from UI. */
 internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: String): HttpUrl? =
@@ -36,7 +41,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
             ownerTestOrigin(packageName,pinnedOrigin,pinnedHost)?.let { OwnerTestApi(it) }
     }
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(125, TimeUnit.SECONDS).callTimeout(135, TimeUnit.SECONDS).build()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
     private suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         check(session == null || session.active())
@@ -44,7 +49,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
             .method(method, body?.toString()?.toRequestBody(jsonType)).build()
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Özel Test isteği tamamlanamadı (${response.code}).")
+            if(!response.isSuccessful){val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
             JSONObject(response.body?.string().orEmpty())
         }
     }
@@ -77,9 +82,15 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         require(mime=="image/jpeg"&&bytes[0].toInt() and 255==255&&bytes[1].toInt() and 255==216)
         return OwnerMediaOutput(mime,bytes)
     }
-    suspend fun chat(session: OwnerTestSession, provider: String, prompt: String, approvedPaid: Boolean): String {
+    suspend fun chatDetailed(session:OwnerTestSession,provider:String,prompt:String,approvedPaid:Boolean,automatic:Boolean=false):OwnerChatReply {
         require(provider in ownerTestModelIds && prompt.isNotBlank() && prompt.length<=4000)
-        return call("POST","/owner-test/chat",session,JSONObject().put("provider",provider).put("prompt",prompt).put("approvePaid",approvedPaid)).getString("text")
+        val r=call("POST","/owner-test/chat",session,JSONObject().put("provider",provider).put("prompt",prompt).put("approvePaid",approvedPaid).put("automatic",automatic))
+        return OwnerChatReply(r.getString("text"),r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))},r.optBoolean("fallback"))
+    }
+    suspend fun chat(session:OwnerTestSession,provider:String,prompt:String,approvedPaid:Boolean):String=chatDetailed(session,provider,prompt,approvedPaid).text
+    suspend fun balances(session:OwnerTestSession):Map<String,String>{
+        val a=call("GET","/owner-test/balances",session).optJSONArray("balances")?:return emptyMap()
+        return (0 until a.length()).mapNotNull{i->val row=a.optJSONObject(i)?:return@mapNotNull null;val id=row.optString("id");val c=row.optJSONObject("credit")?:return@mapNotNull null;val amount=c.optString("amount");val currency=c.optString("currency");val kind=c.optString("kind");if(id !in ownerTestModelIds||!amount.matches(Regex("[0-9]{1,12}\\.[0-9]{2}"))||currency !in setOf("USD","CNY")||kind !in setOf("key_limit","account_balance"))null else id to (if(kind=="key_limit")"Anahtar limiti: $amount $currency"else "$amount $currency")}.toMap()
     }
     suspend fun startTask(session: OwnerTestSession,prompt:String,approvedPaid:Boolean): String {
         require(approvedPaid && prompt.isNotBlank() && prompt.length<=4000)

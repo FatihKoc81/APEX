@@ -464,6 +464,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     var settings by remember { mutableStateOf(false) }
+    var legacySettings by remember { mutableStateOf(false) }
     var settingsPrivacy by remember { mutableStateOf(false) }
     var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
     var configure by remember { mutableStateOf(false) }
@@ -472,6 +473,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var chosen by remember(sessionKey) { mutableStateOf<String?>(if (testModels) "auto" else null) }
     val listedProviders = providers
     var chats by remember(sessionKey) { mutableStateOf(listOf(MemberChat())) }
+    var temporary by remember(sessionKey){mutableStateOf(false)}
+    var tempChat by remember(sessionKey){mutableStateOf(MemberChat())}
+    var temporaryInfo by remember{mutableStateOf(false)}
+    var voiceOpen by remember(sessionKey){mutableStateOf(false)}
+    var ownerCredits by remember(sessionKey){mutableStateOf(emptyMap<String,String>())}
     var chatId by remember(sessionKey) { mutableStateOf(chats.first().id) }
     var input by remember(sessionKey) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -516,7 +522,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             }
         }
     }
-    val chat = chats.first { it.id == chatId }
+    val chat = if(temporary)tempChat else chats.first { it.id == chatId }
     val active = if(owner!=null) {
         if(chosen=="auto")providers.firstOrNull{it.configured&&it.free}
         else providers.firstOrNull{it.configured&&it.id==chosen}
@@ -538,9 +544,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if (opening) { keyboard?.hide(); focus.clearFocus(force = true) }
         }
     }
-    fun openSettings(privacy: Boolean = false) { closeDrawer(); settingsPrivacy = privacy; settings = true }
+    fun openSettings(privacy:Boolean=false){closeDrawer();if(privacy){settingsPrivacy=true;legacySettings=true}else settings=true}
+    fun openLegacy(privacy:Boolean){settings=false;settingsPrivacy=privacy;legacySettings=true}
+    fun startUpdate(){closeDrawer();if(activity.packageName!= "com.fatihkoc.apexassistant")testUpdateDialog=true else runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.fatihkoc.apexassistant")))}.recoverCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant")))}}
+    fun openVoice(){if(!busy&&ownerTaskId==null&&sessionActive()&&providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır ücretsiz sesli model yok veya başka istek sürüyor."}
+    fun toggleTemporary(){if(busy||ownerTaskId!=null)return;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
+    fun updateChat(id:String,turns:List<MemberTurn>){if(temporary&&tempChat.id==id)tempChat=tempChat.copy(turns=turns)else if(!temporary)chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
     fun newChat() {
         if (busy||ownerTaskId!=null) return
+        if(temporary){tempChat=MemberChat();input="";notice=null;closeDrawer();return}
         val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
         chatId = empty.id; input = ""; notice = null; closeDrawer()
     }
@@ -567,22 +579,23 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: PlayHttpError) { if (e.status == 401) onSessionEnd(false) else notice = if (e.status == 429) "Kullanım sınırına ulaştın. Biraz sonra tekrar dene." else error }
-            catch (_: Exception) { notice = error }
+            catch(e:OwnerHttpError){notice=ownerFailureText(e)}
+            catch (e: Exception) { notice = if(owner!=null)ownerFailureText(e)else error }
             finally { busy = false }
         }
     }
     fun sendOwner(approved:Boolean=false){
-        val o=owner?:return;val submitted=input.trim();if(submitted.isBlank()||busy||ownerTaskId!=null||!sessionActive())return
-        val provider=active;val task=ownerTaskMode||provider?.id=="kimi"
+        val o=owner?:return;val submitted=input.trim();if(!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return};if(submitted.isBlank()||busy||ownerTaskId!=null)return
+        val provider=active;val task=!temporary&&(ownerTaskMode||provider?.id=="kimi")
         if(task&&providers.none{it.id=="kimi"&&it.configured}){notice="Kimi bağlantısı hazır değil.";return}
         if(!task&&provider==null){notice="Hazır model seç.";return}
         if((task||provider?.free!=true)&&!approved){ownerApprove=true;return}
         val currentId=chat.id;val turns=(chat.turns+MemberTurn("user",submitted)).takeLast(20)
         keyboard?.hide();focus.clearFocus(force=true)
         request("Kişisel model isteği tamamlanamadı."){
-            if(task){ownerTaskId=o.api.startTask(o.session,submitted,true);ownerTaskChat=currentId;ownerTaskStatus="Kimi plan hazırlıyor";chats=chats.map{if(it.id==currentId)it.copy(turns=turns)else it}}
-            else {val reply=o.api.chat(o.session,checkNotNull(provider).id,submitted,approved);chats=chats.map{if(it.id==currentId)it.copy(turns=turns+MemberTurn("assistant",reply))else it}}
-            if(chatId==currentId&&input.trim()==submitted)input=""
+            if(task){ownerTaskId=o.api.startTask(o.session,submitted,true);ownerTaskChat=currentId;ownerTaskStatus="Kimi plan hazırlıyor";updateChat(currentId,turns)}
+            else {val reply=o.api.chatDetailed(o.session,checkNotNull(provider).id,submitted,approved,chosen=="auto");updateChat(currentId,turns+MemberTurn("assistant",reply.text));if(reply.fallback)notice="Otomatik ücretsiz yedek model: "+(reply.model?:"OpenRouter Free")}
+            if(chat.id==currentId&&input.trim()==submitted)input=""
         }
     }
     LaunchedEffect(ownerTaskId){val id=ownerTaskId?:return@LaunchedEffect;val o=owner?:return@LaunchedEffect;repeat(180){
@@ -605,8 +618,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         keyboard?.hide(); focus.clearFocus(force = true)
         request("Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
             val reply = PlayAccountApi.chat(checkNotNull(session), provider.id, data)
-            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
-            if (chatId == currentId && input.trim() == submitted) input = ""
+            updateChat(currentId,turns+MemberTurn("assistant",reply.text,if(temporary)null else reply.reportId))
+            if (chat.id == currentId && input.trim() == submitted) input = ""
         }
     }
     LaunchedEffect(sessionKey) { request("Sağlayıcılar alınamadı.") { refresh() } }
@@ -629,7 +642,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Box(contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
                     }
                 }
-                val filtered = chats.filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
+                val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){PlayDrawerIconRow(Icons.Default.RecordVoiceOver,"Hey APEX: kapalı"){closeDrawer();ownerWakeInfo=true}}
@@ -637,19 +650,14 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
                         item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
-                        item("updates") { PlayDrawerIconRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") {
-                            closeDrawer()
-                            if (activity.packageName != "com.fatihkoc.apexassistant") testUpdateDialog = true
-                            else runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.fatihkoc.apexassistant"))) }
-                                .recoverCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant"))) }
-                        } }
+                        item("updates"){PlayDrawerIconRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
                         item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
                     }
                     if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
                     val sorted = filtered.sortedByDescending { it.id == chatId }
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
                     items(visible, key = { it.id }) { item -> PlayHistoryRow(item.title, item.id == chatId, onClick = {
-                        if (!busy) { chatId = item.id; input = ""; notice = null; closeDrawer() }
+                        if (!busy) { temporary=false;tempChat=MemberChat();chatId = item.id; input = ""; notice = null; closeDrawer() }
                     }, onLongClick = { if (!busy) pendingDelete = item }) }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
                 }
@@ -669,8 +677,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     if (chat.turns.isEmpty()) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Image(painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
                         Spacer(Modifier.height(22.dp)); val greeting = nickname.ifBlank { displayName.orEmpty() }
-                        Text(if (greeting.isBlank()) "Nasıl yardımcı olabilirim?" else "$greeting.\nNasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                        if (!acceptsInput) Text("Ücretsiz model şu anda hazır değil.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
+                        Text(if(temporary)"Gizli oturum"else if (greeting.isBlank()) "Nasıl yardımcı olabilirim?" else "$greeting.\nNasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        if(temporary)Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp));if (!acceptsInput) Text("Ücretsiz model şu anda hazır değil.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
                     } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
@@ -700,7 +708,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         if (input.isBlank() && !busy) IconButton(onClick = { dictationConsent = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
-                            .clickable(enabled = !busy && ownerTaskId==null && (input.isBlank() || acceptsInput)) { if (input.isBlank()) {if(owner!=null)dictationConsent=true else openDrawer()} else send() }, contentAlignment = Alignment.Center) {
+                            .clickable(enabled = !busy && ownerTaskId==null && (input.isBlank() || acceptsInput)) { if(input.isBlank())openVoice()else send() }, contentAlignment = Alignment.Center) {
                             when { busy -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
                                 input.isNotBlank() -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }
@@ -717,25 +725,16 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    Surface(onClick = { openSettings() }, color = Color.Transparent, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, CardBorder), modifier = Modifier.height(36.dp).width(44.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Person, "Hesap", tint = TextMain, modifier = Modifier.size(22.dp)) }
-                    }
+                    Surface(onClick={toggleTemporary()},color=if(temporary)AccentBlue else Color.Transparent,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,CardBorder),modifier=Modifier.height(36.dp).width(44.dp)){Box(contentAlignment=Alignment.Center){Icon(if(temporary)Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,if(temporary)"Gizli oturumu kapat"else "Gizli oturum",tint=if(temporary)Color.White else TextMain,modifier=Modifier.size(22.dp))}}
                     Spacer(Modifier.width(8.dp))
                 }
             }
         }
     }
-    if (testUpdateDialog) {
-        val target = remember(testUpdateDialog) { testReleaseUrl(activity.packageName, BuildConfig.VERSION_CODE, actualTestSigner(activity)) }
-        AlertDialog(onDismissRequest = { testUpdateDialog = false }, title = { Text("APEX Test güncellemeleri") }, text = {
-            Text(if (target != null) "Yüklü Test sürümü: ${BuildConfig.VERSION_CODE}. Bu bağlantı yalnız bu sürümün ayrı Test APK sayfasıdır; Play sürümü ve kişisel APEX değişmez. Yeni Test APK'sını mevcut Test uygulaması üzerine kurabilirsin."
-            else "Bu Test paketinin adı veya imzası doğrulanamadı. Güvenlik için güncelleme bağlantısı açılmayacak; Play mağazasına yönlendirilmeyeceksin.")
-        }, confirmButton = { if (target != null) TextButton(onClick = { testUpdateDialog = false; runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }.onFailure { notice = "Test indirme sayfası açılamadı." } }) { Text("Test APK sayfasını aç") } },
-        dismissButton = { TextButton(onClick = { testUpdateDialog = false }) { Text("Kapat") } })
-    }
+    if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
     pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
-    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true };if(owner!=null){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){additions=false;ownerCreative=true};PlayDrawerIconRow(Icons.Default.Tune,"Kimi ile görev yürüt"){additions=false;ownerTaskMode=true;chosen="kimi";notice="Görevini yaz ve gönder."};PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){additions=false;ownerSocial=true}} } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
+    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true };if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){additions=false;ownerCreative=true};PlayDrawerIconRow(Icons.Default.Tune,"Kimi ile görev yürüt"){additions=false;ownerTaskMode=true;chosen="kimi";notice="Görevini yaz ve gönder."};PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){additions=false;ownerSocial=true}} } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
     if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text("Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
     reportTarget?.let { selected ->
         AlertDialog(
@@ -754,19 +753,31 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings&&session!=null)PlaySettings(activity,session,{settings=false},{settings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
-    if(settings&&owner!=null)OwnerWorkspaceSettings(displayName,{settings=false},{settings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",BuildConfig.VERSION_CODE.toString(),{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()})
+    if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
+    if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
+    if(temporaryInfo)AlertDialog(onDismissRequest={temporaryInfo=false},title={Text("Gizli oturum")},text={Text("Bu geçici sohbet normal geçmişe eklenmez. Önceki sohbet metinleri kullanılmaz, kapatıldığında bu cihazdaki geçici konuşma silinir. Model sağlayıcısı ve sunucu kendi veri işleme ve saklama kurallarını uygulayabilir; tamamen anonim değildir. Kimi görevleri ve medya üretimi geçici oturumda kapalıdır.")},confirmButton={TextButton(onClick={temporaryInfo=false}){Text("Anladım")}})
+    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false}){turns->
+        check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")
+        if(owner!=null){val prompt=turns.joinToString("\n"){(if(it.role=="user")"Sen: "else "APEX: ")+it.text}.takeLast(3900);owner.api.chatDetailed(owner.session,free.id,prompt,false,true).text}
+        else {var context=turns
+            fun encoded():JSONArray { return JSONArray(context.map{JSONObject().put("role",it.role).put("content",it.text)}) }
+            while(context.size>1&&encoded().toString().toByteArray(Charsets.UTF_8).size>8000)context=context.drop(minOf(2,context.size-1))
+            PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text
+        }
+    }
+    LaunchedEffect(chooseModel,configure){if(owner!=null&&(chooseModel||configure))try{ownerCredits=owner.api.balances(owner.session)}catch(e:CancellationException){throw e}catch(_:Exception){ownerCredits=emptyMap()}}
     if(ownerWakeInfo)AlertDialog(onDismissRequest={ownerWakeInfo=false},title={Text("Hey APEX")},text={Text("Kişisel model oturumunda arka planda sesli uyandırma henüz bağlı değil. Android mikrofon diktesi kullanılabilir.")},confirmButton={TextButton(onClick={ownerWakeInfo=false;dictationConsent=true}){Text("Dikte et")}},dismissButton={TextButton(onClick={ownerWakeInfo=false}){Text("Kapat")}})
-    if(ownerApprove)AlertDialog(onDismissRequest={ownerApprove=false},title={Text("Ücretli model kullanımı")},text={Text(if(ownerTaskMode||active?.id=="kimi")"Kimi en fazla dört uzman modele görev verebilir. Sağlayıcı hesabında ücret oluşabilir. Yalnız bu görevi onaylıyor musun?"else "Seçilen model hesabında ücret oluşabilir. Yalnız bu isteği onaylıyor musun?")},confirmButton={TextButton(onClick={ownerApprove=false;sendOwner(true)}){Text("Onayla")}},dismissButton={TextButton(onClick={ownerApprove=false}){Text("Vazgeç")}})
+    if(ownerApprove)AlertDialog(onDismissRequest={ownerApprove=false},title={Text("Ücretli model kullanımı")},text={Text(if(!temporary&&(ownerTaskMode||active?.id=="kimi"))"Kimi en fazla dört uzman modele görev verebilir. Sağlayıcı hesabında ücret oluşabilir. Yalnız bu görevi onaylıyor musun?"else "Seçilen model hesabında ücret oluşabilir. Yalnız bu isteği onaylıyor musun?")},confirmButton={TextButton(onClick={ownerApprove=false;sendOwner(true)}){Text("Onayla")}},dismissButton={TextButton(onClick={ownerApprove=false}){Text("Vazgeç")}})
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, title = { Text("Model seç") }, text = {
         Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PlayTestModelRow("Otomatik", if(owner!=null)"Hazır ücretsiz kişisel model" else "Ücretsiz hazır model: Groq", chosen == "auto", active != null) {
+            Apex619ModelCard("Otomatik",if(owner!=null)"Ücretsiz hazır kişisel model"else "Ücretsiz hazır model: Groq",chosen=="auto",active!=null,null) {
                 chosen = "auto"; ownerTaskMode=false; chooseModel = false
             }
             listedProviders.forEach { provider ->
-                PlayTestModelRow(provider.label, if (provider.configured) provider.defaultModel else "Test bağlantısı gerekli", chosen == provider.id, provider.configured) {
-                    if (provider.configured) { chosen = provider.id; ownerTaskMode=provider.id=="kimi"; chooseModel = false }
+                Apex619ModelCard(provider.label,if(provider.configured)provider.defaultModel else "Bağlantı gerekli",chosen==provider.id,provider.configured,ownerCredits[provider.id]) {
+                    if (provider.configured) { chosen = provider.id; ownerTaskMode=!temporary&&provider.id=="kimi"; chooseModel = false }
                     else { chooseModel = false; configure = true }
                 }
             }
@@ -778,7 +789,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             Text(if(owner!=null)"Kişisel hesabına bağlı modeller. Hazır olmayan sağlayıcıya istek gönderilmez." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
             if(owner!=null)Text("Ücretli istekler yalnız açık onayla gönderilir.",color=TextMuted,modifier=Modifier.padding(vertical=8.dp))
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
-            listedProviders.forEach { provider -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text(provider.label, modifier = Modifier.weight(1f)); Text(if (provider.configured) "Hazır" else "Bağlantı gerekli", color = TextMuted, fontSize = 12.sp) } }
+            listedProviders.forEach{provider->Apex619ModelCard(provider.label,provider.defaultModel.ifBlank{"Bağlantı gerekli"},chosen==provider.id,provider.configured,ownerCredits[provider.id]){if(provider.configured){chosen=provider.id;ownerTaskMode=!temporary&&owner!=null&&provider.id=="kimi";configure=false}};Spacer(Modifier.height(8.dp))}
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
 }

@@ -51,6 +51,8 @@ jobs:
           MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           AVM="$SDK/cmdline-tools/latest/bin/avdmanager"
           "$MANAGER" --install 'emulator' 'platform-tools' 'system-images;android-33;google_apis;x86_64' >/dev/null
+          export PATH="$SDK/platform-tools:$PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo no | "$AVM" create avd --force -n apex_verify_614 -k 'system-images;android-33;google_apis;x86_64' -d pixel_6
           "$SDK/emulator/emulator" -avd apex_verify_614 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -wipe-data -writable-system > "$RUNNER_TEMP/apex-emulator.log" 2>&1 &
           adb wait-for-device

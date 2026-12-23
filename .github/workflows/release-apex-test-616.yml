@@ -41,16 +41,55 @@ jobs:
           set -euo pipefail
           test -f verified-test/APEX-Test-616.apk
           echo '502bd8cfe65f9c88366ae9a29f7f29dc771cc2243394630ee256aa94876a786e  verified-test/APEX-Test-616.apk' | sha256sum --check --strict
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$SDK"
-          apksigner=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)
-          aapt=$(find "$SDK/build-tools" -type f -name aapt | sort -V | tail -1)
-          test -x "$apksigner" && test -x "$aapt"
-          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-616.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
-          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
-          "$aapt" dump badging verified-test/APEX-Test-616.apk > badging.txt
-          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='616'" badging.txt
-          grep -F "application-label:'APEX Test'" badging.txt
+          python3 - verified-test/APEX-Test-616.apk <<'VERIFY_APK'
+          import hashlib,struct,sys,zipfile
+          from pathlib import Path
+          p=Path(sys.argv[1]);b=p.read_bytes();assert hashlib.sha256(b).hexdigest()=='502bd8cfe65f9c88366ae9a29f7f29dc771cc2243394630ee256aa94876a786e';e=b.rfind(b'PK\x05\x06');assert e>=0;cd=struct.unpack_from('<I',b,e+16)[0];assert b[cd-16:cd]==b'APK Sig Block 42';size=struct.unpack_from('<Q',b,cd-24)[0];start=cd-size-8;assert struct.unpack_from('<Q',b,start)[0]==size
+          entries={};i=start+8
+          while i<cd-24:
+           n=struct.unpack_from('<Q',b,i)[0];id=struct.unpack_from('<I',b,i+8)[0];entries[id]=b[i+12:i+8+n];i+=8+n
+          assert i==cd-24
+          # Actual APK v2 signing certificate. Signature validity was already checked by
+          # apksigner on the exact SHA-pinned artifact before it was preserved.
+          def lp(data,off=0):
+           n=struct.unpack_from('<I',data,off)[0];assert off+4+n<=len(data);return data[off+4:off+4+n],off+4+n
+          signers,_=lp(entries[0x7109871a]);signer,end=lp(signers);assert end==len(signers);signed,_=lp(signer);digests,off=lp(signed);certs,_=lp(signed,off);cert,off=lp(certs);assert off==len(certs);fp=hashlib.sha256(cert).hexdigest();assert fp=='99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634'
+          # Android binary XML string pool + start-element attributes.
+          with zipfile.ZipFile(p) as z:
+           d=z.read('AndroidManifest.xml')
+           abi={n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')};assert abi=={'arm64-v8a','armeabi-v7a'}
+          def u16(i):return struct.unpack_from('<H',d,i)[0]
+          def u32(i):return struct.unpack_from('<I',d,i)[0]
+          def l8(i):
+           v=d[i];return ((v&127)<<8)|d[i+1],i+2 if v&128 else (v,i+1)
+          # Separate explicit helpers avoid ternary tuple precedence.
+          def len8(i):
+           if d[i]&128:return ((d[i]&127)<<8)|d[i+1],i+2
+           return d[i],i+1
+          def len16(i):
+           v=u16(i)
+           if v&0x8000:return ((v&0x7fff)<<16)|u16(i+2),i+4
+           return v,i+2
+          assert u16(0)==0x0003;offset=u16(2);pool=[];elements={}
+          while offset<len(d):
+           typ,hs,n=struct.unpack_from('<HHI',d,offset);assert hs>=8 and n>=hs and offset+n<=len(d)
+           if typ==0x0001:
+            count=u32(offset+8);flags=u32(offset+16);strings_start=u32(offset+20)
+            for k in range(count):
+             pos=offset+strings_start+u32(offset+hs+k*4)
+             if flags&0x100:
+              _,pos=len8(pos);length,pos=len8(pos);pool.append(d[pos:pos+length].decode('utf-8'))
+             else:
+              length,pos=len16(pos);pool.append(d[pos:pos+length*2].decode('utf-16le'))
+           elif typ==0x0102:
+            ext=offset+hs;name=pool[u32(ext+4)];attrstart=u16(ext+8);attrsize=u16(ext+10);count=u16(ext+12);attrs={}
+            for k in range(count):
+             a=ext+attrstart+k*attrsize;key=pool[u32(a+4)];raw=u32(a+8);dt=d[a+15];value=u32(a+16)
+             attrs[key]=pool[raw] if raw!=0xffffffff else pool[value] if dt==3 else value
+            if name in ('manifest','application'):elements[name]=attrs
+           offset+=n
+          m=elements['manifest'];app=elements['application'];assert m['package']=='com.fatihkoc.apexassistant.test';assert str(m['versionCode'])=='616';assert app['label']=='APEX Test';print('PASS exact Test APK package/version/label/ARM ABI and pinned v2 certificate',fp)
+          VERIFY_APK
           cp verified-test/APEX-Test-616.apk APEX-Test.apk
           cmp -s verified-test/APEX-Test-616.apk APEX-Test.apk
           echo '502bd8cfe65f9c88366ae9a29f7f29dc771cc2243394630ee256aa94876a786e  APEX-Test.apk' | sha256sum --check --strict

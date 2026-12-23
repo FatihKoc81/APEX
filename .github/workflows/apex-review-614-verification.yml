@@ -1,0 +1,39 @@
+name: APEX 614 isolated review verification
+on:
+  push:
+    branches: [verify/apex-review-vision-614]
+permissions:
+  contents: read
+jobs:
+  verify-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Verify candidate without production secrets or publishing
+        working-directory: android
+        env:
+          APEX_PLAY_VERSION_CODE: '614'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: 'https://apex-play-api.onrender.com'
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+      - name: Preserve unsigned verification artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-614-verification
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+            android/app/build/test-results/testDebugUnitTest/*
+          if-no-files-found: error
+          retention-days: 7

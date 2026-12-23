@@ -60,6 +60,10 @@ internal fun ownerTaskAllowedControls(status:String):Set<String> = when(status){
     "failed","cancelled"->setOf("retry")
     else->emptySet()
 }
+internal fun ownerPrivateApk(id:String,url:String):Boolean=runCatching{
+    val path=ownerMultiTaskPath(id)
+    url.startsWith(path+"/apk/")&&url.removePrefix(path+"/apk/").matches(Regex("[0-9]{1,3}"))
+}.getOrDefault(false)
 internal fun ownerVerifiedApk(url:String):Boolean=runCatching{
     val u=URI(url)
     u.scheme=="https"&&u.host=="github.com"&&u.port==-1&&u.userInfo==null&&
@@ -93,9 +97,9 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     }
     val apks=j.optJSONArray("apks")?.objects(20).orEmpty().mapNotNull{
         val url=it.optString("url")
-        if(it.optBoolean("verified",false)&&ownerVerifiedApk(url))
-            OwnerTaskArtifact(it.optString("name","APK").take(150),url,
-                it.textOrNull("sha256",64)?.takeIf{s->s.matches(Regex("[a-fA-F0-9]{64}"))})
+        val sha=it.textOrNull("sha256",64)?.takeIf{s->s.matches(Regex("[a-fA-F0-9]{64}"))}
+        if(it.optBoolean("verified",false)&&(ownerVerifiedApk(url)||(sha!=null&&ownerPrivateApk(id,url))))
+            OwnerTaskArtifact(it.optString("name","APK").take(150),url,sha)
         else null
     }
     val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()

@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b19212ddad4432709928a71e22e48232dc466aed
+          ref: a11fbe07c7d274e66cf4359c56b8dcb23de91689
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -282,7 +282,7 @@ jobs:
               click(r'^Menüyü aç$','guest menu');assert not any('Kişisel hesabı kur'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Giriş yap$','normal Google login');see(r'^Model seç$','owner original workspace',90);done('standard fixture owner Google login')
               click(r'^Model seç$','owner model picker');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner ingress response',90);done('explicit model text shared ingress')
               click(r'^Model seç$','automatic model picker');click(r'^Otomatik$','automatic');enter('Selam');click(r'^Gönder$','automatic text');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Bu isteği onayla$','exact paid chat consent');see(r'Fixture paid reply','paid fixture text',90);done('automatic chat approval')
-              enter('coordinate task one');click(r'^Gönder$','first command');see(r'Aldım, başlıyorum','first task acknowledged',90)
+              enter('coordinate task one');click(r'^Gönder$','first command');click(r'^Allow$|^İzin ver$','grant first task notification permission',60);see(r'Aldım, başlıyorum','first task acknowledged',90)
               enter('coordinate task two');click(r'^Gönder$','second command');see(r'Aldım, başlıyorum','second command acknowledged',90);done('second command accepted while first running')
               click(r'^Dikte et$','owner microphone');click(r'^Devam$','dictation consent');see(r'microphone fixture','recognized transcript auto sent',90);done('actual Android result callback automatically submits microphone source')
               enter('coordinate task three');click(r'^Gönder$','third failed command');see(r'Aldım, başlıyorum','third accepted',90)
@@ -290,7 +290,7 @@ jobs:
               click(r'^coordinate task one$','first task detail');see(r'^Çalışıyor$','first running');click(r'^Durdur$','pause');see(r'^Duraklatıldı$','paused',90);click(r'^Devam et$','resume');see(r'^Çalışıyor$','resumed',90)
               click(r'^Artır$','priority raise');see(r'^Öncelik: 6$','priority updated');shot('622-task-detail.png');done('pause resume priority and honest state')
               click(r'^Görev ayarları$','settings');see(r'^Eşzamanlı görev sayısı$','parallel tasks');see(r'^Eşzamanlı ajan sayısı$','parallel agents');shot('622-budget-settings.png');click(r'^Kaydet$','save settings');see(r'^Görev ayrıntıları$','settings closed',90);done('budget and concurrency settings saved')
-              click(r'^Görevlere dön$','task list');click(r'^Bildirimleri aç$','enable notification');click(r'^Allow$|^İzin ver$','grant notification permission');see(r'^Bildirimleri kapat$','notifications enabled');click(r'^coordinate task three$','failed task');see(r'^Başarısız$','third failed');click(r'^Yeniden dene$','retry failed task');see(r'^Tamamlandı$','retry completion',90);await_pred('completion notification',lambda:'APEX · Görevler' in adb('shell','dumpsys','notification','--noredact'),90);done('retry completed and private notification delivered')
+              click(r'^Görevlere dön$','task list');see(r'^Bildirimleri kapat$','notifications enabled from initial task permission');click(r'^coordinate task three$','failed task');see(r'^Başarısız$','third failed');click(r'^Yeniden dene$','retry failed task');see(r'^Tamamlandı$','retry completion',90);await_pred('completion notification',lambda:'APEX · Görevler' in adb('shell','dumpsys','notification','--noredact'),90);done('retry completed and private notification delivered')
               click(r'^Görevlere dön$','task list after retry');click(r'^Kapat$','close dashboard')
               adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session restored',90)
               click(r'^Menüyü aç$','owner drawer after restart');click(r'^Görevler$','live tasks after restart');see(r'coordinate task one','restored task one');see(r'coordinate task two','restored task two');done('server task list across process restart')

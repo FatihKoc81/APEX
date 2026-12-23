@@ -55,5 +55,11 @@ class OwnerMultiContractTest {
         assertFalse(ownerVerifiedApk("https://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.exe"))
         assertFalse(ownerVerifiedApk("https://user@github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk"))
         assertFalse(ownerVerifiedApk("https://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk?tracking=x"))
+        val id="multi_"+"A".repeat(32)
+        assertTrue(ownerPrivateApk(id,"/owner-test/tasks/$id/apk/0"))
+        assertFalse(ownerPrivateApk(id,"/owner-test/tasks/$id/apk/../0"))
+        assertFalse(ownerPrivateApk(id,"/owner-test/tasks/$id/apk/0?token=secret"))
+        assertFalse(ownerPrivateApk(id,"/owner-test/tasks/multi_"+"B".repeat(32)+"/apk/0"))
+        assertFalse(ownerPrivateApk(id,"https://github.com/owner-test/tasks/$id/apk/0"))
     }
 }

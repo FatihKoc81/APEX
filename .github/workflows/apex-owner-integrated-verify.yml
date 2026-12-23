@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d3e0a866f770ad06415477a7469cedcb168b4252
+          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d3e0a866f770ad06415477a7469cedcb168b4252
+          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d3e0a866f770ad06415477a7469cedcb168b4252
+          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -337,10 +337,19 @@ jobs:
               if p.returncode==0 and p.stdout.startswith(b'\x89PNG'): (folder/name).write_bytes(p.stdout)
           
           def scroll_to(pat,label):
-              size=adb('shell','wm','size');m=list(re.finditer(r'(\d+)x(\d+)',size))[-1];width,height=int(m.group(1)),int(m.group(2))
-              for k in range(8):
+              for k in range(10):
                   if node(pat):return
-                  adb('shell','input','swipe',str(width//2),str(int(height*.76)),str(width//2),str(int(height*.37)),'450');time.sleep(.6)
+                  t=tree();areas=[]
+                  for n in t.iter('node'):
+                      if n.attrib.get('scrollable')=='true':
+                          a,b,c,d=map(int,re.findall(r'\d+',n.attrib.get('bounds','[0,0][0,0]')))
+                          if c>a and d>b:areas.append(((c-a)*(d-b),a,b,c,d))
+                  if areas:
+                      _,a,b,c,d=max(areas);x=(a+c)//2;y1=int(b+(d-b)*.86);y2=int(b+(d-b)*.20)
+                  else:
+                      size=adb('shell','wm','size');m=list(re.finditer(r'(\d+)x(\d+)',size))[-1];width,height=int(m.group(1)),int(m.group(2));x=width//2;y1=int(height*.72);y2=int(height*.32)
+                  adb('shell','input','swipe',str(x),str(y1),str(x),str(y2),'550');time.sleep(.7)
+              print('Synthetic UI labels at missing scroll target '+label+': '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1000],flush=True)
               raise RuntimeError('Scroll target not visible: '+label)
           def archive_count():
               from pathlib import Path
@@ -384,9 +393,9 @@ jobs:
               assert 'GEMINI_FLUSH' in adb('logcat','-d','-s','APEX_GEMINI_FIXTURE:I','*:S')
               click(r'^Sesli oturumu kapat$','stop free fallback');click(r'^Menüyü aç$','voice task menu');click(r'^Görevler$','voice task dashboard');see(r'^gemini voice fixture task$','Gemini command in common task list',90);done('Gemini WebSocket native PCM, barge-in, command receipt and task polling, free fallback')
               assert archive_count()==0
-              scroll_to(r'^Eski görevler$','manual archive button');click(r'^Eski görevler$','load old task page')
+              click(r'^Eski görevler$','visible manual archive header',90)
               scroll_to(r'^archived task 1$','old task');click(r'^archived task 1$','open history detail');scroll_to(r'^Archived fixture 1$','old task result');see(r'^Archived fixture 1$','old task result')
-              click(r'^Görevlere dön$','history list');scroll_to(r'^Daha fazla$','second archive page');click(r'^Daha fazla$','load more old tasks')
+              click(r'^Görevlere dön$','history list');click(r'^Daha fazla$','visible load more old tasks',90)
               scroll_to(r'^archived task 2$','second archive task');see(r'^archived task 2$','second history task');assert archive_count()==2;done('manual archive pages and retained direct history result');click(r'^Kapat$','close voice task dashboard')
               adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session restored',90)
               click(r'^Menüyü aç$','owner drawer after restart');click(r'^Görevler$','live tasks after restart');see(r'coordinate task one','restored task one');see(r'coordinate task two','restored task two');done('server task list across process restart')
@@ -396,6 +405,8 @@ jobs:
           if __name__=='__main__':
            try:main()
            except Exception:
+            try:print('Synthetic failure UI labels: '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1800],flush=True)
+            except Exception:pass
             try:shot('622-failure-screen.png')
             except Exception:pass
             raise

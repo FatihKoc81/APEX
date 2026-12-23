@@ -1,0 +1,71 @@
+name: Sign only verified APEX Test 621 Gemini Free build
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-621.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    environment: apex-test-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require pinned successful compile and real emulator gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51456850204 --jq .head_sha)" = eda6cd83cdfca82e1f4132b4a9cae792bffc2d43
+          test "$(gh api repos/$repo/actions/runs/51456850204 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51456850204/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51456850204/jobs --jq '.jobs[]|select(.name=="device")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51456850204/artifacts --jq '.artifacts[] | select(.id==17716065145 and .name=="apex-test-621-unsigned" and .expired==false and .digest=="sha256:ea766128c895127240fcad7b0b2b8ccc50d4419873c94b81253c9464fae91c6b") | .id' | grep -Fx 17716065145
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51456850204'
+          github-token: ${{ github.token }}
+          name: apex-test-621-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Sign only with dedicated stable Test certificate
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}"
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$expected" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          key="$RUNNER_TEMP/apex-test-only.jks"; trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          APK=$(find unsigned -name 'APEX-Test-621-unsigned.apk' -type f | head -1); test -n "$APK"
+          digest=$(find unsigned -name 'APEX-Test-621-unsigned.sha256' -type f | head -1); test -n "$digest"
+          sha=$(cut -d' ' -f1 "$digest"); [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$sha" "$APK" | sha256sum --check --strict
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-621.apk "$APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-621.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          "$SDK/aapt" dump badging APEX-Test-621.apk > "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='621'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/signed-badging.txt"
+          sha256sum APEX-Test-621.apk | tee APEX-Test-621.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-621-signed
+          path: |
+            APEX-Test-621.apk
+            APEX-Test-621.sha256
+          if-no-files-found: error
+          retention-days: 7

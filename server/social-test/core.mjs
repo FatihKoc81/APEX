@@ -57,7 +57,7 @@ export function selectTopic(topics,history,t=Date.now()){
 }
 export function editorial(t){
  if(!t||!safe(t.title,92)||!Array.isArray(t.lines)||t.lines.length!==3||t.lines.some(x=>!safe(x,155)))throw Error('invalid_topic');
- const caption=t.title+'\n'+t.lines.join(' ')+'\nKaynak: '+t.source+' — '+t.url+'\n#GüncelBilgiler #Bilim #Keşfet';
+ const caption=t.title+'\n'+t.lines.join(' ')+'\nKaynak: '+t.source+' — '+t.url+'\nOtomatik hazırlanmış seslendirme ve çizim; gerçek olay görüntüsü değildir.\n#GüncelBilgiler #Bilim #Keşfet';
  return {title:t.title,platforms:{twitter:t.title+' '+t.lines[1]+' Kaynak: '+t.source,instagram:caption+'\n#Reels #Bilgi',tiktok:caption.replace(/\n/g,' ')+' #Keşfet',youtube:caption+'\n#Shorts'}};
 }
 function wrap(s,n){let out=[],line='';for(const w of s.split(/\s+/)){if(line&&(line+' '+w).length>n){out.push(line);line=w;}else line+=(line?' ':'')+w;}if(line)out.push(line);return out.join('\n');}
@@ -87,7 +87,7 @@ export function createSocialScheduler({store,bindings={},adapters={},discover=di
  const update=fn=>store.change(s=>{const r=s.slots[id];if(!r||r.leaseId!==leaseId||r.phase!=='running')return false;fn(r,s);return true;});
  const canPublish=async p=>{const s=await store.snapshot(),r=s.slots[id],b=bindings[p];return !!(r?.leaseId===leaseId&&r.lease>now()&&r.phase==='running'&&s.config.version===job.configVersion&&s.config.enabled&&s.config.mode==='live'&&s.config.platforms[p]&&s.config.consent[p]?.accountId===b?.accountId&&b?.verified&&b.monthlyCost===0&&liveAllowed);};
  try{const s=await store.snapshot(),topic=selectTopic(await discover({now}),s.history,t);if(!topic){await update(r=>{r.phase='no_fresh_source';});return {state:'no_fresh_source'};}const art=editorial(topic),media=await render(topic);if(preview&&savePreview)await savePreview({id,media});
- if(!await update((r,s)=>{r.topic=topic;r.render={sha256:media.sha256,duration:media.duration,width:media.width,height:media.height};if(!preview)s.history.push({key:topic.key,kind:topic.kind,time:t});}))return {state:'interrupted'};
+ if(!await update((r,s)=>{r.topic=topic;r.render={sha256:media.sha256,duration:media.duration,width:media.width,height:media.height};r.previewStored=preview&&!!savePreview;if(!preview)s.history.push({key:topic.key,kind:topic.kind,time:t});}))return {state:'interrupted'};
  let publicUrl=null;for(const p of NETWORKS){if(job.platforms[p].state==='disabled')continue;
  if(job.mode==='dry-run'){await update(r=>{r.platforms[p]={state:'dry_run_ready',caption:art.platforms[p]};});continue;}
  const b=bindings[p],adapter=adapters[p];if(p==='twitter'||(b?.monthlyCost!==undefined&&b.monthlyCost!==0)){await update(r=>{r.platforms[p]={state:'cost_approval_required'};});continue;}

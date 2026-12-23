@@ -1,0 +1,840 @@
+name: APEX Test 616 stable package
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/apex-test.yml']
+permissions:
+  contents: read
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/test/apex-android' && github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Apply exact 615 security config and 616 visual patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          cat > "$RUNNER_TEMP/config615.patch" <<'PATCH_config615'
+          --- a/android/app/build.gradle.kts
+          +++ b/android/app/build.gradle.kts
+          @@ -26,6 +26,11 @@
+           require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$").matches(playGoogleClientId)) {
+               "Use the Google Web application OAuth client ID (not a Google client secret)."
+           }
+          +// Explicit Play candidates must be functional even before signing. An upload-key
+          +// signature applied after an unsigned CI build cannot repair missing OAuth config.
+          +require(playVersionCode == null || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) {
+          +    "Set the verified Play account origin and public Google OAuth client ID for every Play candidate, signed or unsigned."
+          +}
+           val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
+           require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
+           require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
+          --- a/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          @@ -57,6 +57,11 @@
+                   .resolve(path)?.takeIf(::owns)?.toString() ?: throw IllegalArgumentException("Geçersiz Play sunucu yolu.")
+           }
+           
+          +// An isolated reviewer does not authenticate via Google, so its availability
+          +// depends only on the validated dedicated HTTPS origin and server capability.
+          +internal fun playReviewConfigured(origin: HttpUrl?) = origin != null
+          +internal fun playGoogleConfigured(origin: HttpUrl?, clientId: String) = playReviewConfigured(origin) && clientId.isNotBlank()
+          +
+           /** AES/GCM key lives in Android Keystore; storage contains only ciphertext and a fresh nonce. */
+           internal object PlaySessionStore {
+               private const val PREFS = "apex_play_session"
+          @@ -117,7 +122,8 @@
+               private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                   .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
+           
+          -    val configured: Boolean get() = PlayOrigin.configured != null && BuildConfig.PLAY_GOOGLE_CLIENT_ID.isNotBlank()
+          +    val reviewConfigured: Boolean get() = playReviewConfigured(PlayOrigin.configured)
+          +    val configured: Boolean get() = playGoogleConfigured(PlayOrigin.configured, BuildConfig.PLAY_GOOGLE_CLIENT_ID)
+           
+               private suspend fun call(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject =
+                   withContext(Dispatchers.IO) {
+          @@ -161,9 +167,10 @@
+                   return parseSession(data, expectReview = false)
+               }
+           
+          -    suspend fun reviewAvailable(): Boolean = configured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+          +    suspend fun reviewAvailable(): Boolean = reviewConfigured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+           
+               suspend fun signInForReview(code: String): PlaySession {
+          +        check(reviewConfigured)
+                   require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
+                   val data = call("POST", "/play/auth/review", body = JSONObject().put("code", code))
+                   return parseSession(data, expectReview = true)
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -37,13 +37,13 @@
+           internal fun PlayAccountGate(activity: ComponentActivity) {
+               val scope = rememberCoroutineScope()
+               var session by remember { mutableStateOf<PlaySession?>(null) }
+          -    var busy by remember { mutableStateOf(PlayAccountApi.configured) }
+          +    var busy by remember { mutableStateOf(PlayAccountApi.reviewConfigured) }
+               var error by remember { mutableStateOf<String?>(null) }
+               var reviewAvailable by remember { mutableStateOf(false) }
+               var reviewDialog by remember { mutableStateOf(false) }
+               var reviewCode by remember { mutableStateOf("") }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try { reviewAvailable = PlayAccountApi.reviewAvailable() }
+                   catch (e: CancellationException) { throw e }
+                   catch (_: Exception) { }
+          @@ -57,7 +57,7 @@
+                   session = value
+               }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try {
+                       val saved = withContext(Dispatchers.IO) {
+                           activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
+          @@ -174,7 +174,7 @@
+                                       Spacer(Modifier.height(12.dp))
+                                       Text("APEX", style = MaterialTheme.typography.headlineSmall)
+                                       Text(if (busy) "Oturum kontrol ediliyor…" else "Başlamak için menüden giriş yap.")
+          -                            if (!PlayAccountApi.configured) Text("Play giriş ayarları hazır değil.", color = MaterialTheme.colorScheme.error)
+          +                            if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+                                       error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                   }
+                               }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -22,6 +22,15 @@
+                   )) assertNull(value, PlayOrigin.parse(value))
+               }
+           
+          +    @Test fun dedicatedReviewEntryDoesNotDependOnGoogleClientId() {
+          +        val origin = PlayOrigin.parse("https://play-api.example.com")
+          +        assertTrue(playReviewConfigured(origin))
+          +        assertFalse(playGoogleConfigured(origin, ""))
+          +        assertTrue(playGoogleConfigured(origin, "1234567890-fixture.apps.googleusercontent.com"))
+          +        assertFalse(playReviewConfigured(PlayOrigin.parse("https://apex-oknl.onrender.com")))
+          +        assertFalse(playGoogleConfigured(null, "1234567890-fixture.apps.googleusercontent.com"))
+          +    }
+          +
+               @Test fun initialsUseOnlyVerifiedDisplayNameWithNoOwnerFallback() {
+                   assertEquals("FK", playInitials("Fatih Koç"))
+                   assertEquals("AÇ", playInitials("Aslı Deniz Çelik"))
+          PATCH_config615
+          echo "30e1c789301bdff09dedb4a8a4a390b485cf71c7fdcb3ab9cdcd94d79a003146  $RUNNER_TEMP/config615.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/config615.patch"
+          git apply "$RUNNER_TEMP/config615.patch"
+          cat > "$RUNNER_TEMP/visual616.patch" <<'PATCH_visual616'
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -3,20 +3,43 @@
+           import android.content.Intent
+           import android.net.Uri
+           import androidx.activity.ComponentActivity
+          +import androidx.activity.compose.rememberLauncherForActivityResult
+          +import androidx.activity.result.contract.ActivityResultContracts
+          +import androidx.compose.foundation.BorderStroke
+          +import androidx.compose.foundation.Canvas
+          +import androidx.compose.foundation.ExperimentalFoundationApi
+           import androidx.compose.foundation.Image
+          +import androidx.compose.foundation.background
+          +import androidx.compose.foundation.clickable
+          +import androidx.compose.foundation.combinedClickable
+          +import androidx.compose.foundation.text.BasicTextField
+           import androidx.compose.foundation.text.KeyboardOptions
+           import androidx.compose.foundation.layout.*
+           import androidx.compose.foundation.lazy.LazyColumn
+           import androidx.compose.foundation.lazy.items
+           import androidx.compose.foundation.shape.CircleShape
+          +import androidx.compose.foundation.shape.RoundedCornerShape
+           import androidx.compose.material.icons.Icons
+          -import androidx.compose.material.icons.filled.Menu
+          -import androidx.compose.material.icons.outlined.Person
+          +import androidx.compose.material.icons.filled.*
+          +import androidx.compose.material.icons.outlined.*
+           import androidx.compose.material3.*
+           import androidx.compose.runtime.*
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+          +import androidx.compose.ui.draw.clip
+          +import androidx.compose.ui.graphics.Brush
+           import androidx.compose.ui.graphics.Color
+          +import androidx.compose.ui.graphics.SolidColor
+          +import androidx.compose.ui.graphics.StrokeCap
+          +import androidx.compose.ui.graphics.vector.ImageVector
+          +import androidx.compose.ui.geometry.Offset
+          +import androidx.compose.ui.platform.LocalFocusManager
+          +import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+          +import androidx.compose.ui.text.TextStyle
+          +import androidx.compose.ui.text.font.FontWeight
+          +import androidx.compose.ui.text.style.TextAlign
+          +import androidx.compose.ui.text.style.TextOverflow
+          +import androidx.compose.ui.unit.sp
+           import androidx.compose.ui.res.painterResource
+           import androidx.compose.ui.semantics.contentDescription
+           import androidx.compose.ui.semantics.semantics
+          @@ -27,6 +50,7 @@
+           import kotlinx.coroutines.CancellationException
+           import kotlinx.coroutines.Dispatchers
+           import kotlinx.coroutines.launch
+          +import kotlinx.coroutines.flow.collect
+           import kotlinx.coroutines.withContext
+           import org.json.JSONArray
+           import org.json.JSONObject
+          @@ -115,7 +139,7 @@
+               fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
+               fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
+           
+          -    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF090909))) {
+          +    MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
+                   val current = session
+                   if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
+                   else {
+          @@ -140,43 +164,40 @@
+                           }) { Text("İncelemeye başla") } },
+                           dismissButton = { TextButton(enabled = !busy, onClick = { reviewDialog = false; reviewCode = ""; error = null }) { Text("Vazgeç") } })
+                       val drawer = rememberDrawerState(DrawerValue.Closed)
+          -            ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+          -                ModalDrawerSheet {
+          -                    Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+          -                        Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                        Spacer(Modifier.weight(1f))
+          -                        TextButton(enabled = !busy && PlayAccountApi.configured, onClick = {
+          +            ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
+          +                ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
+          +                    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+          +                        Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
+          +                            modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 16.dp))
+          +                        PlayDrawerIconRow(Icons.Outlined.Person, "Giriş yap", enabled = !busy && PlayAccountApi.configured) {
+                                       busy = true; error = null
+                                       scope.launch {
+          -                                try {
+          -                                    drawer.close()
+          -                                    accept(PlayAccountApi.signIn(activity))
+          -                                } catch (e: CancellationException) { throw e }
+          +                                try { drawer.close(); accept(PlayAccountApi.signIn(activity)) }
+          +                                catch (e: CancellationException) { throw e }
+                                           catch (_: GetCredentialCancellationException) {}
+                                           catch (_: Exception) { error = "Google ile giriş tamamlanamadı. Tekrar dene." }
+                                           finally { busy = false }
+                                       }
+          -                        }) { Icon(Icons.Outlined.Person, null); Spacer(Modifier.width(8.dp)); Text("Giriş yap") }
+          -                        if (reviewAvailable) TextButton(enabled = !busy, onClick = {
+          -                            reviewCode = ""; error = null; reviewDialog = true
+          -                            scope.launch { drawer.close() }
+          -                        }) { Text("Google Play inceleme girişi") }
+          +                        }
+          +                        if (reviewAvailable) PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Google Play inceleme girişi", enabled = !busy) {
+          +                            reviewCode = ""; error = null; reviewDialog = true; scope.launch { drawer.close() }
+          +                        }
+                               }
+                           }
+                       }) {
+          -                Surface(Modifier.fillMaxSize()) {
+          -                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+          -                        IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.align(Alignment.TopStart)) {
+          -                            Icon(Icons.Default.Menu, "Menüyü aç")
+          -                        }
+          -                        Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          -                            Image(painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.size(78.dp))
+          -                            Spacer(Modifier.height(12.dp))
+          -                            Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                            Text(if (busy) "Oturum kontrol ediliyor…" else "Başlamak için menüden giriş yap.")
+          -                            if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+          -                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+          -                        }
+          +                Box(Modifier.fillMaxSize().background(ApexCanvas)) {
+          +                    Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        PlayMenuButton { scope.launch { drawer.open() } }
+          +                        Text("APEX", color = TextMain, fontSize = 19.sp)
+          +                    }
+          +                    Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          +                        Image(painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+          +                        Spacer(Modifier.height(22.dp))
+          +                        Text(if (busy) "Oturum kontrol ediliyor…" else "Nasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+          +                        Spacer(Modifier.height(12.dp))
+          +                        Text("Başlamak için menüden giriş yap.", color = TextMuted, fontSize = 15.sp)
+          +                        if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+          +                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                               }
+                           }
+                       }
+          @@ -194,28 +215,62 @@
+               }.uppercase(Locale("tr", "TR"))
+           }
+           
+          +private val PlayDrawerColor = Color(0xFF212121)
+          +private val PlayDrawerSelected = Color(0xFF424242)
+          +private val PlayAvatarGreen = Color(0xFF1FA463)
+          +
+          +@Composable
+          +internal fun PlayDrawerIconRow(icon: ImageVector, title: String, enabled: Boolean = true, onClick: () -> Unit) {
+          +    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+          +        Icon(icon, null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(25.dp))
+          +        Spacer(Modifier.width(18.dp))
+          +        Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 18.sp)
+          +    }
+          +}
+          +
+          +@Composable
+          +private fun PlayMenuButton(onClick: () -> Unit) {
+          +    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Menüyü aç" }) {
+          +        Canvas(Modifier.size(22.dp)) {
+          +            val stroke = 1.8.dp.toPx()
+          +            drawLine(TextMain, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f), stroke, StrokeCap.Round)
+          +            drawLine(TextMain, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .66f, size.height * .64f), stroke, StrokeCap.Round)
+          +        }
+          +    }
+          +}
+          +
+          +@OptIn(ExperimentalFoundationApi::class)
+          +@Composable
+          +private fun PlayHistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+          +    Text(title, color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          +        modifier = Modifier.fillMaxWidth().background(if (selected) PlayDrawerSelected else Color.Transparent)
+          +            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 24.dp, vertical = 16.dp))
+          +}
+          +
+           @Composable
+           internal fun PlayProfileAvatar(displayName: String?, onClick: () -> Unit) {
+               val initials = playInitials(displayName)
+          -    Surface(onClick = onClick, shape = CircleShape, color = Color(0xFF23644D),
+          -        modifier = Modifier.size(48.dp).semantics { contentDescription = "Ayarlar" }) {
+          +    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Color.Transparent, border = BorderStroke(1.dp, CardBorder),
+          +        modifier = Modifier.size(54.dp).semantics { contentDescription = "Ayarlar" }) {
+                   Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          -            if (initials.isNotEmpty()) Text(initials, color = Color.White)
+          -            else Icon(Icons.Outlined.Person, null, tint = Color.White)
+          +            Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(PlayAvatarGreen), contentAlignment = Alignment.Center) {
+          +                if (initials.isNotEmpty()) Text(initials, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+          +                else Icon(Icons.Outlined.Person, null, tint = Color.White)
+          +            }
+                   }
+               }
+           }
+           
+           @Composable
+           internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, close: () -> Unit, models: () -> Unit,
+          -    logout: () -> Unit, onAccountDeleted: (Boolean) -> Unit) {
+          +    logout: () -> Unit, onAccountDeleted: (Boolean) -> Unit, initialPrivacy: Boolean = false) {
+               val scope = rememberCoroutineScope()
+               var deleteBusy by remember { mutableStateOf(false) }
+               var deleteConfirm by remember { mutableStateOf(false) }
+               var deleteError by remember { mutableStateOf<String?>(null) }
+               var reviewDeleteCode by remember { mutableStateOf("") }
+               var logOutConfirm by remember { mutableStateOf(false) }
+          -    var privacy by remember { mutableStateOf(false) }
+          +    var privacy by remember { mutableStateOf(initialPrivacy) }
+               AlertDialog(onDismissRequest = close, title = { Text("Ayarlar") }, text = {
+                   Column(Modifier.fillMaxWidth()) {
+                       Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
+          @@ -282,27 +337,57 @@
+           
+           private data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
+           private data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
+          -private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList())
+          +private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
+          +    val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
+          +}
+           
+           @Composable
+           private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, onSessionEnd: (Boolean) -> Unit,
+               onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null) {
+               val scope = rememberCoroutineScope()
+               val drawer = rememberDrawerState(DrawerValue.Closed)
+          +    val keyboard = LocalSoftwareKeyboardController.current
+          +    val focus = LocalFocusManager.current
+               var settings by remember { mutableStateOf(false) }
+          +    var settingsPrivacy by remember { mutableStateOf(false) }
+               var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
+          -    var configure by remember { mutableStateOf(onBack != null) }
+          +    var configure by remember { mutableStateOf(false) }
+               var chosen by remember { mutableStateOf<String?>(null) }
+          -    var edit by remember { mutableStateOf<String?>(null) }
+          -    var keyInput by remember { mutableStateOf("") }
+          -    var chats by remember { mutableStateOf(listOf(MemberChat())) }
+          -    var chatId by remember { mutableStateOf(chats.first().id) }
+          -    var input by remember { mutableStateOf("") }
+          +    var chats by remember(session.token) { mutableStateOf(listOf(MemberChat())) }
+          +    var chatId by remember(session.token) { mutableStateOf(chats.first().id) }
+          +    var input by remember(session.token) { mutableStateOf("") }
+               var busy by remember { mutableStateOf(false) }
+               var notice by remember { mutableStateOf<String?>(null) }
+               var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
+               var reported by remember { mutableStateOf(setOf<String>()) }
+          -    val owner = session.access == PlayAccess.OWNER && !session.review
+          +    var searching by remember { mutableStateOf(false) }
+          +    var query by remember { mutableStateOf("") }
+          +    var showAll by remember { mutableStateOf(false) }
+          +    var pendingDelete by remember { mutableStateOf<MemberChat?>(null) }
+          +    var nickname by remember(session.token) { mutableStateOf("") }
+          +    var nicknameInput by remember { mutableStateOf("") }
+          +    var customize by remember { mutableStateOf(false) }
+          +    var additions by remember { mutableStateOf(false) }
+          +    var dictationConsent by remember { mutableStateOf(false) }
+          +    val dictation = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+          +        if (result.resultCode == android.app.Activity.RESULT_OK && session.active()) {
+          +            result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
+          +                input = (input + if (input.isBlank()) spoken else " " + spoken).take(4_000)
+          +            }
+          +        }
+          +    }
+          +    val importText = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+          +        if (uri != null && session.active()) scope.launch {
+          +            val text = withContext(Dispatchers.IO) { runCatching {
+          +                activity.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+          +                    val data = CharArray(4_001); var count = 0
+          +                    while (count < data.size) { val n = reader.read(data,count,data.size-count); if(n < 0) break; count += n }
+          +                    String(data,0,count).take(4_000)
+          +                }
+          +            }.getOrNull() }
+          +            if (text != null && session.active()) input = text else notice = "Metin dosyası okunamadı."
+          +        }
+          +    }
+               DisposableEffect(session.token) {
+                   onDispose {
+                       if (ReviewVoiceScope.matches(session)) {
+          @@ -315,13 +400,24 @@
+               val chat = chats.first { it.id == chatId }
+               val ready = providers.filter { it.configured }
+               val active = ready.firstOrNull { it.id == chosen }
+          -
+          +    fun closeDrawer() { scope.launch { drawer.close() } }
+          +    fun openDrawer() { keyboard?.hide(); focus.clearFocus(force = true); scope.launch { drawer.open() } }
+          +    LaunchedEffect(drawer) {
+          +        snapshotFlow { drawer.targetValue == DrawerValue.Open }.collect { opening ->
+          +            if (opening) { keyboard?.hide(); focus.clearFocus(force = true) }
+          +        }
+          +    }
+          +    fun openSettings(privacy: Boolean = false) { closeDrawer(); settingsPrivacy = privacy; settings = true }
+          +    fun newChat() {
+          +        if (busy) return
+          +        val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
+          +        chatId = empty.id; input = ""; notice = null; closeDrawer()
+          +    }
+               suspend fun refresh() {
+                   val data = PlayAccountApi.providers(session)
+                   providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
+                       val id = it.getString("id")
+          -            if (id != "groq" && !(owner && id in setOf("deepseek", "kimi"))) null
+          -            else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
+          +            if (id != "groq") null else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
+                   }
+                   if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
+               }
+          @@ -336,82 +432,140 @@
+                       finally { busy = false }
+                   }
+               }
+          +    fun send() {
+          +        val provider = active ?: return
+          +        val submitted = input.trim(); if (submitted.isBlank() || busy || !session.active()) return
+          +        val currentId = chat.id
+          +        val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
+          +        fun encode(t: List<MemberTurn>) = JSONArray(t.map { JSONObject().put("role", it.role).put("content", it.text) })
+          +        var context = turns
+          +        while (context.size > 1 && encode(context).toString().toByteArray(Charsets.UTF_8).size > 8_000) context = context.drop(1)
+          +        val data = encode(context)
+          +        if (data.toString().toByteArray(Charsets.UTF_8).size > 8_000) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return }
+          +        keyboard?.hide(); focus.clearFocus(force = true)
+          +        request("Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
+          +            val reply = PlayAccountApi.chat(session, provider.id, data)
+          +            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
+          +            if (chatId == currentId && input.trim() == submitted) input = ""
+          +        }
+          +    }
+               LaunchedEffect(session.token) { request("Sağlayıcılar alınamadı.") { refresh() } }
+          -    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+          -        ModalDrawerSheet {
+          -            Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+          -                Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                if (session.scopedVoice()) ReviewVoiceControls(activity, session)
+          -                LazyColumn(Modifier.weight(1f)) {
+          -                    items(chats, key = { it.id }) { item ->
+          -                        TextButton(onClick = { chatId = item.id; input = ""; scope.launch { drawer.close() } }) {
+          -                            Text(item.turns.firstOrNull()?.text?.take(60) ?: "Yeni sohbet", maxLines = 1)
+          +    ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
+          +        ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
+          +            Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+          +                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    if (searching) {
+          +                        Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(48.dp)) {
+          +                            Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+          +                                if (query.isEmpty()) Text("Sohbetlerde ara", color = TextMuted, fontSize = 16.sp)
+          +                                BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = TextMain, fontSize = 16.sp),
+          +                                    cursorBrush = SolidColor(TextMain), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Sohbetlerde ara" })
+          +                            }
+                                   }
+          +                    } else Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+          +                    Spacer(Modifier.width(10.dp))
+          +                    Surface(color = Color.Transparent, shape = CircleShape, border = BorderStroke(1.dp, CardBorder),
+          +                        onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(52.dp)) {
+          +                        Box(contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
+                               }
+                           }
+          -                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          -                    Button(onClick = {
+          -                        if (chats.last().turns.isNotEmpty()) chats = chats + MemberChat()
+          -                        chatId = chats.last().id; input = ""
+          -                        scope.launch { drawer.close() }
+          -                    }) { Text("Sohbet") }
+          -                    PlayProfileAvatar(session.displayName) { scope.launch { drawer.close() }; settings = true }
+          +                val filtered = chats.filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
+          +                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+          +                    if (query.isBlank()) {
+          +                        if (session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) }
+          +                        item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
+          +                        item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+          +                        item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
+          +                        item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
+          +                        item("updates") { PlayDrawerIconRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") {
+          +                            closeDrawer(); runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.fatihkoc.apexassistant"))) }
+          +                                .recoverCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant"))) }
+          +                        } }
+          +                        item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
+          +                    }
+          +                    if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
+          +                    val sorted = filtered.sortedByDescending { it.id == chatId }
+          +                    val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
+          +                    items(visible, key = { it.id }) { item -> PlayHistoryRow(item.title, item.id == chatId, onClick = {
+          +                        if (!busy) { chatId = item.id; input = ""; notice = null; closeDrawer() }
+          +                    }, onLongClick = { if (!busy) pendingDelete = item }) }
+          +                    if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
+          +                }
+          +                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    Surface(color = AccentBlue, shape = RoundedCornerShape(50), onClick = { newChat() }, modifier = Modifier.height(54.dp)) {
+          +                        Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Edit, null, tint = Color.White, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)); Text("Sohbet", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+          +                    }
+          +                    Spacer(Modifier.weight(1f)); PlayProfileAvatar(session.displayName) { openSettings() }
+                           }
+                       }
+                   }
+               }) {
+          -        Surface(Modifier.fillMaxSize()) {
+          -            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(12.dp)) {
+          -                Row(Modifier.fillMaxWidth().padding(horizontal = ApexHeaderMargin - 12.dp), verticalAlignment = Alignment.CenterVertically) {
+          -                    ApexHeaderButton(label = "Menüyü aç", onClick = { scope.launch { drawer.open() } }) {
+          -                        Icon(Icons.Default.Menu, contentDescription = null, tint = Color.White)
+          -                    }
+          -                    Spacer(Modifier.width(8.dp))
+          -                    Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
+          -                    if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
+          -                    TextButton(onClick = { configure = true }) { Text(if (owner) "Model ekle" else "Ücretsiz") }
+          -                }
+          -                if (ready.isEmpty()) Text("Ücretsiz model şu anda hazır değil.")
+          -                if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
+          -                LazyColumn(Modifier.weight(1f)) {
+          -                    items(chat.turns) { t ->
+          -                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+          -                            Column(Modifier.padding(10.dp)) {
+          -                                Text(if (t.role == "user") "Sen" else "APEX")
+          -                                Text(t.text)
+          -                                if (t.role == "assistant" && t.reportId != null) {
+          -                                    if (t.reportId in reported) Text("Bildirildi", style = MaterialTheme.typography.labelSmall)
+          -                                    else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir") }
+          +        Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
+          +            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 60.dp
+          +            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
+          +                Box(Modifier.weight(1f).fillMaxWidth()) {
+          +                    if (chat.turns.isEmpty()) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          +                        Image(painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+          +                        Spacer(Modifier.height(22.dp)); val greeting = nickname.ifBlank { session.displayName.orEmpty() }
+          +                        Text(if (greeting.isBlank()) "Nasıl yardımcı olabilirim?" else "$greeting.\nNasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+          +                        if (active == null) Text("Ücretsiz model şu anda hazır değil.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
+          +                    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+          +                        items(chat.turns) { t ->
+          +                            if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
+          +                                Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
+          +                            } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+          +                                Text(t.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp)
+          +                                if (t.reportId != null) {
+          +                                    if (t.reportId in reported) Text("Bildirildi", color = TextMuted, fontSize = 12.sp)
+          +                                    else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir", color = TextMuted) }
+                                           }
+                                       }
+                                   }
+                               }
+                           }
+          -                notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+          -                Row(verticalAlignment = Alignment.CenterVertically) {
+          -                    OutlinedTextField(input, { input = it.take(if (owner && active?.id != "groq") 8_000 else 4_000) }, Modifier.weight(1f), enabled = active != null,
+          -                        label = { Text("Mesaj") }, maxLines = 4)
+          -                    TextButton(enabled = !busy && input.isNotBlank() && active != null, onClick = {
+          -                        val provider = active ?: return@TextButton
+          -                        val submitted = input.trim()
+          -                        val currentId = chat.id
+          -                        val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
+          -                        fun encode(t: List<MemberTurn>) = JSONArray(t.map { JSONObject().put("role", it.role).put("content", it.text) })
+          -                        var context = turns
+          -                        val bytes = if (provider.id == "groq") 8_000 else 64_000
+          -                        while (context.size > 1 && encode(context).toString().toByteArray(Charsets.UTF_8).size > bytes) context = context.drop(1)
+          -                        val data = encode(context)
+          -                        if (data.toString().toByteArray(Charsets.UTF_8).size > bytes) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return@TextButton }
+          -                        request(if (owner && provider.id != "groq") "Mesaj gönderilemedi. Sağlayıcını ve anahtarını kontrol et." else "Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
+          -                            val reply = PlayAccountApi.chat(session, provider.id, data)
+          -                            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
+          -                            if (chatId == currentId && input.trim() == submitted) input = ""
+          +                notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
+          +                Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
+          +                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        IconButton(onClick = { additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
+          +                        Spacer(Modifier.width(4.dp))
+          +                        Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+          +                            if (input.isEmpty()) Text(if (busy) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
+          +                            BasicTextField(input, { input = it.take(4_000) }, enabled = active != null && !busy,
+          +                                modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
+          +                                textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
+          +                        }
+          +                        if (input.isBlank() && !busy) IconButton(onClick = { dictationConsent = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
+          +                        Spacer(Modifier.width(4.dp))
+          +                        Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
+          +                            .clickable(enabled = !busy && (input.isBlank() || active != null)) { if (input.isBlank()) openDrawer() else send() }, contentAlignment = Alignment.Center) {
+          +                            when { busy -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
+          +                                input.isNotBlank() -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
+          +                                else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }
+                                   }
+          -                    }) { Text("Gönder") }
+          +                    }
+          +                }
+          +            }
+          +            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ApexCanvas, .6f to ApexCanvas.copy(alpha = .85f), 1f to Color.Transparent)).padding(bottom = 18.dp)) {
+          +                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    PlayMenuButton { openDrawer() }
+          +                    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        Text("APEX", color = TextMain, fontSize = 19.sp)
+          +                        Text(" " + (active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
+          +                        Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
+          +                    }
+          +                    Spacer(Modifier.weight(1f))
+          +                    Surface(onClick = { openSettings() }, color = Color.Transparent, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, CardBorder), modifier = Modifier.height(36.dp).width(44.dp)) {
+          +                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Person, "Hesap", tint = TextMain, modifier = Modifier.size(22.dp)) }
+          +                    }
+          +                    Spacer(Modifier.width(8.dp))
+                           }
+                       }
+                   }
+               }
+          +    if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
+          +    pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
+          +    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true } } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
+          +    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text("Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
+               reportTarget?.let { selected ->
+                   AlertDialog(
+                       onDismissRequest = { if (!busy) reportTarget = null },
+          @@ -430,30 +584,12 @@
+                   )
+               }
+               if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true },
+          -        { onSessionEnd(true) }, onAccountDeleted)
+          -    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text(if (owner) "Model eklentileri" else "Ücretsiz Groq") },
+          +        { onSessionEnd(true) }, onAccountDeleted, settingsPrivacy)
+          +    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+                   text = { Column {
+          -            Text(if (owner) "Sahip çalışma alanında, kendi sağlayıcı hesabından ek modeller bağlayabilirsin." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
+          +            Text("Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
+                       if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
+          -            providers.forEach { p ->
+          -                Row(verticalAlignment = Alignment.CenterVertically) {
+          -                    Text(p.label, modifier = Modifier.weight(1f))
+          -                    if (owner && p.id != "groq") TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
+          -                    if (owner && p.configured && p.id != "groq") TextButton(enabled = !busy, onClick = {
+          -                        request("Anahtar kaldırılamadı.") { PlayAccountApi.removeProvider(session, p.id); refresh() }
+          -                    }) { Text("Kaldır") }
+          -                }
+          -            }
+          +            providers.forEach { provider -> Row(verticalAlignment = Alignment.CenterVertically) { Text(provider.label, modifier = Modifier.weight(1f)); Text(if (provider.configured) "Hazır" else "Kullanılamıyor", color = TextMuted) } }
+                       notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                   } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
+          -    edit?.let { id ->
+          -        AlertDialog(onDismissRequest = { keyInput = ""; edit = null }, title = { Text("Sağlayıcı API anahtarı") },
+          -            text = { OutlinedTextField(keyInput, { keyInput = it.take(512) }, visualTransformation = PasswordVisualTransformation(),
+          -                singleLine = true, label = { Text("Gizli API anahtarı") }) },
+          -            confirmButton = { TextButton(enabled = !busy && keyInput.isNotBlank(), onClick = {
+          -                val credential = keyInput.trim(); keyInput = ""; edit = null
+          -                request("Anahtar kaydedilemedi.") { PlayAccountApi.saveProvider(session, id, credential); refresh() }
+          -            }) { Text("Kaydet") } },
+          -            dismissButton = { TextButton(onClick = { keyInput = ""; edit = null }) { Text("Vazgeç") } })
+          -    }
+           }
+          --- a/android/app/src/main/java/com/apex/app/ReviewVoiceControls.kt
+          +++ b/android/app/src/main/java/com/apex/app/ReviewVoiceControls.kt
+          @@ -11,9 +11,9 @@
+           import androidx.activity.ComponentActivity
+           import androidx.activity.compose.rememberLauncherForActivityResult
+           import androidx.activity.result.contract.ActivityResultContracts
+          -import androidx.compose.foundation.layout.fillMaxWidth
+          -import androidx.compose.material3.Text
+          -import androidx.compose.material3.TextButton
+          +import androidx.compose.material.icons.Icons
+          +import androidx.compose.material.icons.filled.RecordVoiceOver
+          +import androidx.compose.material.icons.outlined.Flag
+           import androidx.compose.runtime.*
+           import androidx.compose.ui.Modifier
+           import kotlinx.coroutines.CancellationException
+          @@ -22,7 +22,7 @@
+           /** Same real Android FGS services and consent flows; no access to owner integrations or history. */
+           @Composable
+           internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySession) {
+          -    var requested by remember(session.token) { mutableStateOf(false) }
+          +    var requested by remember(session.token) { mutableStateOf(ReviewVoiceScope.wakeSession()?.token == session.token) }
+               val state by WakeService.state.collectAsState()
+               val progress by WakeService.modelProgress.collectAsState()
+               val lastReport by ReviewVoiceScope.report.collectAsState()
+          @@ -55,13 +55,13 @@
+                   }
+               }
+               val label = when {
+          -        !requested || state == "off" || state == "error" -> "Hey APEX: başlat"
+          +        !requested || state == "off" || state == "error" -> "Hey APEX: kapalı"
+                   state == "preparing" -> "Hey APEX: model hazırlanıyor %$progress"
+                   state == "listening" -> "Hey APEX: dinliyor – kapat"
+                   else -> "Hey APEX: açık – kapat"
+               }
+          -    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+          -        if (!ReviewVoiceScope.matches(session)) return@TextButton
+          +    PlayDrawerIconRow(Icons.Default.RecordVoiceOver, label, onClick = {
+          +        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
+                   if (requested && state != "off" && state != "error") {
+                       requested = false; ReviewVoiceScope.disableWake(session.token); ScreenShare.stop(activity)
+                       activity.stopService(android.content.Intent(activity, WakeService::class.java))
+          @@ -77,9 +77,9 @@
+                               }
+                           }.show()
+                   }
+          -    }) { Text(label) }
+          +    })
+               lastReport?.takeIf { ReviewVoiceScope.matches(session) }?.let { ticket ->
+          -        TextButton(modifier = Modifier.fillMaxWidth(), enabled = !reporting, onClick = {
+          +        PlayDrawerIconRow(Icons.Outlined.Flag, "Son sesli yanıtı bildir", enabled = !reporting, onClick = {
+                       AlertDialog.Builder(activity)
+                           .setTitle("Son sesli yanıtı bildir?")
+                           .setMessage("Yalnız aşağıdaki yapay zekâ yanıtı incelenmek üzere gönderilir. Ekran görüntüsü, ses kaydı ve konuştuğun soru gönderilmez.\n\n" + ticket.text)
+          @@ -99,10 +99,10 @@
+                                   }
+                               }
+                           }.show()
+          -        }) { Text("Son sesli yanıtı bildir") }
+          +        })
+               }
+          -    if (requested && state != "off" && state != "error") TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+          -        if (!ReviewVoiceScope.matches(session)) return@TextButton
+          +    if (requested && state != "off" && state != "error") PlayDrawerIconRow(Icons.Default.RecordVoiceOver, if (ScreenShare.active.value) "Hey APEX: ekran paylaşımını durdur" else "Hey APEX: ekran paylaşımını başlat", onClick = {
+          +        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
+                   if (ScreenShare.active.value) { ReviewVoiceScope.stopProjection(session.token); ScreenShare.stop(activity) }
+                   else {
+                       AlertDialog.Builder(activity)
+          @@ -116,5 +116,5 @@
+                               }
+                           }.show()
+                   }
+          -    }) { Text(if (ScreenShare.active.value) "Ekran paylaşımını durdur" else "Ekran paylaşımını başlat") }
+          +    })
+           }
+          PATCH_visual616
+          echo "8d87788801c6a97e4e3f4edeace7243d6faf4d338d7a234f94927045c168536d  $RUNNER_TEMP/visual616.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/visual616.patch"
+          git apply "$RUNNER_TEMP/visual616.patch"
+          git diff --check
+      - name: Fetch pinned wake model
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          echo "APEX_WAKE_MODEL_ARCHIVE=$model" >> "$GITHUB_ENV"
+      - name: Build test package and verify source tests
+        working-directory: android
+        env:
+          APEX_PLAY_VERSION_CODE: '616'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('app/build.gradle.kts');s=p.read_text();old='applicationId = "com.fatihkoc.apexassistant"';assert s.count(old)==1;p.write_text(s.replace(old,'applicationId = "com.fatihkoc.apexassistant.test"'))
+          p=Path('app/src/main/AndroidManifest.xml');s=p.read_text();old='android:label="APEX"';assert s.count(old)==1;p.write_text(s.replace(old,'android:label="APEX Test"'))
+          PYTHON
+          gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          "$SDK/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/APEX-Test-616-unsigned.apk"
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-616-unsigned.apk" > "$RUNNER_TEMP/unsigned-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='616'" "$RUNNER_TEMP/unsigned-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/unsigned-badging.txt"
+          sha256sum "$RUNNER_TEMP/APEX-Test-616-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-616-unsigned.sha256"
+      - name: Preserve unsigned independent Test package (not installable yet)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-616-unsigned
+          path: |
+            ${{ runner.temp }}/APEX-Test-616-unsigned.apk
+            ${{ runner.temp }}/APEX-Test-616-unsigned.sha256
+            android/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
+  sign-test:
+    needs: build-test
+    if: github.ref == 'refs/heads/test/apex-android' && github.repository == 'FatihKoc81/APEX'
+    environment: apex-test-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apex-test-616-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Sign only with dedicated pinned Test certificate
+        shell: bash
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}" || { echo 'Dedicated Test signing credential missing; no signed APK generated.'; exit 1; }
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo 'Pinned Test certificate SHA256 missing/invalid.'; exit 1; }
+          key="$RUNNER_TEMP/apex-test-only.jks"; trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          APK=$(find unsigned -name 'APEX-Test-616-unsigned.apk' -type f | head -1)
+          test -n "$APK"
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-616.apk "$APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-616.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          [[ "$actual" == "$expected" ]] || { rm -f APEX-Test-616.apk; echo 'Test signer fingerprint mismatch; no artifact generated.'; exit 1; }
+          "$SDK/aapt" dump badging APEX-Test-616.apk | grep -E "^package: name='com.fatihkoc.apexassistant.test' versionCode='616'|^application-label:'APEX Test'"
+          sha256sum APEX-Test-616.apk | tee APEX-Test-616.sha256
+          echo "Verified Test cert SHA256: $actual"
+      - name: Preserve stable signed Test APK (only this can be installed/updated)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-616-signed
+          path: |
+            APEX-Test-616.apk
+            APEX-Test-616.sha256
+          if-no-files-found: error
+          retention-days: 7

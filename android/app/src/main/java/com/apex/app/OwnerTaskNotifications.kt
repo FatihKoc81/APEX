@@ -110,11 +110,11 @@ internal class OwnerTaskNotificationWorker(context:Context,params:WorkerParamete
             try{
                 val state=api.completionReceipt(receipt.id,receipt.token)
                 if(state!="pending"){
-                    if(state in setOf("completed","failed"))OwnerTaskNotifications.post(applicationContext,listOf(receipt.id to state))
-                    CompletionReceiptStore.remove(applicationContext,receipt.id)
+                    if(state in setOf("completed","failed")&&CompletionReceiptStore.matches(applicationContext,receipt.id,receipt.token))OwnerTaskNotifications.post(applicationContext,listOf(receipt.id to state))
+                    CompletionReceiptStore.remove(applicationContext,receipt.id,receipt.token)
                 }
             }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){
-                if(e.status in setOf(401,403,404,410))CompletionReceiptStore.remove(applicationContext,receipt.id)else retry=true
+                if(e.status in setOf(401,403,404,410))CompletionReceiptStore.remove(applicationContext,receipt.id,receipt.token)else retry=true
             }catch(_:Exception){retry=true}
         }
         val session=OwnerSessionStore.load(applicationContext)
@@ -158,7 +158,8 @@ private object CompletionReceiptStore{
     @Synchronized fun put(context:Context,id:String,receipt:String){
         save(context,load(context).filter{it.id!=id}+CompletionReceipt(id,receipt,System.currentTimeMillis()+48*60*60*1000L))
     }
-    @Synchronized fun remove(context:Context,id:String){save(context,load(context).filter{it.id!=id})}
+    @Synchronized fun matches(context:Context,id:String,token:String)=load(context).any{it.id==id&&it.token==token}
+    @Synchronized fun remove(context:Context,id:String,token:String){save(context,load(context).filter{it.id!=id||it.token!=token})}
     @Synchronized fun clear(context:Context){
         prefs(context).edit().clear().commit()
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(ALIAS)}}

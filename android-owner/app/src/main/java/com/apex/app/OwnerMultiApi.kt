@@ -132,8 +132,27 @@ internal suspend fun OwnerTestApi.ingress(
     return OwnerIngressReply(kind,text,id,j.textOrNull("status",60),
         j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
 }
+internal data class OwnerTaskPage(val tasks:List<OwnerTaskView>,val nextCursor:String?)
+internal fun ownerTaskArchiveCursor(value:String?):String?{
+    if(value==null)return null
+    require(value.matches(Regex("multi_[A-Za-z0-9_-]{32}")))
+    return value
+}
+internal fun ownerTaskListPath(cursor:String?=null):String =
+    "/owner-test/tasks"+(ownerTaskArchiveCursor(cursor)?.let{"?cursor=$it"}?:"")
+internal fun mergeOwnerArchivedTasks(existing:List<OwnerTaskView>,page:List<OwnerTaskView>):List<OwnerTaskView>{
+    // Retain display order of earlier pages, taking current details for repeated IDs.
+    val rows=linkedMapOf<String,OwnerTaskView>()
+    existing.forEach{rows[it.id]=it};page.forEach{rows[it.id]=it}
+    return rows.values.toList()
+}
+internal fun parseOwnerTaskPage(j:JSONObject):OwnerTaskPage =
+    OwnerTaskPage(j.getJSONArray("tasks").objects(150).map(::parseOwnerTaskView).distinctBy{it.id},
+        ownerTaskArchiveCursor(j.textOrNull("nextCursor",100)))
+internal suspend fun OwnerTestApi.multiTaskPage(session:OwnerTestSession,cursor:String?=null):OwnerTaskPage =
+    parseOwnerTaskPage(call("GET",ownerTaskListPath(cursor),session))
 internal suspend fun OwnerTestApi.multiTasks(session:OwnerTestSession):List<OwnerTaskView> =
-    call("GET","/owner-test/tasks",session).getJSONArray("tasks").objects(150).map(::parseOwnerTaskView)
+    multiTaskPage(session).tasks
 internal suspend fun OwnerTestApi.multiTask(session:OwnerTestSession,id:String):OwnerTaskView =
     parseOwnerTaskView(call("GET",ownerMultiTaskPath(id),session))
 internal suspend fun OwnerTestApi.multiTaskControl(session:OwnerTestSession,id:String,action:String,

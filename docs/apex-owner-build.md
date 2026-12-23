@@ -14,3 +14,5 @@ Owner multi-agent service remains opt-in and only mounted behind enrolled Google
 Verification fixture credentials, mock providers and disposable APK signing are not production source. No live provider, Play upload or paid activation is implied by test completion.
 
 Voice transport is Gemini Live Free only, with owner authentication and input-transcript gating. There is no paid OpenAI voice or separate paid transcription. Android fallback uses its existing speech recognition/installed offline TTS; free-model task routing remains separate from voice and model quota limits.
+
+Recent task state retains 12 active/recent rows; completed lease-free tasks move atomically to separate owner-encrypted archive documents without deletion. Older history is explicitly paginated; archive request IDs, receipts, detail/retry, and verified APK references remain available. Existing free Firestore quota still applies; no billing service is enabled here.

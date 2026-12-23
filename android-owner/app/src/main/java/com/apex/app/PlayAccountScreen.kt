@@ -547,6 +547,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerTaskMode by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskScreen by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskRows by remember(sessionKey){mutableStateOf(emptyList<OwnerTaskView>())}
+    var ownerTaskNextCursor by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerTasksLoading by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskError by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerTaskRefresh by remember(sessionKey){mutableIntStateOf(0)}
@@ -646,9 +647,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         while(sessionActive()){
             ownerTasksLoading=true
             try{
-                val rows=o.api.multiTasks(o.session)
+                val page=o.api.multiTaskPage(o.session)
                 if(!sessionActive())break
-                ownerTaskRows=rows;ownerTaskError=null
+                val rows=page.tasks;ownerTaskRows=rows;ownerTaskNextCursor=page.nextCursor;ownerTaskError=null
                 withContext(Dispatchers.IO){OwnerTaskNotifications.observe(activity,rows,o.session)}
             }catch(e:CancellationException){throw e}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
             finally{ownerTasksLoading=false}
@@ -843,8 +844,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         confirmButton={TextButton(enabled=!busy,onClick={ownerPendingApproval=null;sendOwner(pending.request.source,pending)}){Text("Bu isteği onayla")}},
         dismissButton={TextButton(onClick={ownerPendingApproval=null}){Text("Vazgeç")}})
     }
-    if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTasksLoading,ownerTaskError,
-        {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id})rows else listOf(updated)+rows}})
+    if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTaskNextCursor,ownerTasksLoading,ownerTaskError,
+        {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
 
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {

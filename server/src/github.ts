@@ -7,6 +7,7 @@
 import dotenv from "dotenv";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import {extractVerifiedOwnerApk,OWNER_APK_LIMIT} from "./ownerMultiApk.js";
 const ownerMultiToken = new AsyncLocalStorage<string>();
 import { unzipSync } from "fflate";
 import { githubToken } from "./githubAuth.js";
@@ -387,6 +388,13 @@ export function createOwnerMultiRepoAdapter() {
  const head=async(repo:string,branch:string)=>String((await gh("repos/"+repo+"/git/ref/heads/"+encodeURIComponent(branch))).object.sha);
  const evidence=(repo:string,branch:string,sha:string)=>({repo,branch,sha});
  async function list(repo:string){const full=refs(repo);const tree=await gh("repos/"+full+"/git/trees/"+encodeURIComponent(BASE)+"?recursive=1");return (tree.tree??[]).filter((x:any)=>x.type==="blob").map((x:any)=>String(x.path)).filter((p:string)=>{try{return !!pathOk(p,resolveRepo(full).self);}catch{return false;}}).slice(0,300);}
+ async function downloadArtifact(repo:string,artifactId:number){
+  if(!Number.isSafeInteger(artifactId)||artifactId<1)throw new Error("artifact_invalid");
+  const first=await fetch("https://api.github.com/repos/"+repo+"/actions/artifacts/"+artifactId+"/zip",{headers:{authorization:"Bearer "+token(),accept:"application/vnd.github+json"},redirect:"manual",signal:AbortSignal.timeout(30000)});
+  let response=first;if(first.status===302||first.status===307){const raw=first.headers.get("location");if(!raw)throw new Error("artifact_download_missing");const u=new URL(raw);if(u.protocol!=="https:"||!(/\.blob\.core\.windows\.net$|\.actions\.githubusercontent\.com$|^objects\.githubusercontent\.com$/i.test(u.hostname)))throw new Error("artifact_redirect_invalid");response=await fetch(u,{redirect:"error",signal:AbortSignal.timeout(60000)});}
+  if(!response.ok||Number(response.headers.get("content-length")??0)>OWNER_APK_LIMIT||!response.body)throw new Error("artifact_download_failed");const reader=response.body.getReader();let n=0;const chunks:Buffer[]=[];try{for(;;){const {value,done}=await reader.read();if(done)break;n+=value.byteLength;if(n>OWNER_APK_LIMIT)throw new Error("artifact_size_limit");chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
+  return extractVerifiedOwnerApk(Buffer.concat(chunks,n));
+ }
  const adapter = {
   list,
   async read(repo:string,branch:string,files:string[]){
@@ -425,6 +433,12 @@ export function createOwnerMultiRepoAdapter() {
    }
    return out;
   },
+  async downloadVerifiedApk(descriptor:{repo:string;artifactId:number;runId:number;commitSha:string;name:string;sha256:string}){
+   const full=refs(descriptor.repo);if(!Number.isSafeInteger(descriptor.artifactId)||!Number.isSafeInteger(descriptor.runId)||!/^[a-f0-9]{40}$/.test(descriptor.commitSha)||!/^[a-f0-9]{64}$/.test(descriptor.sha256))throw new Error("artifact_descriptor_invalid");
+   const run=await gh("repos/"+full+"/actions/runs/"+descriptor.runId);if(run.head_sha!==descriptor.commitSha||run.status!=="completed"||run.conclusion!=="success")throw new Error("artifact_run_unverified");
+   const row=await gh("repos/"+full+"/actions/artifacts/"+descriptor.artifactId);if(row.expired||row.workflow_run?.id!==descriptor.runId||row.workflow_run?.head_sha!==descriptor.commitSha||row.size_in_bytes>OWNER_APK_LIMIT)throw new Error("artifact_scope_mismatch");
+   const file=await downloadArtifact(full,descriptor.artifactId);if(file.name!==descriptor.name||file.sha256!==descriptor.sha256)throw new Error("artifact_digest_mismatch");return file;
+  },
   async integrate({repo,taskId,proofs}:{repo:string;taskId:string;proofs:{repo:string;branch:string;sha:string}[]}){
    const full=refs(repo);if(!/^multi_[A-Za-z0-9_-]{32}$/.test(taskId)||!proofs.length||proofs.length>8)throw new Error("integration_scope_invalid");
    const branch="apex/multi-"+taskId.slice(6,18)+"-integration";
@@ -453,6 +467,14 @@ export function createOwnerMultiRepoAdapter() {
    if(await head(full,branch)!==sha)throw new Error("integration_head_changed");
    // Existing release artifacts only when release tag resolves to this exact tested commit, verified digest is present.
    const apks:any[]=[];try{const rels=await gh("repos/"+full+"/releases?per_page=10");for(const r of rels??[]){if(r.draft||!r.tag_name)continue;let tag;try{tag=await gh("repos/"+full+"/commits/"+encodeURIComponent(r.tag_name));}catch{continue;}if(tag.sha!==sha)continue;for(const a of r.assets??[]){if(/\.apk$/i.test(a.name)&&a.state==="uploaded"&&/^sha256:[a-f0-9]{64}$/i.test(a.digest??"")&&String(a.browser_download_url).startsWith("https://github.com/"+full+"/releases/download/"))apks.push({url:a.browser_download_url,name:a.name,sha256:a.digest.slice(7),verified:true});}}}catch{}
+   if(!apks.length){for(const commitSha of [...new Set(candidates)]){
+    const runs=(await gh("repos/"+full+"/actions/runs?head_sha="+commitSha+"&per_page=100")).workflow_runs??[];
+    for(const run of runs){if(run.head_sha!==commitSha||run.status!=="completed"||run.conclusion!=="success"||!/(android|apk|mobile|gradle)/i.test(String(run.name)))continue;
+     const rows=(await gh("repos/"+full+"/actions/runs/"+run.id+"/artifacts?per_page=50")).artifacts??[];
+     for(const a of rows){if(a.expired||a.size_in_bytes>OWNER_APK_LIMIT||!/apk|android/i.test(String(a.name)))continue;try{const item=await downloadArtifact(full,a.id);apks.push({name:item.name,sha256:item.sha256,packageName:item.packageName,versionCode:item.versionCode,versionName:item.versionName,repo:full,artifactId:a.id,runId:run.id,commitSha,verified:true});break;}catch{}}
+     if(apks.length)break;
+    }if(apks.length)break;
+   }}
    return {sha,branch,testsPassed:true,checks:required.map((x:any)=>({name:x.name,status:x.conclusion})),pr:actual.html_url,apks};
   }
  }; 

@@ -33,7 +33,7 @@ internal class Realtime621Gain {
 }
 
 internal data class Realtime621Effects(val echo:Boolean,val noise:Boolean,val agc:Boolean){
-    fun display()="Gürültü azaltma: sunucu açık"+(if(noise)" + cihaz"else"")+
+    fun display()="Gürültü azaltma: "+(if(noise)"cihaz açık"else"cihaz desteği yok")+
         " • Kazanç: "+(if(agc)"otomatik cihaz"else"dengeli yazılım")+
         (if(echo)" • Yankı önleme açık"else" • Cihaz yankı önleme yok")
 }
@@ -97,9 +97,9 @@ internal class Realtime621Audio(
                 .setAudioAttributes(attrs).setOnAudioFocusChangeListener { if(it==AudioManager.AUDIOFOCUS_LOSS||it==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onProblem() }.build()
             audioFocus=focus
             check(manager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            val inputFormat=AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+            val inputFormat=AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
             val outputFormat=AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-            val minIn=AudioRecord.getMinBufferSize(24000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+            val minIn=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
             val minOut=AudioTrack.getMinBufferSize(24000,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT)
             check(minIn>0&&minOut>0)
             val rec=AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION).setAudioFormat(inputFormat).setBufferSizeInBytes(maxOf(minIn*2,9600)).build()
@@ -113,7 +113,7 @@ internal class Realtime621Audio(
             useSoftwareGain=!agc;onEffects(Realtime621Effects(aec,ns,agc))
             rec.startRecording();check(rec.recordingState==AudioRecord.RECORDSTATE_RECORDING)
             reader=Thread({
-                val samples=ShortArray(480)
+                val samples=ShortArray(320)
                 try{
                     while(!stopped.get()){
                         val n=rec.read(samples,0,samples.size,AudioRecord.READ_BLOCKING)

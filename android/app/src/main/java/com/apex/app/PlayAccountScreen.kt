@@ -477,6 +477,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var tempChat by remember(sessionKey){mutableStateOf(MemberChat())}
     var temporaryInfo by remember{mutableStateOf(false)}
     var voiceOpen by remember(sessionKey){mutableStateOf(false)}
+    var voiceAutoStart by remember(sessionKey){mutableStateOf(false)}
     var realtimeOpen by remember(sessionKey){mutableStateOf(false)}
     var autoDictation by remember(sessionKey){mutableStateOf(false)}
     var chatId by remember(sessionKey) { mutableStateOf(chats.first().id) }
@@ -548,7 +549,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     fun openSettings(privacy:Boolean=false){closeDrawer();if(privacy){settingsPrivacy=true;legacySettings=true}else settings=true}
     fun openLegacy(privacy:Boolean){settings=false;settingsPrivacy=privacy;legacySettings=true}
     fun startUpdate(){closeDrawer();if(activity.packageName!= "com.fatihkoc.apexassistant")testUpdateDialog=true else runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.fatihkoc.apexassistant")))}.recoverCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant")))}}
-    fun openVoice(){if(!busy&&ownerTaskId==null&&sessionActive()&&owner!=null&&providers.any{it.configured&&(it.id=="openai"||it.free)})realtimeOpen=true else if(!busy&&ownerTaskId==null&&sessionActive()&&providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok veya başka istek sürüyor."}
+    fun openVoice(){if(!busy&&ownerTaskId==null&&sessionActive()&&owner!=null )realtimeOpen=true else if(!busy&&ownerTaskId==null&&sessionActive()&&providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok veya başka istek sürüyor."}
     fun toggleTemporary(){if(busy||ownerTaskId!=null)return;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
     fun updateChat(id:String,turns:List<MemberTurn>){if(temporary&&tempChat.id==id)tempChat=tempChat.copy(turns=turns)else if(!temporary)chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
     fun newChat() {
@@ -761,8 +762,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
     if(temporaryInfo)AlertDialog(onDismissRequest={temporaryInfo=false},title={Text("Gizli oturum")},text={Text("Bu geçici sohbet normal geçmişe eklenmez. Önceki sohbet metinleri kullanılmaz, kapatıldığında bu cihazdaki geçici konuşma silinir. Model sağlayıcısı ve sunucu kendi veri işleme ve saklama kurallarını uygulayabilir; tamamen anonim değildir. Kimi görevleri ve medya üretimi geçici oturumda kapalıdır.")},confirmButton={TextButton(onClick={temporaryInfo=false}){Text("Anladım")}})
-    if(realtimeOpen&&owner!=null)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{realtimeOpen=false;voiceOpen=true})
-    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false}){turns->
+    if(realtimeOpen&&owner!=null)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{automatically->realtimeOpen=false;voiceAutoStart=automatically;voiceOpen=true})
+    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false;voiceAutoStart=false},autoStart=voiceAutoStart,showFreeLabel=owner!=null){turns->
         check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")
         if(owner!=null){val prompt=turns.joinToString("\n"){(if(it.role=="user")"Sen: "else "APEX: ")+it.text}.takeLast(3900);owner.api.chatDetailed(owner.session,free.id,prompt,false,true).text}
         else {var context=turns

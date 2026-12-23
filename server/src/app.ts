@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import { createOwnerMultiRepoAdapter } from "./github.js";
 import { ownerTestRouterFromEnv } from "./ownerTest/mount.mjs";
 import compression from "compression";
 import cors from "cors";
@@ -180,7 +181,7 @@ export function createApp() {
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render / Cloudflare sit in front of the service.
   app.use(cors({ origin: false }));
-  const ownerTestRouter = ownerTestRouterFromEnv(providerConfigs);
+  const ownerTestRouter = ownerTestRouterFromEnv(providerConfigs,process.env,{repoAdapter:createOwnerMultiRepoAdapter(),legacyClassify:isTaskOrder});
   if (ownerTestRouter) app.use(ownerTestRouter);
   app.use((req, res, next) => {
     const id = String(req.header("x-request-id") || randomUUID()).slice(0, 64);

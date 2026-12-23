@@ -1,0 +1,205 @@
+// Owner-scoped durable orchestration extension. Existing hierarchy/worker/provider/Git adapters remain intact.
+import {randomBytes,createHash,createCipheriv,createDecipheriv,hkdfSync} from 'node:crypto';
+const uid=()=>randomBytes(24).toString('base64url'), sha=v=>createHash('sha256').update(v).digest('hex');
+const MAX_TASKS=12, MAX_STEPS=8, MAX_ATTEMPTS=6, LEASE_MS=180000, MAX_PROMPT=4000, MAX_RESULT=1800;
+const PROVIDERS=['kimi','openai','amazon_ergo','deepseek_v41','muse_ember'];
+const LANES={manager:['kimi','openai'],writer:['amazon_ergo','deepseek_v41','openai','kimi'],test:['deepseek_v41','muse_ember','openai'],test_writer:['deepseek_v41','amazon_ergo','openai'],research:['muse_ember','deepseek_v41','openai'],review:['muse_ember','openai','deepseek_v41'],security:['openai','muse_ember','deepseek_v41'],analysis:['openai','muse_ember','deepseek_v41'],final:['kimi','openai']};
+const isWriter=r=>r==='writer'||r==='test_writer';
+const MODES=['single','pipeline','parallel','write_review','competition'];
+const FINAL=new Set(['completed','failed','cancelled']);
+const str=(x,n)=>typeof x==='string'?x.trim().slice(0,n):'';
+const units=x=>Math.round(Number(x)*1000000);
+const boundedMoney=x=>Number.isFinite(Number(x))&&Number(x)>=0&&Number(x)<=100;
+const jsonSafe=x=>JSON.parse(JSON.stringify(x));
+const normalize=v=>v.toLocaleLowerCase('tr').normalize('NFKC');
+const repoRe=/^FatihKoc81\/[A-Za-z0-9._-]{1,90}$/i;
+const secretRe=/(^|\/)(\.git|\.env(?:\.[^/]*)?|[^/]*\.(?:keystore|jks|pem|key|p12)|id_rsa[^/]*|credentials[^/]*\.json|local\.properties)(\/|$)/i;
+const restrictedPath=p=>typeof p!=='string'||p.length>200||p.startsWith('/')||p.includes('\\')||p.split('/').some(x=>!x||x==='..'||x==='.')||secretRe.test(p)||/^\.github\/workflows\//i.test(p);
+const unsafe=/(?:\b(?:sil|silin|silmek|silsin|silinmesini|delete|drop|rm -rf|satın al|ödeme yap|para gönder|kredi yükle|abonelik|yayınla|paylaş|mesaj gönder|e-?posta gönder|whatsapp gönder|postala|tweet at|deploy|production|play store|google play|yayına al)\b)/iu;
+const project=/(?:\b(?:apex|arena|reset[ -]?night|f[ -]?speed|f[ -]?tv|f[ -]?trade|nova|derbi|katip|github|depo|repo|android|apk|backend|sunucu|uygulama|kod|arayüz|buton|test|hata|dosya)\b)/iu;
+const command=/(?:\b(?:yap|yaz|düzelt|geliştir|uygula|kur|ekle|çıkar|kaldır|değiştir|güncelle|bitir|başla|tasarla|incele|araştır|bul|test et|kontrol et|hazırla|derle|oluştur|çalıştır|birleştir|sil|paylaş|gönder|yayınla)\b)/iu;
+export function classifyMessage(text,history=[],legacy){
+ const t=normalize(str(text,MAX_PROMPT));
+ if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
+ if(/^(selam|merhaba|nasılsın|günaydın|iyi geceler|teşekkür|sağ ol|hey|alo)([.!? ]|$)/u.test(t)&&!project.test(t)&&!command.test(t))return {kind:'chat'};
+ // Direct questions about a concept, status, or capability never silently run tools.
+ if(/^(nedir|ne demek|nasıl çalışır|ne zaman|ne durumda|kaç|kim|neden|niçin|hangi|nerede|nasıl|sence|acaba)\b/u.test(t)&&!/(?:benim için|şu işi|bunu yap|kontrol et|düzelt|ekle)/u.test(t))return {kind:'chat'};
+ if(/^(?:yap|devam et|başla|tamam|olur|uygula|düzelt|bitir)[.! ]*$/u.test(t)){
+   const prior=[...history].reverse().find(x=>x.role==='user'&&project.test(x.content)&&command.test(x.content));
+   if(prior)return {kind:'command',prompt:prior.content+'\\n'+text};return {kind:'clarify',text:'Hangi işi yapmamı istiyorsun?'};
+ }
+ if(unsafe.test(t)||command.test(t)&&(project.test(t)||!t.endsWith('?'))||legacy?.(text)===true&&!t.endsWith('?'))return {kind:'command',prompt:text};
+ if(t.endsWith('?')||/\b(mı|mi|mu|mü|misin|mısın|musun|müsün)\b/u.test(t))return {kind:'chat'};
+ if(t.length>12&&!command.test(t))return {kind:'chat'};
+ return {kind:'clarify',text:'Bir işlem yapmamı mı, yoksa yanıt vermemi mi istiyorsun?'};
+}
+export function explicitModel(text,selected){
+ if(PROVIDERS.includes(selected)&&selected!=='auto')return selected;
+ const t=normalize(text);
+ const names=[['amazon_ergo',/\b(?:amazon|ergo)\b/u],['deepseek_v41',/\bdeepseek\b/u],['muse_ember',/\b(?:muse|ember)\b/u],['openai',/\b(?:openai|chatgpt|gpt)\b/u],['kimi',/\bkimi\b/u]];
+ return names.find(([,r])=>r.test(t)&&/(?:ile|kullan|yapsın|yazsın|versin|görevlendir|seç)\b/u.test(t))?.[0];
+}
+function baseState(){return {settings:{taskBudgetUsd:0,dailyBudgetUsd:0,maxTasks:2,maxAgents:3},tasks:[],requests:{},daily:{},chats:{}};}
+export function createEncryptedMultiStore({db,key,ownerSub}){
+ const path='apexOwnerTestTasks/'+sha('apex-owner-multi-v1:'+ownerSub),secret=Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-task'),Buffer.from(ownerSub),32));
+ const encrypt=s=>{const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',secret,iv);c.setAAD(Buffer.from(path));const bytes=Buffer.concat([c.update(JSON.stringify(s)),c.final()]);return {owner:sha(ownerSub),payload:Buffer.concat([iv,c.getAuthTag(),bytes]).toString('base64url')};};
+ const decrypt=row=>{if(!row)return baseState();if(row.owner!==sha(ownerSub))throw Error('owner_multi_storage_mismatch');const b=Buffer.from(row.payload,'base64url'),d=createDecipheriv('aes-256-gcm',secret,b.subarray(0,12));d.setAAD(Buffer.from(path));d.setAuthTag(b.subarray(12,28));return JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]).toString());};
+ return {read:async()=>decrypt(await db.get(path)),tx:fn=>db.transaction(async tx=>{const s=decrypt(await tx.get(path));const before=JSON.stringify(s);const result=await fn(s);if(JSON.stringify(s)!==before)tx.set(path,encrypt(s));return jsonSafe(result===undefined?null:result);})};
+}
+const errorCode=e=>/^[a-z0-9_:-]{1,80}$/.test(String(e?.code))?e.code:'provider_or_tool_failed';
+const day=t=>new Date(t+3*3600000).toISOString().slice(0,10);
+function budgetDay(s,now){const k=day(now);s.daily[k]??={spent:0,reserved:0};for(const d of Object.keys(s.daily).sort().slice(0,-3))delete s.daily[d];return s.daily[k];}
+function planFor(raw,prompt,override,repo){
+ if(raw?.mode&&!MODES.includes(raw.mode))throw Error('invalid_plan');
+ const mode=raw?.mode??'pipeline';
+ if(!Array.isArray(raw?.steps)||!raw.steps.length||raw.steps.length>MAX_STEPS)throw Error('invalid_plan');
+ const ids=new Set(),writers=new Map();
+ const steps=raw.steps.map((x,i)=>{
+   const id=str(x.id,32);if(!/^[a-z0-9_-]{1,32}$/i.test(id)||ids.has(id)||!Object.hasOwn(LANES,x.role)||!['writer','test_writer','test','research','review','security','analysis'].includes(x.role)||!str(x.prompt,1600))throw Error('invalid_plan');ids.add(id);
+   const files=Array.isArray(x.files)?[...new Set(x.files)]:[];if(files.length>8||files.some(restrictedPath))throw Error('invalid_plan_files');
+   if(isWriter(x.role)){if(!repo||!files.length)throw Error('writer_requires_explicit_repo_and_file_scope');for(const p of files){if(writers.has(p)&&mode!=='competition')throw Error('overlapping_file_scope');writers.set(p,id);}}
+   const dependsOn=Array.isArray(x.dependsOn)?[...new Set(x.dependsOn)]:[];
+   if(dependsOn.some(v=>typeof v!=='string'||v===id))throw Error('invalid_dependency');
+   return {id,role:x.role,prompt:str(x.prompt,1600),dependsOn,files,preferred:PROVIDERS.includes(x.provider)?x.provider:undefined,override:isWriter(x.role)?override:undefined,status:'queued',attempts:0};
+ });
+ for(const x of steps)if(x.dependsOn.some(id=>!ids.has(id)))throw Error('invalid_dependency');
+ const walk=(id,seen)=>{if(seen.has(id))throw Error('cyclic_dependency');const next=new Set([...seen,id]);for(const dep of steps.find(x=>x.id===id).dependsOn)walk(dep,next);};steps.forEach(x=>walk(x.id,new Set()));
+ // Writer never verifies their own output. Server owns final gates independently of the model plan.
+ if(steps.some(x=>isWriter(x.role))&&mode==='single')throw Error('code_requires_review');
+ for(const w of steps.filter(x=>isWriter(x.role)))if(!steps.some(x=>x.role==='review'&&x.dependsOn.includes(w.id)))steps.push({id:'review_'+w.id,role:'review',prompt:'Bağımsız kod incelemesi. Gerçek değişikliği ve test gereğini değerlendir.',dependsOn:[w.id],files:[],status:'queued',attempts:0});
+ if(steps.length>MAX_STEPS+3)throw Error('too_many_review_steps');
+ return {mode,steps};
+}
+function view(t){
+ const steps=t.steps??[],done=steps.filter(x=>x.status==='completed').length;
+ return {id:t.id,prompt:t.prompt,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,apks:t.apks??[],mode:t.mode};
+}
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,now=Date.now}){
+ const instance=uid();let timer=null,ticking=false;const running=new Map();
+ const reserve=(s,t,step,cost)=>{const d=budgetDay(s,now());if(cost<0||!Number.isSafeInteger(cost))return false;if(t.spent+t.reserved+cost>t.budget||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return false;t.reserved+=cost;d.reserved+=cost;step.reservation=cost;step.reservationDay=day(now());return true;};
+ const settle=(s,t,x,cost,estimated)=>{if(x.reservation===undefined)return;const d=s.daily[x.reservationDay]??(s.daily[x.reservationDay]={spent:0,reserved:0}),r=x.reservation;const realized=Number.isSafeInteger(cost)&&cost>=0?cost:r;t.reserved=Math.max(0,t.reserved-r);d.reserved=Math.max(0,d.reserved-r);t.spent+=realized;d.spent+=realized;if(estimated||cost===undefined||cost>r)t.estimated=true;delete x.reservation;delete x.reservationDay;};
+ function requeueExpired(s){for(const [rid,x] of Object.entries(s.chats)){if(x.exp<=now()){if(x.state==='running'){const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=x.cost;}delete s.chats[rid];}}for(const t of s.tasks){for(const x of t.steps??[])if(x.status==='running'&&x.lease<=now()){settle(s,t,x,undefined,true);x.status='queued';x.error='restart_recovered';delete x.lease;delete x.worker;delete x.runId;}
+ if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
+ const candidates=(x,t)=>{const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...LANES[x.role]])].filter(p=>!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
+ const waitApproval=(t,action,description)=>{t.status='waiting_approval';t.approval={id:uid(),action,description};t.updated=now();};
+ const prepTask=(t,s)=>{if(FINAL.has(t.status)||t.status==='paused'||t.status==='waiting_approval')return;if(t.approval)return;t.status='running';
+   if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
+   if(t.steps?.length&&t.steps.every(x=>x.status==='completed')&&!t.finalizing)t.finalizing={id:'final',role:'final',dependsOn:[],status:'queued',attempts:0};};
+ function jobs(t){if(t.planning&&t.planning.status!=='completed')return [t.planning];if(t.steps?.some(x=>x.status!=='completed'))return t.steps;if(t.finalizing)return [t.finalizing];return [];}
+ function context(t,x){const prior=(t.steps??[]).filter(y=>x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,instruction:x.prompt,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof})),needRevision:x.needRevision===true,winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
+ async function claim(){
+   return storage.tx(s=>{
+     requeueExpired(s);if(Object.keys(s.chats??{}).length>40)for(const k of Object.keys(s.chats).slice(0,-40))delete s.chats[k];const active=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval').sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,s.settings.maxTasks);
+     let count=s.tasks.reduce((n,t)=>n+jobs(t).filter(x=>x.status==='running').length,0);if(count>=s.settings.maxAgents)return null;
+     for(const t of active){prepTask(t,s);for(const x of jobs(t)){
+       if(x.status!=='queued'||(x.retryAt??0)>now()||!x.dependsOn.every(id=>t.steps?.find(y=>y.id===id)?.status==='completed'))continue;
+       // Durable ownership: no two writers can hold overlapping file locks across tasks.
+       const overlap=isWriter(x.role)&&s.tasks.some(other=>other.repo===t.repo&&jobs(other).some(y=>y!==x&&y.status==='running'&&isWriter(y.role)&&y.files.some(f=>x.files.includes(f))));
+       if(overlap)continue;
+       if(x.attempts>=MAX_ATTEMPTS){t.status='failed';t.error='Aynı hata için yöntem değişikliği de sonuç vermedi.';t.updated=now();continue;}
+       if(x.attempts===3&&!x.changedStrategy){x.failed=[];x.changedStrategy=true;}
+       const options=candidates(x,t);if(!options.length&&x.attempts<MAX_ATTEMPTS){x.failed=[];x.attempts++;x.retryAt=now()+1500;continue;}if(!options.length){t.status='failed';t.error='Kullanılabilir uygun sağlayıcı kalmadı.';t.updated=now();continue;}
+       // First choice only if budget permits, otherwise stop rather than silently spending/overriding.
+       const p=options[0],ctx=context(t,x),cost=adapter.estimate(p,ctx,isWriter(x.role)?2048:1024);
+       if(cost===null){x.failed??=[];x.failed.push(p);x.attempts++;continue;}
+       if(cost>0&&!t.paidApproved){waitApproval(t,'paid_task','Ücretli model kullanımı gerekli. İlk çağrı üst sınırı '+(cost/1000000).toFixed(4)+' USD; görev bütçesi '+(t.budget/1000000).toFixed(2)+' USD.');continue;}
+       if(!reserve(s,t,x,cost)){waitApproval(t,'budget','Görev veya günlük harcama sınırına ulaşıldı. Yeni sınır seçerek devam edebilirsin.');continue;}
+       x.status='running';x.provider=p;x.worker=instance;x.runId=uid();x.lease=now()+LEASE_MS;x.attempts++;t.updated=now();
+       if(isWriter(x.role))x.branch='apex/multi-'+t.id.slice(6,18)+'-'+x.id;
+       return {taskId:t.id,stepId:x.id,runId:x.runId,role:x.role,provider:p,branch:x.branch,repo:t.repo,ctx,limit:isWriter(x.role)?2048:1024};
+     }}
+     return null;
+   });
+ }
+ async function run(j){
+   let result,failed;
+   try{
+     // Git operations limited to verified, owner-named repo and predeclared files. The model cannot directly execute a tool.
+     if(isWriter(j.role)){
+       if(!repoAdapter||!j.repo)throw Object.assign(Error('repo_unavailable'),{code:'repo_unavailable'});
+       const existing=!j.ctx.needRevision?await repoAdapter.resumeWrite?.(j.repo,j.branch,j.taskId+'-'+j.stepId+'-'):null;
+       if(existing){result={text:'Önceden kaydedilmiş Git değişikliği doğrulandı.',cost:0,proof:existing};}else{
+       const files=await repoAdapter.read(j.repo,j.branch,j.ctx.files);
+       result=await adapter.call(j.provider,{...j.ctx,files},j.limit);
+       const patch=result?.data?.patch;if(!Array.isArray(patch)||!patch.length||patch.some(f=>!j.ctx.files.includes(f.path)||restrictedPath(f.path)||typeof f.old!=='string'||typeof f.new!=='string'||f.old.length>50000||f.new.length>50000))throw Object.assign(Error('invalid_patch'),{code:'invalid_patch',cost:result?.cost});
+       // Never apply a stale or stopped execution. Deterministic Git operation is restart-safe via operation id.
+       const live=await storage.read();const t=live.tasks.find(x=>x.id===j.taskId),s=t?.steps?.find(x=>x.id===j.stepId);
+       if(!t||t.status!=='running'||s?.runId!==j.runId)throw Object.assign(Error('cancelled_or_paused'),{code:'stopped',cost:result.cost});
+       const proof=await repoAdapter.write({repo:j.repo,branch:j.branch,patch,operationId:j.taskId+'-'+j.stepId+'-'+sha(JSON.stringify(patch)).slice(0,16)});
+       if(!proof?.sha)throw Object.assign(Error('write_unconfirmed'),{code:'write_unconfirmed',cost:result.cost});result.proof=proof;}
+     }else if(j.role==='review'){
+       const writers=j.ctx.prior.filter(x=>isWriter(x.role));
+       if(writers.some(x=>x.provider===j.provider||!x.proof?.sha))throw Object.assign(Error('independent_review_required'),{code:'independent_review_required'});
+       const evidence=writers.length?await repoAdapter?.review(j.repo,writers.map(x=>x.proof)):null;
+       result=await adapter.call(j.provider,{...j.ctx,evidence},j.limit);if(writers.length&&(!evidence||result.data?.approved!==true))throw Object.assign(Error('review_rejected'),{code:'review_rejected',cost:result.cost});
+     }else if(j.role==='final'&&j.repo&&j.ctx.steps.some(x=>isWriter(x.role))){
+       // Actual deterministic integration/check result is required; a model assertion is not evidence.
+       const writers=j.ctx.steps.filter(x=>isWriter(x.role));
+       const seen=await storage.read(),t=seen.tasks.find(x=>x.id===j.taskId);
+       if(t?.status!=='running'||t?.finalizing?.runId!==j.runId)throw Object.assign(Error('stopped'),{code:'stopped'});
+       const reviewComplete=writers.every(w=>t.steps.some(x=>x.role==='review'&&x.status==='completed'&&x.dependsOn.includes(w.id)&&x.provider!==w.provider));
+       if(!reviewComplete)throw Object.assign(Error('independent_review_required'),{code:'independent_review_required'});
+       let chosen=writers;
+       if(j.ctx.mode==='competition'&&!j.ctx.winner){const choice=await adapter.call(j.provider,{...j.ctx,instruction:'Yarışan çözümlerden yalnızca bir writer id seç; JSON {"winner":"..."}'},j.limit);if(!writers.some(x=>x.id===choice.data?.winner))throw Object.assign(Error('competition_no_winner'),{code:'competition_no_winner',cost:choice.cost});await storage.tx(s=>{const t=s.tasks.find(x=>x.id===j.taskId);if(t?.finalizing?.runId===j.runId){settle(s,t,t.finalizing,choice.cost,choice.estimated);t.winner=choice.data.winner;t.finalizing.status='queued';delete t.finalizing.runId;delete t.finalizing.lease;delete t.finalizing.worker;t.updated=now();}return null;});return;}
+       if(j.ctx.mode==='competition')chosen=writers.filter(x=>x.id===j.ctx.winner);
+       const evidence=await repoAdapter?.integrate({repo:j.repo,taskId:j.taskId,proofs:chosen.map(x=>x.proof)});
+       if(!evidence?.sha||!evidence?.testsPassed)throw Object.assign(Error('verification_pending_or_failed'),{code:evidence?.pending?'verification_pending':evidence?.conflict?'integration_conflict':'verification_failed',cost:0});
+       if(/\bapk\b/iu.test(j.ctx.prompt)&&!evidence.apks?.length)throw Object.assign(Error('apk_not_verified'),{code:'apk_not_verified',cost:0});
+       if(!result)result=await adapter.call(j.provider,{...j.ctx,evidence},j.limit);
+       result.proof=evidence;
+     }else if(j.role==='manager'&&j.repo&&repoAdapter?.list){const inventory=await repoAdapter.list(j.repo);result=await adapter.call(j.provider,{...j.ctx,inventory},j.limit);}else result=await adapter.call(j.provider,j.ctx,j.limit);
+     if(!result||typeof result.text!=='string')throw Object.assign(Error('invalid_model_response'),{code:'invalid_model_response'});
+   }catch(e){failed=e;}
+   await storage.tx(s=>{
+     const t=s.tasks.find(x=>x.id===j.taskId);if(!t)return null;const x=[t.planning,t.finalizing,...(t.steps??[])].find(y=>y?.id===j.stepId);if(!x||x.runId!==j.runId)return null;
+     settle(s,t,x,result?.cost??failed?.cost,Boolean(result?.estimated));delete x.lease;delete x.worker;delete x.runId;t.updated=now();
+     if(t.status==='cancelled'){x.status='cancelled';return null;}if(t.status==='paused'){x.status='queued';return null;}
+     if(failed){
+       const code=errorCode(failed);x.error=code;
+       if(code==='review_rejected'){const writer=t.steps.find(y=>x.dependsOn.includes(y.id)&&isWriter(y.role));if(writer&&writer.attempts<MAX_ATTEMPTS){writer.status='queued';writer.needRevision=true;writer.prompt=(writer.prompt+'\\nBağımsız denetim reddetti; mevcut dalı ve testleri yeniden incele.').slice(0,1600);x.status='queued';return null;}}
+       if(code==='verification_pending'){x.waitSince??=now();if(now()-x.waitSince>900000){t.status='failed';t.error='Gerçek CI sonucu 15 dakika içinde alınamadı.';x.status='failed';return null;}x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+30000;return null;}
+       if(['verification_failed','integration_conflict'].includes(code)){const retry=(t.steps??[]).filter(y=>isWriter(y.role)&&y.attempts<MAX_ATTEMPTS);if(retry.length&&x.attempts<MAX_ATTEMPTS){for(const y of retry){y.status='queued';y.needRevision=true;y.prompt=(y.prompt+'\nGerçek CI veya birleştirme başarısız: '+code+'. Dalı gözden geçir; önceki yöntemi değiştir.').slice(0,1600);for(const r of t.steps.filter(z=>z.role==='review'&&z.dependsOn.includes(y.id)))r.status='queued';}x.status='queued';delete t.winner;return null;}t.status='failed';t.error='Gerçek CI veya Git birleştirmesi geçmedi; iş tamamlanmadı.';x.status='failed';return null;}
+       if(code==='apk_not_verified'){t.status='failed';t.error='Kod ve CI doğrulandı, ancak bu commit için imzalı APK bağlantısı bulunamadı.';x.status='failed';return null;}
+       x.failed??=[];x.failed.push(j.provider);x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';if(x.status==='failed'){t.status='failed';t.error='Altı deneme ve yöntem değişikliğinden sonra görev durdu: '+code;}return null;
+     }
+     if(j.role==='manager'){try{const p=planFor(result.data,t.prompt,t.override,t.repo);if(t.repo&&/(?:apk|kod|arayüz|test yaz|geliştir|düzelt|uygula|ekle|güncelle)/iu.test(t.prompt)&&!p.steps.some(y=>isWriter(y.role)))throw Error('execution_plan_missing_writer');t.mode=p.mode;t.steps=p.steps;x.status='completed';x.text=str(result.text,MAX_RESULT);}catch{x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';x.error='invalid_plan';(x.failed??=[]).push(j.provider);if(x.status==='failed'){t.status='failed';t.error='Yönetici geçerli bağımlılık veya dosya kapsamı içeren plan oluşturamadı.';}}return null;}
+     x.status='completed';x.text=str(result.text,MAX_RESULT);x.proof=result.proof;delete x.needRevision;
+     if(j.role==='final'){t.status='completed';t.result=str(result.text,MAX_RESULT);t.apks=(result.proof?.apks??[]).filter(y=>typeof y?.url==='string'&&/^https:\/\/github\.com\/FatihKoc81\//i.test(y.url)).slice(0,5);delete t.approval;}
+     return null;
+   });
+ }
+ async function tick(){if(ticking)return;ticking=true;try{const snap=await storage.read();if(!snap.tasks.some(t=>['queued','running'].includes(t.status))&&!running.size){close();return;}for(let i=0;i<6;i++){const j=await claim();if(!j)break;const k=j.runId,p=run(j).catch(()=>{}).finally(()=>running.delete(k));running.set(k,p);}}finally{ticking=false;}}
+ function start(){if(!timer){timer=setInterval(()=>void tick().catch(()=>{}),4000);timer.unref?.();void tick().catch(()=>{});}}
+ function close(){if(timer)clearInterval(timer);timer=null;}
+ const cleanedHistory=h=>Array.isArray(h)?h.filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string').slice(-5).map(x=>({role:x.role,content:str(x.content,1000)})):[];
+ const reqKey=b=>typeof b.requestId==='string'&&/^[a-zA-Z0-9_-]{8,90}$/.test(b.requestId)?b.requestId:null;
+ async function ingress(b){const text=str(b.text,MAX_PROMPT),rid=reqKey(b),history=b.temporary?[]:cleanedHistory(b.history);if(!text||!rid||!['text','microphone','realtime'].includes(b.source))return {status:400,body:{error:'invalid_request'}};
+ const decision=b.forceCommand===true?{kind:'command',prompt:text}:classifyMessage(text,history,legacyClassify);if(decision.kind==='clarify')return {status:200,body:decision};
+ if(decision.kind==='command'){
+   if(b.temporary)return {status:200,body:{kind:'clarify',text:'Görev kaydedileceği için önce gizli oturumu kapatır mısın?'}};
+   const answer=await storage.tx(s=>{
+     if(s.requests[rid]){const t=s.tasks.find(x=>x.id===s.requests[rid]);return t?{kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum'}:{kind:'clarify',text:'Bu istek daha önce alındı.'};}
+     if(s.tasks.length>=MAX_TASKS){const idx=s.tasks.findIndex(x=>FINAL.has(x.status));if(idx<0)return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};return {kind:'clarify',text:'Görev geçmişi kapasitesi dolu; kayıtlar silinmedi.'};}
+     const prompt=str(decision.prompt??text,MAX_PROMPT),repo=adapter.repo(prompt);if(project.test(prompt)&&/(?:apk|kod|github|depo|repo|uygulama|arayüz)/iu.test(prompt)&&!repo&&!unsafe.test(normalize(prompt)))return {kind:'clarify',text:'Hangi GitHub deposunda çalışmamı istiyorsun?'};const t={id:'multi_'+uid(),prompt,repo:repoRe.test(repo??'')?repo:undefined,override:explicitModel(text,b.provider),priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};
+     if(unsafe.test(normalize(prompt)))waitApproval(t,'external_share','Silme, ücretli işlem veya dışarıya yayın/mesaj için açık onay gerekli. Bu işlem otomatik yürütülmez. İstek: '+prompt.slice(0,300));
+     s.tasks.push(t);s.requests[rid]=t.id;return {kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum'};
+   });start();return {status:answer.kind==='command'?202:200,body:answer};
+ }
+ if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
+ const provider=b.freeOnly===true?'muse_ember':PROVIDERS.includes(b.provider)?b.provider:'openai';if(!adapter.configured(provider))return {status:503,body:{error:'provider_not_configured'}};
+ const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'},cost=adapter.estimate(provider,ctx,1024);if(cost===null)return {status:409,body:{error:'provider_price_unknown'}};
+ if(cost>0&&b.approvePaid!==true)return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
+ const reservation=await storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(old&&old.exp>now())return {duplicate:true};if(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
+ if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
+ let result;try{result=await adapter.call(provider,ctx,1024);return {status:200,body:{kind:'chat',text:result.text,provider}};}catch{return {status:502,body:{error:'provider_or_tool_failed'}};}finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):x.cost;x.state='done';return null;}).catch(()=>{});}
+ }
+ async function control(id,b){return storage.tx(s=>{const t=s.tasks.find(x=>x.id===id);if(!t)return null;if(b.action==='priority'&&Number.isInteger(b.priority)&&b.priority>=0&&b.priority<=9){t.priority=b.priority;}
+ else if(b.action==='pause'&&['running','queued'].includes(t.status))t.status='paused';
+ else if(b.action==='cancel'&&!FINAL.has(t.status)){t.status='cancelled';delete t.approval;}
+ else if(b.action==='resume'&&t.status==='paused')t.status='queued';
+ else if(b.action==='retry'&&t.status==='failed'){for(const x of [t.planning,t.finalizing,...(t.steps??[])])if(x&&x.status!=='completed'){x.status='queued';x.attempts=0;x.failed=[];delete x.changedStrategy;}t.status='queued';delete t.error;}
+ else if(b.action==='approve'&&t.status==='waiting_approval'&&t.approval?.id===b.approvalId){if(t.approval.action==='budget'&&boundedMoney(b.budgetUsd)&&units(b.budgetUsd)>=t.spent+t.reserved){t.budget=units(b.budgetUsd);t.status='queued';delete t.approval;}else if(t.approval.action==='paid_task'){t.paidApproved=true;t.status='queued';delete t.approval;}else if(t.approval.action==='external_share'){t.status='failed';t.error='Harici işlem için bu görev bağlayıcısı etkin değil; onay kaydedildi ama işlem yapılmadı.';delete t.approval;}else return null;}
+ else return null;
+ t.updated=now();return view(t);});}
+ return {start,close,tick,waitIdle:async()=>{while(running.size)await Promise.allSettled([...running.values()]);},ingress,async list(){return {tasks:(await storage.read()).tasks.map(view).reverse()}},async detail(id){const t=(await storage.read()).tasks.find(x=>x.id===id);return t?view(t):null;},control:async(id,b)=>{const r=await control(id,b);if(r)start();return r;},async settings(b){return storage.tx(s=>{if(b){for(const k of ['taskBudgetUsd','dailyBudgetUsd'])if(k in b){if(!boundedMoney(b[k]))return null;s.settings[k]=units(b[k])/1000000;}for(const [k,max]of [['maxTasks',4],['maxAgents',6]])if(k in b){if(!Number.isInteger(b[k])||b[k]<1||b[k]>max)return null;s.settings[k]=b[k];}}const d=budgetDay(s,now());return {...s.settings,dailySpentUsd:d.spent/1000000,dailyReservedUsd:d.reserved/1000000};});}};
+}

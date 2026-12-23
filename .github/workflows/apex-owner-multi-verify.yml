@@ -1,0 +1,21 @@
+name: APEX Owner Multi Candidate
+on:
+  push:
+    branches: ['candidate/apex-owner-multi-backend-622']
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: node --test src/ownerTest/*.test.mjs

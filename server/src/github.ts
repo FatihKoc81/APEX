@@ -364,3 +364,83 @@ export const githubToolDefs = [
   { type: "function", function: { name: "open_pull_request", description: "Open a pull request for the task branch of APEX itself (repo 'APEX') or of an existing repository. When the task completes, APEX merges it after APEX Ship and Claude approve it.", parameters: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, required: ["title"], additionalProperties: false } } },
   { type: "function", function: { name: "dispatch_workflow", description: "Dispatch a GitHub Actions workflow in any of the owner's repositories (default APEX), e.g. opencode-task.yml with inputs {prompt, task_id} on APEX, or a workflow of another owner repo.", parameters: { type: "object", properties: { repo: { type: "string" }, workflow: { type: "string" }, ref: { type: "string" }, inputs: { type: "object" } }, required: ["workflow"], additionalProperties: false } } },
 ] as const;
+
+// Owner multi-agent adapter. Reuses existing authenticated GitHub REST and commit helpers;
+// models never choose repository/ref/tool addresses or see credentials.
+export function createOwnerMultiRepoAdapter() {
+ const refs=(repo:string)=>{const full=resolveRepo(repo).full;if(!/^FatihKoc81\/[A-Za-z0-9._-]+$/i.test(full)||full.toLowerCase()!==repo.toLowerCase())throw new Error("owner_repo_required");return full;};
+ const branchOk=(branch:string)=>/^apex\/multi-[A-Za-z0-9_-]{1,70}$/.test(branch);
+ const pathOk=(p:string,self:boolean)=>{const safe=checkPath(p,self);if(safe!==p||safe.startsWith(".github/workflows/")||safe.startsWith(".git/"))throw new Error("restricted_file_scope");return safe;};
+ const head=async(repo:string,branch:string)=>String((await gh("repos/"+repo+"/git/ref/heads/"+encodeURIComponent(branch))).object.sha);
+ const evidence=(repo:string,branch:string,sha:string)=>({repo,branch,sha});
+ async function list(repo:string){const full=refs(repo);const tree=await gh("repos/"+full+"/git/trees/"+encodeURIComponent(BASE)+"?recursive=1");return (tree.tree??[]).filter((x:any)=>x.type==="blob").map((x:any)=>String(x.path)).filter((p:string)=>{try{return !!pathOk(p,resolveRepo(full).self);}catch{return false;}}).slice(0,300);}
+ return {
+  list,
+  async read(repo:string,branch:string,files:string[]){
+   const full=refs(repo),self=resolveRepo(full).self;if(!branchOk(branch)||!Array.isArray(files)||files.length>8)throw new Error("invalid_writer_scope");
+   let bytes=0;
+   const out=[];for(const name of files){const path=pathOk(name,self),content=await readText(full,path,branch);bytes+=Buffer.byteLength(content??"");if(bytes>40000)throw new Error("input_file_scope_too_large");out.push({path,content});}
+   return out;
+  },
+  async resumeWrite(repo:string,branch:string,prefix:string){
+   const full=refs(repo);if(!branchOk(branch)||!/^multi_[A-Za-z0-9_-]+-[A-Za-z0-9_-]+-$/.test(prefix))throw new Error("invalid_branch_scope");
+   try{const sha=await head(full,branch),c=await gh("repos/"+full+"/git/commits/"+sha);return String(c.message??"").startsWith("APEX multi "+prefix)?evidence(full,branch,sha):null;}catch(e:any){if(/Not Found/i.test(String(e?.message)))return null;throw e;}
+  },
+  async write({repo,branch,patch,operationId}:{repo:string;branch:string;patch:{path:string;old:string;new:string}[];operationId:string}){
+   const full=refs(repo),self=resolveRepo(full).self;if(!branchOk(branch)||!/^multi_[A-Za-z0-9_-]+-[A-Za-z0-9_-]+-[a-f0-9]{16}$/.test(operationId))throw new Error("invalid_operation");
+   const mark="APEX multi "+operationId;const current=await ensureBranch(full,branch),c=await gh("repos/"+full+"/git/commits/"+current);
+   if(c.message===mark)return evidence(full,branch,current);
+   const entries=new Map<string,string>();
+   for(const item of patch){const path=pathOk(item.path,self);const existing=entries.has(path)?entries.get(path)!:await readText(full,path,branch);
+    if(existing===null){if(item.old!==""||!item.new)throw new Error("new_file_mismatch");entries.set(path,item.new);}
+    else {if(!item.old||existing.split(item.old).length!==2)throw new Error("patch_not_unique");const next=existing.replace(item.old,()=>item.new);if(!next.trim())throw new Error("delete_file_not_authorized");entries.set(path,next);}
+   }
+   if(!entries.size)throw new Error("no_patch");
+   if(await head(full,branch)!==current)throw new Error("branch_concurrent_change");
+   const commit=await commitFiles(full,branch,[...entries].map(([path,content])=>({path,content:Buffer.from(content)})),mark);
+   if(await head(full,branch)!==commit.sha)throw new Error("write_unconfirmed");
+   return evidence(full,branch,commit.sha);
+  },
+  async review(repo:string,proofs:{repo:string;branch:string;sha:string}[]){
+   const full=refs(repo);let total=0;const out=[];
+   for(const p of proofs){if(p.repo.toLowerCase()!==full.toLowerCase()||!branchOk(p.branch)||!/^[a-f0-9]{40}$/.test(p.sha)||await head(full,p.branch)!==p.sha)throw new Error("writer_head_changed");
+    const c=await gh("repos/"+full+"/compare/"+encodeURIComponent(BASE)+"..."+p.sha);
+    const files=(c.files??[]).map((f:any)=>({path:pathOk(String(f.filename),resolveRepo(full).self),status:String(f.status),patch:String(f.patch??"")}));
+    if(!files.length||files.some((f:any)=>!f.patch||f.status==="removed"))throw new Error("review_diff_incomplete");
+    total+=Buffer.byteLength(JSON.stringify(files));if(total>35000)throw new Error("review_scope_too_large");
+    out.push({sha:p.sha,branch:p.branch,files});
+   }
+   return out;
+  },
+  async integrate({repo,taskId,proofs}:{repo:string;taskId:string;proofs:{repo:string;branch:string;sha:string}[]}){
+   const full=refs(repo);if(!/^multi_[A-Za-z0-9_-]{32}$/.test(taskId)||!proofs.length||proofs.length>8)throw new Error("integration_scope_invalid");
+   const branch="apex/multi-"+taskId.slice(6,18)+"-integration";
+   await ensureBranch(full,branch);
+   for(const p of proofs){
+    if(p.repo.toLowerCase()!==full.toLowerCase()||!branchOk(p.branch)||!/^[a-f0-9]{40}$/.test(p.sha)||await head(full,p.branch)!==p.sha)throw new Error("writer_head_changed");
+    // GitHub's merge endpoint performs an actual merge and fails on conflicts; only task integration ref, never main.
+    const before=await head(full,branch),cmp=await gh("repos/"+full+"/compare/"+p.sha+"..."+before);
+    if(cmp.status==="ahead"||cmp.status==="identical")continue;
+    try{await gh("repos/"+full+"/merges",{method:"POST",body:JSON.stringify({base:branch,head:p.sha,commit_message:"APEX multi integration "+taskId.slice(6,18)})});}
+    catch{return {sha:before,testsPassed:false,conflict:true};}
+   }
+   const sha=await head(full,branch);
+   // Draft PR triggers repository checks without running legacy APEX Ship's autonomous fix/publish path.
+   const prs=await gh("repos/"+full+"/pulls?head="+encodeURIComponent("FatihKoc81:"+branch)+"&state=open");
+   let pr=Array.isArray(prs)&&prs.find((x:any)=>x.head?.sha===sha);
+   if(!pr)pr=await gh("repos/"+full+"/pulls",{method:"POST",body:JSON.stringify({title:"APEX multi-agent verification",head:branch,base:BASE,draft:true,body:"Task integration branch. Independent review and CI verification."})});
+   if(pr.head?.sha!==sha)throw new Error("integration_head_changed");
+   const actual=await gh("repos/"+full+"/pulls/"+pr.number);if(actual.head?.sha!==sha||actual.mergeable===false)return {sha,testsPassed:false,conflict:true};
+   // Inspect current branch exact SHA/check-run proof; PR merge ref is accepted only while the PR head is exact.
+   const candidates=[sha,...(typeof actual.merge_commit_sha==="string"&&/^[a-f0-9]{40}$/.test(actual.merge_commit_sha)?[actual.merge_commit_sha]:[])];
+   let runs:any[]=[];for(const c of [...new Set(candidates)]){const a=await gh("repos/"+full+"/commits/"+c+"/check-runs?per_page=100");runs.push(...(a.check_runs??[]));}
+   const required=runs.filter((x:any)=>/(?:test|build|gradle|android|server|lint|ci|check)/i.test(String(x.name)));
+   if(!required.length||required.some((x:any)=>x.status!=="completed"))return {sha,testsPassed:false,pending:true,branch,pr:actual.html_url};
+   if(required.some((x:any)=>x.conclusion!=="success"))return {sha,testsPassed:false,branch,pr:actual.html_url};
+   if(await head(full,branch)!==sha)throw new Error("integration_head_changed");
+   // Existing release artifacts only when release tag resolves to this exact tested commit, verified digest is present.
+   const apks:any[]=[];try{const rels=await gh("repos/"+full+"/releases?per_page=10");for(const r of rels??[]){if(r.draft||!r.tag_name)continue;let tag;try{tag=await gh("repos/"+full+"/commits/"+encodeURIComponent(r.tag_name));}catch{continue;}if(tag.sha!==sha)continue;for(const a of r.assets??[]){if(/\.apk$/i.test(a.name)&&a.state==="uploaded"&&/^sha256:[a-f0-9]{64}$/i.test(a.digest??"")&&String(a.browser_download_url).startsWith("https://github.com/"+full+"/releases/download/"))apks.push({url:a.browser_download_url,name:a.name,sha256:a.digest.slice(7),verified:true});}}}catch{}
+   return {sha,branch,testsPassed:true,checks:required.map((x:any)=>({name:x.name,status:x.conclusion})),pr:actual.html_url,apks};
+  }
+ };
+}

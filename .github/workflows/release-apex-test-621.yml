@@ -1,0 +1,67 @@
+name: Publish only verified APEX Test 621 Gemini Free prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-621.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-621
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact verified compile, emulator and stable Test signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51456850204 --jq .head_sha)" = eda6cd83cdfca82e1f4132b4a9cae792bffc2d43
+          test "$(gh api repos/$repo/actions/runs/51456850204 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51456850204/jobs --jq '.jobs[]|select(.name=="device")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51458513634 --jq .head_sha)" = 5a953ad7e780c0e29b7f61b7d41ae5af83d6428b
+          test "$(gh api repos/$repo/actions/runs/51458513634 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51458513634/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51458513634/artifacts --jq '.artifacts[] | select(.id==17714049216 and .name=="apex-test-621-signed" and .expired==false and .digest=="sha256:8c28a8b04d66bba043af035be121a2e8d00ba5dffd72c8233009924d3192bfd3") | .id' | grep -Fx 17714049216
+          if gh api repos/$repo/git/ref/tags/apex-test-621 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51458513634'
+          github-token: ${{ github.token }}
+          name: apex-test-621-signed
+          path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact signed APK then stage direct asset
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-621.apk
+          echo 'a3358e10af37ea7e97b134f6d5abcf469973ab1e8b61f19c344546e8f6b80f15  verified-test/APEX-Test-621.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-621.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-621.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='621'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-621.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-621.apk APEX-Test.apk
+          echo 'a3358e10af37ea7e97b134f6d5abcf469973ab1e8b61f19c344546e8f6b80f15  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-621 APEX-Test.apk --repo FatihKoc81/APEX --target bb0441300c35accf48d1ade9802d9eaaad59349a --title 'APEX Test 621' --notes 'Bağımsız APEX Test APK (Google Play değildir). Gemini Live 1 ücretsiz doğrulama kapısı, Türkçe ses seçimi, sunucu konuşma algılama, yanıt kesme; cihaz ses iyileştirme ve yaklaşık 1 saniyede dikte otomatik gönderimi. Gemini kota/bağlantı sınırında ücretsiz Android ses modu. Ücretli OpenAI Realtime bağlanmaz. Android ve sunucu sentetik testleri başarılı; gerçek Google Live sağlayıcı konuşması telefonda doğrulanmalıdır. SHA-256: a3358e10af37ea7e97b134f6d5abcf469973ab1e8b61f19c344546e8f6b80f15.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-621 --jq .object.sha)" = bb0441300c35accf48d1ade9802d9eaaad59349a
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-621 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-621") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:a3358e10af37ea7e97b134f6d5abcf469973ab1e8b61f19c344546e8f6b80f15") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-621/APEX-Test.apk'

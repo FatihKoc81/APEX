@@ -146,7 +146,7 @@ jobs:
             if self.path=='/owner-test/account/delete'and t in owner_tokens and d.get('confirm')=='delete_owner_workspace':
              owner_tokens.clear();tasks.clear();deleted=True;trace('OWNER_DELETE');return self.reply(200,{'deleted':True})
             if self.path=='/play/auth/review'and d.get('code')==code:
-             token='apxplay1.'+secrets.token_urlsafe(32);member_tokens.add(token);review_tokens.add(token);trace('REVIEW_LOGIN');return self.reply(200,{'token':token,'expiresIn':900,**claims(True)})
+             token='apxreview1.'+secrets.token_urlsafe(32);member_tokens.add(token);review_tokens.add(token);trace('REVIEW_LOGIN');return self.reply(200,{'token':token,'expiresIn':900,**claims(True)})
             if self.path=='/play/auth/review/delete-account'and t in review_tokens and d.get('code')==code and d.get('confirm')is True:
              review_tokens.remove(t);member_tokens.remove(t);trace('REVIEW_DELETE');return self.reply(200,{'ok':True})
             if self.path=='/owner-test/logout'and t in owner_tokens:owner_tokens.remove(t);trace('OWNER_LOGOUT');return self.reply(200,{'ok':True})

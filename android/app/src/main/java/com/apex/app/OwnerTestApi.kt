@@ -43,7 +43,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
-    private suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+    internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         check(session == null || session.active())
         val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }

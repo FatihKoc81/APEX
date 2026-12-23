@@ -1,0 +1,301 @@
+package com.apex.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private val TasksCanvas=Color(0xff101114)
+private val TasksCard=Color(0xff1d1f25)
+private val TasksBorder=Color(0xff383b45)
+private val TasksMuted=Color(0xffb2b7c4)
+private val TasksAccent=Color(0xff80aaff)
+internal fun ownerTaskStateTitle(status:String)=when(status){
+    "queued"->"Sırada";"running"->"Çalışıyor";"paused"->"Duraklatıldı"
+    "waiting_approval"->"Onay bekliyor";"completed"->"Tamamlandı";"failed"->"Başarısız"
+    "cancelled"->"İptal edildi";"planned"->"Planlandı";"blocked"->"Bağımlılık bekliyor"
+    "pending"->"Bekliyor";"retrying"->"Tekrar deneniyor";"reviewing"->"İnceleniyor"
+    else->status.take(60).ifBlank{"Bilinmiyor"}
+}
+private fun ownerTaskProviderTitle(id:String)=when(id){
+    "kimi"->"Kimi";"openai"->"OpenAI";"amazon_ergo"->"Amazon Ergo"
+    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1"
+    else->id.ifBlank{"Henüz atanmadı"}
+}
+private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
+    "plan","planner","manager","lead","ceo"->"Yönetici / plan"
+    "code","coder","writer","executor","coding"->"Kodlama"
+    "test","tester","testing"->"Test"
+    "review","reviewer","validation","verify"->"Bağımsız denetim"
+    "research","researcher"->"Araştırma"
+    "security","security_review"->"Güvenlik"
+    "fix","fixer"->"Hata düzeltme"
+    "merge","integration"->"Birleştirme"
+    "delivery","deliver"->"Teslim"
+    else->role.ifBlank{"Görev adımı"}
+}
+internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,"$%.4f",it)}?:"Doğrulanmadı"
+
+@Composable
+internal fun OwnerTasksDialog(
+    activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,
+    initialTasks:List<OwnerTaskView>,loading:Boolean,error:String?,onClose:()->Unit,onRefresh:()->Unit,
+    onTaskUpdated:(OwnerTaskView)->Unit
+){
+    val scope=rememberCoroutineScope()
+    var selectedId by remember(session.token){mutableStateOf<String?>(null)}
+    var detail by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
+    var localError by remember(session.token){mutableStateOf<String?>(null)}
+    var controlBusy by remember(session.token){mutableStateOf(false)}
+    var approvalDialog by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
+    var settingsDialog by remember(session.token){mutableStateOf(false)}
+    var notify by remember(session.token){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
+    val askNotifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted){OwnerTaskNotifications.enable(activity);notify=true;onRefresh()}
+        else localError="Bildirim izni verilmedi."
+    }
+    fun enableNotifications(){
+        if(Build.VERSION.SDK_INT>=33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else {OwnerTaskNotifications.enable(activity);notify=true;onRefresh()}
+    }
+    fun control(task:OwnerTaskView,action:String,approvalId:String?=null,budget:Double?=null,priority:Int?=null){
+        if(controlBusy||!session.active())return
+        controlBusy=true;localError=null
+        scope.launch{
+            try{
+                val latest=api.multiTask(session,task.id)
+                if(action !in ownerTaskAllowedControls(latest.status)){
+                    detail=latest;onTaskUpdated(latest);localError="Görev durumu değişti. Yeniden seç.";return@launch
+                }
+                if(action=="approve"&&(latest.approval?.id!=approvalId||latest.approval?.description!=task.approval?.description||latest.approval?.action!=task.approval?.action)){
+                    detail=latest;onTaskUpdated(latest);localError="Onay isteği değişti. Yeni isteği incele.";return@launch
+                }
+                val updated=api.multiTaskControl(session,task.id,action,approvalId,budget,priority)
+                detail=updated;onTaskUpdated(updated)
+                approvalDialog=null;onRefresh()
+            }catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
+            finally{controlBusy=false}
+        }
+    }
+    val selected=selectedId
+    LaunchedEffect(selected,initialTasks){
+        if(selected==null){detail=null;return@LaunchedEffect}
+        if(controlBusy)return@LaunchedEffect
+        val row=initialTasks.firstOrNull{it.id==selected}
+        if(row!=null)detail=row
+        if(session.active())try{detail=api.multiTask(session,selected);localError=null}
+        catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}
+    }
+    Dialog(onDismissRequest={if(!controlBusy)onClose()},properties=DialogProperties(usePlatformDefaultWidth=false)){
+        Column(Modifier.fillMaxSize().background(TasksCanvas).statusBarsPadding().navigationBarsPadding().padding(horizontal=16.dp,vertical=10.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                IconButton(onClick={if(selectedId!=null){selectedId=null;detail=null}else onClose()},enabled=!controlBusy){
+                    Icon(Icons.Default.ArrowBack,if(selectedId!=null)"Görevlere dön"else"Kapat",tint=Color.White)
+                }
+                Column(Modifier.weight(1f)){
+                    Text(if(selectedId==null)"Görevler"else"Görev ayrıntıları",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=21.sp)
+                    Text(if(selectedId==null)"Kimi ve uzman ekibi"else"Sunucudaki gerçek görev durumu",color=TasksMuted,fontSize=12.sp)
+                }
+                IconButton(onClick=onRefresh,enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
+                IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
+            }
+            if(loading||controlBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
+            (localError?:error)?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))}
+            if(selectedId==null){
+                Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        val running=initialTasks.count{it.status=="running"}
+                        val queued=initialTasks.count{it.status=="queued"}
+                        Text("$running çalışan · $queued sırada",color=Color.White,fontWeight=FontWeight.Medium)
+                        Text("Liste otomatik yenilenir.",color=TasksMuted,fontSize=12.sp)
+                    }
+                    TextButton(onClick={if(notify){OwnerTaskNotifications.disable(activity);notify=false}else enableNotifications()}){
+                        Text(if(notify)"Bildirimleri kapat"else "Bildirimleri aç")
+                    }
+                }
+                if(notify)Text("Arka planda Android’in izin verdiği aralıklarla, oturum geçerliyken denetlenir.",fontSize=11.sp,color=TasksMuted)
+                if(initialTasks.isEmpty()&&!loading)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                    Text(if(error==null)"Henüz görev yok. Sohbete emrini yaz veya söyle."else"Liste alınamadı.",color=TasksMuted,modifier=Modifier.padding(18.dp))
+                }else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
+                    items(initialTasks,key={it.id}){task->
+                        Surface(onClick={selectedId=task.id;detail=task},color=TasksCard,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,TasksBorder),modifier=Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                                    Spacer(Modifier.width(8.dp));Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontSize=12.sp)
+                                }
+                                TaskProgress(task)
+                                Text("Öncelik: ${task.priority} · ${task.steps.size} adım",color=TasksMuted,fontSize=12.sp)
+                                Text((if(task.estimatedSpend)"Tahmini harcama: "else"Harcama: ")+"${ownerTaskDollars(task.spentUsd)}  ·  Ayrılan: ${ownerTaskDollars(task.reservedUsd)}",fontSize=12.sp,color=TasksMuted)
+                                if(task.approval!=null)Text("Onay gereken işlem var.",color=Color(0xffffcb79),fontSize=13.sp)
+                            }
+                        }
+                    }
+                }
+            }else{
+                val task=detail
+                if(task==null){Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Text("Görev ayrıntıları yükleniyor",color=TasksMuted)}}
+                else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
+                    item("summary"){TaskBox{
+                        Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                        Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontWeight=FontWeight.Medium)
+                        TaskProgress(task)
+                        Text((if(task.estimatedSpend)"Tahmini harcama: "else"Gerçek harcama: ")+ownerTaskDollars(task.spentUsd),color=Color.White)
+                        Text("Ayrılan üst sınır: ${ownerTaskDollars(task.reservedUsd)}",color=TasksMuted)
+                        Text("Görev bütçesi: ${ownerTaskDollars(task.budgetUsd)}",color=TasksMuted)
+                        val active=task.steps.filter{it.status=="running"}
+                        if(active.isNotEmpty())Text("Şu anda: "+active.joinToString(" · "){ownerTaskProviderTitle(it.provider)},color=Color.White,fontSize=13.sp)
+                    }}
+                    item("controls"){TaskBox{
+                        val allowed=ownerTaskAllowedControls(task.status)
+                        Text("Görev kontrolü",fontWeight=FontWeight.SemiBold,color=Color.White)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            if("pause" in allowed)OutlinedButton(onClick={control(task,"pause")},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Durdur")}
+                            if("resume" in allowed)Button(onClick={control(task,"resume")},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Devam et")}
+                            if("retry" in allowed)Button(onClick={control(task,"retry")},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Yeniden dene")}
+                            if("approve" in allowed&&task.approval!=null&&task.approval.action in ownerApprovalActions)Button(onClick={approvalDialog=task},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Onayı incele")}
+                        }
+                        if("priority" in allowed){
+                            Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()){
+                                Text("Öncelik: ${task.priority}",color=Color.White,modifier=Modifier.weight(1f))
+                                TextButton(onClick={control(task,"priority",priority=(task.priority-1).coerceAtLeast(0))},enabled=!controlBusy&&task.priority>0){Text("Azalt")}
+                                TextButton(onClick={control(task,"priority",priority=(task.priority+1).coerceAtMost(9))},enabled=!controlBusy&&task.priority<9){Text("Artır")}
+                            }
+                        }else Text("Öncelik: ${task.priority}",color=TasksMuted)
+                        if(task.approval!=null)Text("Onay bekleyen işlem: ${task.approval.description}",color=Color(0xffffcb79),fontSize=13.sp)
+                    }}
+                    item("agenttitle"){Text("Ajanlar ve adımlar",fontWeight=FontWeight.SemiBold,fontSize=18.sp,color=Color.White)}
+                    if(task.steps.isEmpty())item("nosteps"){Text("Henüz ajan adımı bildirilmedi.",color=TasksMuted)}
+                    items(task.steps,key={it.id}){step->TaskBox{
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Text(ownerTaskRoleTitle(step.role),color=Color.White,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                            Text(ownerTaskStateTitle(step.status),color=TasksAccent,fontSize=12.sp)
+                        }
+                        Text(ownerTaskProviderTitle(step.provider)+" · ${step.attempts} deneme",color=TasksMuted,fontSize=13.sp)
+                        if(step.dependsOn.isNotEmpty())Text("Bağımlılıklar: "+step.dependsOn.joinToString(", "),color=TasksMuted,fontSize=12.sp)
+                        step.branch?.let{Text("Git dalı: $it",color=TasksMuted,fontSize=12.sp)}
+                        step.error?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp)}
+                        step.text?.let{Text(it,color=Color.White,fontSize=14.sp)}
+                    }}
+                    task.error?.let{message->item("err"){TaskBox{Text("Durma nedeni",color=Color(0xffffb4a9),fontWeight=FontWeight.SemiBold);Text(message,color=Color.White)}}}
+                    task.result?.let{summary->item("result"){TaskBox{Text(if(task.status=="completed")"Sonuç"else"Şu ana kadarki sonuç",color=Color.White,fontWeight=FontWeight.SemiBold);Text(summary,color=Color.White)}}}
+                    if(task.apks.isNotEmpty())item("apks"){TaskBox{
+                        Text("Doğrulanmış APK çıktıları",color=Color.White,fontWeight=FontWeight.SemiBold)
+                        task.apks.forEach{apk->
+                            TextButton(onClick={runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(apk.url)))}.onFailure{localError="APK bağlantısı açılamadı."}}){Text(apk.name+" · İndir")}
+                            apk.sha256?.let{Text("SHA-256: $it",fontSize=11.sp,color=TasksMuted)}
+                        }
+                    }}
+                }
+            }
+        }
+    }
+    if(settingsDialog)OwnerTaskSettingsDialog(api,session,{settingsDialog=false},onRefresh)
+    approvalDialog?.let{task->
+        val approval=task.approval
+        if(approval==null){LaunchedEffect(task.id){approvalDialog=null}}
+        else{
+            var value by remember(approval.id){mutableStateOf(task.budgetUsd?.toString().orEmpty())}
+            val newBudget=value.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0&&it<=10000}
+            val budgetApproval=approval.action=="budget"
+            AlertDialog(onDismissRequest={if(!controlBusy)approvalDialog=null},title={Text("Bu işleme onay verilsin mi?")},
+                text={Column(Modifier.verticalScroll(rememberScrollState())){
+                    Text(approval.description)
+                    Text("Onay yalnızca bu görevdeki bu işlem için geçerlidir.",fontSize=12.sp,color=TasksMuted,modifier=Modifier.padding(top=8.dp))
+                    if(budgetApproval)OutlinedTextField(value,{value=it.take(12)},label={Text("Yeni görev bütçesi (USD)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                }},confirmButton={TextButton(enabled=!controlBusy&&(!budgetApproval||newBudget!=null),onClick={control(task,"approve",approval.id,if(budgetApproval)newBudget else null)}){Text("Bu işlemi onayla")}},
+                dismissButton={TextButton(enabled=!controlBusy,onClick={approvalDialog=null}){Text("Vazgeç")}})
+        }
+    }
+}
+@Composable private fun TaskBox(content:@Composable ColumnScope.()->Unit){
+    Surface(color=TasksCard,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,TasksBorder),modifier=Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp),content=content)
+    }
+}
+@Composable private fun TaskProgress(task:OwnerTaskView){
+    val progress=task.progress
+    if(progress!=null){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            LinearProgressIndicator(progress={progress/100f},modifier=Modifier.weight(1f),color=TasksAccent)
+            Spacer(Modifier.width(9.dp));Text("%$progress",color=TasksMuted,fontSize=12.sp)
+        }
+    }else Text("İlerleme yüzdesi henüz bildirilmedi.",fontSize=12.sp,color=TasksMuted)
+}
+@Composable
+private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onSaved:()->Unit){
+    val scope=rememberCoroutineScope()
+    var loaded by remember(session.token){mutableStateOf<OwnerTaskSettings?>(null)}
+    var taskBudget by remember{mutableStateOf("")}
+    var dayBudget by remember{mutableStateOf("")}
+    var maxTasks by remember{mutableStateOf(1)}
+    var maxAgents by remember{mutableStateOf(1)}
+    var busy by remember{mutableStateOf(true)}
+    var error by remember{mutableStateOf<String?>(null)}
+    fun load(value:OwnerTaskSettings){loaded=value;taskBudget=value.taskBudgetUsd.toString();dayBudget=value.dailyBudgetUsd.toString();maxTasks=value.maxTasks;maxAgents=value.maxAgents}
+    LaunchedEffect(session.token){try{load(api.multiSettings(session))}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerMultiFailureText(e)}finally{busy=false}}
+    val tb=taskBudget.replace(',','.').toDoubleOrNull()
+    val db=dayBudget.replace(',','.').toDoubleOrNull()
+    val candidate=if(tb!=null&&db!=null)OwnerTaskSettings(tb,db,maxTasks,maxAgents).takeIf{it.valid()}else null
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Görev ayarları")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            if(loaded!=null){
+                OutlinedTextField(taskBudget,{taskBudget=it.take(12)},label={Text("Görev başına en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                OutlinedTextField(dayBudget,{dayBudget=it.take(12)},label={Text("Günlük en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                Text("Bugünkü gerçek harcama: ${ownerTaskDollars(loaded?.dailySpentUsd)}")
+                Text("Sınırlar ücretli işlem için otomatik onay değildir. 0 USD seçersen ücretli çağrılar durur.",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
+                SettingCounter("Eşzamanlı görev sayısı",maxTasks,1,4,!busy){maxTasks=it}
+                SettingCounter("Eşzamanlı ajan sayısı",maxAgents,1,6,!busy){maxAgents=it}
+                if(candidate==null)Text("Geçerli sınırlar gir. Görev bütçesi günlük bütçeyi geçemez.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+            }
+        }},confirmButton={TextButton(enabled=!busy&&loaded!=null&&candidate!=null,onClick={
+            val valToSave=candidate?:return@TextButton
+            busy=true;error=null
+            scope.launch{try{load(api.saveMultiSettings(session,valToSave));onSaved();onClose()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerMultiFailureText(e)}finally{busy=false}}
+        }){Text("Kaydet")}},dismissButton={TextButton(enabled=!busy,onClick=onClose){Text("Kapat")}})
+}
+@Composable private fun SettingCounter(title:String,value:Int,min:Int,max:Int,enabled:Boolean,onChange:(Int)->Unit){
+    Column{
+        Text(title,style=MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            OutlinedButton(onClick={onChange(value-1)},enabled=enabled&&value>min){Text("−")}
+            Text(value.toString(),modifier=Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            OutlinedButton(onClick={onChange(value+1)},enabled=enabled&&value<max){Text("+")}
+        }
+    }
+}

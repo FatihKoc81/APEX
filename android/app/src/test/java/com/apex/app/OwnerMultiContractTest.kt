@@ -1,0 +1,59 @@
+package com.apex.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class OwnerMultiContractTest {
+    @Test fun taskPathsAreScopedAndRejectTraversal(){
+        assertEquals("/owner-test/tasks/multi_"+ "A".repeat(32),ownerMultiTaskPath("multi_"+"A".repeat(32)))
+        assertEquals("/owner-test/tasks/task_"+"b".repeat(43),ownerMultiTaskPath("task_"+"b".repeat(43)))
+        assertTrue(runCatching{ownerMultiTaskPath("../tasks")}.isFailure)
+        assertTrue(runCatching{ownerMultiTaskPath("multi_"+"A".repeat(31))}.isFailure)
+        assertTrue(runCatching{ownerMultiTaskPath("multi_"+"A".repeat(32)+"/cancel")}.isFailure)
+    }
+    @Test fun typedIngressPreservesIdentityOnRetriesAndDistinctSources(){
+        val a=OwnerIngressRequest("Bir uygulama geliştir","text","auto")
+        val b=a.copy(requestId="12345678-1111-2222-3333-123456789012")
+        assertTrue(a.valid());assertTrue(b.valid());assertTrue(a.sameSubmission(b))
+        assertFalse(a.sameSubmission(b.copy(source="microphone")))
+        assertFalse(a.sameSubmission(b.copy(provider="kimi")))
+        assertFalse(a.sameSubmission(b.copy(temporary=true)))
+        assertFalse(a.copy(text="").valid())
+        assertFalse(a.copy(provider="unknown").valid())
+        assertFalse(a.copy(source="external").valid())
+        assertTrue(a.copy(source="realtime",classifyOnly=true).valid())
+    }
+    @Test fun chatHistoryIsBoundedAndNoUnexpectedRoles(){
+        val history=List(50){OwnerIngressTurn(if(it%2==0)"assistant"else"user","ş".repeat(2000))}+OwnerIngressTurn("tool","secret")
+        val bounded=boundedOwnerHistory(history)
+        assertTrue(bounded.size<=12)
+        assertTrue(bounded.all{it.role in setOf("assistant","user")&&it.content.length<=1500})
+        assertTrue(bounded.sumOf{it.content.toByteArray(Charsets.UTF_8).size+40}<=5000)
+    }
+    @Test fun controlsNeverImplicitlyApproveOrRetryRunningJobs(){
+        assertEquals(setOf("pause","cancel","priority"),ownerTaskAllowedControls("running"))
+        assertEquals(setOf("resume","cancel","priority"),ownerTaskAllowedControls("paused"))
+        assertEquals(setOf("approve","cancel","priority"),ownerTaskAllowedControls("waiting_approval"))
+        assertEquals(setOf("retry"),ownerTaskAllowedControls("failed"))
+        assertTrue(ownerTaskAllowedControls("completed").isEmpty())
+        assertTrue(ownerTaskAllowedControls("unknown").isEmpty())
+    }
+    @Test fun budgetCapsAndConcurrencyAreValidated(){
+        assertTrue(OwnerTaskSettings(0.0,0.0,1,1).valid())
+        assertTrue(OwnerTaskSettings(.25,1.0,4,6).valid())
+        assertFalse(OwnerTaskSettings(1.0,.25,1,1).valid())
+        assertFalse(OwnerTaskSettings(-1.0,1.0,1,1).valid())
+        assertFalse(OwnerTaskSettings(Double.NaN,1.0,1,1).valid())
+        assertFalse(OwnerTaskSettings(1.0,2.0,5,1).valid())
+        assertFalse(OwnerTaskSettings(1.0,2.0,1,7).valid())
+    }
+    @Test fun artifactUrlMustBeOwnerHttpsReleaseApk(){
+        assertTrue(ownerVerifiedApk("https://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk"))
+        assertFalse(ownerVerifiedApk("http://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk"))
+        assertFalse(ownerVerifiedApk("https://github.com.evil.invalid/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk"))
+        assertFalse(ownerVerifiedApk("https://github.com/other/APEX/releases/download/test-621/APEX-Test.apk"))
+        assertFalse(ownerVerifiedApk("https://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.exe"))
+        assertFalse(ownerVerifiedApk("https://user@github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk"))
+        assertFalse(ownerVerifiedApk("https://github.com/FatihKoc81/APEX/releases/download/test-621/APEX-Test.apk?tracking=x"))
+    }
+}

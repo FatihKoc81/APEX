@@ -49,3 +49,9 @@ test('actual WebSocket relays quiet microphone 16k PCM and 24k native output, se
  send(audio);await until(()=>events.some(e=>e.type==='audio'));send({serverContent:{interrupted:true}});await until(()=>events.some(e=>e.type==='speech_started'));let count=events.filter(e=>e.type==='audio').length;send(audio);send({serverContent:{turnComplete:true}});await until(()=>events.some(e=>e.type==='response_done'));assert.equal(events.filter(e=>e.type==='audio').length,count);
  send(audio);await until(()=>events.filter(e=>e.type==='audio').length===count+1);client.send(JSON.stringify({type:'session.update',tools:[{type:'function'}]}));await until(()=>released===1);assert.ok(!received.some(e=>e.tools));
 });
+
+test('owner integrated Gemini voice refuses unclassified standalone audio when routing is absent',async()=>{
+ const g=configureOwnerRealtime({store:{auth:async()=>true},env,requireCommandIngress:true,connectUpstream:()=>{throw Error('no call')}});
+ assert.equal(g.status().enabled,false);assert.equal(g.status().commandsEnabled,false);
+ assert.equal(await g.authorize({headers:{authorization:'Bearer '+token,'x-apex-voice':'Kore','x-apex-realtime-consent':'yes'}}),null);
+});

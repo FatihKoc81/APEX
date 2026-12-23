@@ -56,11 +56,11 @@ private class GroqCapture621:AutoCloseable{
         val out=ByteArrayOutputStream();val gate=GroqSpeechGate621();val samples=ShortArray(320);var duration=0
         try{
             check(!closed.get());r.startRecording();check(r.recordingState==AudioRecord.RECORDSTATE_RECORDING)
-            while(!closed.get()&&duration<30000){
+            while(!closed.get()&&duration<30000&&out.size()<960000){
                 val n=r.read(samples,0,samples.size,AudioRecord.READ_BLOCKING);check(n>0)
                 var q=0.0;var peak=0;val bytes=ByteArray(n*2)
                 repeat(n){val v=samples[it].toInt();q+=v.toDouble()*v;peak=maxOf(peak,abs(v));bytes[it*2]=v.toByte();bytes[it*2+1]=(v shr 8).toByte()}
-                out.write(bytes);val ms=maxOf(1,n*1000/16000);duration+=ms
+                out.write(bytes,0,minOf(bytes.size,960000-out.size()));val ms=maxOf(1,n*1000/16000);duration+=ms
                 if(gate.feed(sqrt(q/n),peak,ms))break
                 if(!gate.heard&&duration>=8000)return null
             }

@@ -1,0 +1,28 @@
+name: Verify owner-only balance improvements 620
+on:
+  push:
+    branches: [verify/apex-owner-balances-620]
+    paths: ['.github/workflows/verify-apex-owner-balances-620.yml']
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e1f8bcc63a46cb8b93859dbe1bee9ac5597c6da
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Test exact balance candidate (synthetic providers only)
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          node --test src/ownerTest/*.test.mjs
+          npm run typecheck
+          npm test

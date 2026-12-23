@@ -19,16 +19,47 @@ function valid(cfg){
  default:return false;
  }
 }
-export function createResidentAdapter({providerConfigs,modelFetch=fetch}){
+export class OwnerProviderError extends Error {constructor(code){super(code);this.code=code;}}
+const errorCode=status=>status===401||status===403?'provider_auth':status===402?'provider_balance':status===429?'provider_rate_limit':status===404?'provider_model_unavailable':status>=500?'provider_upstream':'provider_request_rejected';
+export function createResidentAdapter({providerConfigs,modelFetch=fetch,diagnostic=({provider,code,status})=>console.warn('[owner-test/provider]',{provider,code,status})}){
+ let creditCache=null,creditAt=0,creditPending=null;
  function cfgs(){return providerConfigs().filter(valid);}
- async function call(provider,messages,maxTokens){const cfg=cfgs().find(c=>c.id===provider);if(!cfg)throw Error('provider_unavailable');
-   // Strict route, no fallback, no arbitrary URL, no tool definitions, no automatic retries.
-   const res=await modelFetch(cfg.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(120_000),headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify({model:cfg.model,messages,max_tokens:Math.max(256,Math.min(2048,maxTokens)),stream:false})});
-   if(!res.ok)throw Error('provider_unavailable');const j=await res.json();const text=j?.choices?.[0]?.message?.content;if(typeof text!=='string'||!text.trim())throw Error('provider_response_invalid');return text.slice(0,16000);
+ function failure(provider,code,status){diagnostic({provider,code,status:Number.isInteger(status)?status:null});return new OwnerProviderError(code);}
+ async function callDetailed(provider,messages,maxTokens,{automatic=false}={}){
+   const cfg=cfgs().find(c=>c.id===provider);if(!cfg)throw failure(provider,'provider_not_configured');
+   async function attempt(model,fallback=false){
+     let res;try{res=await modelFetch(cfg.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(automatic===true?45_000:90_000),headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify({model,messages,max_tokens:Math.max(256,Math.min(2048,maxTokens)),stream:false})});}
+     catch{throw failure(provider,'provider_network');}
+     if(!res.ok)throw failure(provider,errorCode(res.status),res.status);
+     let j;try{j=await res.json()}catch{throw failure(provider,'provider_response_invalid',res.status);}
+     const text=j?.choices?.[0]?.message?.content;if(typeof text!=='string'||!text.trim())throw failure(provider,'provider_empty_response',res.status);
+     const actual=typeof j.model==='string'&&/^[A-Za-z0-9._:/-]{1,150}$/.test(j.model)?j.model:model;
+     return {text:text.slice(0,16000),model:actual,fallback};
+   }
+   try{return await attempt(cfg.model)}catch(e){
+     if(automatic===true&&provider==='muse_ember'&&cfg.model==='meta/muse-ember-1.1:free'&&cfg.baseUrl==='https://openrouter.ai/api/v1'&&['provider_model_unavailable','provider_upstream','provider_empty_response','provider_network'].includes(e?.code))return attempt('openrouter/free',true);
+     throw e;
+   }
+ }
+ async function call(provider,messages,maxTokens){return (await callDetailed(provider,messages,maxTokens)).text;}
+ async function readCredits(){
+   if(creditCache&&Date.now()-creditAt<120000)return creditCache;
+   if(creditPending)return creditPending;
+   creditPending=(async()=>{const rows=await Promise.all(cfgs().map(async c=>{
+     const unknown={id:c.id,credit:null};
+     const url=c.baseUrl==='https://openrouter.ai/api/v1'?'https://openrouter.ai/api/v1/key':c.id==='deepseek_v41'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(c.baseUrl)?'https://api.deepseek.com/user/balance':null;
+     if(!url)return unknown;
+     try{const r=await modelFetch(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+c.key,Accept:'application/json'}});if(!r.ok)return unknown;const j=await r.json();
+       if(url.endsWith('/key')){const n=j?.data?.limit_remaining;return typeof n==='number'&&Number.isFinite(n)&&n>=0?{id:c.id,credit:{kind:'key_limit',amount:n.toFixed(2),currency:'USD'}}:unknown;}
+       const b=j?.balance_infos;if(!Array.isArray(b))return unknown;const row=b.find(x=>['USD','CNY'].includes(x?.currency)&&typeof x.total_balance==='string'&&/^[0-9]{1,12}(\.[0-9]{1,8})?$/.test(x.total_balance));return row?{id:c.id,credit:{kind:'account_balance',amount:Number(row.total_balance).toFixed(2),currency:row.currency}}:unknown;
+     }catch{return unknown;}
+   }));creditAt=Date.now();creditCache=rows;return rows;})().finally(()=>{creditPending=null});return creditPending;
  }
  const msg=(role,content)=>({role,content});
  return {
   async listModels(){return cfgs().map(c=>({id:c.id,model:c.model,configured:true}));},
+  async listCredits(){return readCredits();},
+  async textDetailed({provider,prompt,maxTokens,automatic}){return callDetailed(provider,[msg('user',prompt)],maxTokens,{automatic});},
   async text({provider,prompt,maxTokens}){return call(provider,[msg('user',prompt)],maxTokens);},
   async plan({provider,prompt,allowed,maxSteps,maxTokens}){
     if(provider!=='kimi')throw Error('invalid_planner');

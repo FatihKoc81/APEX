@@ -53,6 +53,14 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
             JSONObject(response.body?.string().orEmpty())
         }
     }
+    suspend fun realtimeStatus(session:OwnerTestSession)=call("GET","/owner-test/realtime/status",session)
+    fun realtimeSocket(session:OwnerTestSession,voice:String,listener:okhttp3.WebSocketListener):okhttp3.WebSocket {
+        require(session.active()&&voice in realtime621Voices.map{it.first})
+        val url=checkNotNull(origin.resolve("/owner-test/realtime/socket"));check(url.host==origin.host&&url.isHttps&&url.port==origin.port)
+        val request=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").header("X-Apex-Voice",voice)
+            .header("X-Apex-Realtime-Consent","yes").build()
+        return http.newWebSocket(request,listener)
+    }
     suspend fun challenge(): OwnerGatewayChallenge {
         val reply=call("POST","/owner-test/challenge",body=JSONObject());val nonce=reply.getString("nonce");val marker=reply.getString("routingMarker")
         require(nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&marker.matches(Regex("[a-f0-9]{64}")))

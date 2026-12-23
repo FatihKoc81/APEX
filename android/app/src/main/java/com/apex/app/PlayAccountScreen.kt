@@ -84,8 +84,12 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var googleHelp by remember { mutableStateOf(false) }
     val testPackage = activity.packageName == APEX_TEST_PACKAGE
     val ownerApi=remember(testPackage) { OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST) }
-    val ownerEnabled=ownerApi!=null&&OwnerTestBuild.SUBJECT_MARKER.matches(Regex("[a-f0-9]{64}"))
+    val ownerEnabled=ownerApi!=null
     var ownerSession by remember { mutableStateOf<OwnerTestSession?>(null) }
+    var ownerMarker by remember { mutableStateOf(OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(activity)) }
+    var enrollDialog by remember { mutableStateOf(false) }
+    var enrollCode by remember { mutableStateOf("") }
+    fun rememberOwnerMarker(marker:String){val pinned=OwnerTestBuild.SUBJECT_MARKER;if(pinned.isNotBlank()&&pinned!=marker)throw OwnerGatewayUnavailable();val cached=ownerMarker;if(cached!=null&&cached!=marker)throw OwnerGatewayUnavailable();check(OwnerRoutingMarkerStore.save(activity,marker));ownerMarker=marker}
     fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
         error = playGoogleLoginFailureText(issue, testPackage)
         googleHelp = testPackage && (issue == PlayGoogleLoginIssue.CANCELLED || issue == PlayGoogleLoginIssue.PROVIDER)
@@ -116,10 +120,12 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     suspend fun unifiedGoogleLogin() {
         if(!ownerEnabled){accept(PlayAccountApi.signIn(activity));return}
         val api=checkNotNull(ownerApi)
-        val ownerNonce=try{api.challenge()}catch(e:CancellationException){throw e}catch(_:Exception){null}
-        val nonce=ownerNonce?:PlayAccountApi.signInChallenge()
+        val ownerChallenge=try{api.challenge()}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        if(ownerChallenge!=null)rememberOwnerMarker(ownerChallenge.routingMarker)
+        val marker=ownerMarker?:throw OwnerGatewayUnavailable()
+        val nonce=ownerChallenge?.nonce?:PlayAccountApi.signInChallenge()
         val token=PlayAccountApi.googleTokenForNonce(activity,nonce)
-        when(selectOwnerRoute(unverifiedGoogleSubjectForRouting(token),OwnerTestBuild.SUBJECT_MARKER,ownerNonce!=null)){
+        when(selectOwnerRoute(unverifiedGoogleSubjectForRouting(token),marker,ownerChallenge!=null)){
             OwnerLoginRoute.OWNER -> try{acceptOwner(api.exchangeGoogleToken(token))}catch(e:CancellationException){throw e}catch(_:Exception){throw OwnerGatewayUnavailable()}
             OwnerLoginRoute.MEMBER -> accept(PlayAccountApi.signInWithGoogleToken(token))
             OwnerLoginRoute.OWNER_UNAVAILABLE -> throw OwnerGatewayUnavailable()
@@ -132,7 +138,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 val savedOwner=withContext(Dispatchers.IO){OwnerSessionStore.load(activity)}
                 if(savedOwner!=null){try{acceptOwner(savedOwner);return@LaunchedEffect}catch(e:CancellationException){throw e}catch(_:Exception){withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};error="Kişisel APEX oturumu doğrulanamadı. Google ile tekrar giriş yap.";return@LaunchedEffect}}
                 // One-time Test-only migration: old member token lacks owner routing evidence.
-                val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)==OwnerTestBuild.SUBJECT_MARKER;if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker",OwnerTestBuild.SUBJECT_MARKER).commit()};done}
+                val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)=="owner-routing-v1";if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker","owner-routing-v1").commit()};done}
                 if(!migrated){error="Yeni Test hesap sistemi hazır. Google ile yeniden giriş yap.";return@LaunchedEffect}
             }
             val saved = withContext(Dispatchers.IO) {
@@ -200,6 +206,15 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){OwnerTestHome(activity,ownerApi,currentOwner,::closeOwnerSession)}
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
+            if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
+                Text("Tek kullanımlık kurulum kodunu gir. Ardından yalnız kendi Google hesabını seç. Şifre veya Google token paylaşılmaz.")
+                OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            }},confirmButton={TextButton(enabled=!busy&&enrollCode.matches(Regex("[A-Za-z0-9_-]{43}")),onClick={val code=enrollCode;enrollCode="";busy=true;error=null;scope.launch{
+                try{val api=checkNotNull(ownerApi);val nonce=api.enrollmentChallenge(code);val googleToken=PlayAccountApi.googleTokenForNonce(activity,nonce);val enrolled=api.nativeEnrollment(googleToken,nonce);rememberOwnerMarker(enrolled.routingMarker);enrollDialog=false
+                    if(enrolled.session!=null)acceptOwner(enrolled.session)else error="Kişisel hesap doğrulandı. Şimdi Google ile giriş yap."
+                }catch(e:CancellationException){throw e}catch(_:GetCredentialCancellationException){error="Google hesabı seçilmedi. Kurulum tamamlanmadı."}catch(_:Exception){error="Kişisel hesap kurulumu tamamlanamadı. Kod kullanılmış olabilir; yeni kurulum bağlantısı iste."}finally{busy=false}
+            }}){Text("Google ile doğrula")}},dismissButton={TextButton(enabled=!busy,onClick={enrollDialog=false;enrollCode=""}){Text("Vazgeç")}})
             if (reviewDialog) AlertDialog(
                 onDismissRequest = { if (!busy) { reviewDialog = false; reviewCode = "" } },
                 title = { Text("Google Play inceleme girişi") },
@@ -231,7 +246,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                             scope.launch {
                                 try { drawer.close(); unifiedGoogleLogin() }
                                 catch (e: CancellationException) { throw e }
-                                catch (_: OwnerGatewayUnavailable) { error="Kişisel model bağlantısı şu anda kullanılamıyor. Groq hesabına geçilmedi; tekrar dene." }
+                                catch (_: OwnerGatewayUnavailable) { error=if(ownerMarker==null)"Kişisel hesap kurulumu veya bağlantısı henüz hazır değil. Menüden kurulum koduyla doğrula veya tekrar dene."else "Kişisel model bağlantısı şu anda kullanılamıyor. Groq hesabına geçilmedi; tekrar dene." }
                                 catch (_: GetCredentialCancellationException) { showGoogleFailure(PlayGoogleLoginIssue.CANCELLED) }
                                 catch (e: PlayHttpError) { showGoogleFailure(if (e.status == 401 || e.status == 403) PlayGoogleLoginIssue.SERVER else PlayGoogleLoginIssue.NETWORK) }
                                 catch (_: androidx.credentials.exceptions.GetCredentialException) { showGoogleFailure(PlayGoogleLoginIssue.PROVIDER) }
@@ -240,6 +255,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                                 finally { busy = false }
                             }
                         }
+                        if(ownerEnabled&&ownerMarker==null)PlayDrawerIconRow(Icons.Outlined.VerifiedUser,"Kişisel hesabı kur",enabled=!busy){enrollDialog=true;enrollCode="";error=null;scope.launch{drawer.close()}}
                         if (reviewAvailable) PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Google Play inceleme girişi", enabled = !busy) {
                             reviewCode = ""; error = null; googleHelp = false; reviewDialog = true; scope.launch { drawer.close() }
                         }

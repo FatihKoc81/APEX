@@ -24,3 +24,10 @@ internal object OwnerTestBuild {
     const val HOST = ""
     const val SUBJECT_MARKER = ""
 }
+
+/** Marker is non-secret routing metadata only; no raw Google subject or token is retained here. */
+internal object OwnerRoutingMarkerStore {
+    private const val prefs="apex_owner_routing_config"
+    fun load(context:android.content.Context):String?=context.getSharedPreferences(prefs,android.content.Context.MODE_PRIVATE).getString("marker",null)?.takeIf{it.matches(Regex("[a-f0-9]{64}"))}
+    fun save(context:android.content.Context,marker:String):Boolean {require(marker.matches(Regex("[a-f0-9]{64}")));return context.getSharedPreferences(prefs,android.content.Context.MODE_PRIVATE).edit().putString("marker",marker).commit()}
+}

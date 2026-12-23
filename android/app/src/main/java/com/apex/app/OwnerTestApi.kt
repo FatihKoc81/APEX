@@ -27,6 +27,8 @@ internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {
     return "/owner-test/tasks/$id" + if (cancel) "/cancel" else ""
 }
 internal val ownerTestModelIds = setOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember")
+internal data class OwnerGatewayChallenge(val nonce:String,val routingMarker:String)
+internal data class OwnerNativeEnrollment(val routingMarker:String,val session:OwnerTestSession?)
 internal data class OwnerMediaOutput(val mime:String,val bytes:ByteArray)
 internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     companion object {
@@ -46,8 +48,20 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
             JSONObject(response.body?.string().orEmpty())
         }
     }
-    suspend fun challenge(): String = call("POST", "/owner-test/challenge", body=JSONObject()).getString("nonce").also {
-        require(it.matches(Regex("[A-Za-z0-9_-]{43}")))
+    suspend fun challenge(): OwnerGatewayChallenge {
+        val reply=call("POST","/owner-test/challenge",body=JSONObject());val nonce=reply.getString("nonce");val marker=reply.getString("routingMarker")
+        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&marker.matches(Regex("[a-f0-9]{64}")))
+        return OwnerGatewayChallenge(nonce,marker)
+    }
+    suspend fun enrollmentChallenge(code:String):String {
+        require(code.matches(Regex("[A-Za-z0-9_-]{43}")))
+        return call("POST","/owner-test/enroll/challenge",body=JSONObject().put("challenge",code)).getString("nonce").also{require(it.matches(Regex("[A-Za-z0-9_-]{43}")))}
+    }
+    suspend fun nativeEnrollment(idToken:String,nonce:String):OwnerNativeEnrollment {
+        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val reply=call("POST","/owner-test/enroll/native-verify",body=JSONObject().put("idToken",idToken).put("nonce",nonce));require(reply.optBoolean("ok"));val marker=reply.getString("routingMarker");require(marker.matches(Regex("[a-f0-9]{64}")))
+        val session=if(reply.has("token")){val expiry=reply.getLong("expiresIn");require(expiry in 1..1800);OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+expiry*1000).also{require(it.active())}}else null
+        return OwnerNativeEnrollment(marker,session)
     }
     suspend fun exchangeGoogleToken(token: String): OwnerTestSession {
         val reply = call("POST", "/owner-test/login", body=JSONObject().put("idToken",token))

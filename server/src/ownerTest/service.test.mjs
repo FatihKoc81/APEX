@@ -8,3 +8,12 @@ test('Kimi task routes actual bounded specialist adapters and returns status; pa
 test('owner public nonce consumption/revocation failure never returns a scoped token',async()=>{const x=fixture();x.setPublicFail();const a=await x.login();assert.equal(a.reply.status,503);assert(!('token' in a.reply.body));assert.equal((await x.req('POST','/owner-test/login',null,{idToken:a.id})).status,403);assert.equal(x.publicConsumed.length,1);});
 
 test('owner creative routes allow only image even if stale capability flags exist',async()=>{const x=fixture(),t=(await x.login()).reply.body.token;assert.deepEqual((await x.req('GET','/owner-test/models',t)).body.creative,[{id:'image',ready:true}]);for(const kind of ['speech','audio','music','song','poem','video','dubbing'])assert.equal((await x.req('POST','/owner-test/media',t,{kind,prompt:'fixture',approvePaid:true})).status,409);for(const path of ['/owner-test/video','/owner-test/dubbing','/owner-test/media/jobs'])assert.equal((await x.req('POST',path,t,{})).status,404);assert.equal(x.calls.length,0);assert.equal((await x.req('POST','/owner-test/media',t,{kind:'image',prompt:'fixture',approvePaid:true})).status,200);assert.deepEqual(x.calls,['media:image']);});
+test('explicit authenticated owner deletion cannot be invoked by member, missing confirmation, or stale token',async()=>{
+ const x=fixture(),one=(await x.login()).reply.body.token,two=(await x.login()).reply.body.token;
+ assert.equal((await x.req('POST','/owner-test/account/delete','apxplay1.'+'X'.repeat(43),{confirm:'delete_owner_workspace'})).status,401);
+ assert.equal((await x.req('POST','/owner-test/account/delete',one,{})).status,409);
+ assert.equal((await x.req('GET','/owner-test/models',two)).status,200);
+ assert.deepEqual((await x.req('POST','/owner-test/account/delete',one,{confirm:'delete_owner_workspace'})).body,{deleted:true});
+ assert.equal((await x.req('GET','/owner-test/models',two)).status,401);
+ assert.equal((await x.req('POST','/owner-test/challenge')).status,429);
+});

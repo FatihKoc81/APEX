@@ -41,14 +41,14 @@ export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
  const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true,publicChallenge:publicNonce,onNativeEnrollment:async({record,idToken,nonce,ip})=>{
    // The same already-verified native Google assertion can be used for the initial owner session.
    // It is independently verified again by the owner service and consumes the matching public nonce once.
-   try{if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return {requiresSignIn:true};gateway=makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});const reservation=await gateway.store.issue(ip);if(!reservation||!await gateway.store.bindPublicNonce(reservation,nonce))return {requiresSignIn:true};const reply=await gateway.service.handle({method:'POST',path:'/owner-test/login',body:{idToken},ip});return reply.status===200?reply.body:{requiresSignIn:true};}catch{return {requiresSignIn:true};}
+   try{if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return {requiresSignIn:true};gateway=makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,onOwnerDeleted:()=>{gateway=null}});const reservation=await gateway.store.issue(ip);if(!reservation||!await gateway.store.bindPublicNonce(reservation,nonce))return {requiresSignIn:true};const reply=await gateway.service.handle({method:'POST',path:'/owner-test/login',body:{idToken},ip});return reply.status===200?reply.body:{requiresSignIn:true};}catch{return {requiresSignIn:true};}
  }});
  const outer=express.Router();outer.use(enrollment);
  outer.use(async(req,res,next)=>{
    if(!req.path.startsWith('/owner-test/'))return next();
    if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
    try{
-     if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});})().finally(()=>{loading=null});gateway=await loading;}
+     if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,onOwnerDeleted:()=>{gateway=null}});})().finally(()=>{loading=null});gateway=await loading;}
      if(!gateway)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
      return gateway.router(req,res,next);
    }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}
@@ -59,11 +59,12 @@ async function publicNonce(){
   const response=await fetch('https://apex-play-api.onrender.com/play/auth/challenge',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:'{}'});
   if(!response.ok)throw Error('public_challenge_unavailable');const body=await response.json();if(typeof body.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce))throw Error('public_challenge_invalid');return body.nonce;
 }
-function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}){
+function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google,onOwnerDeleted}){
  const store=createOwnerStore({db,secretKey:key,ownerSub});
  const adapters=createResidentAdapter({providerConfigs});
  const media=createOwnerMediaAdapter({providerConfigs,env,ownerHash:hash('owner-media:'+ownerSub)});
- const service=createOwnerTestService({store,clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:publicNonce,consumePublicOwnerNonce:async idToken=>{
+ const previews=createOwnerSocialPreviewCache();
+ const service=createOwnerTestService({store,onDeleted:()=>{previews.destroy();onOwnerDeleted?.()},clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:publicNonce,consumePublicOwnerNonce:async idToken=>{
   const result=await fetch('https://apex-play-api.onrender.com/play/auth/google',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken})});
   if(!result.ok)return false;const reply=await result.json();const token=reply?.token;
   if(typeof token!=='string'||!/^apxplay1\.[A-Za-z0-9_-]{43}$/.test(token)||reply.account?.role!=='member'||reply.account?.review===true)return false;
@@ -71,8 +72,7 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  },verifyGoogle:async (idToken,audience)=>{const ticket=await google.verifyIdToken({idToken,audience});const payload=ticket.getPayload();if(!payload)throw Error('owner_test_identity_missing');return payload;}});
  const r=express.Router(),parser=express.json({limit:'16kb'});
  const handler=async(req,res)=>{const match=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'');const reply=await service.handle({method:req.method,path:req.path,token:match?.[1],body:req.body??{},ip:req.ip||'unknown'});res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).status(reply.status).json(reply.body);};
- r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);
- const previews=createOwnerSocialPreviewCache();
+ r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);r.post('/owner-test/account/delete',parser,handler);
  const social=mountSocialStudio({db,ownerStore:store,ownerHash:hash('owner-social:'+ownerSub),secretKey:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-test'),Buffer.from('social-v1'),32)),savePreview:previews.savePreview,getPreview:previews.getPreview,env:{...env,APEX_SOCIAL_TEST_LIVE_ENABLED:'false'}});
  if(social)r.use('/owner-test/social',social);
  r.use('/owner-test',(_req,res)=>res.set('Cache-Control','no-store').status(404).json({error:'unavailable'}));

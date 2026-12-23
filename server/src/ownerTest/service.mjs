@@ -6,7 +6,7 @@ const MODEL_IDS=['kimi','amazon_ergo','openai','deepseek_v41','muse_ember'];
 const tokenPattern=/^apxownertest1\.[A-Za-z0-9_-]{43}$/;const idPattern=/^task_[A-Za-z0-9_-]{43}$/;const noncePattern=/^[A-Za-z0-9_-]{43}$/;
 const yes=(body,status=200)=>({status,body}),no=(status,error)=>({status,body:{error}});
 const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
-export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verifyGoogle,adapters,media,publicChallenge,consumePublicOwnerNonce,now=Date.now}){
+export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verifyGoogle,adapters,media,publicChallenge,consumePublicOwnerNonce,onDeleted,now=Date.now}){
  if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[A-Za-z0-9_-]{6,255}$/.test(ownerSub)||!/^[^@\s]+@[^@\s]+$/.test(ownerEmail))throw Error('owner_test_identity_invalid');
  async function models(){const available=new Map((await adapters.listModels()).filter(r=>MODEL_IDS.includes(r.id)&&r.configured).map(r=>[r.id,r.model]));return MODEL_IDS.map(id=>({id,configured:available.has(id),model:available.get(id)??'',free:id==='muse_ember'&&available.get(id)==='meta/muse-ember-1.1:free'}));}
  async function invoke(provider,prompt,maxTokens){return adapters.text({provider,prompt,maxTokens});}
@@ -29,6 +29,11 @@ export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verif
    }
    if(typeof token!=='string'||!tokenPattern.test(token)||!await store.auth(token))return no(401,'owner_auth_required');
    if(method==='POST'&&path==='/owner-test/logout'){await store.logout(token);return yes({ok:true});}
+   if(method==='POST'&&path==='/owner-test/account/delete'){
+      if(body.confirm!=='delete_owner_workspace')return no(409,'owner_delete_confirmation_required');
+      if(!await store.deleteAccount(token))return no(401,'owner_auth_required');
+      onDeleted?.();return yes({deleted:true});
+   }
    if(method==='GET'&&path==='/owner-test/models')return yes({providers:await models(),creative:media?.capabilities().filter(x=>x.id==='image')??[]});
    if(method==='POST'&&path==='/owner-test/media'){
       if(!media||body.kind!=='image'||!bounded(body.prompt,1500)||body.approvePaid!==true||!media.capabilities().some(x=>x.id===body.kind&&x.ready))return no(409,'media_or_cost_approval_required');

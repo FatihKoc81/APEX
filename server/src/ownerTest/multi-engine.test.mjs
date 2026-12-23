@@ -44,3 +44,26 @@ test('competition: explicit model override and quota fallback, distinct writer b
  assert.equal(task.status,'completed',JSON.stringify(task));assert.equal(task.mode,'competition');assert.equal(calls.find(c=>c.role==='writer').provider,'deepseek_v41');assert.ok(calls.some(c=>c.role==='writer'&&c.instruction==='solution one'&&c.provider==='amazon_ergo'));assert.equal(writes.length,2);assert.equal(new Set(writes.map(x=>x.branch)).size,2);assert.equal(peak,1);const ws=task.steps.filter(x=>x.role==='writer');assert.equal(new Set(ws.map(w=>w.provider)).size,2);
  for(const w of ws){const reviewer=task.steps.find(x=>x.role==='review'&&x.dependsOn.includes(w.id));assert.ok(reviewer);assert.notEqual(reviewer.provider,w.provider);}assert.equal(reviews.length,2);assert.ok(calls.some(c=>c.role==='final'&&c.provider==='kimi'&&String(c.instruction).includes('Yarışan')));assert.equal(integrations.length,1);assert.equal(integrations[0].length,1);assert.ok(integrations[0][0].branch.endsWith('-alternative2'));}finally{engine.close();}
 });
+
+test('encrypted archive preserves history, cursor, replay, failed retry, APK and revoked receipt beyond 12 active rows',async()=>{
+ let rows={},q=Promise.resolve();const db={get:async p=>rows[p]??null,transaction:fn=>{const next=q.then(async()=>{let wrote=false;const staged={};const result=await fn({get:async p=>{if(wrote)throw Error('read_after_write');return rows[p]??null;},set:(p,v)=>{wrote=true;staged[p]=clone(v);}});Object.assign(rows,staged);return result;});q=next.catch(()=>{});return next;}};
+ const storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,14),ownerSub:'archive-owner'}),other=createEncryptedMultiStore({db,key:Buffer.alloc(32,14),ownerSub:'different-owner'});
+ const ids=Array.from({length:12},(_,i)=>'multi_'+String(i).padStart(2,'0')+'a'.repeat(30));
+ await storage.tx(s=>{for(const [i,id] of ids.entries()){s.tasks.push({id,prompt:'Kayıt '+i,status:i===1?'failed':'completed',priority:5,budget:0,spent:0,reserved:0,created:i,updated:i,apks:i===0?[{artifactId:7,name:'fixture.apk',sha256:'a'.repeat(64),verified:true,repo:'FatihKoc81/APEX'}]:[]});s.requests['archive_req_'+String(i).padStart(2,'0')]=id;}return null;});
+ const downloads=[];const adapter={repo:()=>undefined,configured:()=>true,estimate:()=>0,call:async(p,c)=>c.role==='manager'?{text:'plan',data:{mode:'single',steps:[{id:'r',role:'research',prompt:'research',dependsOn:[]}]},cost:0}:{text:'done',cost:0}};
+ const engine=createOwnerMultiEngine({storage,adapter,receiptSecret:Buffer.alloc(32,15),repoAdapter:{downloadVerifiedApk:async a=>{downloads.push(a);return {name:a.name};}}});
+ try{
+ const before=await engine.ingress({...order('archive_req_00')},'archive_session');assert.equal(before.body.id,ids[0]);const receipt=before.body.receipt;
+ for(let i=0;i<11;i++){const r=await engine.ingress(order('new_archive_'+i));assert.equal(r.status,202,JSON.stringify(r));await until(async()=>{await engine.tick();return (await engine.detail(r.body.id)).status==='completed';});}
+ const recent=await engine.list();assert.equal(recent.tasks.length,12);assert.ok(recent.nextCursor);const first=await engine.list(recent.nextCursor);assert.equal(first.tasks.length,8);assert.ok(first.nextCursor);const second=await engine.list(first.nextCursor);assert.equal(second.tasks.length,3);assert.equal(second.nextCursor,null);assert.equal(new Set([...recent.tasks,...first.tasks,...second.tasks].map(t=>t.id)).size,23);
+ assert.equal((await engine.detail(ids[0])).status,'completed');assert.equal((await engine.apk(ids[0],0)).name,'fixture.apk');assert.equal(downloads[0].artifactId,7);
+ assert.equal((await engine.notification(ids[0],receipt)).status,'completed');assert.equal((await engine.ingress(order('archive_req_00'),'archive_session')).body.receipt,receipt);
+ await engine.revokeNotifications('archive_session');assert.equal(await engine.notification(ids[0],receipt),null);
+ assert.equal(await other.getTask(ids[0]),null);assert.equal((await other.read()).tasks.length,0);assert.ok(!JSON.stringify(rows).includes('Kayıt 0'));assert.ok(!JSON.stringify(rows).includes(receipt));
+ const retried=await engine.control(ids[1],{action:'retry'},'retry_session');assert.ok(retried?.receipt);await until(async()=>{await engine.tick();return (await engine.detail(ids[1])).status==='completed';});assert.equal((await engine.notification(ids[1],retried.receipt)).status,'completed');
+ const after=await engine.list();let curs=after.nextCursor,all=after.tasks;while(curs){const page=await engine.list(curs);all=all.concat(page.tasks);curs=page.nextCursor;}assert.equal(all.length,23);assert.equal(new Set(all.map(x=>x.id)).size,23);
+ // Re-archived task retains its existing linked archive slot, not a duplicate or cycle.
+ for(let i=11;i<13;i++){const r=await engine.ingress(order('new_archive_'+i));assert.equal(r.status,202);await until(async()=>{await engine.tick();return (await engine.detail(r.body.id)).status==='completed';});}
+ assert.equal((await engine.detail(ids[1])).status,'completed');
+ }finally{engine.close();}
+});

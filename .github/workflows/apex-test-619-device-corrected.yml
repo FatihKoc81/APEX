@@ -1,0 +1,329 @@
+name: Verify exact Test619 device UX only
+on:
+  push:
+    branches: [verify/apex-owner-gateway-617]
+    paths: ['.github/workflows/apex-test-619-device-corrected.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ec666fd0b7cb73d305d1ebc32c249afcb2c7a6a9
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Inject disposable native enrollment fixture only
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('android/app/build.gradle.kts');s=p.read_text();old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")';assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))
+          p=Path('android/app/src/main/AndroidManifest.xml');s=p.read_text();s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');p.write_text(s)
+          p=Path('android/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text();s=s.replace('const val ORIGIN = ""','const val ORIGIN = "https://apex-fixture.test"').replace('const val HOST = ""','const val HOST = "apex-fixture.test"').replace('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "2c15984ae2e03e4138246337233ef31ae79f2a25a26a461ea7a0fa5ffdd67ec4"');p.write_text(s)
+          p=Path('android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt');s=p.read_text();needle='    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {';a=s.index(needle);b=s.index('    suspend fun signIn(activity: Activity)',a);s=s[:a]+needle+"""
+                  val fixturePrefs=activity.getSharedPreferences("fixture_only_identity", android.content.Context.MODE_PRIVATE)
+                  val count=fixturePrefs.getInt("count",0);fixturePrefs.edit().putInt("count",count+1).commit()
+                  val sub=if(count==0)"synthetic-owner"else "synthetic-member"
+                  val payload=JSONObject().put("sub",sub).put("nonce",nonce).put("name",if(count==0)"Fixture Owner"else "Fixture Member").toString()
+                  return "fixture."+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(Charsets.UTF_8))+".synthetic"
+              }
+
+          """+s[b:];p.write_text(s)
+          PYTHON
+      - name: Fetch pinned wake model and build separate unsigned fixture candidate
+        working-directory: android
+        shell: bash
+        env:
+          APEX_PLAY_VERSION_CODE: '619'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-fixture.test
+          APEX_PLAY_GOOGLE_CLIENT_ID: 1234567890-fixture.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          export APEX_WAKE_MODEL_ARCHIVE="$model"
+          gradle --no-daemon :app:testReleaseUnitTest :app:bundleRelease
+      - name: Verify x86_64 native binaries and create disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          python3 - <<'PYTHON'
+          import zipfile
+          with zipfile.ZipFile('android/app/build/outputs/bundle/release/app-release.aab') as z:
+              names=set(z.namelist())
+              assert 'base/lib/x86_64/libvosk.so' in names
+              assert 'base/lib/x86_64/libjnidispatch.so' in names
+              arm={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/arm64-v8a/') and n.endswith('.so')}
+              x64={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/x86_64/') and n.endswith('.so')}
+              assert arm <= x64, (arm-x64)
+              print('PASS fixture x86_64 all native libraries, including Vosk and JNA')
+          PYTHON
+          curl --fail --location --silent --show-error -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo '2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  bundletool.jar' | sha256sum --check --strict
+          keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator
+          java -jar bundletool.jar build-apks --bundle="$AAB" --output=candidate.apks --mode=universal --ks=runner-test.jks --ks-key-alias=runner-test --ks-pass=pass:runner-test-only --key-pass=pass:runner-test-only
+          unzip -p candidate.apks universal.apk > candidate.apk
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write sealed synthetic native enrollment fixture
+        shell: bash
+        run: |
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          cat > "$FIX/proxy.py" <<'PROXY'
+          import http.server,json,socketserver,ssl,sys,threading,secrets,base64,pathlib,hashlib,os
+          HOST='apex-fixture.test'; CERT,KEY,TRACE,IMAGE,AUDIO=sys.argv[1:6]; ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(CERT,KEY)
+          lock=threading.Lock();nonces=set();owner_tokens=set();member_tokens=set();tasks={};enrolled=True;marker=hashlib.sha256(b'apex-owner-routing-v1:synthetic-owner').hexdigest();code=os.environ['APEX_FIXTURE_CODE']
+          image=base64.b64encode(pathlib.Path(IMAGE).read_bytes()).decode();audio=base64.b64encode(pathlib.Path(AUDIO).read_bytes()).decode()
+          def trace(kind):
+           with lock:
+            with open(TRACE,'a')as f:f.write(kind+'\n')
+          def claims():return {'account':{'role':'member','review':False,'displayName':'Fixture member'},'capabilities':{'legacyOwner':False,'byokText':False,'groqText':True,'reviewVision':True}}
+          class API(http.server.BaseHTTPRequestHandler):
+           protocol_version='HTTP/1.1'
+           def log_message(self,*args):pass
+           def reply(self,code,data):
+            raw=json.dumps(data).encode();self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw);self.close_connection=True
+           def token(self):return (self.headers.get('Authorization')or'').removeprefix('Bearer ')
+           def read(self):
+            size=int(self.headers.get('Content-Length','0'));assert size<20000;return json.loads(self.rfile.read(size)or b'{}')
+           def exchange(self,data,owner):
+            try:
+             token=data['idToken'];p=token.split('.')[1];j=json.loads(base64.urlsafe_b64decode(p+'='*((4-len(p)%4)%4)));sub=j['sub'];n=j['nonce'];assert n in nonces;nonces.remove(n);assert (sub=='synthetic-owner')==owner
+            except Exception:return self.reply(403,{'error':'fixture_auth_denied'})
+            t=('apxownertest1.'if owner else'apxplay1.')+secrets.token_urlsafe(32);(owner_tokens if owner else member_tokens).add(t);trace('OWNER_LOGIN'if owner else'MEMBER_LOGIN');return self.reply(200,{'token':t,'expiresIn':900,**({}if owner else claims())})
+           def do_GET(self):
+            t=self.token()
+            if self.path=='/play/auth/options':return self.reply(200,{'reviewAccess':False})
+            if self.path=='/owner-test/balances'and t in owner_tokens:trace('OWNER_BALANCES');return self.reply(200,{'balances':[{'id':'muse_ember','credit':{'kind':'key_limit','amount':'1.25','currency':'USD'}}]})
+            if self.path=='/owner-test/models'and t in owner_tokens:
+             trace('OWNER_MODELS');return self.reply(200,{'providers':[{'id':id,'configured':True,'model':'fixture-'+id,'free':id=='muse_ember'}for id in ['kimi','amazon_ergo','openai','deepseek_v41','muse_ember']],'creative':[{'id':'image','ready':True}]})
+            if self.path.startswith('/owner-test/tasks/')and t in owner_tokens:
+             id=self.path.rsplit('/',1)[-1];trace('TASK_POLL');return self.reply(200,tasks.get(id,{'status':'failed'}))
+            if self.path=='/play/auth/me'and t in member_tokens:return self.reply(200,claims())
+            if self.path=='/play/providers'and t in member_tokens:trace('MEMBER_MODELS');return self.reply(200,{'providers':[{'id':'groq','label':'Fixture Groq','defaultModel':'fixture-groq','configured':True}]})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+           def do_POST(self):
+            global enrolled
+            try:d=self.read()
+            except Exception:return self.reply(400,{'error':'fixture_bad_input'})
+            t=self.token()
+            if self.path=='/owner-test/enroll/challenge':
+             if enrolled or d.get('challenge')!=code:return self.reply(403,{'error':'fixture_enroll_denied'})
+             n=secrets.token_urlsafe(32);nonces.add(n);trace('ENROLL_CHALLENGE');return self.reply(200,{'nonce':n})
+            if self.path=='/owner-test/enroll/native-verify':
+             try:
+              t0=d['idToken'].split('.')[1];j=json.loads(base64.urlsafe_b64decode(t0+'='*((4-len(t0)%4)%4)));assert j['sub']=='synthetic-owner' and j['nonce']==d['nonce'] and d['nonce'] in nonces and not enrolled;nonces.remove(d['nonce']);enrolled=True
+             except Exception:return self.reply(403,{'error':'fixture_enroll_denied'})
+             token='apxownertest1.'+secrets.token_urlsafe(32);owner_tokens.add(token);trace('NATIVE_ENROLL');return self.reply(200,{'ok':True,'routingMarker':marker,'token':token,'expiresIn':900})
+            if self.path in ['/owner-test/challenge','/play/auth/challenge']:
+             if self.path=='/owner-test/challenge'and not enrolled:return self.reply(503,{'error':'fixture_enrollment_required'})
+             n=secrets.token_urlsafe(32);nonces.add(n);trace('CHALLENGE');return self.reply(200,{'nonce':n,**({'routingMarker':marker}if self.path=='/owner-test/challenge'else{})})
+            if self.path=='/owner-test/login':return self.exchange(d,True)
+            if self.path=='/play/auth/google':return self.exchange(d,False)
+            if self.path=='/owner-test/chat'and t in owner_tokens:
+             assert d.get('provider')=='muse_ember' or d.get('approvePaid')is True;trace('OWNER_CHAT');
+             if d.get('prompt')=='Selam':assert d.get('automatic')is True and d.get('approvePaid')is False;trace('AUTO_FREE');return self.reply(200,{'text':'Fixture auto reply','model':'fixture-free','fallback':True})
+             if d.get('prompt')=='private fixture':trace('TEMP_CHAT');return self.reply(200,{'text':'Fixture temporary reply'})
+             return self.reply(200,{'text':'Fixture owner reply'})
+            if self.path=='/owner-test/tasks'and t in owner_tokens and d.get('approvePaid')is True:
+             id='task_'+secrets.token_urlsafe(32);tasks[id]={'id':id,'status':'completed','steps':[{'provider':'muse_ember','text':'Fixture specialist output'}],'result':'Fixture Kimi synthesis'};trace('TASK_START');return self.reply(202,{'id':id,'status':'running'})
+            if self.path=='/owner-test/media'and t in owner_tokens and d.get('approvePaid')is True:
+             kind=d.get('kind');assert kind=='image';trace('MEDIA_IMAGE');return self.reply(200,{'mime':'image/jpeg','data':image})
+            if self.path=='/owner-test/logout'and t in owner_tokens:owner_tokens.remove(t);trace('OWNER_LOGOUT');return self.reply(200,{'ok':True})
+            if self.path=='/play/auth/logout'and t in member_tokens:member_tokens.remove(t);trace('MEMBER_LOGOUT');return self.reply(200,{'ok':True})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+          class Proxy(socketserver.StreamRequestHandler):
+           def handle(self):
+            self.request.settimeout(10);line=self.rfile.readline(4096).decode('ascii','replace').strip()
+            for _ in range(100):
+             if self.rfile.readline(4096)in(b'\r\n',b'\n',b''):break
+            if line not in ('CONNECT '+HOST+':443 HTTP/1.1','CONNECT '+HOST+':443 HTTP/1.0'):
+             self.wfile.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');return
+            self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n');self.wfile.flush()
+            try:
+             with ctx.wrap_socket(self.request,server_side=True)as wrapped:API(wrapped,self.client_address,self.server)
+            except (OSError,ssl.SSLError):pass
+          class Server(socketserver.ThreadingTCPServer):allow_reuse_address=True;daemon_threads=True
+          with Server(('127.0.0.1',18443),Proxy)as server:server.serve_forever()
+          PROXY
+          cat > "$FIX/smoke.py" <<'SMOKE'
+          import os, re, subprocess, time, xml.etree.ElementTree as ET
+          PKG='com.fatihkoc.apexassistant.test'
+          
+          def adb(*args, stdin=None):
+              p=subprocess.run(['adb', *args],input=stdin,text=True,capture_output=True,timeout=40)
+              if p.returncode: raise RuntimeError('ADB command failed (output omitted)')
+              return p.stdout
+          
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/apex-ui.xml')
+              try: return ET.fromstring(adb('shell','cat','/sdcard/apex-ui.xml'))
+              finally: adb('shell','rm','-f','/sdcard/apex-ui.xml')
+          
+          def node(pattern):
+              return next((n for n in tree().iter('node') if n.attrib.get('enabled')=='true' and any(re.search(pattern,n.attrib.get(k,''),re.I) for k in ('text','content-desc'))),None)
+          
+          def await_pred(label, fn, timeout=40):
+              t=time.monotonic()+timeout
+              while time.monotonic()<t:
+                  try:
+                      x=fn()
+                      if x is not None and x is not False: return x
+                  except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired): pass
+                  time.sleep(.8)
+              raise RuntimeError('Timed out: '+label)
+          
+          def click(pat, label, timeout=40):
+              n=await_pred(label, lambda:node(pat),timeout)
+              x1,y1,x2,y2=map(int,re.findall(r'\d+', n.attrib['bounds']))
+              adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+          
+          def see(pat,label,timeout=40): await_pred(label,lambda:node(pat),timeout)
+          
+          def hide_ime():
+              if 'mInputShown=true' in adb('shell','dumpsys','input_method'):
+                  adb('shell','input','keyevent','KEYCODE_BACK')
+          
+          def secret_input(value):
+              if not re.fullmatch(r'[A-Za-z0-9_-]{43,96}',value): raise RuntimeError('Reviewer credential missing or malformed')
+              adb('shell','-T',stdin="input text '"+value+"'\n")
+          
+          def service(name, foreground=False):
+              val=adb('shell','dumpsys','activity','services',PKG+'/com.apex.app'+name)
+              return 'ServiceRecord{' in val and name in val and (not foreground or 'isForeground=true' in val)
+          
+          def projection(): return PKG in adb('shell','dumpsys','media_projection')
+          
+          def done(label): print('PASS: '+label,flush=True)
+          def shot(name):
+              from pathlib import Path
+              folder=Path(os.environ['RUNNER_TEMP'])/'apex-ui-shots';folder.mkdir(exist_ok=True)
+              p=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=30)
+              if p.returncode==0 and p.stdout.startswith(b'\x89PNG'): (folder/name).write_bytes(p.stdout)
+          
+          def see(pat,label,timeout=40):await_pred(label,lambda:next((n for n in tree().iter('node')if any(re.search(pat,n.attrib.get(k,''),re.I)for k in ('text','content-desc'))),None),timeout)
+          def enter(text):
+              n=await_pred('editable text',lambda:next((n for n in tree().iter('node')if n.attrib.get('class')=='android.widget.EditText' and n.attrib.get('enabled')=='true'),None));a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));adb('shell','input','text',text.replace(' ','%s'));hide_ime()
+          def main():
+              if adb('shell','getprop','ro.kernel.qemu').strip()!='1':raise RuntimeError('Refusing non-emulator')
+              adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','pm','clear',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+              click(r'^Menüyü aç$','guest menu');assert not any('Kişisel hesabı kur'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Giriş yap$','normal Google login');see(r'^Model seç$','owner original workspace',90);click(r'^Menüyü aç$','owner original drawer');see(r'^Sohbetlerde ara$','search');see(r'^Hey APEX: kapalı$','wake entry');see(r'^Yapay zekâ sağlayıcıları$','models');see(r'^Özelleştir$','customize');see(r'^Hesap ve güvenlik$','account');see(r'^Veri kontrolleri$','privacy');see(r'^Güncellemeleri denetle$','updates');see(r'^Sohbet$','blue chat button');shot('619-owner-original-drawer.png');click(r'^Yapay zekâ sağlayıcıları$','close owner drawer through real models entry');see(r'^Yapay zekâ sağlayıcıları$','provider dialog');click(r'^Kapat$','close dialog');done('original shared shell and standard owner Google login')
+              enter('Selam');click(r'^Gönder$','automatic free reply');see(r'Fixture auto reply','auto reply',90);see(r'Otomatik ücretsiz yedek model','fallback disclosure');done('default automatic free request matches user regression')
+              click(r'^Gizli oturum$','temporary toggle');click(r'^Anladım$','temporary disclosure');assert not any('Fixture auto reply' in n.attrib.get('text','') for n in tree().iter('node'));enter('private fixture');click(r'^Gönder$','temporary send');see(r'Fixture temporary reply','temporary reply',90);click(r'^Gizli oturumu kapat$','exit temporary');see(r'Fixture auto reply','normal chat restored');assert not any('Fixture temporary reply' in n.attrib.get('text','') for n in tree().iter('node'));done('temporary context isolated and cleared')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','avatar settings');see(r'^Ayarlar$','full settings');see(r'^Hesap değiştir$','safe account switch');shot('619-full-settings.png');enter('Bildirim');see(r'^Bildirimler$','search results');assert not any('Hesap değiştir'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Temizle$','clear settings search');enter('denetle');click(r'^Güncellemeleri denetle$','direct updater');see(r'Kurulu Test paketi veya imzası doğrulanamadı','disposable cert rejected',90);click(r'^Kapat$','close updater');done('settings search and updater fail closed on disposable signer')
+              click(r'^Sesli sohbet$','waveform voice');see(r'^Sesli iletişim$','voice dialog');see(r'gerçek OpenAI Realtime','voice disclosure');click(r'^Başlat$','request microphone');click(r"Don't allow|İzin verme",'deny mic');see(r'Mikrofon izni verilmedi','permission state',90);click(r'^Sesli oturumu bitir$','voice close');done('hands-free foreground voice consent and stop')
+              click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model')
+              if not node(r'^Muse Ember 1.1$') or not node(r'Anahtar limiti: 1.25 USD'):
+                  size=adb('shell','wm','size');w,h=map(int,re.findall(r'(\d+)x(\d+)',size)[-1]);adb('shell','input','swipe',str(w//2),str(h*7//10),str(w//2),str(h*4//10),'400')
+              see(r'^Muse Ember 1.1$','Muse model');see(r'Anahtar limiti: 1.25 USD','verified fixture credit');shot('619-owner-models.png');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner response',90);done('owner model selector and actual app API chat')
+              click(r'^Ekle$','original composer plus');click(r'^Kimi ile görev yürüt$','task menu');enter('coordinate task');click(r'^Gönder$','task send');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Onayla$','approve fixture task');see(r'Fixture Kimi synthesis','task result',90);done('Kimi task through original composer')
+              click(r'^Ekle$','original plus menu');click(r'^Görsel oluştur$','image');enter('fixture image');click(r'^Onayla ve oluştur$','approve image');see(r'^Üretilen görsel$','native image',90);shot('619-owner-image.png');click(r'^Kapat$','close image');done('image only through original shell')
+              click(r'^Ekle$','image-only plus menu');see(r'^Görsel oluştur$','image available');assert not any(re.search(r'Şarkı|Şiir|Seslendir|Dublaj|Video oluştur',n.attrib.get('text',''),re.I) for n in tree().iter('node'));shot('619-image-only-menu.png');click(r'^Kapat$','close menu');see(r'^Dikte et$','core dictation remains');done('creative entries image only')
+              adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session resumed',90);done('owner session restored across process restart')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\\?$','guest',90);done('account switch securely clears owner session')
+              click(r'^Menüyü aç$','guest menu after owner');click(r'^Giriş yap$','single member Google chooser fixture');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member picker');see(r'Fixture Groq','member only Groq');assert not any('Kimi K3.1 Pro' in n.attrib.get('text','') for n in tree().iter('node'));done('member token routed public and no owner settings')
+              print('SCOPE: actual Android UI/Keystore/media decoding against synthetic TLS and identity-token fixture; real Google chooser/paid provider not invoked.',flush=True)
+          if __name__=='__main__':
+           try:main()
+           except Exception:
+            try:shot('619-failure-screen.png')
+            except Exception:pass
+            raise
+           finally:
+            try:adb('shell','am','force-stop',PKG);adb('shell','pm','clear',PKG)
+            except Exception:pass
+          SMOKE
+          echo /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooor7k+IP//Z | base64 -d > "$FIX/fixture.jpg"
+          echo SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/+xDEAAAEdBNVVJCAMKYJrzcaIAIAAa05QAABWTo9UFAIBgkB8HwfB8oCAIBhEHwf1Ag7E4f4g3AEk/bAYDgcDgAAAAAAKIkqmRRkCOkCSBaj94UB8BMb8CKUL6gaEvwkDSoKABgwAP/7EsQCg8VYHSAd4AAomwPjQa9oTMwJALxABIYA4Hhn7vamYwOWYcQRJgwAfmBCBgYFIExgXgPFmrSVh5gghmT5xLRhfiimq9Sian4ophhAzHPemfSmaPGbjmJCuJTgm76qMNDjDh0x0//7EMQDg8UEHxgN+yJArYRigb9sSIM+gzCvG+NQzhw06xtDCeBtNcwCBm6odX5rBsmloc/X9CRBiYiZscG7xpiXDtHBX1wb/A7hiahPnCMhniMZmfmZPBiwsweMU+Af+r6KMKETDxwx//sSxAMDxQAfGA37IkCrBCKBv2xIo7M9hjCmHJNNvms0uBvzCXBwNJEBBG8mdvhrhM1ng3+v6EfzFA4zk1N6hDE1HHOFbiE4IxyTE6CaOFZTO0czA+MvfTFRddEvqA5+z7owsQMMHzGT//sQxAODxQAfGA37IkCnBCKBr2xIwziJMJ8dI0pOtDSFHIMIwHUzVAMKcKB3cmwCzadDn6foSQMuNN0wP7/MTobA4f9gjhKG0MT8JU4ZiM6SDL0Eyx+MSGF1yjME/3eqMMLMOWMgzNX/+xLEBAPE0B8aDXsiQI+D44GvaE32MIAZ8z4dIzPEGVMHEGYwkQwI2iTnqA0zNZ4z+n7Gbg4IZcecB0YWYdJqMPNmnyHWYWgJBxV5lz5jjRjYIBBw5XI1MKKMMZMe0NN7MHkaYzrtWjP/+xDECIPEpB8aDXsiYJAD44GvaE2VGcMGgGsAqBwpujHNOCpWbTpr9TQAcHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBiowAcwJIwyszeowXhdTMLvlMvQW0wUQXAoiNP/7EsQNA8SYHxwNeyJghIOjwZ9kTRGsCcLQQ83toz+pq4YAaYp7UGE+FiaTC+po+hamFABsfMZnsmMsYfINBjAZMKKMEZMW2M9/MGcbIzQtwDMrGqMFYHEQtDxpvgHU+DqWhTpr9DHQwf/7EMQUA8SkHxoNeyJgjwPjga9oTWZoQcVaYXgYBqpsvGpgGEYXoHpxFRlDxizphogMCP/ULDBAswMYMINzG4AwXhuTML3tMvQbEwTQchh0mSAXp1tBFTQZ5VbwcIM2FOIoML8LE1Yl//sSxBkDxIgfGg37ImiPA+OBr2hN7TVBC1ML4Dg46kyZ8xB4wscGhYYrkQCGAhMwKwyG8wRxhDJ0xYMmMXwwOAYywwUGA7I4kQ51vrJr9azRIeZwEcdGYYAUBq5q6GqcFMYYIGpxFBkk//sQxB8DxIQfHA17ImCOg+OBr2hNBhz5gIwUCQ3UqgwAR3AKBGYGoHZg2hwmGKqyYtwL5gVgAgIBdBOpWW6WdFBAIIH+AwGA4GAoAAAAAHtF90XALqLf9z/K1yxbvIrgQHB0/A4KAzD/+xLEJIAEVB0oFeAAKQ4TrXcxMAo/C+ge+MZ/hygAwwtHEf/+SxFyJjMEE//QdA0L6dWZnXSL/GERlEBhJhO9GZ2af5/n+h6NRoBEr4UFAoKCgov//qpMQU1FMy4xMDCqqqqqqqqqqqr/+xDEGwPEZCs8HYGACAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg== | base64 -d > "$FIX/fixture.mp3"
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-fixture.test' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-fixture.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" "$FIX/fixture.jpg" "$FIX/fixture.mp3" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_BALANCES OWNER_CHAT AUTO_FREE TEMP_CHAT TASK_START TASK_POLL MEDIA_IMAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          echo 'PASS: native enrollment, owner image only and ordinary member exact fixture routes'
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Preserve synthetic preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-619-original-shell-ui-fixture-corrected
+          path: ${{ runner.temp }}/apex-ui-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove all disposable fixture files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks

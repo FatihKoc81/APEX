@@ -10,7 +10,21 @@ const ITEM=/^[A-Za-z0-9_-]{1,120}$/;
 const PATH='/owner-test/realtime/socket';
 const voiceChoice=v=>typeof v==='string'&&REALTIME_VOICES.includes(v);
 const providerKey=configs=>configs().find(c=>c.id==='openai'&&c.configured&&c.kind==='openai'&&c.baseUrl==='https://api.openai.com/v1'&&typeof c.key==='string'&&c.key)?.key;
-const intCap=(v,max)=>typeof v==='string'&&/^[1-9][0-9]*$/.test(v)&&Number(v)<=max?Number(v):0;
+const intCap=v=>v==='1'?1:0;
+const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=200000?v:null;
+const emptyUsage=()=>({inputAudio:0,inputText:0,cachedAudio:0,cachedText:0,outputAudio:0,outputText:0,unknownInput:0,unknownOutput:0});
+export function normalizeRealtimeUsage(u){
+ const tin=count(u?.input_tokens),tout=count(u?.output_tokens);if(tin===null||tout===null)return null;
+ const i=u.input_token_details??{},o=u.output_token_details??{},c=i.cached_tokens_details??{};
+ const inputAudio=Math.min(tin,count(i.audio_tokens)??0),inputText=Math.min(tin-inputAudio,count(i.text_tokens)??0);
+ const cachedAudio=Math.min(inputAudio,count(c.audio_tokens)??0),cachedText=Math.min(inputText,count(c.text_tokens)??0);
+ const outputAudio=Math.min(tout,count(o.audio_tokens)??0),outputText=Math.min(tout-outputAudio,count(o.text_tokens)??0);
+ return {inputAudio,inputText,cachedAudio,cachedText,outputAudio,outputText,unknownInput:tin-inputAudio-inputText,unknownOutput:tout-outputAudio-outputText};
+}
+export function usageUsd(t){
+ // USD per million tokens: published gpt-realtime-2.1-mini rates; unclassified tokens charged conservatively as audio.
+ return Number((((t.inputAudio-t.cachedAudio+t.unknownInput)*10+t.cachedAudio*.30+(t.inputText-t.cachedText)*.60+t.cachedText*.06+(t.outputAudio+t.unknownOutput)*20+t.outputText*2.40)/1e6).toFixed(6));
+}
 export function realtimeSessionUpdate(voice){
  if(!voiceChoice(voice))throw Error('voice_invalid');
  return {type:'session.update',session:{type:'realtime',model:REALTIME_MODEL,
@@ -23,9 +37,9 @@ export function realtimeSessionUpdate(voice){
 const effective=(s,voice)=>s?.type==='realtime'&&s?.audio?.output?.voice===voice&&s?.audio?.input?.format?.rate===24000&&s?.audio?.output?.format?.rate===24000&&s?.audio?.input?.noise_reduction?.type==='near_field'&&s?.audio?.input?.turn_detection?.type==='semantic_vad'&&s?.audio?.input?.turn_detection?.eagerness==='low'&&s?.audio?.input?.turn_detection?.create_response===true&&s?.audio?.input?.turn_detection?.interrupt_response===true&&s?.max_output_tokens===MAX_OUTPUT_TOKENS&&s?.tools?.length===0;
 let activeGateway=null;
 export function configureOwnerRealtime({store,ownerHash,providerConfigs,env=process.env,connectUpstream=(key,id)=>new WebSocket('wss://api.openai.com/v1/realtime?model='+REALTIME_MODEL,{headers:{Authorization:'Bearer '+key,'OpenAI-Safety-Identifier':id},maxPayload:256*1024,handshakeTimeout:10000,perMessageDeflate:false,followRedirects:false}),now=Date.now}){
- const daily=intCap(env.APEX_OWNER_REALTIME_DAILY_SESSIONS,2),total=intCap(env.APEX_OWNER_REALTIME_TOTAL_SESSIONS,10);
+ const daily=intCap(env.APEX_OWNER_REALTIME_DAILY_SESSIONS),total=intCap(env.APEX_OWNER_REALTIME_TOTAL_SESSIONS);
  const enabled=()=>env.APEX_OWNER_REALTIME_ENABLED==='true'&&daily>0&&total>0&&!!providerKey(providerConfigs);
- const status=()=>({enabled:enabled(),model:REALTIME_MODEL,voices:REALTIME_VOICES,maxSeconds:REALTIME_SECONDS,maxResponses:MAX_RESPONSE,dailySessions:daily,totalSessions:total});
+ const status=async(token)=>{const trial=await store.voiceTrial(token);return {enabled:enabled()&&trial?.spent===false,spent:trial?.spent===true,report:trial?.report??null,model:REALTIME_MODEL,voices:REALTIME_VOICES,maxSeconds:REALTIME_SECONDS,maxResponses:MAX_RESPONSE,dailySessions:daily,totalSessions:total};};
  const gateway={
   status,
   async authorize(req){
@@ -37,9 +51,12 @@ export function configureOwnerRealtime({store,ownerHash,providerConfigs,env=proc
   },
   relay(client,auth){
    const {token,voice,lease}=auth;let upstream=null,closed=false,ready=false,started=now(),readyAt=0,received=0,produced=0,responses=0,latest=null,interrupted=null,suppress=false;
-   let authCheck=false;const finish=(reason='ended')=>{
+   let authCheck=false,doneCount=0,usage=emptyUsage(),usageFailed=false,seen=new Set(),persist=Promise.resolve();
+   const report=(state)=>({state,durationSeconds:Math.min(REALTIME_SECONDS,Math.max(0,Math.ceil((now()-started)/1000))),responses:doneCount,startedResponses:responses,tokens:{...usage},knownCostUsd:usageUsd(usage),complete:state!=='started'&&!usageFailed&&doneCount===responses,transcriptionEnabled:false});
+   const save=state=>{const snapshot=report(state);persist=persist.then(()=>store.recordVoiceUsage?.(lease,snapshot)).catch(()=>{});return snapshot;};
+   const finish=(reason='ended')=>{
     if(closed)return;closed=true;clearTimeout(deadline);clearTimeout(handshake);clearInterval(leaseTimer);
-    if(client.readyState===WebSocket.OPEN){try{client.send(JSON.stringify({type:'closed',reason}));client.close(1000,'ended')}catch{client.terminate()}}else client.terminate();
+    const usageReport=save(reason);if(client.readyState===WebSocket.OPEN){try{client.send(JSON.stringify({type:'closed',reason,usage:usageReport}));client.close(1000,'ended')}catch{client.terminate()}}else client.terminate();
     try{upstream?.terminate()}catch{}
     void store.release(token,lease).catch(()=>{});
    };
@@ -95,7 +112,7 @@ export function configureOwnerRealtime({store,ownerHash,providerConfigs,env=proc
       latest.bytes+=bytes.length;produced+=bytes.length;
       emit({type:'audio',item_id:latest.id,content_index:latest.index,delta:bytes.toString('base64')});return;
      }
-     if(e.type==='response.done'){emit({type:'response_done'});return}
+     if(e.type==='response.done'){const id=e.response?.id;if(typeof id!=='string'||!ITEM.test(id)||seen.has(id)){if(!seen.has(id))usageFailed=true;return}seen.add(id);const row=normalizeRealtimeUsage(e.response?.usage);if(!row){usageFailed=true}else{doneCount++;for(const k of Object.keys(usage))usage[k]+=row[k];}emit({type:'response_done',usage:save('started')});return}
     });
    }catch{finish('provider_unavailable')}
   }

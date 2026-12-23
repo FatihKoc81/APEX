@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import WebSocket,{WebSocketServer} from 'ws';
-import {configureOwnerRealtime,attachOwnerRealtimeUpgrade,realtimeSessionUpdate,REALTIME_MODEL,REALTIME_VOICES} from './realtime.mjs';
+import {configureOwnerRealtime,attachOwnerRealtimeUpgrade,realtimeSessionUpdate,REALTIME_MODEL,REALTIME_VOICES,normalizeRealtimeUsage,usageUsd} from './realtime.mjs';
 import {createOwnerStore} from './store.mjs';
 const token='apxownertest1.'+'A'.repeat(43);
 const options={Authorization:'Bearer '+token,'X-Apex-Voice':'cedar','X-Apex-Realtime-Consent':'yes'};
-const env={APEX_OWNER_REALTIME_ENABLED:'true',APEX_OWNER_REALTIME_DAILY_SESSIONS:'1',APEX_OWNER_REALTIME_TOTAL_SESSIONS:'2'};
+const env={APEX_OWNER_REALTIME_ENABLED:'true',APEX_OWNER_REALTIME_DAILY_SESSIONS:'1',APEX_OWNER_REALTIME_TOTAL_SESSIONS:'1'};
 const providers=()=>[{id:'openai',configured:true,kind:'openai',baseUrl:'https://api.openai.com/v1',key:'fixture'}];
 const wait=(ws,event)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('socket test timeout '+event)),6000);const fn=(...args)=>{clearTimeout(timer);resolve(args)};ws.once(event,fn)});
 const listen=async(s)=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'ws://127.0.0.1:'+s.address().port;};
@@ -30,9 +30,9 @@ test('disabled / invalid / unconsented owner never reserves or connects',async()
 test('persistent voice budget single concurrent session and total survives new store instances',async()=>{
  let clock=100000000;const db={rows:new Map(),async get(p){return this.rows.get(p)},async transaction(fn){return fn({get:p=>this.rows.get(p),set:(p,r)=>this.rows.set(p,r),remove:p=>this.rows.delete(p)})}};
  const make=()=>createOwnerStore({db,secretKey:Buffer.alloc(32),ownerSub:'owner-test',now:()=>clock});
- let s=make(),n=await s.issue('x'),t=await s.consume(n,true);let lease=await s.reserveVoice(t,{daily:1,total:2});assert.ok(lease);assert.equal(await s.voiceLease(t,lease),true);assert.equal(await s.reserveVoice(t,{daily:1,total:2}),null);assert.equal(await s.reserve(t),null);assert.equal(await s.release(t,lease),true);
- s=make();assert.equal(await s.reserveVoice(t,{daily:1,total:2}),null);clock+=86400000;n=await s.issue('x');t=await s.consume(n,true);lease=await s.reserveVoice(t,{daily:1,total:2});assert.ok(lease);await s.logout(t);assert.equal(await s.voiceLease(t,lease),false);
- clock+=86400000;n=await s.issue('x');t=await s.consume(n,true);assert.equal(await s.reserveVoice(t,{daily:1,total:2}),null);
+ let s=make(),n=await s.issue('x'),t=await s.consume(n,true);let lease=await s.reserveVoice(t,{daily:1,total:1});assert.ok(lease);assert.equal(await s.voiceLease(t,lease),true);assert.equal(await s.reserveVoice(t,{daily:1,total:1}),null);assert.equal(await s.reserve(t),null);assert.equal(await s.recordVoiceUsage(lease,{state:'ended',knownCostUsd:.01}),true);assert.equal(await s.release(t,lease),true);assert.equal((await s.voiceTrial(t)).report.knownCostUsd,.01);
+ s=make();assert.equal(await s.reserveVoice(t,{daily:1,total:1}),null);clock+=86400000;n=await s.issue('x');t=await s.consume(n,true);lease=await s.reserveVoice(t,{daily:1,total:1});assert.equal(lease,null);await s.logout(t);assert.equal(await s.voiceLease(t,'invalid'),false);
+ clock+=86400000;n=await s.issue('x');t=await s.consume(n,true);assert.equal(await s.reserveVoice(t,{daily:1,total:1}),null);
 });
 test('real websocket relay: no early mic, owner consent, quiet PCM forwards, turns and barge-in, exact truncate, rejects arbitrary events, release',async(t)=>{
  let providerSocket=null,received=[],released=0,authorizations=0;
@@ -57,5 +57,7 @@ test('real websocket relay: no early mic, owner consent, quiet PCM forwards, tur
  assert.equal(events.find(e=>e.type==='speech_started').item_id,'item_123');let audioCount=events.filter(e=>e.type==='audio').length;
  send({type:'response.output_audio.delta',item_id:'item_123',content_index:0,delta:Buffer.alloc(4800).toString('base64')});client.send(JSON.stringify({type:'truncate',item_id:'item_123',content_index:0,audio_end_ms:30}));
  await until(()=>received.some(e=>e.type==='conversation.item.truncate'));assert.equal(received.find(e=>e.type==='conversation.item.truncate').audio_end_ms,30);assert.equal(events.filter(e=>e.type==='audio').length,audioCount);
+ send({type:'response.done',response:{id:'resp_1',usage:{input_tokens:120,output_tokens:40,input_token_details:{audio_tokens:100,text_tokens:20,cached_tokens_details:{audio_tokens:20,text_tokens:5}},output_token_details:{audio_tokens:30,text_tokens:10}}}});
+ await until(()=>events.some(e=>e.type==='response_done'));assert.equal(events.find(e=>e.type==='response_done').usage.knownCostUsd,0.001439);
  client.send(JSON.stringify({type:'session.update',session:{tools:[{type:'function'}]}}));await until(()=>released===1);assert.ok(!received.some(e=>e.session?.tools?.length));
 });

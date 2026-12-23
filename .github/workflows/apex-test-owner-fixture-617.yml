@@ -1,0 +1,1744 @@
+name: APEX Test 617 disposable owner/member device fixture
+on:
+  push:
+    branches: [verify/apex-ui-616]
+    paths: ['.github/workflows/apex-test-owner-fixture-617.yml']
+permissions:
+  contents: read
+jobs:
+  verify-owner-device:
+    if: github.ref == 'refs/heads/verify/apex-ui-616' && github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Apply exact security, UI and login-feedback source patches
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          cat > "$RUNNER_TEMP/config615.patch" <<'PATCH_config615'
+          --- a/android/app/build.gradle.kts
+          +++ b/android/app/build.gradle.kts
+          @@ -26,6 +26,11 @@
+           require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$").matches(playGoogleClientId)) {
+               "Use the Google Web application OAuth client ID (not a Google client secret)."
+           }
+          +// Explicit Play candidates must be functional even before signing. An upload-key
+          +// signature applied after an unsigned CI build cannot repair missing OAuth config.
+          +require(playVersionCode == null || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) {
+          +    "Set the verified Play account origin and public Google OAuth client ID for every Play candidate, signed or unsigned."
+          +}
+           val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
+           require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
+           require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
+          --- a/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          @@ -57,6 +57,11 @@
+                   .resolve(path)?.takeIf(::owns)?.toString() ?: throw IllegalArgumentException("Geçersiz Play sunucu yolu.")
+           }
+           
+          +// An isolated reviewer does not authenticate via Google, so its availability
+          +// depends only on the validated dedicated HTTPS origin and server capability.
+          +internal fun playReviewConfigured(origin: HttpUrl?) = origin != null
+          +internal fun playGoogleConfigured(origin: HttpUrl?, clientId: String) = playReviewConfigured(origin) && clientId.isNotBlank()
+          +
+           /** AES/GCM key lives in Android Keystore; storage contains only ciphertext and a fresh nonce. */
+           internal object PlaySessionStore {
+               private const val PREFS = "apex_play_session"
+          @@ -117,7 +122,8 @@
+               private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                   .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
+           
+          -    val configured: Boolean get() = PlayOrigin.configured != null && BuildConfig.PLAY_GOOGLE_CLIENT_ID.isNotBlank()
+          +    val reviewConfigured: Boolean get() = playReviewConfigured(PlayOrigin.configured)
+          +    val configured: Boolean get() = playGoogleConfigured(PlayOrigin.configured, BuildConfig.PLAY_GOOGLE_CLIENT_ID)
+           
+               private suspend fun call(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject =
+                   withContext(Dispatchers.IO) {
+          @@ -161,9 +167,10 @@
+                   return parseSession(data, expectReview = false)
+               }
+           
+          -    suspend fun reviewAvailable(): Boolean = configured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+          +    suspend fun reviewAvailable(): Boolean = reviewConfigured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+           
+               suspend fun signInForReview(code: String): PlaySession {
+          +        check(reviewConfigured)
+                   require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
+                   val data = call("POST", "/play/auth/review", body = JSONObject().put("code", code))
+                   return parseSession(data, expectReview = true)
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -37,13 +37,13 @@
+           internal fun PlayAccountGate(activity: ComponentActivity) {
+               val scope = rememberCoroutineScope()
+               var session by remember { mutableStateOf<PlaySession?>(null) }
+          -    var busy by remember { mutableStateOf(PlayAccountApi.configured) }
+          +    var busy by remember { mutableStateOf(PlayAccountApi.reviewConfigured) }
+               var error by remember { mutableStateOf<String?>(null) }
+               var reviewAvailable by remember { mutableStateOf(false) }
+               var reviewDialog by remember { mutableStateOf(false) }
+               var reviewCode by remember { mutableStateOf("") }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try { reviewAvailable = PlayAccountApi.reviewAvailable() }
+                   catch (e: CancellationException) { throw e }
+                   catch (_: Exception) { }
+          @@ -57,7 +57,7 @@
+                   session = value
+               }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try {
+                       val saved = withContext(Dispatchers.IO) {
+                           activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
+          @@ -174,7 +174,7 @@
+                                       Spacer(Modifier.height(12.dp))
+                                       Text("APEX", style = MaterialTheme.typography.headlineSmall)
+                                       Text(if (busy) "Oturum kontrol ediliyor…" else "Başlamak için menüden giriş yap.")
+          -                            if (!PlayAccountApi.configured) Text("Play giriş ayarları hazır değil.", color = MaterialTheme.colorScheme.error)
+          +                            if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+                                       error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                   }
+                               }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -22,6 +22,15 @@
+                   )) assertNull(value, PlayOrigin.parse(value))
+               }
+           
+          +    @Test fun dedicatedReviewEntryDoesNotDependOnGoogleClientId() {
+          +        val origin = PlayOrigin.parse("https://play-api.example.com")
+          +        assertTrue(playReviewConfigured(origin))
+          +        assertFalse(playGoogleConfigured(origin, ""))
+          +        assertTrue(playGoogleConfigured(origin, "1234567890-fixture.apps.googleusercontent.com"))
+          +        assertFalse(playReviewConfigured(PlayOrigin.parse("https://apex-oknl.onrender.com")))
+          +        assertFalse(playGoogleConfigured(null, "1234567890-fixture.apps.googleusercontent.com"))
+          +    }
+          +
+               @Test fun initialsUseOnlyVerifiedDisplayNameWithNoOwnerFallback() {
+                   assertEquals("FK", playInitials("Fatih Koç"))
+                   assertEquals("AÇ", playInitials("Aslı Deniz Çelik"))
+          PATCH_config615
+          echo "30e1c789301bdff09dedb4a8a4a390b485cf71c7fdcb3ab9cdcd94d79a003146  $RUNNER_TEMP/config615.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/config615.patch"
+          git apply "$RUNNER_TEMP/config615.patch"
+          cat > "$RUNNER_TEMP/visual616.patch" <<'PATCH_visual616'
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -3,20 +3,43 @@
+           import android.content.Intent
+           import android.net.Uri
+           import androidx.activity.ComponentActivity
+          +import androidx.activity.compose.rememberLauncherForActivityResult
+          +import androidx.activity.result.contract.ActivityResultContracts
+          +import androidx.compose.foundation.BorderStroke
+          +import androidx.compose.foundation.Canvas
+          +import androidx.compose.foundation.ExperimentalFoundationApi
+           import androidx.compose.foundation.Image
+          +import androidx.compose.foundation.background
+          +import androidx.compose.foundation.clickable
+          +import androidx.compose.foundation.combinedClickable
+          +import androidx.compose.foundation.text.BasicTextField
+           import androidx.compose.foundation.text.KeyboardOptions
+           import androidx.compose.foundation.layout.*
+           import androidx.compose.foundation.lazy.LazyColumn
+           import androidx.compose.foundation.lazy.items
+           import androidx.compose.foundation.shape.CircleShape
+          +import androidx.compose.foundation.shape.RoundedCornerShape
+           import androidx.compose.material.icons.Icons
+          -import androidx.compose.material.icons.filled.Menu
+          -import androidx.compose.material.icons.outlined.Person
+          +import androidx.compose.material.icons.filled.*
+          +import androidx.compose.material.icons.outlined.*
+           import androidx.compose.material3.*
+           import androidx.compose.runtime.*
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+          +import androidx.compose.ui.draw.clip
+          +import androidx.compose.ui.graphics.Brush
+           import androidx.compose.ui.graphics.Color
+          +import androidx.compose.ui.graphics.SolidColor
+          +import androidx.compose.ui.graphics.StrokeCap
+          +import androidx.compose.ui.graphics.vector.ImageVector
+          +import androidx.compose.ui.geometry.Offset
+          +import androidx.compose.ui.platform.LocalFocusManager
+          +import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+          +import androidx.compose.ui.text.TextStyle
+          +import androidx.compose.ui.text.font.FontWeight
+          +import androidx.compose.ui.text.style.TextAlign
+          +import androidx.compose.ui.text.style.TextOverflow
+          +import androidx.compose.ui.unit.sp
+           import androidx.compose.ui.res.painterResource
+           import androidx.compose.ui.semantics.contentDescription
+           import androidx.compose.ui.semantics.semantics
+          @@ -27,6 +50,7 @@
+           import kotlinx.coroutines.CancellationException
+           import kotlinx.coroutines.Dispatchers
+           import kotlinx.coroutines.launch
+          +import kotlinx.coroutines.flow.collect
+           import kotlinx.coroutines.withContext
+           import org.json.JSONArray
+           import org.json.JSONObject
+          @@ -115,7 +139,7 @@
+               fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
+               fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
+           
+          -    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF090909))) {
+          +    MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
+                   val current = session
+                   if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
+                   else {
+          @@ -140,43 +164,40 @@
+                           }) { Text("İncelemeye başla") } },
+                           dismissButton = { TextButton(enabled = !busy, onClick = { reviewDialog = false; reviewCode = ""; error = null }) { Text("Vazgeç") } })
+                       val drawer = rememberDrawerState(DrawerValue.Closed)
+          -            ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+          -                ModalDrawerSheet {
+          -                    Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+          -                        Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                        Spacer(Modifier.weight(1f))
+          -                        TextButton(enabled = !busy && PlayAccountApi.configured, onClick = {
+          +            ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
+          +                ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
+          +                    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+          +                        Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
+          +                            modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 16.dp))
+          +                        PlayDrawerIconRow(Icons.Outlined.Person, "Giriş yap", enabled = !busy && PlayAccountApi.configured) {
+                                       busy = true; error = null
+                                       scope.launch {
+          -                                try {
+          -                                    drawer.close()
+          -                                    accept(PlayAccountApi.signIn(activity))
+          -                                } catch (e: CancellationException) { throw e }
+          +                                try { drawer.close(); accept(PlayAccountApi.signIn(activity)) }
+          +                                catch (e: CancellationException) { throw e }
+                                           catch (_: GetCredentialCancellationException) {}
+                                           catch (_: Exception) { error = "Google ile giriş tamamlanamadı. Tekrar dene." }
+                                           finally { busy = false }
+                                       }
+          -                        }) { Icon(Icons.Outlined.Person, null); Spacer(Modifier.width(8.dp)); Text("Giriş yap") }
+          -                        if (reviewAvailable) TextButton(enabled = !busy, onClick = {
+          -                            reviewCode = ""; error = null; reviewDialog = true
+          -                            scope.launch { drawer.close() }
+          -                        }) { Text("Google Play inceleme girişi") }
+          +                        }
+          +                        if (reviewAvailable) PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Google Play inceleme girişi", enabled = !busy) {
+          +                            reviewCode = ""; error = null; reviewDialog = true; scope.launch { drawer.close() }
+          +                        }
+                               }
+                           }
+                       }) {
+          -                Surface(Modifier.fillMaxSize()) {
+          -                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+          -                        IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.align(Alignment.TopStart)) {
+          -                            Icon(Icons.Default.Menu, "Menüyü aç")
+          -                        }
+          -                        Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          -                            Image(painterResource(R.drawable.apex_mark), contentDescription = null, modifier = Modifier.size(78.dp))
+          -                            Spacer(Modifier.height(12.dp))
+          -                            Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                            Text(if (busy) "Oturum kontrol ediliyor…" else "Başlamak için menüden giriş yap.")
+          -                            if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+          -                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+          -                        }
+          +                Box(Modifier.fillMaxSize().background(ApexCanvas)) {
+          +                    Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        PlayMenuButton { scope.launch { drawer.open() } }
+          +                        Text("APEX", color = TextMain, fontSize = 19.sp)
+          +                    }
+          +                    Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          +                        Image(painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+          +                        Spacer(Modifier.height(22.dp))
+          +                        Text(if (busy) "Oturum kontrol ediliyor…" else "Nasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+          +                        Spacer(Modifier.height(12.dp))
+          +                        Text("Başlamak için menüden giriş yap.", color = TextMuted, fontSize = 15.sp)
+          +                        if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+          +                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                               }
+                           }
+                       }
+          @@ -194,28 +215,77 @@
+               }.uppercase(Locale("tr", "TR"))
+           }
+           
+          +internal const val APEX_TEST_PACKAGE = "com.fatihkoc.apexassistant.test"
+          +internal const val APEX_TEST_CERT_SHA256 = "99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634"
+          +internal fun testReleaseUrl(packageName: String, version: Int, signerSha256: String): String? =
+          +    if (packageName == APEX_TEST_PACKAGE && version > 0 && signerSha256.replace(":", "").lowercase(Locale.ROOT) == APEX_TEST_CERT_SHA256)
+          +        "https://github.com/FatihKoc81/APEX/releases/tag/apex-test-$version" else null
+          +
+          +@Suppress("DEPRECATION")
+          +private fun actualTestSigner(activity: ComponentActivity): String = runCatching {
+          +    val signatures = if (android.os.Build.VERSION.SDK_INT >= 28)
+          +        activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners
+          +    else activity.packageManager.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures
+          +    val signer = signatures?.singleOrNull() ?: return@runCatching ""
+          +    java.security.MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+          +}.getOrDefault("")
+          +
+          +private val PlayDrawerColor = Color(0xFF212121)
+          +private val PlayDrawerSelected = Color(0xFF424242)
+          +private val PlayAvatarGreen = Color(0xFF1FA463)
+          +
+          +@Composable
+          +internal fun PlayDrawerIconRow(icon: ImageVector, title: String, enabled: Boolean = true, onClick: () -> Unit) {
+          +    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+          +        Icon(icon, null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(25.dp))
+          +        Spacer(Modifier.width(18.dp))
+          +        Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 18.sp)
+          +    }
+          +}
+          +
+          +@Composable
+          +private fun PlayMenuButton(onClick: () -> Unit) {
+          +    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Menüyü aç" }) {
+          +        Canvas(Modifier.size(22.dp)) {
+          +            val stroke = 1.8.dp.toPx()
+          +            drawLine(TextMain, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f), stroke, StrokeCap.Round)
+          +            drawLine(TextMain, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .66f, size.height * .64f), stroke, StrokeCap.Round)
+          +        }
+          +    }
+          +}
+          +
+          +@OptIn(ExperimentalFoundationApi::class)
+          +@Composable
+          +private fun PlayHistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+          +    Text(title, color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          +        modifier = Modifier.fillMaxWidth().background(if (selected) PlayDrawerSelected else Color.Transparent)
+          +            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 24.dp, vertical = 16.dp))
+          +}
+          +
+           @Composable
+           internal fun PlayProfileAvatar(displayName: String?, onClick: () -> Unit) {
+               val initials = playInitials(displayName)
+          -    Surface(onClick = onClick, shape = CircleShape, color = Color(0xFF23644D),
+          -        modifier = Modifier.size(48.dp).semantics { contentDescription = "Ayarlar" }) {
+          +    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Color.Transparent, border = BorderStroke(1.dp, CardBorder),
+          +        modifier = Modifier.size(54.dp).semantics { contentDescription = "Ayarlar" }) {
+                   Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          -            if (initials.isNotEmpty()) Text(initials, color = Color.White)
+          -            else Icon(Icons.Outlined.Person, null, tint = Color.White)
+          +            Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(PlayAvatarGreen), contentAlignment = Alignment.Center) {
+          +                if (initials.isNotEmpty()) Text(initials, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+          +                else Icon(Icons.Outlined.Person, null, tint = Color.White)
+          +            }
+                   }
+               }
+           }
+           
+           @Composable
+           internal fun PlaySettings(activity: ComponentActivity, session: PlaySession, close: () -> Unit, models: () -> Unit,
+          -    logout: () -> Unit, onAccountDeleted: (Boolean) -> Unit) {
+          +    logout: () -> Unit, onAccountDeleted: (Boolean) -> Unit, initialPrivacy: Boolean = false) {
+               val scope = rememberCoroutineScope()
+               var deleteBusy by remember { mutableStateOf(false) }
+               var deleteConfirm by remember { mutableStateOf(false) }
+               var deleteError by remember { mutableStateOf<String?>(null) }
+               var reviewDeleteCode by remember { mutableStateOf("") }
+               var logOutConfirm by remember { mutableStateOf(false) }
+          -    var privacy by remember { mutableStateOf(false) }
+          +    var privacy by remember { mutableStateOf(initialPrivacy) }
+               AlertDialog(onDismissRequest = close, title = { Text("Ayarlar") }, text = {
+                   Column(Modifier.fillMaxWidth()) {
+                       Text(session.displayName ?: "Google hesabı", style = MaterialTheme.typography.titleMedium)
+          @@ -282,27 +352,58 @@
+           
+           private data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
+           private data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
+          -private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList())
+          +private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
+          +    val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
+          +}
+           
+           @Composable
+           private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, onSessionEnd: (Boolean) -> Unit,
+               onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null) {
+               val scope = rememberCoroutineScope()
+               val drawer = rememberDrawerState(DrawerValue.Closed)
+          +    val keyboard = LocalSoftwareKeyboardController.current
+          +    val focus = LocalFocusManager.current
+               var settings by remember { mutableStateOf(false) }
+          +    var settingsPrivacy by remember { mutableStateOf(false) }
+               var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
+          -    var configure by remember { mutableStateOf(onBack != null) }
+          +    var configure by remember { mutableStateOf(false) }
+               var chosen by remember { mutableStateOf<String?>(null) }
+          -    var edit by remember { mutableStateOf<String?>(null) }
+          -    var keyInput by remember { mutableStateOf("") }
+          -    var chats by remember { mutableStateOf(listOf(MemberChat())) }
+          -    var chatId by remember { mutableStateOf(chats.first().id) }
+          -    var input by remember { mutableStateOf("") }
+          +    var chats by remember(session.token) { mutableStateOf(listOf(MemberChat())) }
+          +    var chatId by remember(session.token) { mutableStateOf(chats.first().id) }
+          +    var input by remember(session.token) { mutableStateOf("") }
+               var busy by remember { mutableStateOf(false) }
+               var notice by remember { mutableStateOf<String?>(null) }
+               var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
+               var reported by remember { mutableStateOf(setOf<String>()) }
+          -    val owner = session.access == PlayAccess.OWNER && !session.review
+          +    var searching by remember { mutableStateOf(false) }
+          +    var query by remember { mutableStateOf("") }
+          +    var showAll by remember { mutableStateOf(false) }
+          +    var pendingDelete by remember { mutableStateOf<MemberChat?>(null) }
+          +    var nickname by remember(session.token) { mutableStateOf("") }
+          +    var nicknameInput by remember { mutableStateOf("") }
+          +    var customize by remember { mutableStateOf(false) }
+          +    var additions by remember { mutableStateOf(false) }
+          +    var dictationConsent by remember { mutableStateOf(false) }
+          +    var testUpdateDialog by remember { mutableStateOf(false) }
+          +    val dictation = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+          +        if (result.resultCode == android.app.Activity.RESULT_OK && session.active()) {
+          +            result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
+          +                input = (input + if (input.isBlank()) spoken else " " + spoken).take(4_000)
+          +            }
+          +        }
+          +    }
+          +    val importText = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+          +        if (uri != null && session.active()) scope.launch {
+          +            val text = withContext(Dispatchers.IO) { runCatching {
+          +                activity.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+          +                    val data = CharArray(4_001); var count = 0
+          +                    while (count < data.size) { val n = reader.read(data,count,data.size-count); if(n < 0) break; count += n }
+          +                    String(data,0,count).take(4_000)
+          +                }
+          +            }.getOrNull() }
+          +            if (text != null && session.active()) input = text else notice = "Metin dosyası okunamadı."
+          +        }
+          +    }
+               DisposableEffect(session.token) {
+                   onDispose {
+                       if (ReviewVoiceScope.matches(session)) {
+          @@ -315,13 +416,24 @@
+               val chat = chats.first { it.id == chatId }
+               val ready = providers.filter { it.configured }
+               val active = ready.firstOrNull { it.id == chosen }
+          -
+          +    fun closeDrawer() { scope.launch { drawer.close() } }
+          +    fun openDrawer() { keyboard?.hide(); focus.clearFocus(force = true); scope.launch { drawer.open() } }
+          +    LaunchedEffect(drawer) {
+          +        snapshotFlow { drawer.targetValue == DrawerValue.Open }.collect { opening ->
+          +            if (opening) { keyboard?.hide(); focus.clearFocus(force = true) }
+          +        }
+          +    }
+          +    fun openSettings(privacy: Boolean = false) { closeDrawer(); settingsPrivacy = privacy; settings = true }
+          +    fun newChat() {
+          +        if (busy) return
+          +        val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
+          +        chatId = empty.id; input = ""; notice = null; closeDrawer()
+          +    }
+               suspend fun refresh() {
+                   val data = PlayAccountApi.providers(session)
+                   providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
+                       val id = it.getString("id")
+          -            if (id != "groq" && !(owner && id in setOf("deepseek", "kimi"))) null
+          -            else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
+          +            if (id != "groq") null else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
+                   }
+                   if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
+               }
+          @@ -336,82 +448,150 @@
+                       finally { busy = false }
+                   }
+               }
+          +    fun send() {
+          +        val provider = active ?: return
+          +        val submitted = input.trim(); if (submitted.isBlank() || busy || !session.active()) return
+          +        val currentId = chat.id
+          +        val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
+          +        fun encode(t: List<MemberTurn>) = JSONArray(t.map { JSONObject().put("role", it.role).put("content", it.text) })
+          +        var context = turns
+          +        while (context.size > 1 && encode(context).toString().toByteArray(Charsets.UTF_8).size > 8_000) context = context.drop(1)
+          +        val data = encode(context)
+          +        if (data.toString().toByteArray(Charsets.UTF_8).size > 8_000) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return }
+          +        keyboard?.hide(); focus.clearFocus(force = true)
+          +        request("Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
+          +            val reply = PlayAccountApi.chat(session, provider.id, data)
+          +            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
+          +            if (chatId == currentId && input.trim() == submitted) input = ""
+          +        }
+          +    }
+               LaunchedEffect(session.token) { request("Sağlayıcılar alınamadı.") { refresh() } }
+          -    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+          -        ModalDrawerSheet {
+          -            Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+          -                Text("APEX", style = MaterialTheme.typography.headlineSmall)
+          -                if (session.scopedVoice()) ReviewVoiceControls(activity, session)
+          -                LazyColumn(Modifier.weight(1f)) {
+          -                    items(chats, key = { it.id }) { item ->
+          -                        TextButton(onClick = { chatId = item.id; input = ""; scope.launch { drawer.close() } }) {
+          -                            Text(item.turns.firstOrNull()?.text?.take(60) ?: "Yeni sohbet", maxLines = 1)
+          +    ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
+          +        ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
+          +            Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+          +                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    if (searching) {
+          +                        Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(48.dp)) {
+          +                            Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+          +                                if (query.isEmpty()) Text("Sohbetlerde ara", color = TextMuted, fontSize = 16.sp)
+          +                                BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = TextMain, fontSize = 16.sp),
+          +                                    cursorBrush = SolidColor(TextMain), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Sohbetlerde ara" })
+          +                            }
+                                   }
+          +                    } else Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+          +                    Spacer(Modifier.width(10.dp))
+          +                    Surface(color = Color.Transparent, shape = CircleShape, border = BorderStroke(1.dp, CardBorder),
+          +                        onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(52.dp)) {
+          +                        Box(contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
+                               }
+                           }
+          -                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          -                    Button(onClick = {
+          -                        if (chats.last().turns.isNotEmpty()) chats = chats + MemberChat()
+          -                        chatId = chats.last().id; input = ""
+          -                        scope.launch { drawer.close() }
+          -                    }) { Text("Sohbet") }
+          -                    PlayProfileAvatar(session.displayName) { scope.launch { drawer.close() }; settings = true }
+          +                val filtered = chats.filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
+          +                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+          +                    if (query.isBlank()) {
+          +                        if (session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) }
+          +                        item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
+          +                        item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+          +                        item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
+          +                        item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
+          +                        item("updates") { PlayDrawerIconRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") {
+          +                            closeDrawer()
+          +                            if (activity.packageName != "com.fatihkoc.apexassistant") testUpdateDialog = true
+          +                            else runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.fatihkoc.apexassistant"))) }
+          +                                .recoverCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant"))) }
+          +                        } }
+          +                        item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
+          +                    }
+          +                    if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
+          +                    val sorted = filtered.sortedByDescending { it.id == chatId }
+          +                    val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
+          +                    items(visible, key = { it.id }) { item -> PlayHistoryRow(item.title, item.id == chatId, onClick = {
+          +                        if (!busy) { chatId = item.id; input = ""; notice = null; closeDrawer() }
+          +                    }, onLongClick = { if (!busy) pendingDelete = item }) }
+          +                    if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
+          +                }
+          +                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    Surface(color = AccentBlue, shape = RoundedCornerShape(50), onClick = { newChat() }, modifier = Modifier.height(54.dp)) {
+          +                        Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Edit, null, tint = Color.White, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)); Text("Sohbet", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+          +                    }
+          +                    Spacer(Modifier.weight(1f)); PlayProfileAvatar(session.displayName) { openSettings() }
+                           }
+                       }
+                   }
+               }) {
+          -        Surface(Modifier.fillMaxSize()) {
+          -            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(12.dp)) {
+          -                Row(Modifier.fillMaxWidth().padding(horizontal = ApexHeaderMargin - 12.dp), verticalAlignment = Alignment.CenterVertically) {
+          -                    ApexHeaderButton(label = "Menüyü aç", onClick = { scope.launch { drawer.open() } }) {
+          -                        Icon(Icons.Default.Menu, contentDescription = null, tint = Color.White)
+          -                    }
+          -                    Spacer(Modifier.width(8.dp))
+          -                    Text(active?.defaultModel?.ifBlank { "APEX" } ?: "APEX", modifier = Modifier.weight(1f))
+          -                    if (onBack != null) TextButton(onClick = onBack) { Text("Ana ekran") }
+          -                    TextButton(onClick = { configure = true }) { Text(if (owner) "Model ekle" else "Ücretsiz") }
+          -                }
+          -                if (ready.isEmpty()) Text("Ücretsiz model şu anda hazır değil.")
+          -                if (ready.size > 1) Row { ready.forEach { p -> TextButton(onClick = { chosen = p.id }, enabled = p.id != chosen) { Text(p.label) } } }
+          -                LazyColumn(Modifier.weight(1f)) {
+          -                    items(chat.turns) { t ->
+          -                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+          -                            Column(Modifier.padding(10.dp)) {
+          -                                Text(if (t.role == "user") "Sen" else "APEX")
+          -                                Text(t.text)
+          -                                if (t.role == "assistant" && t.reportId != null) {
+          -                                    if (t.reportId in reported) Text("Bildirildi", style = MaterialTheme.typography.labelSmall)
+          -                                    else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir") }
+          +        Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
+          +            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 60.dp
+          +            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
+          +                Box(Modifier.weight(1f).fillMaxWidth()) {
+          +                    if (chat.turns.isEmpty()) Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(top = topInset, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          +                        Image(painterResource(R.drawable.apex_mark), contentDescription = "APEX Yapay Zekâ Üssü", modifier = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+          +                        Spacer(Modifier.height(22.dp)); val greeting = nickname.ifBlank { session.displayName.orEmpty() }
+          +                        Text(if (greeting.isBlank()) "Nasıl yardımcı olabilirim?" else "$greeting.\nNasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+          +                        if (active == null) Text("Ücretsiz model şu anda hazır değil.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
+          +                    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+          +                        items(chat.turns) { t ->
+          +                            if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
+          +                                Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
+          +                            } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+          +                                Text(t.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp)
+          +                                if (t.reportId != null) {
+          +                                    if (t.reportId in reported) Text("Bildirildi", color = TextMuted, fontSize = 12.sp)
+          +                                    else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir", color = TextMuted) }
+                                           }
+                                       }
+                                   }
+                               }
+                           }
+          -                notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+          -                Row(verticalAlignment = Alignment.CenterVertically) {
+          -                    OutlinedTextField(input, { input = it.take(if (owner && active?.id != "groq") 8_000 else 4_000) }, Modifier.weight(1f), enabled = active != null,
+          -                        label = { Text("Mesaj") }, maxLines = 4)
+          -                    TextButton(enabled = !busy && input.isNotBlank() && active != null, onClick = {
+          -                        val provider = active ?: return@TextButton
+          -                        val submitted = input.trim()
+          -                        val currentId = chat.id
+          -                        val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
+          -                        fun encode(t: List<MemberTurn>) = JSONArray(t.map { JSONObject().put("role", it.role).put("content", it.text) })
+          -                        var context = turns
+          -                        val bytes = if (provider.id == "groq") 8_000 else 64_000
+          -                        while (context.size > 1 && encode(context).toString().toByteArray(Charsets.UTF_8).size > bytes) context = context.drop(1)
+          -                        val data = encode(context)
+          -                        if (data.toString().toByteArray(Charsets.UTF_8).size > bytes) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return@TextButton }
+          -                        request(if (owner && provider.id != "groq") "Mesaj gönderilemedi. Sağlayıcını ve anahtarını kontrol et." else "Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
+          -                            val reply = PlayAccountApi.chat(session, provider.id, data)
+          -                            chats = chats.map { if (it.id == currentId) it.copy(turns = turns + MemberTurn("assistant", reply.text, reply.reportId)) else it }
+          -                            if (chatId == currentId && input.trim() == submitted) input = ""
+          +                notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
+          +                Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
+          +                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        IconButton(onClick = { additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
+          +                        Spacer(Modifier.width(4.dp))
+          +                        Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+          +                            if (input.isEmpty()) Text(if (busy) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
+          +                            BasicTextField(input, { input = it.take(4_000) }, enabled = active != null && !busy,
+          +                                modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
+          +                                textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
+          +                        }
+          +                        if (input.isBlank() && !busy) IconButton(onClick = { dictationConsent = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
+          +                        Spacer(Modifier.width(4.dp))
+          +                        Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
+          +                            .clickable(enabled = !busy && (input.isBlank() || active != null)) { if (input.isBlank()) openDrawer() else send() }, contentAlignment = Alignment.Center) {
+          +                            when { busy -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
+          +                                input.isNotBlank() -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
+          +                                else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }
+                                   }
+          -                    }) { Text("Gönder") }
+          +                    }
+          +                }
+          +            }
+          +            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ApexCanvas, .6f to ApexCanvas.copy(alpha = .85f), 1f to Color.Transparent)).padding(bottom = 18.dp)) {
+          +                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    PlayMenuButton { openDrawer() }
+          +                    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                        Text("APEX", color = TextMain, fontSize = 19.sp)
+          +                        Text(" " + (active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
+          +                        Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
+          +                    }
+          +                    Spacer(Modifier.weight(1f))
+          +                    Surface(onClick = { openSettings() }, color = Color.Transparent, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, CardBorder), modifier = Modifier.height(36.dp).width(44.dp)) {
+          +                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Person, "Hesap", tint = TextMain, modifier = Modifier.size(22.dp)) }
+          +                    }
+          +                    Spacer(Modifier.width(8.dp))
+                           }
+                       }
+                   }
+               }
+          +    if (testUpdateDialog) {
+          +        val target = remember(testUpdateDialog) { testReleaseUrl(activity.packageName, BuildConfig.VERSION_CODE, actualTestSigner(activity)) }
+          +        AlertDialog(onDismissRequest = { testUpdateDialog = false }, title = { Text("APEX Test güncellemeleri") }, text = {
+          +            Text(if (target != null) "Yüklü Test sürümü: ${BuildConfig.VERSION_CODE}. Bu bağlantı yalnız bu sürümün ayrı Test APK sayfasıdır; Play sürümü ve kişisel APEX değişmez. Yeni Test APK'sını mevcut Test uygulaması üzerine kurabilirsin."
+          +            else "Bu Test paketinin adı veya imzası doğrulanamadı. Güvenlik için güncelleme bağlantısı açılmayacak; Play mağazasına yönlendirilmeyeceksin.")
+          +        }, confirmButton = { if (target != null) TextButton(onClick = { testUpdateDialog = false; runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }.onFailure { notice = "Test indirme sayfası açılamadı." } }) { Text("Test APK sayfasını aç") } },
+          +        dismissButton = { TextButton(onClick = { testUpdateDialog = false }) { Text("Kapat") } })
+          +    }
+          +    if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
+          +    pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
+          +    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true } } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
+          +    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text("Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
+               reportTarget?.let { selected ->
+                   AlertDialog(
+                       onDismissRequest = { if (!busy) reportTarget = null },
+          @@ -430,30 +610,12 @@
+                   )
+               }
+               if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true },
+          -        { onSessionEnd(true) }, onAccountDeleted)
+          -    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text(if (owner) "Model eklentileri" else "Ücretsiz Groq") },
+          +        { onSessionEnd(true) }, onAccountDeleted, settingsPrivacy)
+          +    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+                   text = { Column {
+          -            Text(if (owner) "Sahip çalışma alanında, kendi sağlayıcı hesabından ek modeller bağlayabilirsin." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
+          +            Text("Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
+                       if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
+          -            providers.forEach { p ->
+          -                Row(verticalAlignment = Alignment.CenterVertically) {
+          -                    Text(p.label, modifier = Modifier.weight(1f))
+          -                    if (owner && p.id != "groq") TextButton(enabled = !busy, onClick = { keyInput = ""; edit = p.id }) { Text(if (p.configured) "Değiştir" else "Anahtar ekle") }
+          -                    if (owner && p.configured && p.id != "groq") TextButton(enabled = !busy, onClick = {
+          -                        request("Anahtar kaldırılamadı.") { PlayAccountApi.removeProvider(session, p.id); refresh() }
+          -                    }) { Text("Kaldır") }
+          -                }
+          -            }
+          +            providers.forEach { provider -> Row(verticalAlignment = Alignment.CenterVertically) { Text(provider.label, modifier = Modifier.weight(1f)); Text(if (provider.configured) "Hazır" else "Kullanılamıyor", color = TextMuted) } }
+                       notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                   } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
+          -    edit?.let { id ->
+          -        AlertDialog(onDismissRequest = { keyInput = ""; edit = null }, title = { Text("Sağlayıcı API anahtarı") },
+          -            text = { OutlinedTextField(keyInput, { keyInput = it.take(512) }, visualTransformation = PasswordVisualTransformation(),
+          -                singleLine = true, label = { Text("Gizli API anahtarı") }) },
+          -            confirmButton = { TextButton(enabled = !busy && keyInput.isNotBlank(), onClick = {
+          -                val credential = keyInput.trim(); keyInput = ""; edit = null
+          -                request("Anahtar kaydedilemedi.") { PlayAccountApi.saveProvider(session, id, credential); refresh() }
+          -            }) { Text("Kaydet") } },
+          -            dismissButton = { TextButton(onClick = { keyInput = ""; edit = null }) { Text("Vazgeç") } })
+          -    }
+           }
+          --- a/android/app/src/main/java/com/apex/app/ReviewVoiceControls.kt
+          +++ b/android/app/src/main/java/com/apex/app/ReviewVoiceControls.kt
+          @@ -11,9 +11,9 @@
+           import androidx.activity.ComponentActivity
+           import androidx.activity.compose.rememberLauncherForActivityResult
+           import androidx.activity.result.contract.ActivityResultContracts
+          -import androidx.compose.foundation.layout.fillMaxWidth
+          -import androidx.compose.material3.Text
+          -import androidx.compose.material3.TextButton
+          +import androidx.compose.material.icons.Icons
+          +import androidx.compose.material.icons.filled.RecordVoiceOver
+          +import androidx.compose.material.icons.outlined.Flag
+           import androidx.compose.runtime.*
+           import androidx.compose.ui.Modifier
+           import kotlinx.coroutines.CancellationException
+          @@ -22,7 +22,7 @@
+           /** Same real Android FGS services and consent flows; no access to owner integrations or history. */
+           @Composable
+           internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySession) {
+          -    var requested by remember(session.token) { mutableStateOf(false) }
+          +    var requested by remember(session.token) { mutableStateOf(ReviewVoiceScope.wakeSession()?.token == session.token) }
+               val state by WakeService.state.collectAsState()
+               val progress by WakeService.modelProgress.collectAsState()
+               val lastReport by ReviewVoiceScope.report.collectAsState()
+          @@ -55,13 +55,13 @@
+                   }
+               }
+               val label = when {
+          -        !requested || state == "off" || state == "error" -> "Hey APEX: başlat"
+          +        !requested || state == "off" || state == "error" -> "Hey APEX: kapalı"
+                   state == "preparing" -> "Hey APEX: model hazırlanıyor %$progress"
+                   state == "listening" -> "Hey APEX: dinliyor – kapat"
+                   else -> "Hey APEX: açık – kapat"
+               }
+          -    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+          -        if (!ReviewVoiceScope.matches(session)) return@TextButton
+          +    PlayDrawerIconRow(Icons.Default.RecordVoiceOver, label, onClick = {
+          +        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
+                   if (requested && state != "off" && state != "error") {
+                       requested = false; ReviewVoiceScope.disableWake(session.token); ScreenShare.stop(activity)
+                       activity.stopService(android.content.Intent(activity, WakeService::class.java))
+          @@ -77,9 +77,9 @@
+                               }
+                           }.show()
+                   }
+          -    }) { Text(label) }
+          +    })
+               lastReport?.takeIf { ReviewVoiceScope.matches(session) }?.let { ticket ->
+          -        TextButton(modifier = Modifier.fillMaxWidth(), enabled = !reporting, onClick = {
+          +        PlayDrawerIconRow(Icons.Outlined.Flag, "Son sesli yanıtı bildir", enabled = !reporting, onClick = {
+                       AlertDialog.Builder(activity)
+                           .setTitle("Son sesli yanıtı bildir?")
+                           .setMessage("Yalnız aşağıdaki yapay zekâ yanıtı incelenmek üzere gönderilir. Ekran görüntüsü, ses kaydı ve konuştuğun soru gönderilmez.\n\n" + ticket.text)
+          @@ -99,10 +99,10 @@
+                                   }
+                               }
+                           }.show()
+          -        }) { Text("Son sesli yanıtı bildir") }
+          +        })
+               }
+          -    if (requested && state != "off" && state != "error") TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+          -        if (!ReviewVoiceScope.matches(session)) return@TextButton
+          +    if (requested && state != "off" && state != "error") PlayDrawerIconRow(Icons.Default.RecordVoiceOver, if (ScreenShare.active.value) "Hey APEX: ekran paylaşımını durdur" else "Hey APEX: ekran paylaşımını başlat", onClick = {
+          +        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
+                   if (ScreenShare.active.value) { ReviewVoiceScope.stopProjection(session.token); ScreenShare.stop(activity) }
+                   else {
+                       AlertDialog.Builder(activity)
+          @@ -116,5 +116,5 @@
+                               }
+                           }.show()
+                   }
+          -    }) { Text(if (ScreenShare.active.value) "Ekran paylaşımını durdur" else "Ekran paylaşımını başlat") }
+          +    })
+           }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -38,6 +38,13 @@
+                   assertEquals("", playInitials(null))
+               }
+           
+          +    @Test fun testUpdatesRequireExactDedicatedPackageAndPinnedCertificate() {
+          +        assertEquals("https://github.com/FatihKoc81/APEX/releases/tag/apex-test-616", testReleaseUrl(APEX_TEST_PACKAGE, 616, APEX_TEST_CERT_SHA256))
+          +        assertNull(testReleaseUrl("com.fatihkoc.apexassistant", 616, APEX_TEST_CERT_SHA256))
+          +        assertNull(testReleaseUrl(APEX_TEST_PACKAGE, 616, "0".repeat(64)))
+          +        assertNull(testReleaseUrl(APEX_TEST_PACKAGE, 0, APEX_TEST_CERT_SHA256))
+          +    }
+          +
+               @Test fun sessionExpiryIsEnforced() {
+                   val fixture = PlaySession("synthetic", 1000, PlayAccess.MEMBER)
+                   assertTrue(fixture.active(999))
+          PATCH_visual616
+          echo "cdf061d779d224a06925f0d15d991e4273b545328dbf6450daa39acc3dfe85b5  $RUNNER_TEMP/visual616.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/visual616.patch"
+          git apply "$RUNNER_TEMP/visual616.patch"
+          cat > "$RUNNER_TEMP/login617.patch" <<'PATCH_login617'
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -57,12 +57,32 @@
+           import java.util.Locale
+           import java.util.UUID
+           
+          +internal enum class PlayGoogleLoginIssue { CANCELLED, PROVIDER, SERVER, NETWORK }
+          +
+          +/** No raw OAuth exception, token, email or private account information is displayed. */
+          +internal fun playGoogleLoginFailureText(issue: PlayGoogleLoginIssue, testPackage: Boolean): String {
+          +    val detail = when (issue) {
+          +        PlayGoogleLoginIssue.CANCELLED -> "Google ile giriş tamamlanmadı. Tekrar deneyebilirsin."
+          +        PlayGoogleLoginIssue.PROVIDER -> "Google giriş hizmeti işlemi tamamlayamadı. Tekrar deneyebilirsin."
+          +        PlayGoogleLoginIssue.SERVER -> "Google hesabı APEX sunucusunda doğrulanamadı. Tekrar deneyebilirsin."
+          +        PlayGoogleLoginIssue.NETWORK -> "Google giriş bağlantısı tamamlanamadı. İnternetini kontrol edip tekrar dene."
+          +    }
+          +    return if (testPackage && (issue == PlayGoogleLoginIssue.CANCELLED || issue == PlayGoogleLoginIssue.PROVIDER))
+          +        "$detail\nHesabı seçtiğin halde geri dönüyorsa APEX Test'in ayrı Android OAuth paket ve imza kaydını kontrol et." else detail
+          +}
+          +
+           @Composable
+           internal fun PlayAccountGate(activity: ComponentActivity) {
+               val scope = rememberCoroutineScope()
+               var session by remember { mutableStateOf<PlaySession?>(null) }
+               var busy by remember { mutableStateOf(PlayAccountApi.reviewConfigured) }
+               var error by remember { mutableStateOf<String?>(null) }
+          +    var googleHelp by remember { mutableStateOf(false) }
+          +    val testPackage = activity.packageName == APEX_TEST_PACKAGE
+          +    fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
+          +        error = playGoogleLoginFailureText(issue, testPackage)
+          +        googleHelp = testPackage && (issue == PlayGoogleLoginIssue.CANCELLED || issue == PlayGoogleLoginIssue.PROVIDER)
+          +    }
+               var reviewAvailable by remember { mutableStateOf(false) }
+               var reviewDialog by remember { mutableStateOf(false) }
+               var reviewCode by remember { mutableStateOf("") }
+          @@ -170,17 +190,20 @@
+                                   Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
+                                       modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 16.dp))
+                                   PlayDrawerIconRow(Icons.Outlined.Person, "Giriş yap", enabled = !busy && PlayAccountApi.configured) {
+          -                            busy = true; error = null
+          +                            busy = true; error = null; googleHelp = false
+                                       scope.launch {
+                                           try { drawer.close(); accept(PlayAccountApi.signIn(activity)) }
+                                           catch (e: CancellationException) { throw e }
+          -                                catch (_: GetCredentialCancellationException) {}
+          -                                catch (_: Exception) { error = "Google ile giriş tamamlanamadı. Tekrar dene." }
+          +                                catch (_: GetCredentialCancellationException) { showGoogleFailure(PlayGoogleLoginIssue.CANCELLED) }
+          +                                catch (e: PlayHttpError) { showGoogleFailure(if (e.status == 401 || e.status == 403) PlayGoogleLoginIssue.SERVER else PlayGoogleLoginIssue.NETWORK) }
+          +                                catch (_: androidx.credentials.exceptions.GetCredentialException) { showGoogleFailure(PlayGoogleLoginIssue.PROVIDER) }
+          +                                catch (_: java.io.IOException) { showGoogleFailure(PlayGoogleLoginIssue.NETWORK) }
+          +                                catch (_: Exception) { showGoogleFailure(PlayGoogleLoginIssue.PROVIDER) }
+                                           finally { busy = false }
+                                       }
+                                   }
+                                   if (reviewAvailable) PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Google Play inceleme girişi", enabled = !busy) {
+          -                            reviewCode = ""; error = null; reviewDialog = true; scope.launch { drawer.close() }
+          +                            reviewCode = ""; error = null; googleHelp = false; reviewDialog = true; scope.launch { drawer.close() }
+                                   }
+                               }
+                           }
+          @@ -197,7 +220,11 @@
+                                   Spacer(Modifier.height(12.dp))
+                                   Text("Başlamak için menüden giriş yap.", color = TextMuted, fontSize = 15.sp)
+                                   if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+          -                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+          +                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp)) }
+          +                        if (googleHelp) TextButton(onClick = {
+          +                            runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/auth/clients?project=apex-play-c9ea6"))) }
+          +                                .onFailure { error = "Google Cloud istemci sayfası açılamadı." }
+          +                        }) { Text("Google giriş kaydını aç", color = AccentBlue) }
+                               }
+                           }
+                       }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -45,6 +45,14 @@
+                   assertNull(testReleaseUrl(APEX_TEST_PACKAGE, 0, APEX_TEST_CERT_SHA256))
+               }
+           
+          +    @Test fun googleLoginFailureIsVisibleAndTestSpecificWithoutChangingAuth() {
+          +        for (issue in PlayGoogleLoginIssue.values()) assertTrue(playGoogleLoginFailureText(issue, false).isNotBlank())
+          +        assertTrue(playGoogleLoginFailureText(PlayGoogleLoginIssue.CANCELLED, true).contains("Android OAuth"))
+          +        assertTrue(playGoogleLoginFailureText(PlayGoogleLoginIssue.PROVIDER, true).contains("Android OAuth"))
+          +        assertFalse(playGoogleLoginFailureText(PlayGoogleLoginIssue.CANCELLED, false).contains("Android OAuth"))
+          +        assertFalse(playGoogleLoginFailureText(PlayGoogleLoginIssue.SERVER, true).contains("Android OAuth"))
+          +    }
+          +
+               @Test fun sessionExpiryIsEnforced() {
+                   val fixture = PlaySession("synthetic", 1000, PlayAccess.MEMBER)
+                   assertTrue(fixture.active(999))
+          PATCH_login617
+          echo "506ebe5fe9482424568e5ca7cf2ec53c2cff361f801df7638a8e6b608bcf2543  $RUNNER_TEMP/login617.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/login617.patch"
+          git apply "$RUNNER_TEMP/login617.patch"
+          cat > "$RUNNER_TEMP/model617.patch" <<'PATCH_model617'
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -15,6 +15,8 @@
+           import androidx.compose.foundation.text.BasicTextField
+           import androidx.compose.foundation.text.KeyboardOptions
+           import androidx.compose.foundation.layout.*
+          +import androidx.compose.foundation.rememberScrollState
+          +import androidx.compose.foundation.verticalScroll
+           import androidx.compose.foundation.lazy.LazyColumn
+           import androidx.compose.foundation.lazy.items
+           import androidx.compose.foundation.shape.CircleShape
+          @@ -377,7 +379,21 @@
+           
+           }
+           
+          -private data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
+          +internal data class PlayProvider(val id: String, val label: String, val configured: Boolean, val defaultModel: String)
+          +
+          +// Names match the normal APK; a name alone is never evidence of credentials or availability.
+          +internal fun testProviderCatalog(groq: List<PlayProvider>): List<PlayProvider> = listOf(
+          +    PlayProvider("kimi", "Kimi K3.1 Pro", false, "kimi-k3.1-pro"),
+          +    PlayProvider("amazon_ergo", "Amazon Ergo 1.0", false, "global.amazon.ergo-1.0"),
+          +    PlayProvider("openai", "OpenAI / ChatGPT", false, "gpt-4.1-mini"),
+          +    PlayProvider("deepseek_v41", "DeepSeek V4.1", false, "deepseek-flash"),
+          +    PlayProvider("muse_ember", "Muse Ember 1.1", false, "meta/muse-ember-1.1:free")
+          +) + groq.filter { it.id == "groq" }
+          +
+          +internal fun selectReadyProvider(providers: List<PlayProvider>, choice: String?): PlayProvider? =
+          +    if (choice == null || choice == "auto") providers.firstOrNull { it.id == "groq" && it.configured }
+          +    else providers.firstOrNull { it.id == choice && it.configured }
+          +
+           private data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
+           private data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
+               val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
+          @@ -394,7 +410,10 @@
+               var settingsPrivacy by remember { mutableStateOf(false) }
+               var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
+               var configure by remember { mutableStateOf(false) }
+          -    var chosen by remember { mutableStateOf<String?>(null) }
+          +    val testModels = activity.packageName == APEX_TEST_PACKAGE && !session.review
+          +    var chooseModel by remember { mutableStateOf(false) }
+          +    var chosen by remember(session.token) { mutableStateOf<String?>(if (testModels) "auto" else null) }
+          +    val listedProviders = if (testModels) testProviderCatalog(providers) else providers
+               var chats by remember(session.token) { mutableStateOf(listOf(MemberChat())) }
+               var chatId by remember(session.token) { mutableStateOf(chats.first().id) }
+               var input by remember(session.token) { mutableStateOf("") }
+          @@ -441,8 +460,7 @@
+                   }
+               }
+               val chat = chats.first { it.id == chatId }
+          -    val ready = providers.filter { it.configured }
+          -    val active = ready.firstOrNull { it.id == chosen }
+          +    val active = selectReadyProvider(providers, chosen)
+               fun closeDrawer() { scope.launch { drawer.close() } }
+               fun openDrawer() { keyboard?.hide(); focus.clearFocus(force = true); scope.launch { drawer.open() } }
+               LaunchedEffect(drawer) {
+          @@ -462,7 +480,7 @@
+                       val id = it.getString("id")
+                       if (id != "groq") null else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
+                   }
+          -        if (providers.none { it.id == chosen && it.configured }) chosen = providers.firstOrNull { it.configured }?.id
+          +        if (chosen != "auto" && providers.none { it.id == chosen && it.configured }) chosen = if (testModels) "auto" else providers.firstOrNull { it.configured }?.id
+               }
+               fun request(error: String, block: suspend () -> Unit) {
+                   if (busy) return
+          @@ -593,9 +611,9 @@
+                       Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ApexCanvas, .6f to ApexCanvas.copy(alpha = .85f), 1f to Color.Transparent)).padding(bottom = 18.dp)) {
+                           Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                               PlayMenuButton { openDrawer() }
+          -                    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+          +                    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                   Text("APEX", color = TextMain, fontSize = 19.sp)
+          -                        Text(" " + (active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
+          +                        Text(" " + (if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
+                                   Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
+                               }
+                               Spacer(Modifier.weight(1f))
+          @@ -638,11 +656,42 @@
+               }
+               if (settings) PlaySettings(activity, session, { settings = false }, { settings = false; configure = true },
+                   { onSessionEnd(true) }, onAccountDeleted, settingsPrivacy)
+          +    if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, title = { Text("Model seç") }, text = {
+          +        Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          +            PlayTestModelRow("Otomatik", "Ücretsiz hazır model: Groq", chosen == "auto", active != null) {
+          +                chosen = "auto"; chooseModel = false
+          +            }
+          +            listedProviders.forEach { provider ->
+          +                PlayTestModelRow(provider.label, if (provider.configured) provider.defaultModel else "Test bağlantısı gerekli", chosen == provider.id, provider.configured) {
+          +                    if (provider.configured) { chosen = provider.id; chooseModel = false }
+          +                    else { chooseModel = false; configure = true }
+          +                }
+          +            }
+          +            TextButton(onClick = { chooseModel = false; configure = true }) { Text("Sağlayıcıları yönet") }
+          +        }
+          +    }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })
+               if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+          -        text = { Column {
+          +        text = { Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState())) {
+                       Text("Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
+          +            if (testModels) Text("Diğer modeller kişisel APEX'teki yapılandırmayı paylaşmaz. Ayrı Test bağlantısı kurulana kadar kullanılamaz.", color = TextMuted, modifier = Modifier.padding(vertical = 8.dp))
+                       if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
+          -            providers.forEach { provider -> Row(verticalAlignment = Alignment.CenterVertically) { Text(provider.label, modifier = Modifier.weight(1f)); Text(if (provider.configured) "Hazır" else "Kullanılamıyor", color = TextMuted) } }
+          +            listedProviders.forEach { provider -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text(provider.label, modifier = Modifier.weight(1f)); Text(if (provider.configured) "Hazır" else "Bağlantı gerekli", color = TextMuted, fontSize = 12.sp) } }
+                       notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                   } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
+           }
+          +
+          +@Composable
+          +private fun PlayTestModelRow(title: String, subtitle: String, selected: Boolean, ready: Boolean, onClick: () -> Unit) {
+          +    val shape = RoundedCornerShape(8.dp)
+          +    Surface(onClick = onClick, color = Color.White.copy(alpha = if (selected) .12f else .05f), shape = shape,
+          +        border = BorderStroke(1.dp, Color.White.copy(alpha = if (selected) .22f else .09f)), modifier = Modifier.fillMaxWidth()) {
+          +        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+          +            Column(Modifier.weight(1f)) {
+          +                Text(title, color = TextMain, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+          +                Text(subtitle, color = TextMuted, fontSize = 11.sp)
+          +            }
+          +            if (selected) Icon(Icons.Default.Check, "Seçili", tint = TextMain, modifier = Modifier.size(18.dp))
+          +            else if (!ready) Icon(Icons.Default.Lock, "Bağlantı gerekli", tint = TextMuted, modifier = Modifier.size(16.dp))
+          +        }
+          +    }
+          +}
+          --- /dev/null
+          +++ b/android/app/src/test/java/com/apex/app/TestModelSelectorTest.kt
+          @@ -0,0 +1,18 @@
+          +package com.apex.app
+          +
+          +import org.junit.Assert.*
+          +import org.junit.Test
+          +
+          +class TestModelSelectorTest {
+          +    @Test fun `normal model labels never imply configuration`() {
+          +        val groq = PlayProvider("groq", "Groq", true, "fixture-groq")
+          +        val suppliedPrivate = PlayProvider("kimi", "Private", true, "secret-fixture")
+          +        val list = testProviderCatalog(listOf(groq, suppliedPrivate))
+          +        assertEquals(listOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember", "groq"), list.map { it.id })
+          +        assertEquals(listOf("groq"), list.filter { it.configured }.map { it.id })
+          +        assertEquals(groq, selectReadyProvider(list, "auto"))
+          +        assertEquals(groq, selectReadyProvider(list, "groq"))
+          +        assertNull(selectReadyProvider(list, "kimi"))
+          +        assertNull(selectReadyProvider(testProviderCatalog(emptyList()), "auto"))
+          +    }
+          +}
+          PATCH_model617
+          echo "3b43d02c164369f783786b1543be0c224f95385bea7932d07df3bf921e596681  $RUNNER_TEMP/model617.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/model617.patch"
+          git apply "$RUNNER_TEMP/model617.patch"
+          cat > "$RUNNER_TEMP/owner-ui.patch" <<'PATCH_owner_ui'
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -59,6 +59,8 @@
+           import java.util.Locale
+           import java.util.UUID
+           
+          +private class OwnerGatewayUnavailable:Exception()
+          +
+           internal enum class PlayGoogleLoginIssue { CANCELLED, PROVIDER, SERVER, NETWORK }
+           
+           /** No raw OAuth exception, token, email or private account information is displayed. */
+          @@ -81,6 +83,9 @@
+               var error by remember { mutableStateOf<String?>(null) }
+               var googleHelp by remember { mutableStateOf(false) }
+               val testPackage = activity.packageName == APEX_TEST_PACKAGE
+          +    val ownerApi=remember(testPackage) { OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST) }
+          +    val ownerEnabled=ownerApi!=null&&OwnerTestBuild.SUBJECT_MARKER.matches(Regex("[a-f0-9]{64}"))
+          +    var ownerSession by remember { mutableStateOf<OwnerTestSession?>(null) }
+               fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
+                   error = playGoogleLoginFailureText(issue, testPackage)
+                   googleHelp = testPackage && (issue == PlayGoogleLoginIssue.CANCELLED || issue == PlayGoogleLoginIssue.PROVIDER)
+          @@ -102,9 +107,34 @@
+                   ReviewVoiceScope.bind(value)
+                   session = value
+               }
+          +    suspend fun acceptOwner(value:OwnerTestSession) {
+          +        val api=checkNotNull(ownerApi);api.models(value)
+          +        if(!withContext(Dispatchers.IO){OwnerSessionStore.save(activity,value)}){runCatching{api.logout(value)};throw IllegalStateException("Özel oturum kaydedilemedi.")}
+          +        withContext(Dispatchers.IO){PlaySessionStore.clear(activity)}
+          +        ReviewVoiceScope.clear();session=null;ownerSession=value
+          +    }
+          +    suspend fun unifiedGoogleLogin() {
+          +        if(!ownerEnabled){accept(PlayAccountApi.signIn(activity));return}
+          +        val api=checkNotNull(ownerApi)
+          +        val ownerNonce=try{api.challenge()}catch(e:CancellationException){throw e}catch(_:Exception){null}
+          +        val nonce=ownerNonce?:PlayAccountApi.signInChallenge()
+          +        val token=PlayAccountApi.googleTokenForNonce(activity,nonce)
+          +        when(selectOwnerRoute(unverifiedGoogleSubjectForRouting(token),OwnerTestBuild.SUBJECT_MARKER,ownerNonce!=null)){
+          +            OwnerLoginRoute.OWNER -> try{acceptOwner(api.exchangeGoogleToken(token))}catch(e:CancellationException){throw e}catch(_:Exception){throw OwnerGatewayUnavailable()}
+          +            OwnerLoginRoute.MEMBER -> accept(PlayAccountApi.signInWithGoogleToken(token))
+          +            OwnerLoginRoute.OWNER_UNAVAILABLE -> throw OwnerGatewayUnavailable()
+          +        }
+          +    }
+               LaunchedEffect(Unit) {
+                   if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try {
+          +            if(ownerEnabled){
+          +                val savedOwner=withContext(Dispatchers.IO){OwnerSessionStore.load(activity)}
+          +                if(savedOwner!=null){try{acceptOwner(savedOwner);return@LaunchedEffect}catch(e:CancellationException){throw e}catch(_:Exception){withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};error="Kişisel APEX oturumu doğrulanamadı. Google ile tekrar giriş yap.";return@LaunchedEffect}}
+          +                // One-time Test-only migration: old member token lacks owner routing evidence.
+          +                val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)==OwnerTestBuild.SUBJECT_MARKER;if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker",OwnerTestBuild.SUBJECT_MARKER).commit()};done}
+          +                if(!migrated){error="Yeni Test hesap sistemi hazır. Google ile yeniden giriş yap.";return@LaunchedEffect}
+          +            }
+                       val saved = withContext(Dispatchers.IO) {
+                           activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
+                               .edit().remove("device_token").remove("device_id").commit()
+          @@ -161,9 +191,14 @@
+               fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
+               fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
+           
+          +    fun closeOwnerSession(){val old=ownerSession?:return;ownerSession=null;busy=true;error=null;ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+          +        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};ownerApi?.logout(old)}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
+          +    }
+               MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
+          +        val currentOwner=ownerSession
+                   val current = session
+          -        if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
+          +        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){OwnerTestHome(activity,ownerApi,currentOwner,::closeOwnerSession)}
+          +        else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
+                   else {
+                       if (reviewDialog) AlertDialog(
+                           onDismissRequest = { if (!busy) { reviewDialog = false; reviewCode = "" } },
+          @@ -194,8 +229,9 @@
+                                   PlayDrawerIconRow(Icons.Outlined.Person, "Giriş yap", enabled = !busy && PlayAccountApi.configured) {
+                                       busy = true; error = null; googleHelp = false
+                                       scope.launch {
+          -                                try { drawer.close(); accept(PlayAccountApi.signIn(activity)) }
+          +                                try { drawer.close(); unifiedGoogleLogin() }
+                                           catch (e: CancellationException) { throw e }
+          +                                catch (_: OwnerGatewayUnavailable) { error="Kişisel model bağlantısı şu anda kullanılamıyor. Groq hesabına geçilmedi; tekrar dene." }
+                                           catch (_: GetCredentialCancellationException) { showGoogleFailure(PlayGoogleLoginIssue.CANCELLED) }
+                                           catch (e: PlayHttpError) { showGoogleFailure(if (e.status == 401 || e.status == 403) PlayGoogleLoginIssue.SERVER else PlayGoogleLoginIssue.NETWORK) }
+                                           catch (_: androidx.credentials.exceptions.GetCredentialException) { showGoogleFailure(PlayGoogleLoginIssue.PROVIDER) }
+          @@ -410,7 +446,7 @@
+               var settingsPrivacy by remember { mutableStateOf(false) }
+               var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
+               var configure by remember { mutableStateOf(false) }
+          -    val testModels = activity.packageName == APEX_TEST_PACKAGE && !session.review
+          +    val testModels = false // Owner model names are rendered only after verified owner gateway sign-in
+               var chooseModel by remember { mutableStateOf(false) }
+               var chosen by remember(session.token) { mutableStateOf<String?>(if (testModels) "auto" else null) }
+               val listedProviders = if (testModels) testProviderCatalog(providers) else providers
+          --- a/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          @@ -151,7 +151,12 @@
+                   val challenge = JSONObject()
+                   if (purpose != null) challenge.put("purpose", purpose)
+                   val nonce = call("POST", "/play/auth/challenge", session?.token, challenge).getString("nonce")
+          -        require(nonce.isNotBlank())
+          +        return googleTokenForNonce(activity, nonce)
+          +    }
+          +
+          +    suspend fun signInChallenge(): String = call("POST", "/play/auth/challenge", body=JSONObject()).getString("nonce")
+          +    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {
+          +        require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+                   val option = GetSignInWithGoogleOption.Builder(BuildConfig.PLAY_GOOGLE_CLIENT_ID).setNonce(nonce).build()
+                   val credential = CredentialManager.create(activity).getCredential(
+                       context = activity, request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+          @@ -163,7 +168,10 @@
+               }
+           
+               suspend fun signIn(activity: Activity): PlaySession {
+          -        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", googleIdToken(activity)))
+          +        return signInWithGoogleToken(googleIdToken(activity))
+          +    }
+          +    suspend fun signInWithGoogleToken(idToken:String):PlaySession {
+          +        val data = call("POST", "/play/auth/google", body = JSONObject().put("idToken", idToken))
+                   return parseSession(data, expectReview = false)
+               }
+           
+          --- /dev/null
+          +++ b/android/app/src/main/java/com/apex/app/OwnerTestApi.kt
+          @@ -0,0 +1,77 @@
+          +package com.apex.app
+          +
+          +import kotlinx.coroutines.Dispatchers
+          +import kotlinx.coroutines.withContext
+          +import okhttp3.HttpUrl
+          +import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+          +import okhttp3.MediaType.Companion.toMediaType
+          +import okhttp3.OkHttpClient
+          +import okhttp3.Request
+          +import okhttp3.RequestBody.Companion.toRequestBody
+          +import org.json.JSONObject
+          +import java.io.IOException
+          +import java.util.Base64
+          +import java.util.concurrent.TimeUnit
+          +
+          +/** A separately reviewed origin must be pinned at build time. Never accepts the Play or personal URL from UI. */
+          +internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: String): HttpUrl? =
+          +    if (packageName != "com.fatihkoc.apexassistant.test" || pinnedHost.isBlank()) null else
+          +        raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == pinnedHost && it.port == 443 &&
+          +            it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }
+          +
+          +internal data class OwnerTestSession(val token: String, val expiresAt: Long) {
+          +    fun active(now: Long = System.currentTimeMillis()) = token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}")) && expiresAt > now
+          +}
+          +internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {
+          +    require(id.matches(Regex("task_[A-Za-z0-9_-]{43}")))
+          +    return "/owner-test/tasks/$id" + if (cancel) "/cancel" else ""
+          +}
+          +internal val ownerTestModelIds = setOf("kimi", "amazon_ergo", "openai", "deepseek_v41", "muse_ember")
+          +internal data class OwnerMediaOutput(val mime:String,val bytes:ByteArray)
+          +internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
+          +    companion object {
+          +        fun create(packageName: String, pinnedOrigin: String, pinnedHost: String): OwnerTestApi? =
+          +            ownerTestOrigin(packageName,pinnedOrigin,pinnedHost)?.let { OwnerTestApi(it) }
+          +    }
+          +    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+          +        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(125, TimeUnit.SECONDS).callTimeout(135, TimeUnit.SECONDS).build()
+          +    private val jsonType = "application/json".toMediaType()
+          +    private suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+          +        check(session == null || session.active())
+          +        val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
+          +        val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
+          +            .method(method, body?.toString()?.toRequestBody(jsonType)).build()
+          +        http.newCall(request).execute().use { response ->
+          +            if (!response.isSuccessful) throw IOException("Özel Test isteği tamamlanamadı (${response.code}).")
+          +            JSONObject(response.body?.string().orEmpty())
+          +        }
+          +    }
+          +    suspend fun challenge(): String = call("POST", "/owner-test/challenge", body=JSONObject()).getString("nonce").also {
+          +        require(it.matches(Regex("[A-Za-z0-9_-]{43}")))
+          +    }
+          +    suspend fun exchangeGoogleToken(token: String): OwnerTestSession {
+          +        val reply = call("POST", "/owner-test/login", body=JSONObject().put("idToken",token))
+          +        val ttl = reply.getLong("expiresIn"); require(ttl in 1..1800)
+          +        return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000).also { require(it.active()) }
+          +    }
+          +    suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
+          +    suspend fun models(session: OwnerTestSession) = configuration(session).getJSONArray("providers")
+          +    suspend fun media(session:OwnerTestSession,kind:String,prompt:String,approvedPaid:Boolean):OwnerMediaOutput {
+          +        require(approvedPaid&&kind in setOf("image","speech","music")&&prompt.isNotBlank()&&prompt.length<=if(kind=="speech")1000 else 1500)
+          +        val reply=call("POST","/owner-test/media",session,JSONObject().put("kind",kind).put("prompt",prompt).put("approvePaid",true)); val mime=reply.getString("mime");val encoded=reply.getString("data");require(encoded.length<=2_800_000)
+          +        val bytes=Base64.getDecoder().decode(encoded);require(bytes.size in 16..2_097_152)
+          +        require(if(kind=="image")mime=="image/jpeg"&&bytes[0].toInt() and 255==255&&bytes[1].toInt() and 255==216 else mime=="audio/mpeg")
+          +        return OwnerMediaOutput(mime,bytes)
+          +    }
+          +    suspend fun chat(session: OwnerTestSession, provider: String, prompt: String, approvedPaid: Boolean): String {
+          +        require(provider in ownerTestModelIds && prompt.isNotBlank() && prompt.length<=4000)
+          +        return call("POST","/owner-test/chat",session,JSONObject().put("provider",provider).put("prompt",prompt).put("approvePaid",approvedPaid)).getString("text")
+          +    }
+          +    suspend fun startTask(session: OwnerTestSession,prompt:String,approvedPaid:Boolean): String {
+          +        require(approvedPaid && prompt.isNotBlank() && prompt.length<=4000)
+          +        return call("POST","/owner-test/tasks",session,JSONObject().put("prompt",prompt).put("approvePaid",true)).getString("id").also { ownerTestTaskPath(it) }
+          +    }
+          +    suspend fun task(session:OwnerTestSession,id:String)=call("GET",ownerTestTaskPath(id),session)
+          +    suspend fun cancelTask(session:OwnerTestSession,id:String){call("POST",ownerTestTaskPath(id,true),session,JSONObject())}
+          +    suspend fun logout(session:OwnerTestSession){try { call("POST","/owner-test/logout",session,JSONObject()) } finally { http.dispatcher.cancelAll() }}
+          +}
+          --- /dev/null
+          +++ b/android/app/src/main/java/com/apex/app/OwnerLoginRouting.kt
+          @@ -0,0 +1,26 @@
+          +package com.apex.app
+          +
+          +import java.security.MessageDigest
+          +import java.util.Base64
+          +import org.json.JSONObject
+          +
+          +// Immutable per-owner subject hash is a routing hint only. Server independently verifies OAuth claims.
+          +internal enum class OwnerLoginRoute { OWNER, MEMBER, OWNER_UNAVAILABLE }
+          +internal fun ownerSubjectMarker(subject: String): String = MessageDigest.getInstance("SHA-256")
+          +    .digest(("apex-owner-routing-v1:" + subject).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+          +internal fun selectOwnerRoute(subject: String?, marker: String, gatewayChallenge: Boolean): OwnerLoginRoute {
+          +    if(subject.isNullOrBlank() || !marker.matches(Regex("[a-f0-9]{64}")) || ownerSubjectMarker(subject) != marker) return OwnerLoginRoute.MEMBER
+          +    return if(gatewayChallenge) OwnerLoginRoute.OWNER else OwnerLoginRoute.OWNER_UNAVAILABLE
+          +}
+          +internal fun unverifiedGoogleSubjectForRouting(token: String): String? = runCatching {
+          +    val parts=token.split('.'); require(parts.size==3 && parts[1].length<=12000)
+          +    JSONObject(String(Base64.getUrlDecoder().decode(parts[1]),Charsets.UTF_8)).optString("sub").takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,255}")) }
+          +}.getOrNull()
+          +
+          +// These are populated in the private Test build after trusted owner subject enrollment.
+          +// Production/Play builds stay blank; no owner host or marker shipped by default.
+          +internal object OwnerTestBuild {
+          +    const val ORIGIN = ""
+          +    const val HOST = ""
+          +    const val SUBJECT_MARKER = ""
+          +}
+          --- /dev/null
+          +++ b/android/app/src/main/java/com/apex/app/OwnerSessionStore.kt
+          @@ -0,0 +1,41 @@
+          +package com.apex.app
+          +
+          +import android.content.Context
+          +import android.security.keystore.KeyGenParameterSpec
+          +import android.security.keystore.KeyProperties
+          +import android.util.Base64
+          +import java.security.KeyStore
+          +import javax.crypto.Cipher
+          +import javax.crypto.KeyGenerator
+          +import javax.crypto.SecretKey
+          +import javax.crypto.spec.GCMParameterSpec
+          +import org.json.JSONObject
+          +
+          +internal object OwnerSessionStore {
+          +    private const val alias="apex.owner.test.session.v1"
+          +    private const val prefs="apex_owner_test_session"
+          +    private fun key(create:Boolean):SecretKey? {
+          +        val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+          +        (store.getKey(alias,null) as? SecretKey)?.let { return it }
+          +        if(!create)return null
+          +        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply {
+          +            init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+          +                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+          +        }.generateKey()
+          +    }
+          +    @Synchronized fun save(context:Context,s:OwnerTestSession):Boolean=runCatching {
+          +        require(context.packageName=="com.fatihkoc.apexassistant.test" && s.active())
+          +        val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));require(c.iv.size==12)
+          +        val raw=JSONObject().put("token",s.token).put("expiresAt",s.expiresAt).toString().toByteArray(Charsets.UTF_8)
+          +        context.getSharedPreferences(prefs,Context.MODE_PRIVATE).edit().putString("v1",Base64.encodeToString(c.iv+c.doFinal(raw),Base64.NO_WRAP)).commit()
+          +    }.getOrDefault(false)
+          +    @Synchronized fun load(context:Context):OwnerTestSession? {
+          +        if(context.packageName!="com.fatihkoc.apexassistant.test")return null
+          +        val saved=context.getSharedPreferences(prefs,Context.MODE_PRIVATE).getString("v1",null)?:return null
+          +        return runCatching { val b=Base64.decode(saved,Base64.NO_WRAP);require(b.size>28);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,b,0,12));val j=JSONObject(String(c.doFinal(b,12,b.size-12),Charsets.UTF_8));OwnerTestSession(j.getString("token"),j.getLong("expiresAt")).takeIf { it.active() } }.getOrNull().also { if(it==null)clear(context) }
+          +    }
+          +    @Synchronized fun clear(context:Context) {
+          +        runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(alias)}}
+          +        context.getSharedPreferences(prefs,Context.MODE_PRIVATE).edit().clear().commit()
+          +    }
+          +}
+          --- /dev/null
+          +++ b/android/app/src/main/java/com/apex/app/OwnerTestHome.kt
+          @@ -0,0 +1,131 @@
+          +package com.apex.app
+          +
+          +import android.graphics.BitmapFactory
+          +import android.media.MediaPlayer
+          +import androidx.activity.compose.rememberLauncherForActivityResult
+          +import androidx.activity.result.contract.ActivityResultContracts
+          +import androidx.compose.foundation.Image
+          +import androidx.compose.ui.graphics.asImageBitmap
+          +import java.io.File
+          +import kotlinx.coroutines.Dispatchers
+          +import kotlinx.coroutines.withContext
+          +import androidx.activity.ComponentActivity
+          +import androidx.compose.foundation.background
+          +import androidx.compose.foundation.clickable
+          +import androidx.compose.foundation.layout.*
+          +import androidx.compose.foundation.lazy.LazyColumn
+          +import androidx.compose.foundation.lazy.items
+          +import androidx.compose.foundation.shape.RoundedCornerShape
+          +import androidx.compose.material.icons.Icons
+          +import androidx.compose.material.icons.filled.*
+          +import androidx.compose.material3.*
+          +import androidx.compose.runtime.*
+          +import androidx.compose.ui.Modifier
+          +import androidx.compose.ui.Alignment
+          +import androidx.compose.ui.graphics.Color
+          +import androidx.compose.ui.unit.dp
+          +import androidx.compose.ui.unit.sp
+          +import kotlinx.coroutines.CancellationException
+          +import kotlinx.coroutines.delay
+          +import kotlinx.coroutines.launch
+          +
+          +private data class OwnerModel(val id:String,val title:String,val model:String,val ready:Boolean,val free:Boolean)
+          +private val ownerTitles=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1","muse_ember" to "Muse Ember 1.1")
+          +private data class OwnerTurn(val label:String,val text:String)
+          +private enum class OwnerSendMode { CHAT, TASK }
+          +
+          +@Composable internal fun OwnerTestHome(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onLogout:()->Unit) {
+          +    val scope=rememberCoroutineScope(); val drawer=rememberDrawerState(DrawerValue.Closed)
+          +    var models by remember(session.token){mutableStateOf(emptyList<OwnerModel>())}
+          +    var turns by remember(session.token){mutableStateOf(emptyList<OwnerTurn>())}
+          +    var input by remember(session.token){mutableStateOf("")}; var chosen by remember(session.token){mutableStateOf("auto")}
+          +    var taskId by remember(session.token){mutableStateOf<String?>(null)};var taskStatus by remember(session.token){mutableStateOf("")}
+          +    var taskSteps by remember(session.token){mutableStateOf(emptyList<OwnerTurn>())}; var busy by remember{mutableStateOf(false)}
+          +    var error by remember{mutableStateOf<String?>(null)};var picker by remember{mutableStateOf(false)};var creative by remember{mutableStateOf(false)}
+          +    var mediaReady by remember(session.token){mutableStateOf(emptySet<String>())}
+          +    var mediaKind by remember{mutableStateOf<String?>(null)};var mediaPrompt by remember{mutableStateOf("")}
+          +    var mediaResult by remember(session.token){mutableStateOf<OwnerMediaOutput?>(null)}
+          +    var mediaPlayer by remember{mutableStateOf<MediaPlayer?>(null)};var mediaFile by remember{mutableStateOf<File?>(null)}
+          +    fun stopMedia(){runCatching{mediaPlayer?.release()};mediaPlayer=null;mediaFile?.delete();mediaFile=null}
+          +    val saveImage=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")){uri->val bytes=mediaResult?.takeIf{it.mime=="image/jpeg"}?.bytes;if(uri!=null&&bytes!=null)scope.launch{withContext(Dispatchers.IO){runCatching{activity.contentResolver.openOutputStream(uri)?.use{it.write(bytes)}}};}}
+          +    val saveAudio=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mpeg")){uri->val bytes=mediaResult?.takeIf{it.mime=="audio/mpeg"}?.bytes;if(uri!=null&&bytes!=null)scope.launch{withContext(Dispatchers.IO){runCatching{activity.contentResolver.openOutputStream(uri)?.use{it.write(bytes)}}};}}
+          +    var approve by remember{mutableStateOf<OwnerSendMode?>(null)};var confirmLogout by remember{mutableStateOf(false)}
+          +    val active=if(chosen=="auto")models.firstOrNull{it.free&&it.ready}else models.firstOrNull{it.id==chosen&&it.ready}
+          +    suspend fun refresh(){
+          +        val status=api.configuration(session);val rows=status.getJSONArray("providers");val media=status.optJSONArray("creative");mediaReady=if(media==null)emptySet()else(0 until media.length()).map{media.getJSONObject(it)}.filter{it.optBoolean("ready")}.map{it.optString("id")}.toSet();val mapped=(0 until rows.length()).map{rows.getJSONObject(it)}.associateBy{it.optString("id")}
+          +        models=ownerTitles.map { (id,label)->val r=mapped[id];OwnerModel(id,label,r?.optString("model").orEmpty(),r?.optBoolean("configured")==true,r?.optBoolean("free")==true) }
+          +        if(chosen!="auto"&&models.none{it.id==chosen&&it.ready})chosen="auto"
+          +    }
+          +    LaunchedEffect(session.token){try{refresh()}catch(e:CancellationException){throw e}catch(_:Exception){error="Kişisel model bağlantısı doğrulanamadı. Yeniden giriş yap veya tekrar dene."}}
+          +    fun send(mode:OwnerSendMode,paid:Boolean){
+          +        val prompt=input.trim();if(prompt.isEmpty()||busy||taskId!=null)return
+          +        val model=active
+          +        if(mode==OwnerSendMode.CHAT&&model==null){error="Hazır ücretsiz model yok. Model seçerek devam et.";return}
+          +        if(mode==OwnerSendMode.TASK&&models.none{it.id=="kimi"&&it.ready}){error="Kimi bağlantısı henüz hazır değil.";return}
+          +        if(mode==OwnerSendMode.TASK&&!paid || mode==OwnerSendMode.CHAT&&model?.free!=true&&!paid){approve=mode;return}
+          +        input="";busy=true;error=null;turns=turns+OwnerTurn("Sen",prompt)
+          +        scope.launch{try{
+          +            if(mode==OwnerSendMode.CHAT)turns=turns+OwnerTurn(model!!.title,api.chat(session,model.id,prompt,paid))
+          +            else { taskId=api.startTask(session,prompt,paid);taskStatus="Kimi plan hazırlıyor";taskSteps=emptyList() }
+          +        }catch(e:CancellationException){throw e}catch(_:Exception){error="İstek tamamlanamadı. Model bağlantısı, kota ve oturumu kontrol et.";input=prompt}finally{busy=false}}
+          +    }
+          +    LaunchedEffect(taskId){val id=taskId?:return@LaunchedEffect;repeat(180){
+          +        try{val task=api.task(session,id);val status=task.optString("status");val arr=task.optJSONArray("steps");taskSteps=if(arr==null)emptyList()else (0 until arr.length()).map{arr.getJSONObject(it).let{r->OwnerTurn(ownerTitles[r.optString("provider")]?:"Uzman",r.optString("text"))}}
+          +            taskStatus=when(status){"running"->"Uzmanlar çalışıyor";"completed"->"Tamamlandı";"cancelled"->"İptal edildi";"interrupted"->"Kesildi";else->"Tamamlanamadı"}
+          +            if(status!="running"){turns=turns+taskSteps;task.optString("result").takeIf{it.isNotBlank()}?.let{turns=turns+OwnerTurn("Kimi · Sonuç",it)};taskId=null;return@LaunchedEffect}
+          +        }catch(e:CancellationException){throw e}catch(_:Exception){error="Görev durumu alınamadı. Yeniden denenecek."};delay(2000)
+          +    };error="Görev sürüyor; sunucu durumunu yenile."}
+          +    DisposableEffect(session.token){onDispose{stopMedia()}}
+          +    ModalNavigationDrawer(drawerState=drawer,scrimColor=Color.Black.copy(alpha=.55f),drawerContent={
+          +        ModalDrawerSheet(drawerContainerColor=Color(0xff17191c),drawerShape=RoundedCornerShape(0.dp),modifier=Modifier.fillMaxWidth(.8f)){
+          +            Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding().padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+          +                Text("APEX",fontSize=28.sp,color=TextMain)
+          +                TextButton(onClick={if(!busy&&taskId==null){turns=emptyList();input=""};scope.launch{drawer.close()}}){Icon(Icons.Default.Edit,null);Spacer(Modifier.width(8.dp));Text("Yeni sohbet")}
+          +                TextButton(onClick={picker=true;scope.launch{drawer.close()}}){Icon(Icons.Default.Tune,null);Spacer(Modifier.width(8.dp));Text("Yapay zekâ sağlayıcıları")}
+          +                TextButton(onClick={creative=true;scope.launch{drawer.close()}}){Icon(Icons.Default.Add,null);Spacer(Modifier.width(8.dp));Text("Üretim araçları")}
+          +                Spacer(Modifier.weight(1f));Text("Kişisel APEX Test",color=TextMuted);TextButton(onClick={confirmLogout=true}){Text("Çıkış yap")}
+          +            }
+          +        }
+          +    }){
+          +        Column(Modifier.fillMaxSize().background(Color(0xff0b0d10)).statusBarsPadding().navigationBarsPadding()){
+          +            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
+          +                IconButton(onClick={scope.launch{drawer.open()}}){Icon(Icons.Default.Menu,"Menü",tint=TextMain)}
+          +                Row(Modifier.clickable{picker=true}.weight(1f),verticalAlignment=Alignment.CenterVertically){Text("APEX",color=TextMain,fontSize=19.sp);Text("  "+(if(chosen=="auto")"Otomatik"else active?.title?:"Model seç"),color=TextMuted,fontSize=16.sp);Icon(Icons.Default.KeyboardArrowDown,"Model seç",tint=TextMuted)}
+          +                IconButton(onClick={creative=true}){Icon(Icons.Default.Add,"Üretim araçları",tint=TextMain)}
+          +            }
+          +            if(turns.isEmpty()&&taskId==null)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("Nasıl yardımcı olabilirim?",fontSize=22.sp,color=TextMain)}
+          +            else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+          +                items(turns+taskSteps){turn->Column{Text(turn.label,color=TextMuted,fontSize=12.sp);Text(turn.text,color=TextMain,fontSize=15.sp)}}
+          +                if(taskId!=null)item{Row(verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text(taskStatus);TextButton(onClick={val id=taskId?:return@TextButton;scope.launch{runCatching{api.cancelTask(session,id)};taskStatus="İptal istendi"}}){Text("Durdur")}}}
+          +            }
+          +            error?.let{Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(horizontal=16.dp))}
+          +            Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+          +                OutlinedTextField(input,{input=it.take(4000)},modifier=Modifier.weight(1f),enabled=!busy&&taskId==null,placeholder={Text("Emret...")},shape=RoundedCornerShape(22.dp),maxLines=5)
+          +                IconButton(onClick={send(OwnerSendMode.CHAT,false)},enabled=input.isNotBlank()&&!busy&&taskId==null){Icon(Icons.Default.ArrowUpward,"Gönder",tint=TextMain)}
+          +            }
+          +            TextButton(onClick={send(OwnerSendMode.TASK,false)},enabled=input.isNotBlank()&&!busy&&taskId==null,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Kimi ile görev yürüt")}
+          +        }
+          +    }
+          +    if(picker)AlertDialog(onDismissRequest={picker=false},title={Text("Model seç")},text={Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+          +        TextButton(onClick={chosen="auto";picker=false}){Text("Otomatik · yalnız ücretsiz hazır model")}
+          +        ownerTitles.forEach{(id,title)->val model=models.firstOrNull{it.id==id};Row(Modifier.fillMaxWidth().clickable(enabled=model?.ready==true){chosen=id;picker=false}.padding(8.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(title);Text(if(model?.ready==true)model.model+(if(model.free)" · ücretsiz"else " · ücretli olabilir")else "Bağlantı gerekli",color=TextMuted,fontSize=11.sp)};if(chosen==id)Icon(Icons.Default.Check,"Seçili")}}
+          +        TextButton(onClick={scope.launch{runCatching{refresh()}.onFailure{error="Modeller alınamadı."}}}){Text("Yenile")}
+          +    }},confirmButton={TextButton(onClick={picker=false}){Text("Kapat")}})
+          +    if(creative)AlertDialog(onDismissRequest={creative=false},title={Text("Üretim araçları")},text={Column{
+          +        TextButton(onClick={input="Bir şiir yaz: ";creative=false}){Text("Şiir yaz")}
+          +        TextButton(onClick={input="Bir şarkı sözü yaz: ";creative=false}){Text("Şarkı sözü")}
+          +        linkedMapOf("image" to "Görsel oluştur","speech" to "Seslendir (AI ses)","music" to "Şarkı oluştur (30 sn)","video" to "Video oluştur","dubbing" to "Dublaj").forEach{(id,label)->
+          +            if(id in mediaReady)TextButton(onClick={creative=false;mediaKind=id;mediaPrompt=""}){Text(label)}else Text("$label · Test bağlantısı gerekli",color=TextMuted,modifier=Modifier.padding(vertical=7.dp))
+          +        }
+          +    }},confirmButton={TextButton(onClick={creative=false}){Text("Kapat")}})
+          +    mediaKind?.let{kind->AlertDialog(onDismissRequest={if(!busy)mediaKind=null},title={Text(when(kind){"image"->"Görsel oluştur";"speech"->"AI seslendir";else->"Şarkı oluştur (30 sn)"})},text={Column{OutlinedTextField(mediaPrompt,{mediaPrompt=it.take(if(kind=="speech")1000 else 1500)},label={Text("İstek")},maxLines=6);Text("Bu tek üretim sağlayıcı hesabında ücret oluşturabilir. Onaylarsan içerik ilgili sağlayıcıya gönderilir.",color=TextMuted)}} ,confirmButton={TextButton(enabled=mediaPrompt.isNotBlank()&&!busy,onClick={val prompt=mediaPrompt;mediaKind=null;busy=true;error=null;stopMedia();mediaResult=null;scope.launch{try{mediaResult=api.media(session,kind,prompt,true)}catch(e:CancellationException){throw e}catch(_:Exception){error="Medya oluşturulamadı. Sağlayıcı bağlantısını ve kotayı kontrol et."}finally{busy=false}}}){Text("Onayla ve oluştur")}},dismissButton={TextButton(onClick={mediaKind=null}){Text("Vazgeç")}})}
+          +    mediaResult?.let{result->AlertDialog(onDismissRequest={stopMedia();mediaResult=null},title={Text("Üretilen içerik")},text={Column{
+          +        if(result.mime=="image/jpeg"){
+          +            val bitmap=remember(result){runCatching{val options=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(result.bytes,0,result.bytes.size,options);require(options.outWidth in 1..2048&&options.outHeight in 1..2048);BitmapFactory.decodeByteArray(result.bytes,0,result.bytes.size)}.getOrNull()}
+          +            if(bitmap!=null)Image(bitmap.asImageBitmap(),"Üretilen görsel",modifier=Modifier.fillMaxWidth())else Text("Görsel önizlemesi açılamadı.")
+          +        }else{Text("Yapay zekâ tarafından üretilen ses.");TextButton(onClick={stopMedia();runCatching{val f=File.createTempFile("apex-owner-audio-",".mp3",activity.cacheDir);f.writeBytes(result.bytes);mediaFile=f;mediaPlayer=MediaPlayer().apply{setDataSource(f.absolutePath);prepare();start()}}.onFailure{stopMedia();error="Ses oynatılamadı."}}){Text("Oynat")};TextButton(onClick={stopMedia()}){Text("Durdur")}}
+          +        TextButton(onClick={if(result.mime=="image/jpeg")saveImage.launch("APEX-Test.jpg")else saveAudio.launch("APEX-Test.mp3")}){Text("Dosyayı kaydet")}
+          +    }},confirmButton={TextButton(onClick={stopMedia();mediaResult=null}){Text("Kapat")}})}
+          +    approve?.let{mode->AlertDialog(onDismissRequest={approve=null},title={Text("Ücretli model kullanımı")},text={Text(if(mode==OwnerSendMode.TASK)"Kimi plan oluşturacak, en fazla dört uzman modele görev verecek ve sonucu birleştirecek. Sağlayıcı hesabında ücret oluşabilir. Bu tek görev için izin veriyor musun?"else "Seçilen model hesabında ücret oluşabilir. Yalnız bu isteği onaylıyor musun?")},confirmButton={TextButton(onClick={approve=null;send(mode,true)}){Text("Onayla")}},dismissButton={TextButton(onClick={approve=null}){Text("Vazgeç")}})}
+          +    if(confirmLogout)AlertDialog(onDismissRequest={confirmLogout=false},title={Text("Çıkış yap?")},text={Text("Bu cihazdaki sohbet görünümü ve oturum temizlenir. Sunucuya bağlı model ayarların korunur.")},confirmButton={TextButton(onClick={confirmLogout=false;onLogout()}){Text("Çıkış yap")}},dismissButton={TextButton(onClick={confirmLogout=false}){Text("Vazgeç")}})
+          +}
+          --- /dev/null
+          +++ b/android/app/src/test/java/com/apex/app/OwnerLoginRoutingTest.kt
+          @@ -0,0 +1,13 @@
+          +package com.apex.app
+          +import org.junit.Assert.*
+          +import org.junit.Test
+          +class OwnerLoginRoutingTest {
+          + @Test fun markerOnlyRoutesMatchingSubjectAndOutageNeverDowngrades(){
+          +   val marker=ownerSubjectMarker("synthetic-owner")
+          +   assertEquals(OwnerLoginRoute.OWNER,selectOwnerRoute("synthetic-owner",marker,true))
+          +   assertEquals(OwnerLoginRoute.OWNER_UNAVAILABLE,selectOwnerRoute("synthetic-owner",marker,false))
+          +   assertEquals(OwnerLoginRoute.MEMBER,selectOwnerRoute("other-google-account",marker,true))
+          +   assertEquals(OwnerLoginRoute.MEMBER,selectOwnerRoute(null,marker,true))
+          +   assertEquals(OwnerLoginRoute.MEMBER,selectOwnerRoute("synthetic-owner","",true))
+          + }
+          +}
+          PATCH_owner_ui
+          echo "a6a066102aa5c17fcbfdee2624601ca6ebf6e3d4dc1eb804500735ef710cad44  $RUNNER_TEMP/owner-ui.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/owner-ui.patch"
+          git apply "$RUNNER_TEMP/owner-ui.patch"
+          git diff --check
+          python3 - <<'TEST_PACKAGE'
+          from pathlib import Path
+          p=Path('android/app/build.gradle.kts');s=p.read_text();old='applicationId = "com.fatihkoc.apexassistant"';assert s.count(old)==1;p.write_text(s.replace(old,'applicationId = "com.fatihkoc.apexassistant.test"'))
+          TEST_PACKAGE
+      - name: Inject disposable fixture identity and x86 ABI only
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import hashlib
+          p=Path('android/app/build.gradle.kts'); s=p.read_text(); old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")'; assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))
+          p=Path('android/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text();s=s.replace('const val ORIGIN = ""','const val ORIGIN = "https://apex-fixture.test"').replace('const val HOST = ""','const val HOST = "apex-fixture.test"').replace('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "'+hashlib.sha256(b'apex-owner-routing-v1:synthetic-owner').hexdigest()+'"');p.write_text(s)
+          p=Path('android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt');s=p.read_text();needle='    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {';a=s.index(needle);b=s.index('    suspend fun signIn(activity: Activity)',a);s=s[:a]+needle+"""
+                  val fixturePrefs=activity.getSharedPreferences("fixture_only_identity", android.content.Context.MODE_PRIVATE)
+                  val count=fixturePrefs.getInt("count",0);fixturePrefs.edit().putInt("count",count+1).commit()
+                  val sub=if(count==0)"synthetic-owner"else "synthetic-member"
+                  val payload=JSONObject().put("sub",sub).put("nonce",nonce).toString()
+                  return "fixture."+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(Charsets.UTF_8))+".synthetic"
+              }
+
+          """+s[b:];p.write_text(s)
+          PYTHON
+      - name: Fetch pinned wake model and build separate unsigned fixture candidate
+        working-directory: android
+        shell: bash
+        env:
+          APEX_PLAY_VERSION_CODE: '617'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-fixture.test
+          APEX_PLAY_GOOGLE_CLIENT_ID: 1234567890-fixture.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          export APEX_WAKE_MODEL_ARCHIVE="$model"
+          gradle --no-daemon :app:testReleaseUnitTest :app:bundleRelease
+      - name: Verify x86_64 native binaries and create disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          python3 - <<'PYTHON'
+          import zipfile
+          with zipfile.ZipFile('android/app/build/outputs/bundle/release/app-release.aab') as z:
+              names=set(z.namelist())
+              assert 'base/lib/x86_64/libvosk.so' in names
+              assert 'base/lib/x86_64/libjnidispatch.so' in names
+              arm={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/arm64-v8a/') and n.endswith('.so')}
+              x64={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/x86_64/') and n.endswith('.so')}
+              assert arm <= x64, (arm-x64)
+              print('PASS fixture x86_64 all native libraries, including Vosk and JNA')
+          PYTHON
+          curl --fail --location --silent --show-error -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo '2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  bundletool.jar' | sha256sum --check --strict
+          keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator
+          java -jar bundletool.jar build-apks --bundle="$AAB" --output=candidate.apks --mode=universal --ks=runner-test.jks --ks-key-alias=runner-test --ks-pass=pass:runner-test-only --key-pass=pass:runner-test-only
+          unzip -p candidate.apks universal.apk > candidate.apk
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write local fixture and UI scripts
+        shell: bash
+        run: |
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          cat > "$FIX/proxy.py" <<'PROXY'
+          import http.server,json,socketserver,ssl,sys,threading,secrets,base64,pathlib
+          HOST='apex-fixture.test'; CERT,KEY,TRACE,IMAGE,AUDIO=sys.argv[1:6]; ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(CERT,KEY)
+          lock=threading.Lock();nonces=set();owner_tokens=set();member_tokens=set();tasks={}
+          image=base64.b64encode(pathlib.Path(IMAGE).read_bytes()).decode();audio=base64.b64encode(pathlib.Path(AUDIO).read_bytes()).decode()
+          def trace(kind):
+           with lock:
+            with open(TRACE,'a')as f:f.write(kind+'\n')
+          def claims():return {'account':{'role':'member','review':False,'displayName':'Fixture member'},'capabilities':{'legacyOwner':False,'byokText':False,'groqText':True,'reviewVision':True}}
+          class API(http.server.BaseHTTPRequestHandler):
+           protocol_version='HTTP/1.1'
+           def log_message(self,*args):pass
+           def reply(self,code,data):
+            raw=json.dumps(data).encode();self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw);self.close_connection=True
+           def token(self):return (self.headers.get('Authorization')or'').removeprefix('Bearer ')
+           def read(self):
+            size=int(self.headers.get('Content-Length','0'));assert size<20000;return json.loads(self.rfile.read(size)or b'{}')
+           def exchange(self,data,owner):
+            try:
+             token=data['idToken'];p=token.split('.')[1];j=json.loads(base64.urlsafe_b64decode(p+'='*((4-len(p)%4)%4)));sub=j['sub'];n=j['nonce'];assert n in nonces;nonces.remove(n);assert (sub=='synthetic-owner')==owner
+            except Exception:return self.reply(403,{'error':'fixture_auth_denied'})
+            t=('apxownertest1.'if owner else'apxplay1.')+secrets.token_urlsafe(32);(owner_tokens if owner else member_tokens).add(t);trace('OWNER_LOGIN'if owner else'MEMBER_LOGIN');return self.reply(200,{'token':t,'expiresIn':900,**({}if owner else claims())})
+           def do_GET(self):
+            t=self.token()
+            if self.path=='/play/auth/options':return self.reply(200,{'reviewAccess':False})
+            if self.path=='/owner-test/models'and t in owner_tokens:
+             trace('OWNER_MODELS');return self.reply(200,{'providers':[{'id':id,'configured':True,'model':'fixture-'+id,'free':id=='muse_ember'}for id in ['kimi','amazon_ergo','openai','deepseek_v41','muse_ember']],'creative':[{'id':id,'ready':id in ['image','speech','music']}for id in ['image','speech','music','video','dubbing']]})
+            if self.path.startswith('/owner-test/tasks/')and t in owner_tokens:
+             id=self.path.rsplit('/',1)[-1];trace('TASK_POLL');return self.reply(200,tasks.get(id,{'status':'failed'}))
+            if self.path=='/play/auth/me'and t in member_tokens:return self.reply(200,claims())
+            if self.path=='/play/providers'and t in member_tokens:trace('MEMBER_MODELS');return self.reply(200,{'providers':[{'id':'groq','label':'Fixture Groq','defaultModel':'fixture-groq','configured':True}]})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+           def do_POST(self):
+            try:d=self.read()
+            except Exception:return self.reply(400,{'error':'fixture_bad_input'})
+            t=self.token()
+            if self.path in ['/owner-test/challenge','/play/auth/challenge']:
+             n=secrets.token_urlsafe(32);nonces.add(n);trace('CHALLENGE');return self.reply(200,{'nonce':n})
+            if self.path=='/owner-test/login':return self.exchange(d,True)
+            if self.path=='/play/auth/google':return self.exchange(d,False)
+            if self.path=='/owner-test/chat'and t in owner_tokens:
+             assert d.get('provider')=='muse_ember' or d.get('approvePaid')is True;trace('OWNER_CHAT');return self.reply(200,{'text':'Fixture owner reply'})
+            if self.path=='/owner-test/tasks'and t in owner_tokens and d.get('approvePaid')is True:
+             id='task_'+secrets.token_urlsafe(32);tasks[id]={'id':id,'status':'completed','steps':[{'provider':'muse_ember','text':'Fixture specialist output'}],'result':'Fixture Kimi synthesis'};trace('TASK_START');return self.reply(202,{'id':id,'status':'running'})
+            if self.path=='/owner-test/media'and t in owner_tokens and d.get('approvePaid')is True:
+             kind=d.get('kind');assert kind in ['image','speech','music'];trace('MEDIA_'+kind.upper());return self.reply(200,{'mime':'image/jpeg'if kind=='image'else'audio/mpeg','data':image if kind=='image'else audio})
+            if self.path=='/owner-test/logout'and t in owner_tokens:owner_tokens.remove(t);trace('OWNER_LOGOUT');return self.reply(200,{'ok':True})
+            if self.path=='/play/auth/logout'and t in member_tokens:member_tokens.remove(t);trace('MEMBER_LOGOUT');return self.reply(200,{'ok':True})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+          class Proxy(socketserver.StreamRequestHandler):
+           def handle(self):
+            self.request.settimeout(10);line=self.rfile.readline(4096).decode('ascii','replace').strip()
+            for _ in range(100):
+             if self.rfile.readline(4096)in(b'\r\n',b'\n',b''):break
+            if line not in ('CONNECT '+HOST+':443 HTTP/1.1','CONNECT '+HOST+':443 HTTP/1.0'):
+             self.wfile.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');return
+            self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n');self.wfile.flush()
+            try:
+             with ctx.wrap_socket(self.request,server_side=True)as wrapped:API(wrapped,self.client_address,self.server)
+            except (OSError,ssl.SSLError):pass
+          class Server(socketserver.ThreadingTCPServer):allow_reuse_address=True;daemon_threads=True
+          with Server(('127.0.0.1',18443),Proxy)as server:server.serve_forever()
+          PROXY
+          cat > "$FIX/smoke.py" <<'SMOKE'
+          import os, re, subprocess, time, xml.etree.ElementTree as ET
+          PKG='com.fatihkoc.apexassistant.test'
+          
+          def adb(*args, stdin=None):
+              p=subprocess.run(['adb', *args],input=stdin,text=True,capture_output=True,timeout=40)
+              if p.returncode: raise RuntimeError('ADB command failed (output omitted)')
+              return p.stdout
+          
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/apex-ui.xml')
+              try: return ET.fromstring(adb('shell','cat','/sdcard/apex-ui.xml'))
+              finally: adb('shell','rm','-f','/sdcard/apex-ui.xml')
+          
+          def node(pattern):
+              return next((n for n in tree().iter('node') if n.attrib.get('enabled')=='true' and any(re.search(pattern,n.attrib.get(k,''),re.I) for k in ('text','content-desc'))),None)
+          
+          def await_pred(label, fn, timeout=40):
+              t=time.monotonic()+timeout
+              while time.monotonic()<t:
+                  try:
+                      x=fn()
+                      if x is not None and x is not False: return x
+                  except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired): pass
+                  time.sleep(.8)
+              raise RuntimeError('Timed out: '+label)
+          
+          def click(pat, label, timeout=40):
+              n=await_pred(label, lambda:node(pat),timeout)
+              x1,y1,x2,y2=map(int,re.findall(r'\d+', n.attrib['bounds']))
+              adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+          
+          def see(pat,label,timeout=40): await_pred(label,lambda:node(pat),timeout)
+          
+          def hide_ime():
+              if 'mInputShown=true' in adb('shell','dumpsys','input_method'):
+                  adb('shell','input','keyevent','KEYCODE_BACK')
+          
+          def secret_input(value):
+              if not re.fullmatch(r'[A-Za-z0-9_-]{43,96}',value): raise RuntimeError('Reviewer credential missing or malformed')
+              adb('shell','-T',stdin="input text '"+value+"'\n")
+          
+          def service(name, foreground=False):
+              val=adb('shell','dumpsys','activity','services',PKG+'/com.apex.app'+name)
+              return 'ServiceRecord{' in val and name in val and (not foreground or 'isForeground=true' in val)
+          
+          def projection(): return PKG in adb('shell','dumpsys','media_projection')
+          
+          def done(label): print('PASS: '+label,flush=True)
+          def shot(name):
+              from pathlib import Path
+              folder=Path(os.environ['RUNNER_TEMP'])/'apex-ui-shots';folder.mkdir(exist_ok=True)
+              p=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=30)
+              if p.returncode==0 and p.stdout.startswith(b'\x89PNG'): (folder/name).write_bytes(p.stdout)
+          
+          def see(pat,label,timeout=40):await_pred(label,lambda:next((n for n in tree().iter('node')if any(re.search(pat,n.attrib.get(k,''),re.I)for k in ('text','content-desc'))),None),timeout)
+          def enter(text):
+              n=await_pred('editable text',lambda:next((n for n in tree().iter('node')if n.attrib.get('class')=='android.widget.EditText' and n.attrib.get('enabled')=='true'),None));a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));adb('shell','input','text',text.replace(' ','%s'));hide_ime()
+          def main():
+              if adb('shell','getprop','ro.kernel.qemu').strip()!='1':raise RuntimeError('Refusing non-emulator')
+              adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','pm','clear',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+              click(r'^Menüyü aç$','guest menu');click(r'^Giriş yap$','single owner Google chooser fixture');see(r'^Kimi ile görev yürüt$','owner workspace',90);done('owner gate routed verified fixture identity to owner workspace')
+              click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model');see(r'^Muse Ember 1.1$','Muse model');shot('617-owner-models.png');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner response',90);done('owner model selector and actual app API chat')
+              enter('coordinate task');click(r'^Kimi ile görev yürüt$','task');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Onayla$','approve fixture task');see(r'Fixture Kimi synthesis','task result',90);done('bounded Kimi task status and specialist synthesis')
+              click(r'^Üretim araçları$','creative menu');click(r'^Görsel oluştur$','image');enter('fixture image');click(r'^Onayla ve oluştur$','approve image');see(r'^Üretilen görsel$','native image preview',90);shot('617-owner-image.png');click(r'^Kapat$','close image');done('actual synthetic JPEG API response displayed natively')
+              click(r'^Üretim araçları$','creative menu');click(r'^Şarkı oluştur','music');enter('fixture song');click(r'^Onayla ve oluştur$','approve music');see(r'^Oynat$','audio output',90);click(r'^Oynat$','native MP3 playback');click(r'^Durdur$','stop audio');click(r'^Kapat$','close audio');done('actual synthetic MP3 API response received and playback path exercised')
+              adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Kimi ile görev yürüt$','encrypted owner session resumed',90);done('owner session restored across process restart')
+              click(r'^Menü$','owner drawer');click(r'^Çıkış yap$','logout');click(r'^Çıkış yap$','confirm logout');see(r'^Nasıl yardımcı olabilirim\?$','guest',90)
+              click(r'^Menüyü aç$','guest menu after owner');click(r'^Giriş yap$','single member Google chooser fixture');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member picker');see(r'Fixture Groq','member only Groq');assert not any('Kimi K3.1 Pro' in n.attrib.get('text','') for n in tree().iter('node'));done('member token routed public and no owner settings')
+              print('SCOPE: actual Android UI/Keystore/media decoding against synthetic TLS and identity-token fixture; real Google chooser/paid provider not invoked.',flush=True)
+          if __name__=='__main__':
+           try:main()
+           finally:
+            try:adb('shell','am','force-stop',PKG);adb('shell','pm','clear',PKG)
+            except Exception:pass
+          SMOKE
+          echo /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooor7k+IP//Z | base64 -d > "$FIX/fixture.jpg"
+          echo SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/+xDEAAAEdBNVVJCAMKYJrzcaIAIAAa05QAABWTo9UFAIBgkB8HwfB8oCAIBhEHwf1Ag7E4f4g3AEk/bAYDgcDgAAAAAAKIkqmRRkCOkCSBaj94UB8BMb8CKUL6gaEvwkDSoKABgwAP/7EsQCg8VYHSAd4AAomwPjQa9oTMwJALxABIYA4Hhn7vamYwOWYcQRJgwAfmBCBgYFIExgXgPFmrSVh5gghmT5xLRhfiimq9Sian4ophhAzHPemfSmaPGbjmJCuJTgm76qMNDjDh0x0//7EMQDg8UEHxgN+yJArYRigb9sSIM+gzCvG+NQzhw06xtDCeBtNcwCBm6odX5rBsmloc/X9CRBiYiZscG7xpiXDtHBX1wb/A7hiahPnCMhniMZmfmZPBiwsweMU+Af+r6KMKETDxwx//sSxAMDxQAfGA37IkCrBCKBv2xIo7M9hjCmHJNNvms0uBvzCXBwNJEBBG8mdvhrhM1ng3+v6EfzFA4zk1N6hDE1HHOFbiE4IxyTE6CaOFZTO0czA+MvfTFRddEvqA5+z7owsQMMHzGT//sQxAODxQAfGA37IkCnBCKBr2xIwziJMJ8dI0pOtDSFHIMIwHUzVAMKcKB3cmwCzadDn6foSQMuNN0wP7/MTobA4f9gjhKG0MT8JU4ZiM6SDL0Eyx+MSGF1yjME/3eqMMLMOWMgzNX/+xLEBAPE0B8aDXsiQI+D44GvaE32MIAZ8z4dIzPEGVMHEGYwkQwI2iTnqA0zNZ4z+n7Gbg4IZcecB0YWYdJqMPNmnyHWYWgJBxV5lz5jjRjYIBBw5XI1MKKMMZMe0NN7MHkaYzrtWjP/+xDECIPEpB8aDXsiYJAD44GvaE2VGcMGgGsAqBwpujHNOCpWbTpr9TQAcHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBiowAcwJIwyszeowXhdTMLvlMvQW0wUQXAoiNP/7EsQNA8SYHxwNeyJghIOjwZ9kTRGsCcLQQ83toz+pq4YAaYp7UGE+FiaTC+po+hamFABsfMZnsmMsYfINBjAZMKKMEZMW2M9/MGcbIzQtwDMrGqMFYHEQtDxpvgHU+DqWhTpr9DHQwf/7EMQUA8SkHxoNeyJgjwPjga9oTWZoQcVaYXgYBqpsvGpgGEYXoHpxFRlDxizphogMCP/ULDBAswMYMINzG4AwXhuTML3tMvQbEwTQchh0mSAXp1tBFTQZ5VbwcIM2FOIoML8LE1Yl//sSxBkDxIgfGg37ImiPA+OBr2hN7TVBC1ML4Dg46kyZ8xB4wscGhYYrkQCGAhMwKwyG8wRxhDJ0xYMmMXwwOAYywwUGA7I4kQ51vrJr9azRIeZwEcdGYYAUBq5q6GqcFMYYIGpxFBkk//sQxB8DxIQfHA17ImCOg+OBr2hNBhz5gIwUCQ3UqgwAR3AKBGYGoHZg2hwmGKqyYtwL5gVgAgIBdBOpWW6WdFBAIIH+AwGA4GAoAAAAAHtF90XALqLf9z/K1yxbvIrgQHB0/A4KAzD/+xLEJIAEVB0oFeAAKQ4TrXcxMAo/C+ge+MZ/hygAwwtHEf/+SxFyJjMEE//QdA0L6dWZnXSL/GERlEBhJhO9GZ2af5/n+h6NRoBEr4UFAoKCgov//qpMQU1FMy4xMDCqqqqqqqqqqqr/+xDEGwPEZCs8HYGACAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg== | base64 -d > "$FIX/fixture.mp3"
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-fixture.test' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-fixture.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" "$FIX/fixture.jpg" "$FIX/fixture.mp3" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_CHAT TASK_START TASK_POLL MEDIA_IMAGE MEDIA_MUSIC OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          echo 'PASS: isolated owner/member Android fixture reached actual required routes'
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Preserve synthetic preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-617-owner-synthetic-ui-screenshots
+          path: ${{ runner.temp }}/apex-ui-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove all disposable fixture files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks

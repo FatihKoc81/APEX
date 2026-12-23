@@ -7,7 +7,7 @@
 import dotenv from "dotenv";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import {extractVerifiedOwnerApk,OWNER_APK_LIMIT} from "./ownerMultiApk.js";
+import {extractVerifiedOwnerApk,verifyOwnerApk,OWNER_APK_LIMIT} from "./ownerMultiApk.js";
 const ownerMultiToken = new AsyncLocalStorage<string>();
 import { unzipSync } from "fflate";
 import { githubToken } from "./githubAuth.js";
@@ -395,6 +395,12 @@ export function createOwnerMultiRepoAdapter() {
   if(!response.ok||Number(response.headers.get("content-length")??0)>OWNER_APK_LIMIT||!response.body)throw new Error("artifact_download_failed");const reader=response.body.getReader();let n=0;const chunks:Buffer[]=[];try{for(;;){const {value,done}=await reader.read();if(done)break;n+=value.byteLength;if(n>OWNER_APK_LIMIT)throw new Error("artifact_size_limit");chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
   return extractVerifiedOwnerApk(Buffer.concat(chunks,n));
  }
+ async function verifyReleaseAsset(url:string,expected:string){
+  const u=new URL(url);if(u.protocol!=="https:"||u.hostname!=="github.com")return false;
+  let response=await fetch(u,{redirect:"manual",signal:AbortSignal.timeout(20000)});if([301,302,303,307,308].includes(response.status)){const location=response.headers.get("location");if(!location)return false;const v=new URL(location);if(v.protocol!=="https:"||!/^(?:release-assets|objects)\.githubusercontent\.com$/i.test(v.hostname))return false;response=await fetch(v,{redirect:"error",signal:AbortSignal.timeout(60000)});}
+  if(!response.ok||!response.body||Number(response.headers.get("content-length")??0)>OWNER_APK_LIMIT)return false;let n=0;const chunks:Buffer[]=[];const reader=response.body.getReader();try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>OWNER_APK_LIMIT)return false;chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
+  return verifyOwnerApk(Buffer.concat(chunks,n))===expected;
+ }
  const adapter = {
   list,
   async read(repo:string,branch:string,files:string[]){
@@ -466,7 +472,7 @@ export function createOwnerMultiRepoAdapter() {
    if(required.some((x:any)=>x.conclusion!=="success"))return {sha,testsPassed:false,branch,pr:actual.html_url};
    if(await head(full,branch)!==sha)throw new Error("integration_head_changed");
    // Existing release artifacts only when release tag resolves to this exact tested commit, verified digest is present.
-   const apks:any[]=[];try{const rels=await gh("repos/"+full+"/releases?per_page=10");for(const r of rels??[]){if(r.draft||!r.tag_name)continue;let tag;try{tag=await gh("repos/"+full+"/commits/"+encodeURIComponent(r.tag_name));}catch{continue;}if(tag.sha!==sha)continue;for(const a of r.assets??[]){if(/\.apk$/i.test(a.name)&&a.state==="uploaded"&&/^sha256:[a-f0-9]{64}$/i.test(a.digest??"")&&String(a.browser_download_url).startsWith("https://github.com/"+full+"/releases/download/"))apks.push({url:a.browser_download_url,name:a.name,sha256:a.digest.slice(7),verified:true});}}}catch{}
+   const apks:any[]=[];try{const rels=await gh("repos/"+full+"/releases?per_page=10");for(const r of rels??[]){if(r.draft||!r.tag_name)continue;let tag;try{tag=await gh("repos/"+full+"/commits/"+encodeURIComponent(r.tag_name));}catch{continue;}if(tag.sha!==sha)continue;for(const a of r.assets??[]){if(/\.apk$/i.test(a.name)&&a.state==="uploaded"&&/^sha256:[a-f0-9]{64}$/i.test(a.digest??"")&&String(a.browser_download_url).startsWith("https://github.com/"+full+"/releases/download/")){if(await verifyReleaseAsset(a.browser_download_url,a.digest.slice(7)).catch(()=>false))apks.push({url:a.browser_download_url,name:a.name,sha256:a.digest.slice(7),verified:true});}}}}catch{}
    if(!apks.length){for(const commitSha of [...new Set(candidates)]){
     const runs=(await gh("repos/"+full+"/actions/runs?head_sha="+commitSha+"&per_page=100")).workflow_runs??[];
     for(const run of runs){if(run.head_sha!==commitSha||run.status!=="completed"||run.conclusion!=="success"||!/(android|apk|mobile|gradle)/i.test(String(run.name)))continue;

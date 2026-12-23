@@ -1,4 +1,4 @@
-name: APEX reviewer emulator controlled fixture verification
+name: APEX 615 x86 fixture only reviewer Android verification
 on:
   push:
     branches:
@@ -15,24 +15,179 @@ jobs:
   reviewer-device:
     if: github.ref == 'refs/heads/verify/apex-review-fixture-614' && github.repository == 'FatihKoc81/APEX' && github.event_name == 'push' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/download-artifact@v4
+      - uses: android-actions/setup-android@v3
         with:
-          run-id: '51310687045'
-          github-token: ${{ github.token }}
-          name: apex-614-verification
-          path: candidate
-      - name: Make disposable APK from exact verified release payload
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Apply exact 615 configuration patch and add only fixture ABI
         shell: bash
         run: |
           set -euo pipefail
-          AAB=candidate/outputs/bundle/release/app-release.aab
-          echo "7af954c3c648e6b04ba6662fe07d839e8eaa71b87af71c0f7a5f7f061e1cd779  $AAB" | sha256sum --check --strict
+          test "$(git rev-parse HEAD)" = 8b1d27db8707474dc6e93da47228ddec6bbd51f0
+          cat > "$RUNNER_TEMP/apex-615.patch" <<'CANDIDATE_PATCH'
+          --- a/android/app/build.gradle.kts
+          +++ b/android/app/build.gradle.kts
+          @@ -26,6 +26,11 @@
+           require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$").matches(playGoogleClientId)) {
+               "Use the Google Web application OAuth client ID (not a Google client secret)."
+           }
+          +// Explicit Play candidates must be functional even before signing. An upload-key
+          +// signature applied after an unsigned CI build cannot repair missing OAuth config.
+          +require(playVersionCode == null || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) {
+          +    "Set the verified Play account origin and public Google OAuth client ID for every Play candidate, signed or unsigned."
+          +}
+           val playSigned = listOf(uploadStore, uploadPass, uploadAlias, uploadKeyPass).all { !it.isNullOrBlank() }
+           require(!playSigned || (playVersionCode != null && playVersionCode > 0)) { "Set the approved Play version code before signing." }
+           require(!playSigned || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set the verified Play account origin and Google web client ID before signing." }
+          --- a/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayGoogleAuth.kt
+          @@ -57,6 +57,11 @@
+                   .resolve(path)?.takeIf(::owns)?.toString() ?: throw IllegalArgumentException("Geçersiz Play sunucu yolu.")
+           }
+           
+          +// An isolated reviewer does not authenticate via Google, so its availability
+          +// depends only on the validated dedicated HTTPS origin and server capability.
+          +internal fun playReviewConfigured(origin: HttpUrl?) = origin != null
+          +internal fun playGoogleConfigured(origin: HttpUrl?, clientId: String) = playReviewConfigured(origin) && clientId.isNotBlank()
+          +
+           /** AES/GCM key lives in Android Keystore; storage contains only ciphertext and a fresh nonce. */
+           internal object PlaySessionStore {
+               private const val PREFS = "apex_play_session"
+          @@ -117,7 +122,8 @@
+               private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                   .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
+           
+          -    val configured: Boolean get() = PlayOrigin.configured != null && BuildConfig.PLAY_GOOGLE_CLIENT_ID.isNotBlank()
+          +    val reviewConfigured: Boolean get() = playReviewConfigured(PlayOrigin.configured)
+          +    val configured: Boolean get() = playGoogleConfigured(PlayOrigin.configured, BuildConfig.PLAY_GOOGLE_CLIENT_ID)
+           
+               private suspend fun call(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject =
+                   withContext(Dispatchers.IO) {
+          @@ -161,9 +167,10 @@
+                   return parseSession(data, expectReview = false)
+               }
+           
+          -    suspend fun reviewAvailable(): Boolean = configured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+          +    suspend fun reviewAvailable(): Boolean = reviewConfigured && call("GET", "/play/auth/options").optBoolean("reviewAccess")
+           
+               suspend fun signInForReview(code: String): PlaySession {
+          +        check(reviewConfigured)
+                   require(Regex("^[A-Za-z0-9_-]{43,96}$").matches(code))
+                   val data = call("POST", "/play/auth/review", body = JSONObject().put("code", code))
+                   return parseSession(data, expectReview = true)
+          --- a/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          +++ b/android/app/src/main/java/com/apex/app/PlayAccountScreen.kt
+          @@ -37,13 +37,13 @@
+           internal fun PlayAccountGate(activity: ComponentActivity) {
+               val scope = rememberCoroutineScope()
+               var session by remember { mutableStateOf<PlaySession?>(null) }
+          -    var busy by remember { mutableStateOf(PlayAccountApi.configured) }
+          +    var busy by remember { mutableStateOf(PlayAccountApi.reviewConfigured) }
+               var error by remember { mutableStateOf<String?>(null) }
+               var reviewAvailable by remember { mutableStateOf(false) }
+               var reviewDialog by remember { mutableStateOf(false) }
+               var reviewCode by remember { mutableStateOf("") }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try { reviewAvailable = PlayAccountApi.reviewAvailable() }
+                   catch (e: CancellationException) { throw e }
+                   catch (_: Exception) { }
+          @@ -57,7 +57,7 @@
+                   session = value
+               }
+               LaunchedEffect(Unit) {
+          -        if (!PlayAccountApi.configured) return@LaunchedEffect
+          +        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+                   try {
+                       val saved = withContext(Dispatchers.IO) {
+                           activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
+          @@ -174,7 +174,7 @@
+                                       Spacer(Modifier.height(12.dp))
+                                       Text("APEX", style = MaterialTheme.typography.headlineSmall)
+                                       Text(if (busy) "Oturum kontrol ediliyor…" else "Başlamak için menüden giriş yap.")
+          -                            if (!PlayAccountApi.configured) Text("Play giriş ayarları hazır değil.", color = MaterialTheme.colorScheme.error)
+          +                            if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+                                       error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                   }
+                               }
+          --- a/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          +++ b/android/app/src/test/java/com/apex/app/PlayAccountTest.kt
+          @@ -22,6 +22,15 @@
+                   )) assertNull(value, PlayOrigin.parse(value))
+               }
+           
+          +    @Test fun dedicatedReviewEntryDoesNotDependOnGoogleClientId() {
+          +        val origin = PlayOrigin.parse("https://play-api.example.com")
+          +        assertTrue(playReviewConfigured(origin))
+          +        assertFalse(playGoogleConfigured(origin, ""))
+          +        assertTrue(playGoogleConfigured(origin, "1234567890-fixture.apps.googleusercontent.com"))
+          +        assertFalse(playReviewConfigured(PlayOrigin.parse("https://apex-oknl.onrender.com")))
+          +        assertFalse(playGoogleConfigured(null, "1234567890-fixture.apps.googleusercontent.com"))
+          +    }
+          +
+               @Test fun initialsUseOnlyVerifiedDisplayNameWithNoOwnerFallback() {
+                   assertEquals("FK", playInitials("Fatih Koç"))
+                   assertEquals("AÇ", playInitials("Aslı Deniz Çelik"))
+          CANDIDATE_PATCH
+          echo "30e1c789301bdff09dedb4a8a4a390b485cf71c7fdcb3ab9cdcd94d79a003146  $RUNNER_TEMP/apex-615.patch" | sha256sum --check --strict
+          git apply --check "$RUNNER_TEMP/apex-615.patch"
+          git apply "$RUNNER_TEMP/apex-615.patch"
+          cp android/app/build.gradle.kts "$RUNNER_TEMP/615-build.gradle.kts"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('android/app/build.gradle.kts')
+          original=p.read_text()
+          old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")'
+          new='abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'
+          assert original.count(old)==1
+          p.write_text(original.replace(old,new))
+          assert p.read_text().replace(new,old)==original
+          PYTHON
+          diff -u "$RUNNER_TEMP/615-build.gradle.kts" android/app/build.gradle.kts || test $? = 1
+          git diff --check
+      - name: Fetch pinned wake model and build separate unsigned fixture candidate
+        working-directory: android
+        shell: bash
+        env:
+          APEX_PLAY_VERSION_CODE: '615'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          export APEX_WAKE_MODEL_ARCHIVE="$model"
+          gradle --no-daemon :app:testReleaseUnitTest :app:bundleRelease
+      - name: Verify x86_64 native binaries and create disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          python3 - <<'PYTHON'
+          import zipfile
+          with zipfile.ZipFile('android/app/build/outputs/bundle/release/app-release.aab') as z:
+              names=set(z.namelist())
+              assert 'base/lib/x86_64/libvosk.so' in names
+              assert 'base/lib/x86_64/libjnidispatch.so' in names
+              arm={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/arm64-v8a/') and n.endswith('.so')}
+              x64={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/x86_64/') and n.endswith('.so')}
+              assert arm <= x64, (arm-x64)
+              print('PASS fixture x86_64 all native libraries, including Vosk and JNA')
+          PYTHON
           curl --fail --location --silent --show-error -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
           echo '2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  bundletool.jar' | sha256sum --check --strict
           keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator

@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 
 /** A separately reviewed origin must be pinned at build time. Never accepts the Play or personal URL from UI. */
 internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: String): HttpUrl? =
-    if (packageName != "com.fatihkoc.apexassistant.test" || pinnedHost.isBlank()) null else
+    if (packageName !in setOf("com.fatihkoc.apexassistant.test","com.fatihkoc.apexassistant") || pinnedHost.isBlank()) null else
         raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == pinnedHost && it.port == 443 &&
             it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }
 
@@ -44,7 +44,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
             .method(method, body?.toString()?.toRequestBody(jsonType)).build()
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Özel Test isteği tamamlanamadı (${response.code}).")
+            if (!response.isSuccessful) throw IOException("Kişisel hesap isteği tamamlanamadı (${response.code}).")
             JSONObject(response.body?.string().orEmpty())
         }
     }
@@ -100,5 +100,6 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     }
     suspend fun task(session:OwnerTestSession,id:String)=call("GET",ownerTestTaskPath(id),session)
     suspend fun cancelTask(session:OwnerTestSession,id:String){call("POST",ownerTestTaskPath(id,true),session,JSONObject())}
+    suspend fun deleteAccount(session:OwnerTestSession){val r=call("POST","/owner-test/account/delete",session,JSONObject().put("confirm","delete_owner_workspace"));check(r.optBoolean("deleted"));http.dispatcher.cancelAll()}
     suspend fun logout(session:OwnerTestSession){try { call("POST","/owner-test/logout",session,JSONObject()) } finally { http.dispatcher.cancelAll() }}
 }

@@ -139,7 +139,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 if(savedOwner!=null){try{acceptOwner(savedOwner);return@LaunchedEffect}catch(e:CancellationException){throw e}catch(_:Exception){withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};error="Kişisel APEX oturumu doğrulanamadı. Google ile tekrar giriş yap.";return@LaunchedEffect}}
                 // One-time Test-only migration: old member token lacks owner routing evidence.
                 val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)=="owner-routing-v1";if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker","owner-routing-v1").commit()};done}
-                if(!migrated){error="Yeni Test hesap sistemi hazır. Google ile yeniden giriş yap.";return@LaunchedEffect}
+                if(!migrated){error="Hesap sistemi güncellendi. Google ile yeniden giriş yap.";return@LaunchedEffect}
             }
             val saved = withContext(Dispatchers.IO) {
                 activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
@@ -200,10 +200,14 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     fun closeOwnerSession(){val old=ownerSession?:return;ownerSession=null;busy=true;error=null;ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
         scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};ownerApi?.logout(old)}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
     }
+    fun closeDeletedOwnerSession(){ownerSession=null;busy=true;error=null;ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);check(OwnerRoutingMarkerStore.clear(activity));PlaySessionStore.clear(activity)}}catch(e:CancellationException){throw e}catch(_:Exception){error="Bulut hesabın silindi; cihazdaki oturum temizleme tamamlanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}
+        if(error==null)android.widget.Toast.makeText(activity,"Kişisel APEX çalışma alanı silindi.",android.widget.Toast.LENGTH_LONG).show()}
+    }
     MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
         val currentOwner=ownerSession
         val current = session
-        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){PlayMemberHome(activity,null,{closeOwnerSession()},{},owner=OwnerWorkspace(ownerApi,currentOwner))}
+        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){PlayMemberHome(activity,null,{closeOwnerSession()},{},owner=OwnerWorkspace(ownerApi,currentOwner,::closeDeletedOwnerSession))}
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
             if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
@@ -255,7 +259,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                                 finally { busy = false }
                             }
                         }
-                        if(ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())PlayDrawerIconRow(Icons.Outlined.VerifiedUser,"Kişisel hesabı kur",enabled=!busy){enrollDialog=true;enrollCode="";error=null;scope.launch{drawer.close()}}
+                        if(testPackage&&ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())PlayDrawerIconRow(Icons.Outlined.VerifiedUser,"Kişisel hesabı kur",enabled=!busy){enrollDialog=true;enrollCode="";error=null;scope.launch{drawer.close()}}
                         if (reviewAvailable) PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Google Play inceleme girişi", enabled = !busy) {
                             reviewCode = ""; error = null; googleHelp = false; reviewDialog = true; scope.launch { drawer.close() }
                         }
@@ -451,7 +455,7 @@ private data class MemberChat(val id: String = UUID.randomUUID().toString(), val
     val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
 }
 
-private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession)
+private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val onDeleted:()->Unit)
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null) {
@@ -755,7 +759,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         )
     }
     if(settings&&session!=null)PlaySettings(activity,session,{settings=false},{settings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
-    if(settings&&owner!=null)OwnerWorkspaceSettings(displayName,{settings=false},{settings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
+    if(settings&&owner!=null)OwnerWorkspaceSettings(displayName,{settings=false},{settings=false;configure=true},{onSessionEnd(true)},settingsPrivacy,owner.api,owner.session,owner.onDeleted)
     if(ownerWakeInfo)AlertDialog(onDismissRequest={ownerWakeInfo=false},title={Text("Hey APEX")},text={Text("Kişisel model oturumunda arka planda sesli uyandırma henüz bağlı değil. Android mikrofon diktesi kullanılabilir.")},confirmButton={TextButton(onClick={ownerWakeInfo=false;dictationConsent=true}){Text("Dikte et")}},dismissButton={TextButton(onClick={ownerWakeInfo=false}){Text("Kapat")}})
     if(ownerApprove)AlertDialog(onDismissRequest={ownerApprove=false},title={Text("Ücretli model kullanımı")},text={Text(if(ownerTaskMode||active?.id=="kimi")"Kimi en fazla dört uzman modele görev verebilir. Sağlayıcı hesabında ücret oluşabilir. Yalnız bu görevi onaylıyor musun?"else "Seçilen model hesabında ücret oluşabilir. Yalnız bu isteği onaylıyor musun?")},confirmButton={TextButton(onClick={ownerApprove=false;sendOwner(true)}){Text("Onayla")}},dismissButton={TextButton(onClick={ownerApprove=false}){Text("Vazgeç")}})
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})

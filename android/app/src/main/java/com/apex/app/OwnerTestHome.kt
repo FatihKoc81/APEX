@@ -35,8 +35,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun OwnerWorkspaceSettings(displayName:String?,close:()->Unit,models:()->Unit,logout:()->Unit,initialPrivacy:Boolean=false){
-    var privacy by remember{mutableStateOf(initialPrivacy)};var logOutConfirm by remember{mutableStateOf(false)}
+internal fun OwnerWorkspaceSettings(displayName:String?,close:()->Unit,models:()->Unit,logout:()->Unit,initialPrivacy:Boolean=false,api:OwnerTestApi,session:OwnerTestSession,onDeleted:()->Unit){
+    var privacy by remember{mutableStateOf(initialPrivacy)};var logOutConfirm by remember{mutableStateOf(false)};var deleteConfirm by remember{mutableStateOf(false)};var deleteText by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)};val scope=rememberCoroutineScope()
     if(!privacy)AlertDialog(onDismissRequest=close,title={Text("Hesap ve güvenlik")},text={Column{
         Text(displayName?:"Kişisel Google hesabı",style=MaterialTheme.typography.titleMedium)
         Text("Hesap · Google ile giriş")
@@ -44,7 +44,11 @@ internal fun OwnerWorkspaceSettings(displayName:String?,close:()->Unit,models:()
         TextButton(onClick={privacy=true}){Text("Veri kontrolleri")}
         TextButton(onClick={logOutConfirm=true}){Text("Oturumu kapat",color=MaterialTheme.colorScheme.error)}
     }},confirmButton={TextButton(onClick=close){Text("Kapat")}})
-    if(privacy)AlertDialog(onDismissRequest=close,title={Text("Veri kontrolleri")},text={Text("Bu cihazdaki kişisel oturumu kapatabilirsin. Bulut model bağlantıların ve görev ayarların korunur. Tam hesap silme işlemi henüz bu kişisel çalışma alanında hazır değil.")},confirmButton={TextButton(onClick={logOutConfirm=true}){Text("Oturumu kapat")}},dismissButton={TextButton(onClick=close){Text("Kapat")}})
+    if(privacy&&!deleteConfirm)AlertDialog(onDismissRequest=close,title={Text("Veri kontrolleri")},text={Column{Text("Kişisel APEX çalışma alanını kalıcı olarak silebilirsin. Standart Play hesabı ve eski kişisel sağlayıcı verileri ayrı kalır.");error?.let{Text(it,color=MaterialTheme.colorScheme.error)}}},confirmButton={TextButton(onClick={deleteConfirm=true;deleteText="";error=null}){Text("Hesabı sil",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick=close){Text("Kapat")}})
+    if(deleteConfirm)AlertDialog(onDismissRequest={if(!busy){deleteConfirm=false;deleteText=""}},title={Text("Kişisel APEX hesabını sil?")},text={Column{
+        Text("Yeni kişisel çalışma alanındaki bulut hesabı, görevler, Social Studio ayarları ve bütün oturumlar kalıcı silinir. Eski kişisel APEX, sağlayıcı hesapları ve ayrı standart Play hesabı silinmez. Otomatik yeniden kurulum yapılmaz. Devam etmek için SİL yaz.")
+        OutlinedTextField(deleteText,{deleteText=it.take(8)},singleLine=true,enabled=!busy,label={Text("SİL")});if(busy)CircularProgressIndicator(Modifier.size(20.dp))
+    }},confirmButton={TextButton(enabled=!busy&&deleteText.uppercase(Locale("tr","TR"))=="SİL",onClick={busy=true;scope.launch{try{api.deleteAccount(session);deleteConfirm=false;deleteText="";onDeleted()}catch(e:CancellationException){throw e}catch(_:Exception){error="Bulut hesabının silindiği doğrulanamadı. Bağlantını kontrol et.";deleteConfirm=false;deleteText=""}finally{busy=false}}}){Text("Hesabı kalıcı sil",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(enabled=!busy,onClick={deleteConfirm=false;deleteText=""}){Text("Vazgeç")}})
     if(logOutConfirm)AlertDialog(onDismissRequest={logOutConfirm=false},title={Text("Oturum kapatılsın mı?")},text={Text("Bu cihazdaki kişisel oturum kapanır; sonraki giriş Google ile yapılır.")},confirmButton={TextButton(onClick=logout){Text("Oturumu kapat")}},dismissButton={TextButton(onClick={logOutConfirm=false}){Text("Vazgeç")}})
 }
 

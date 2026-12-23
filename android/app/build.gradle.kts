@@ -99,7 +99,7 @@ android {
     defaultConfig {
         // Kept from the NEXORA era on purpose: changing it would make installed
         // apps unable to update in place (Android treats it as a different app).
-        applicationId = "com.fatihkoc.apexassistant.test"
+        applicationId = "com.fatihkoc.apexassistant"
         minSdk = 26
         targetSdk = 36
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.

@@ -39,14 +39,14 @@ internal object OwnerTaskNotifications{
         (Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
     fun enable(context:Context){
         if(context.packageName!="com.fatihkoc.apexassistant.test")return
-        prefs(context).edit().putBoolean("enabled",true).apply()
+        prefs(context).edit().putBoolean("enabled",true).putBoolean("muted",false).apply()
         val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val req=PeriodicWorkRequestBuilder<OwnerTaskNotificationWorker>(15,TimeUnit.MINUTES)
             .setConstraints(constraints).build()
         runCatching{WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK,ExistingPeriodicWorkPolicy.KEEP,req)}
     }
     fun disable(context:Context){
-        prefs(context).edit().putBoolean("enabled",false).apply()
+        prefs(context).edit().putBoolean("enabled",false).putBoolean("muted",true).apply()
         suspendChecks(context,clearReceipts=false)
     }
     fun suspendChecks(context:Context,clearReceipts:Boolean=true){
@@ -56,6 +56,17 @@ internal object OwnerTaskNotifications{
         runCatching{manager?.cancel("owner-task",4101)}
     }
     fun resumeIfEnabled(context:Context){if(enabled(context))enable(context)}
+    /** Triggered only by an accepted owner command. A denial is not repeatedly prompted. */
+    fun notificationPermissionNeeded(context:Context):Boolean{
+        if(context.packageName!="com.fatihkoc.apexassistant.test")return false
+        val p=prefs(context)
+        if(p.getBoolean("muted",false))return false
+        if(Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED){
+            enable(context);return false
+        }
+        if(p.getBoolean("prompted",false))return false
+        return p.edit().putBoolean("prompted",true).commit()
+    }
     fun recordReceipt(context:Context,reply:OwnerIngressReply){
         val id=reply.id?:return;val receipt=reply.receipt?:return
         if(context.packageName!="com.fatihkoc.apexassistant.test")return

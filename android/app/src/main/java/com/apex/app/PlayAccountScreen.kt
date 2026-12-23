@@ -494,6 +494,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var additions by remember { mutableStateOf(false) }
     var dictationConsent by remember { mutableStateOf(false) }
     var testUpdateDialog by remember { mutableStateOf(false) }
+    val ownerTaskNotifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted&&owner!=null&&sessionActive())OwnerTaskNotifications.enable(activity)
+    }
+    fun taskAccepted(reply:OwnerIngressReply){
+        OwnerTaskNotifications.recordReceipt(activity,reply)
+        if(OwnerTaskNotifications.notificationPermissionNeeded(activity)){
+            runCatching{ownerTaskNotifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}
+        }
+    }
     var ownerDictationSubmission by remember(sessionKey){mutableStateOf<String?>(null)}
     val dictation = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK && sessionActive()) {
@@ -619,7 +628,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             }
             ownerPendingApproval=null;ownerLastIngress=null
             updateChat(currentId,turns+MemberTurn("assistant",result.text))
-            if(result.kind=="command"){OwnerTaskNotifications.recordReceipt(activity,result);ownerTaskRefresh++;ownerTaskMode=false}
+            if(result.kind=="command"){taskAccepted(result);ownerTaskRefresh++;ownerTaskMode=false}
             if(chat.id==currentId&&input.trim()==submitted)input=""
         }
     }
@@ -809,7 +818,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             check(spoken.isNotBlank())
             val routed=owner.api.ingress(owner.session,OwnerIngressRequest(spoken,"realtime","auto",
                 turns.dropLast(1).map{OwnerIngressTurn(it.role,it.text)},temporary,freeOnly=true))
-            if(routed.kind=="command"){OwnerTaskNotifications.recordReceipt(activity,routed);ownerTaskRefresh++}
+            if(routed.kind=="command"){taskAccepted(routed);ownerTaskRefresh++}
             routed.text
         }
         else {var context=turns

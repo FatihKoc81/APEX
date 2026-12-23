@@ -141,7 +141,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                         "task_accepted"->{
                             val taskId=e.optString("id");val receipt=e.optString("receipt")
                             val status=e.optString("status")
-                            check(taskId.matches(Regex("multi_[A-Za-z0-9_-]{32}"))&&receipt.matches(Regex("[A-Za-z0-9_-]{43}"))&&status in setOf("queued","running","waiting_approval"))
+                            check(taskId.matches(Regex("multi_[A-Za-z0-9_-]{32}"))&&receipt.matches(Regex("[A-Za-z0-9_-]{43}"))&&status in setOf("queued","running","waiting_approval","completed","failed","cancelled","paused"))
                             ui(id){taskAccepted(OwnerIngressReply("command","Aldım, başlıyorum",taskId,status,receipt=receipt));if(e.optBoolean("ack"))speakLocal(id,"Aldım, başlıyorum")}
                         }
                         "local_speech"->{val text=e.optString("text");check(text.length in 1..240);ui(id){speakLocal(id,text)}}

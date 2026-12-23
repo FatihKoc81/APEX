@@ -477,7 +477,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var tempChat by remember(sessionKey){mutableStateOf(MemberChat())}
     var temporaryInfo by remember{mutableStateOf(false)}
     var voiceOpen by remember(sessionKey){mutableStateOf(false)}
-    var ownerCredits by remember(sessionKey){mutableStateOf(emptyMap<String,String>())}
     var chatId by remember(sessionKey) { mutableStateOf(chats.first().id) }
     var input by remember(sessionKey) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -766,22 +765,22 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text
         }
     }
-    LaunchedEffect(chooseModel,configure){if(owner!=null&&(chooseModel||configure))try{ownerCredits=owner.api.balances(owner.session)}catch(e:CancellationException){throw e}catch(_:Exception){ownerCredits=emptyMap()}}
     if(ownerWakeInfo)AlertDialog(onDismissRequest={ownerWakeInfo=false},title={Text("Hey APEX")},text={Text("Kişisel model oturumunda arka planda sesli uyandırma henüz bağlı değil. Android mikrofon diktesi kullanılabilir.")},confirmButton={TextButton(onClick={ownerWakeInfo=false;dictationConsent=true}){Text("Dikte et")}},dismissButton={TextButton(onClick={ownerWakeInfo=false}){Text("Kapat")}})
     if(ownerApprove)AlertDialog(onDismissRequest={ownerApprove=false},title={Text("Ücretli model kullanımı")},text={Text(if(!temporary&&(ownerTaskMode||active?.id=="kimi"))"Kimi en fazla dört uzman modele görev verebilir. Sağlayıcı hesabında ücret oluşabilir. Yalnız bu görevi onaylıyor musun?"else "Seçilen model hesabında ücret oluşabilir. Yalnız bu isteği onaylıyor musun?")},confirmButton={TextButton(onClick={ownerApprove=false;sendOwner(true)}){Text("Onayla")}},dismissButton={TextButton(onClick={ownerApprove=false}){Text("Vazgeç")}})
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
-    if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, title = { Text("Model seç") }, text = {
-        Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Apex619ModelCard("Otomatik",if(owner!=null)"Ücretsiz hazır kişisel model"else "Ücretsiz hazır model: Groq",chosen=="auto",active!=null,null) {
+    if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Apex619ModelCard("Otomatik","APEX uygun modeli seçer",chosen=="auto",active!=null) {
                 chosen = "auto"; ownerTaskMode=false; chooseModel = false
             }
             listedProviders.forEach { provider ->
-                Apex619ModelCard(provider.label,if(provider.configured)provider.defaultModel else "Bağlantı gerekli",chosen==provider.id,provider.configured,ownerCredits[provider.id]) {
+                HorizontalDivider(color=Color.White.copy(alpha=.07f),thickness=.5.dp)
+                Apex619ModelCard(provider.label,if(provider.configured)provider.defaultModel else "Bağlantı gerekli",chosen==provider.id,provider.configured) {
                     if (provider.configured) { chosen = provider.id; ownerTaskMode=!temporary&&provider.id=="kimi"; chooseModel = false }
                     else { chooseModel = false; configure = true }
                 }
             }
-            TextButton(onClick = { chooseModel = false; configure = true }) { Text("Sağlayıcıları yönet") }
+            TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }
         }
     }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })
     if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
@@ -789,7 +788,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             Text(if(owner!=null)"Kişisel hesabına bağlı modeller. Hazır olmayan sağlayıcıya istek gönderilmez." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
             if(owner!=null)Text("Ücretli istekler yalnız açık onayla gönderilir.",color=TextMuted,modifier=Modifier.padding(vertical=8.dp))
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
-            listedProviders.forEach{provider->Apex619ModelCard(provider.label,provider.defaultModel.ifBlank{"Bağlantı gerekli"},chosen==provider.id,provider.configured,ownerCredits[provider.id]){if(provider.configured){chosen=provider.id;ownerTaskMode=!temporary&&owner!=null&&provider.id=="kimi";configure=false}};Spacer(Modifier.height(8.dp))}
+            listedProviders.forEach{provider->Apex619ModelCard(provider.label,provider.defaultModel.ifBlank{"Bağlantı gerekli"},chosen==provider.id,provider.configured){if(provider.configured){chosen=provider.id;ownerTaskMode=!temporary&&owner!=null&&provider.id=="kimi";configure=false}};Spacer(Modifier.height(8.dp))}
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
 }

@@ -24,6 +24,7 @@ internal fun SocialStudioScreen(
     onRefresh: () -> Unit,
     onConfigure: (JSONObject) -> Unit,
     onPreview: () -> Unit,
+    onDownloadPreview: ((String)->Unit)? = null,
 ) {
     val networks = listOf("twitter" to "X (Twitter)", "instagram" to "Instagram", "tiktok" to "TikTok", "youtube" to "YouTube")
     val config = status?.optJSONObject("config")
@@ -144,6 +145,7 @@ internal fun SocialStudioScreen(
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Text(info?.optString("title")?.takeIf{it.isNotBlank()}?:row.optString("id"),style=MaterialTheme.typography.titleMedium)
                     info?.optString("source")?.takeIf{it.isNotBlank()}?.let{Text("Kaynak: "+it)}
+                    if(row.optBoolean("previewStored") && onDownloadPreview!=null) OutlinedButton(onClick={onDownloadPreview(row.optString("id"))},enabled=!busy) { Text("Videoyu aç / kaydet") }
                     networks.forEach { (id,label) ->
                         val p=row.optJSONObject("platforms")?.optJSONObject(id)
                         Text(label+": "+stateName(p?.optString("state")?:"pending"),style=MaterialTheme.typography.bodySmall)

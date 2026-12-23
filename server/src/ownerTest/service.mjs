@@ -1,5 +1,6 @@
 // Framework-independent service core; real Google verification & durable store injected by mount.mjs.
 import {createHash,timingSafeEqual} from 'node:crypto';
+const hashMarker=s=>createHash('sha256').update('apex-owner-routing-v1:'+s).digest('hex');
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 const MODEL_IDS=['kimi','amazon_ergo','openai','deepseek_v41','muse_ember'];
 const tokenPattern=/^apxownertest1\.[A-Za-z0-9_-]{43}$/;const idPattern=/^task_[A-Za-z0-9_-]{43}$/;const noncePattern=/^[A-Za-z0-9_-]{43}$/;
@@ -15,7 +16,7 @@ export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verif
    if(!await store.reserveTaskCall(token,id)){await store.updateTask(token,id,payload,'failed');return;}const result=await adapters.summarize({provider:'kimi',prompt,results:payload.steps,maxTokens:2048});if(bounded(result,16000)){payload.result=result;await store.updateTask(token,id,payload,'completed');}else await store.updateTask(token,id,payload,'failed');
   }catch{await store.updateTask(token,id,payload,'failed').catch(()=>{});}}
  async function handle({method,path,token,body={},ip='unknown'}){try{
-   if(method==='POST'&&path==='/owner-test/challenge'){const reservation=await store.issue(ip);if(!reservation)return no(429,'challenge_limit');if(typeof publicChallenge!=='function')return no(503,'challenge_unavailable');const nonce=await publicChallenge();return await store.bindPublicNonce(reservation,nonce)?yes({nonce}):no(503,'challenge_unavailable');}
+   if(method==='POST'&&path==='/owner-test/challenge'){const reservation=await store.issue(ip);if(!reservation)return no(429,'challenge_limit');if(typeof publicChallenge!=='function')return no(503,'challenge_unavailable');const nonce=await publicChallenge();return await store.bindPublicNonce(reservation,nonce)?yes({nonce,routingMarker:hashMarker(ownerSub)}):no(503,'challenge_unavailable');}
    if(method==='POST'&&path==='/owner-test/login'){
       if(!bounded(body.idToken,8192))return no(401,'owner_auth_required');let claims;try{claims=await verifyGoogle(body.idToken,clientId)}catch{return no(401,'owner_auth_required');}
       if(typeof claims?.nonce!=='string'||!noncePattern.test(claims.nonce))return no(401,'owner_auth_required');

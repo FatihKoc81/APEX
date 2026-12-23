@@ -35,26 +35,34 @@ export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
    const credential=JSON.parse(readFileSync(file,'utf8'));if(credential.project_id!==project||!credential.client_email?.endsWith('@'+project+'.iam.gserviceaccount.com')||!credential.private_key?.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('owner_test_storage_identity_mismatch');
    const serviceAuth=new GoogleAuth({credentials:{client_email:credential.client_email,private_key:credential.private_key},scopes:['https://www.googleapis.com/auth/datastore']});auth={accessToken:async()=>await serviceAuth.getAccessToken()??''};
  }else throw Error('owner_test_storage_auth_mode_invalid');
- const google=new OAuth2Client();const db=createOwnerFirestore({project,database,accessToken:auth.accessToken,onAuthRejected:auth.invalidate});
+ const google=new OAuth2Client();const db=createOwnerFirestore({project,database,accessToken:auth.accessToken,onAuthRejected:auth.invalidate,optimistic:mode==='firebase-password'});
  const enrollmentEnabled=env.APEX_OWNER_TEST_ENROLL_ENABLED==='true';
  if(ownerSub&&enrollmentEnabled)throw Error('owner_test_enrollment_already_configured');
  if(!ownerSub&&!enrollmentEnabled)throw Error('owner_test_verified_subject_missing');
- if(ownerSub)return makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google});
+ if(ownerSub)return makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}).router;
  // A single approved deployment may recruit the subject, then lazily activate the exact same owner router.
  // The enrollment doc is immutable by route, never exposed to clients; server account rules authorize only its exact path.
- const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true});
+ let gateway=null,loading=null;
+ const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true,publicChallenge:publicNonce,onNativeEnrollment:async({record,idToken,nonce,ip})=>{
+   // The same already-verified native Google assertion can be used for the initial owner session.
+   // It is independently verified again by the owner service and consumes the matching public nonce once.
+   try{if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return {requiresSignIn:true};gateway=makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});const reservation=await gateway.store.issue(ip);if(!reservation||!await gateway.store.bindPublicNonce(reservation,nonce))return {requiresSignIn:true};const reply=await gateway.service.handle({method:'POST',path:'/owner-test/login',body:{idToken},ip});return reply.status===200?reply.body:{requiresSignIn:true};}catch{return {requiresSignIn:true};}
+ }});
  const outer=express.Router();outer.use(enrollment);
- let router=null,loading=null;
  outer.use(async(req,res,next)=>{
    if(!req.path.startsWith('/owner-test/'))return next();
    if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
    try{
-     if(!router){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});})().finally(()=>{loading=null});router=await loading;}
-     if(!router)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
-     return router(req,res,next);
+     if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});})().finally(()=>{loading=null});gateway=await loading;}
+     if(!gateway)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
+     return gateway.router(req,res,next);
    }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}
  });
  return outer;
+}
+async function publicNonce(){
+  const response=await fetch('https://apex-play-api.onrender.com/play/auth/challenge',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:'{}'});
+  if(!response.ok)throw Error('public_challenge_unavailable');const body=await response.json();if(typeof body.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce))throw Error('public_challenge_invalid');return body.nonce;
 }
 function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}){
  const store=createOwnerStore({db,secretKey:key,ownerSub});
@@ -63,10 +71,7 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  const dubbing=createOwnerDubbingAdapter({env}),video=createOwnerVideoAdapter({env,gh,ghJson,streamArtifactFile});
  const videoReady=()=>video.configured()&&Boolean(env.DUB_GITHUB_TOKEN?.trim()||githubToken());
  const media={...mediaBase,capabilities:()=>mediaBase.capabilities().map(c=>c.id==='dubbing'?{...c,ready:dubbing.configured()}:c.id==='video'?{...c,ready:videoReady()}:c)};
- const service=createOwnerTestService({store,clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:async()=>{
-  const response=await fetch('https://apex-play-api.onrender.com/play/auth/challenge',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:'{}'});
-  if(!response.ok)throw Error('public_challenge_unavailable');const body=await response.json();if(typeof body.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce))throw Error('public_challenge_invalid');return body.nonce;
- },consumePublicOwnerNonce:async idToken=>{
+ const service=createOwnerTestService({store,clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:publicNonce,consumePublicOwnerNonce:async idToken=>{
   const result=await fetch('https://apex-play-api.onrender.com/play/auth/google',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken})});
   if(!result.ok)return false;const reply=await result.json();const token=reply?.token;
   if(typeof token!=='string'||!/^apxplay1\.[A-Za-z0-9_-]{43}$/.test(token)||reply.account?.role!=='member'||reply.account?.review===true)return false;
@@ -81,5 +86,5 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  if(social)r.use('/owner-test/social',social);
  r.use('/owner-test',(_req,res)=>res.set('Cache-Control','no-store').status(404).json({error:'unavailable'}));
  r.use((err,req,res,next)=>{if(!req.path.startsWith('/owner-test'))return next(err);res.set('Cache-Control','no-store').status(err?.type==='entity.too.large'?413:400).json({error:'invalid_request'});});
- return r;
+ return {router:r,store,service};
 }

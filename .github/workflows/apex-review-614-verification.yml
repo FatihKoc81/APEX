@@ -20,6 +20,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Fetch pinned official wake model
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          test "$(stat -c%s "$model")" -eq 41205931
+          printf '%s  %s\n' 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$model" | sha256sum --check
+          printf 'APEX_WAKE_MODEL_ARCHIVE=%s\n' "$model" >> "$GITHUB_ENV"
       - name: Verify candidate without production secrets or publishing
         working-directory: android
         env:

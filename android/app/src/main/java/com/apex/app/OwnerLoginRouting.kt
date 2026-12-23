@@ -17,6 +17,11 @@ internal fun unverifiedGoogleSubjectForRouting(token: String): String? = runCatc
     JSONObject(String(Base64.getUrlDecoder().decode(parts[1]),Charsets.UTF_8)).optString("sub").takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,255}")) }
 }.getOrNull()
 
+internal fun unverifiedGoogleDisplayName(token:String):String?=runCatching {
+    val parts=token.split('.');require(parts.size==3&&parts[1].length<=12000)
+    JSONObject(String(Base64.getUrlDecoder().decode(parts[1]),Charsets.UTF_8)).optString("name").trim().take(80).takeIf{it.isNotBlank()}
+}.getOrNull()
+
 // These are populated in the private Test build after trusted owner subject enrollment.
 // Production/Play builds stay blank; no owner host or marker shipped by default.
 internal object OwnerTestBuild {

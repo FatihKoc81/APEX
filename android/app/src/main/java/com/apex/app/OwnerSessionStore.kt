@@ -26,13 +26,13 @@ internal object OwnerSessionStore {
     @Synchronized fun save(context:Context,s:OwnerTestSession):Boolean=runCatching {
         require(context.packageName=="com.fatihkoc.apexassistant.test" && s.active())
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));require(c.iv.size==12)
-        val raw=JSONObject().put("token",s.token).put("expiresAt",s.expiresAt).toString().toByteArray(Charsets.UTF_8)
+        val raw=JSONObject().put("token",s.token).put("expiresAt",s.expiresAt).put("displayName",s.displayName).toString().toByteArray(Charsets.UTF_8)
         context.getSharedPreferences(prefs,Context.MODE_PRIVATE).edit().putString("v1",Base64.encodeToString(c.iv+c.doFinal(raw),Base64.NO_WRAP)).commit()
     }.getOrDefault(false)
     @Synchronized fun load(context:Context):OwnerTestSession? {
         if(context.packageName!="com.fatihkoc.apexassistant.test")return null
         val saved=context.getSharedPreferences(prefs,Context.MODE_PRIVATE).getString("v1",null)?:return null
-        return runCatching { val b=Base64.decode(saved,Base64.NO_WRAP);require(b.size>28);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,b,0,12));val j=JSONObject(String(c.doFinal(b,12,b.size-12),Charsets.UTF_8));OwnerTestSession(j.getString("token"),j.getLong("expiresAt")).takeIf { it.active() } }.getOrNull().also { if(it==null)clear(context) }
+        return runCatching { val b=Base64.decode(saved,Base64.NO_WRAP);require(b.size>28);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,b,0,12));val j=JSONObject(String(c.doFinal(b,12,b.size-12),Charsets.UTF_8));OwnerTestSession(j.getString("token"),j.getLong("expiresAt"),j.optString("displayName").takeIf{it.isNotBlank()&&it!="null"}?.take(80)).takeIf { it.active() } }.getOrNull().also { if(it==null)clear(context) }
     }
     @Synchronized fun clear(context:Context) {
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(alias)}}

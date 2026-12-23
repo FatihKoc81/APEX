@@ -19,7 +19,7 @@ internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: Strin
         raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == pinnedHost && it.port == 443 &&
             it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }
 
-internal data class OwnerTestSession(val token: String, val expiresAt: Long) {
+internal data class OwnerTestSession(val token: String, val expiresAt: Long, val displayName:String?=null) {
     fun active(now: Long = System.currentTimeMillis()) = token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}")) && expiresAt > now
 }
 internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {

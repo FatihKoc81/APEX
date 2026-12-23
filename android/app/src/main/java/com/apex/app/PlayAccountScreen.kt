@@ -39,7 +39,6 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var session by remember { mutableStateOf<PlaySession?>(null) }
     var busy by remember { mutableStateOf(PlayAccountApi.configured) }
     var error by remember { mutableStateOf<String?>(null) }
-    var ownerExtensionsOpen by remember { mutableStateOf(false) }
     var reviewAvailable by remember { mutableStateOf(false) }
     var reviewDialog by remember { mutableStateOf(false) }
     var reviewCode by remember { mutableStateOf("") }
@@ -53,11 +52,6 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         if (!withContext(Dispatchers.IO) { PlaySessionStore.save(activity, value) }) {
             runCatching { PlayAccountApi.revoke(value) }
             throw IllegalStateException("Oturum güvenli şekilde kaydedilemedi.")
-        }
-        if (value.access == PlayAccess.OWNER) {
-            GithubLink.load(activity)
-            Links.load(activity)
-            if (!GithubLink.handleIntent(activity, activity.intent)) Links.handleIntent(activity, activity.intent)
         }
         ReviewVoiceScope.bind(value)
         session = value
@@ -82,8 +76,8 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     fun finishSession(revoke: Boolean, deleted: Boolean, pending: Boolean = false) {
         val old = session ?: return
         ReviewVoiceScope.clear()
-        session = null; ownerExtensionsOpen = false; busy = true; error = null
-        if (old.review) {
+        session = null; busy = true; error = null
+        if (old.scopedVoice()) {
             activity.stopService(Intent(activity, WakeService::class.java))
             ScreenShare.stop(activity)
         }
@@ -123,11 +117,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
 
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF090909))) {
         val current = session
-        if (current != null && current.access == PlayAccess.OWNER) key(current.token, ownerExtensionsOpen) {
-            if (ownerExtensionsOpen) PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount, onBack = { ownerExtensionsOpen = false })
-            else ApexHome(current, onAddModel = { ownerExtensionsOpen = true }, onSessionEnd = ::closeSession, onAccountDeleted = ::closeDeletedAccount)
-        }
-        else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
+        if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
             if (reviewDialog) AlertDialog(
                 onDismissRequest = { if (!busy) { reviewDialog = false; reviewCode = "" } },
@@ -315,7 +305,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
     val owner = session.access == PlayAccess.OWNER && !session.review
     DisposableEffect(session.token) {
         onDispose {
-            if (session.review && ReviewVoiceScope.matches(session)) {
+            if (ReviewVoiceScope.matches(session)) {
                 ReviewVoiceScope.disableWake(session.token)
                 activity.stopService(Intent(activity, WakeService::class.java))
                 ScreenShare.stop(activity)
@@ -351,7 +341,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession, on
         ModalDrawerSheet {
             Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
                 Text("APEX", style = MaterialTheme.typography.headlineSmall)
-                if (session.reviewVision && session.review && session.access == PlayAccess.MEMBER) ReviewVoiceControls(activity, session)
+                if (session.scopedVoice()) ReviewVoiceControls(activity, session)
                 LazyColumn(Modifier.weight(1f)) {
                     items(chats, key = { it.id }) { item ->
                         TextButton(onClick = { chatId = item.id; input = ""; scope.launch { drawer.close() } }) {

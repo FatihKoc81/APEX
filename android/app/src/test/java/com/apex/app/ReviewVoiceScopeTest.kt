@@ -8,6 +8,18 @@ class ReviewVoiceScopeTest {
         vision: Boolean = true, prefix: String = "apxreview1.", expires: Long = Long.MAX_VALUE) =
         PlaySession(prefix + id.repeat(43), expires, member, review = review, reviewVision = vision)
 
+    @Test fun ordinaryMemberUsesTheSameScopedVoice() {
+        val member=session(review=false,prefix="apxplay1.")
+        try {
+            ReviewVoiceScope.bind(member)
+            assertTrue(ReviewVoiceScope.enableWake(member))
+            assertFalse(ReviewVoiceScope.projectionSession() != null)
+            val id="T".repeat(43)
+            ReviewVoiceScope.rememberReport(member.token,id,"Voice response", requiresProjection=false)
+            assertEquals(ReviewVoiceScope.Report(id,"Voice response"),ReviewVoiceScope.report.value)
+            assertTrue(ReviewVoiceScope.allowProjection(member))
+        } finally { ReviewVoiceScope.clear() }
+    }
     @Test fun grantsRequireIsolatedSessionAndExplicitSteps() {
         try {
             for (invalid in listOf(session(member=PlayAccess.OWNER), session(review=false), session(vision=false),

@@ -59,13 +59,14 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
 
     private fun allowed(session: Int) = generation.get() == session && permitted()
 
+    private fun english() = Locale.getDefault().language == "en"
     fun runSession() {
         val session = generation.get()
         val reviewing = reviewMode()
         val token = if (reviewing) ReviewVoiceScope.wakeSession()?.token.orEmpty() else PlaySessionStore.ownerToken(context)
         if (!allowed(session)) return
         if (token.isBlank()) { say(session, "Önce APEX’te bu cihazı yetkilendirmen gerekiyor."); return }
-        if (!say(session, if (reviewing) "I am listening. Say capture screen to inspect the screen." else "Dinliyorum efendim.")) return
+        if (!say(session, if (english()) "I am listening. Say capture screen to inspect the screen." else "Dinliyorum. Ekranı incelemek için çek de.")) return
 
         val history = mutableListOf<Pair<String, String>>()
         // Continue the current APEX chat, not the archive. Only recent text is used.
@@ -94,20 +95,29 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
                 frame = null
                 projection = ScreenShare.service
                 if (projection == null || (reviewing && ReviewVoiceScope.projectionSession()?.token != token)) {
-                    say(session, if (reviewing) "Start screen sharing in the menu and confirm Android permission, then say capture screen." else "Ekranı göremiyorum. APEX menüsünden ekran paylaşımını başlatıp Android’de izin ver, sonra tekrar çek de.")
+                    say(session, if (english()) "Start screen sharing in the menu and confirm Android permission, then say capture screen." else "Ekranı göremiyorum. APEX menüsünden ekran paylaşımını başlatıp Android’de izin ver, sonra tekrar çek de.")
                     return
                 }
                 frame = projection?.captureJpegBase64(freshOnly = true)?.let { if (reviewing) boundedReviewImage(it) else it }
                 capturedAt = SystemClock.elapsedRealtime()
                 if (frame == null) {
-                    if (!say(session, if (reviewing) "I could not capture this screen. It may be protected. Try another screen." else "Bu ekranın görüntüsünü alamadım. Ekran korumalı olabilir. Uygunsa tekrar çek de.")) return
+                    if (!say(session, if (english()) "I could not capture this screen. It may be protected. Try another screen." else "Bu ekranın görüntüsünü alamadım. Ekran korumalı olabilir. Uygunsa tekrar çek de.")) return
                     return@repeat
                 }
+            }
+            // The same consented member voice path serves both a spoken
+            // question and an explicit screenshot request. A question alone
+            // does not request a screen image, even while projection is active.
+            if (reviewing && command == ScreenGuideCommand.QUESTION) {
+                val reply = runCatching { scopedTextGuide(session, token, spoken) }.getOrNull()
+                if (!allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) return
+                if (!say(session, reply ?: if (english()) "The voice assistant is unavailable right now." else "Sesli yanıt şu anda alınamadı.")) return
+                return@repeat
             }
             val image = frame
             if (image == null || projection !== ScreenShare.service || SystemClock.elapsedRealtime() - capturedAt > 120_000) {
                 frame = null
-                if (!say(session, if (reviewing) "Say capture screen to send one screenshot." else "Ekranı göndermem için çek de.")) return
+                if (!say(session, if (english()) "Say capture screen to send one screenshot." else "Ekranı göndermem için çek de.")) return
                 return@repeat
             }
             if (!allowed(session) || projection !== ScreenShare.service) return
@@ -118,7 +128,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
             if (reviewing) frame = null  // each reviewer request needs a new explicit capture
             if (!allowed(session) || (reviewing && ReviewVoiceScope.projectionSession()?.token != token)) return
             if (reply.isNullOrBlank()) {
-                if (!say(session, if (reviewing) "The screen guide is unavailable right now." else "Ekran için şu anda sunucudan yanıt alamadım.")) return
+                if (!say(session, if (english()) "The screen guide is unavailable right now." else "Ekran için şu anda sunucudan yanıt alamadım.")) return
             } else {
                 if (!reviewing) { history.add("user" to spoken); history.add("assistant" to reply) }
                 if (!say(session, reply)) return
@@ -160,11 +170,33 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         .followRedirects(false).followSslRedirects(false)
         .callTimeout(60, TimeUnit.SECONDS).build()
 
+    private fun scopedTextGuide(session: Int, token: String, spoken: String): String? {
+        if (!allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) return null
+        val body = JSONObject().put("provider", "groq").put("messages", JSONArray().put(
+            JSONObject().put("role", "user").put("content", spoken)))
+        val call = reviewHttp.newCall(Request.Builder().url(PlayOrigin.url("/play/chat"))
+            .header("Authorization", "Bearer $token").post(body.toString().toRequestBody(JSON_TYPE)).build())
+        request = call
+        try {
+            if (!allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) { call.cancel(); return null }
+            return call.execute().use { response ->
+                if (response.code == 401) ReviewVoiceScope.clear()
+                if (!response.isSuccessful || !allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) null
+                else {
+                    val data = JSONObject(response.body?.string().orEmpty())
+                    val text = data.optString("text").take(1200)
+                    ReviewVoiceScope.rememberReport(token, data.optString("reportId").takeIf { it.isNotBlank() }, text, requiresProjection = false)
+                    text.takeIf { it.isNotBlank() }
+                }
+            }
+        } finally { request = null }
+    }
+
     private fun reviewGuide(session: Int, token: String, spoken: String, image: String): String? {
         if (!allowed(session) || ReviewVoiceScope.projectionSession()?.token != token) return null
         val body = JSONObject().put("consent", true).put("image", image).put("spoken",
             if (reviewScreenGuideCommand(spoken) == ScreenGuideCommand.CAPTURE)
-                "Briefly describe what is visible on the screen and which visible controls could help me." else spoken)
+                if (english()) "Briefly describe what is visible on the screen and which visible controls could help me." else "Ekranda görünenleri ve yardımcı olabilecek görünür düğmeleri Türkçe kısaca açıkla." else spoken)
         val call = reviewHttp.newCall(Request.Builder().url(PlayOrigin.url("/play/review/vision"))
             .header("Authorization", "Bearer $token")
             .post(body.toString().toRequestBody(JSON_TYPE)).build())
@@ -230,7 +262,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
                 recognizer.setRecognitionListener(listener)
                 recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (reviewMode()) "en-US" else "tr-TR")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (english()) "en-US" else "tr-TR")
                     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
             }.onFailure { done.countDown() }
         }
@@ -243,7 +275,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
 
     private fun say(session: Int, text: String): Boolean {
         val deadline = SystemClock.elapsedRealtime() + 1500
-        fun ttsReady() = if (reviewMode()) engineReady else voiceReady
+        fun ttsReady() = if (english()) engineReady else voiceReady
         while (!ttsReady() && allowed(session) && SystemClock.elapsedRealtime() < deadline) {
             try { Thread.sleep(60) } catch (_: InterruptedException) { return false }
         }
@@ -253,7 +285,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         main.post {
             val engine = tts
             if (engine == null || !allowed(session)) { done.countDown(); return@post }
-            if (reviewMode() && engine.setLanguage(Locale.US) < TextToSpeech.LANG_AVAILABLE) { done.countDown(); return@post }
+            if (english() && engine.setLanguage(Locale.US) < TextToSpeech.LANG_AVAILABLE) { done.countDown(); return@post }
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) { if (utteranceId == id) done.countDown() }

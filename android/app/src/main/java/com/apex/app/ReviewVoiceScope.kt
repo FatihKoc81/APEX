@@ -14,11 +14,11 @@ internal object ReviewVoiceScope {
 
     @Synchronized fun bind(session: PlaySession) {
         lastReport.value = null
-        grant = Grant(session.takeIf { it.review && it.reviewVision && it.access == PlayAccess.MEMBER && it.token.startsWith("apxreview1.") && it.active() })
+        grant = Grant(session.takeIf { it.scopedVoice() })
     }
     @Synchronized fun clear() { grant = Grant(); lastReport.value = null }
     private fun active(g: Grant, session: PlaySession): Boolean =
-        g.bound?.let { it.token == session.token && it.active() && it.reviewVision } == true
+        g.bound?.let { it.token == session.token && it.scopedVoice() && session.scopedVoice() } == true
     fun matches(session: PlaySession): Boolean = active(grant, session)
     @Synchronized fun enableWake(session: PlaySession): Boolean {
         val g = grant
@@ -46,9 +46,9 @@ internal object ReviewVoiceScope {
         val g = grant
         return g.bound?.takeIf { g.wake && it.active() }
     }
-    @Synchronized fun rememberReport(token: String, id: String?, text: String) {
+    @Synchronized fun rememberReport(token: String, id: String?, text: String, requiresProjection: Boolean = true) {
         val g = grant
-        if (g.bound?.token != token || g.bound?.active() != true || !g.wake || !g.projection) return
+        if (g.bound?.token != token || g.bound?.active() != true || !g.wake || (requiresProjection && !g.projection)) return
         lastReport.value = id?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) && text.isNotBlank() }
             ?.let { Report(it, text.take(1200)) }
     }

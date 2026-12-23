@@ -68,7 +68,7 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
         } else {
             AlertDialog.Builder(activity)
                 .setTitle("Hey APEX")
-                .setMessage("Mikrofon yalnız ekran açık ve kilit kaldırılmışken yerel uyandırma modelini dinler. Uyandırınca Android konuşma tanıma ve sesli yanıt kullanılır. Bildirimden istediğin zaman kapatabilirsin.")
+                .setMessage("Mikrofon yalnız ekran açık ve kilit kaldırılmışken yerel uyandırma modelini dinler. Uyandırınca Android konuşma tanıma kullanılır. Söylediğin soru metin olarak APEX sunucusu ve Groq ile işlenir; yanıt seslendirilir. Ses kaydı APEX sunucusuna gitmez. Bildirimden istediğin zaman kapatabilirsin.")
                 .setNegativeButton("Vazgeç", null)
                 .setPositiveButton("Devam") { _, _ ->
                     if (ReviewVoiceScope.matches(session)) {

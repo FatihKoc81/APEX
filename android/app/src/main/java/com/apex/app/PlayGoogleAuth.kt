@@ -38,6 +38,9 @@ internal fun playAccess(role: String, legacyOwner: Boolean, memberChat: Boolean)
 
 internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false) {
     fun active(now: Long = System.currentTimeMillis()): Boolean = expiresAt > now
+    fun scopedVoice(now: Long = System.currentTimeMillis()): Boolean =
+        access == PlayAccess.MEMBER && reviewVision && active(now) &&
+            token.matches(Regex(if (review) "apxreview1\\.[A-Za-z0-9_-]{43}" else "apxplay1\\.[A-Za-z0-9_-]{43}"))
 }
 
 /** Fail closed: Play account credentials must never reach a legacy Render or Workers fallback. */
@@ -103,7 +106,7 @@ internal object PlaySessionStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(VALUE).commit()
     }
 
-    fun ownerToken(context: Context): String = load(context)?.takeIf { it.access == PlayAccess.OWNER }?.token.orEmpty()
+    fun ownerToken(context: Context): String = "" // No legacy owner bridge in the Play APK.
 }
 
 internal data class PlayChatReply(val text: String, val reportId: String?)
@@ -170,8 +173,8 @@ internal object PlayAccountApi {
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
         val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"))
-        require(!session.reviewVision || (session.review && session.access == PlayAccess.MEMBER && session.token.startsWith("apxreview1.")))
-        require(session.token.isNotBlank() && session.access != PlayAccess.DENIED)
+        require(!session.reviewVision || session.scopedVoice())
+        require(session.token.isNotBlank() && session.access == PlayAccess.MEMBER)
         require(session.review == expectReview && (!session.review || session.access == PlayAccess.MEMBER))
         return session
     }
@@ -179,8 +182,8 @@ internal object PlayAccountApi {
     suspend fun resume(session: PlaySession): PlaySession {
         val data = call("GET", "/play/auth/me", session.token)
         val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"))
-        require(!validated.reviewVision || (validated.review && validated.access == PlayAccess.MEMBER && validated.token.startsWith("apxreview1.")))
-        require(validated.active() && validated.access != PlayAccess.DENIED)
+        require(!validated.reviewVision || validated.scopedVoice())
+        require(validated.active() && validated.access == PlayAccess.MEMBER)
         require(!validated.review || validated.access == PlayAccess.MEMBER)
         return validated
     }

@@ -75,7 +75,7 @@ jobs:
                if(!url)return unknown;
                try{const r=await modelFetch(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+c.key,Accept:'application/json'}});if(!r.ok)return unknown;const j=await r.json();
                  if(url.endsWith('/key')){const n=j?.data?.limit_remaining;return typeof n==='number'&&Number.isFinite(n)&&n>=0?{id:c.id,credit:{kind:'key_limit',amount:n.toFixed(2),currency:'USD'}}:unknown;}
-                 const b=j?.balance_infos;if(!Array.isArray(b))return unknown;const row=b.find(x=>['USD','CNY'].includes(x?.currency)&&typeof x.total_balance==='string'&&/^[0-9]{1,12}(\\.[0-9]{1,8})?$/.test(x.total_balance));return row?{id:c.id,credit:{kind:'account_balance',amount:Number(row.total_balance).toFixed(2),currency:row.currency}}:unknown;
+                 const b=j?.balance_infos;if(!Array.isArray(b))return unknown;const row=b.find(x=>['USD','CNY'].includes(x?.currency)&&typeof x.total_balance==='string'&&/^[0-9]{1,12}(\.[0-9]{1,8})?$/.test(x.total_balance));return row?{id:c.id,credit:{kind:'account_balance',amount:Number(row.total_balance).toFixed(2),currency:row.currency}}:unknown;
                }catch{return unknown;}
              }));creditAt=Date.now();creditCache=rows;return rows;})().finally(()=>{creditPending=null});return creditPending;
            }

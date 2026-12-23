@@ -17,8 +17,8 @@ export function realtimeSessionUpdate(voice){
 }
 let activeGateway=null;
 export function configureOwnerRealtime({store,env=process.env,connectUpstream=key=>new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',{headers:{'x-goog-api-key':key},maxPayload:256*1024,handshakeTimeout:10000,perMessageDeflate:false,followRedirects:false}),now=Date.now}){
- const key=()=>env.APEX_GEMINI_LIVE_FREE_API_KEY;
- const enabled=()=>env.APEX_OWNER_GEMINI_LIVE_ENABLED==='true'&&env.APEX_OWNER_GEMINI_LIVE_FREE_VERIFIED==='true'&&typeof key()==='string'&&key().length>8;
+ const key=()=>{const value=env.APEX_GEMINI_LIVE_FREE_API_KEY||env.GEMINI_API_KEY;return typeof value==='string'&&value.endsWith('v-pA')?value:null;};
+ const enabled=()=>env.APEX_OWNER_GEMINI_LIVE_ENABLED==='true'&&env.APEX_GEMINI_LIVE_FREE_VERIFIED==='true'&&typeof key()==='string'&&key().length>8;
  const status=()=>({enabled:enabled(),freeVerified:enabled(),provider:'gemini',model:REALTIME_MODEL,voices:REALTIME_VOICES,maxSeconds:REALTIME_SECONDS,maxResponses:MAX_RESPONSE,dailySessions:6});
  const gateway={
   status,

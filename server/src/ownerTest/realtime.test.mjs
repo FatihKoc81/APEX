@@ -5,7 +5,7 @@ import WebSocket,{WebSocketServer} from 'ws';
 import {configureOwnerRealtime,attachOwnerRealtimeUpgrade,realtimeSessionUpdate,REALTIME_MODEL,REALTIME_VOICES,REALTIME_SECONDS} from './realtime.mjs';
 import {createOwnerStore} from './store.mjs';
 const token='apxownertest1.'+'A'.repeat(43),options={Authorization:'Bearer '+token,'X-Apex-Voice':'Kore','X-Apex-Realtime-Consent':'yes'};
-const env={APEX_OWNER_GEMINI_LIVE_ENABLED:'true',APEX_OWNER_GEMINI_LIVE_FREE_VERIFIED:'true',APEX_GEMINI_LIVE_FREE_API_KEY:'synthetic-key'};
+const env={APEX_OWNER_GEMINI_LIVE_ENABLED:'true',APEX_GEMINI_LIVE_FREE_VERIFIED:'true',APEX_GEMINI_LIVE_FREE_API_KEY:'synthetic-key-v-pA'};
 const wait=(ws,event)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('socket test timeout '+event)),6000);ws.once(event,(...args)=>{clearTimeout(timer);resolve(args)})});
 const listen=async(s)=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'ws://127.0.0.1:'+s.address().port};
 test('Gemini only, Turkish selectable voices, server VAD waits one second, barge-in and quiet mic sensitivity',()=>{
@@ -13,7 +13,7 @@ test('Gemini only, Turkish selectable voices, server VAD waits one second, barge
 });
 test('disabled or unverified free tier, bad identity/voice/consent never reserves/connects',async()=>{
  let count=0;const store={auth:async t=>t===token,reserveGeminiVoice:async()=>{count++;return 'lease'}};
- for(const e of [{},{...env,APEX_OWNER_GEMINI_LIVE_FREE_VERIFIED:'false'},env]){
+ for(const e of [{},{...env,APEX_GEMINI_LIVE_FREE_VERIFIED:'false'},{...env,APEX_GEMINI_LIVE_FREE_API_KEY:'different-key'},env]){
   const g=configureOwnerRealtime({store,env:e,connectUpstream:()=>{throw Error('no call')}});
   assert.equal(g.status().enabled,e===env);
   assert.equal(await g.authorize({headers:{authorization:'Bearer public','x-apex-voice':'Kore','x-apex-realtime-consent':'yes'}}),null);

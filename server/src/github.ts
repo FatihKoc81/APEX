@@ -6,6 +6,7 @@
 //    owner merges it (merging stays the owner's approval).
 import dotenv from "dotenv";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 const ownerMultiToken = new AsyncLocalStorage<string>();
 import { unzipSync } from "fflate";
 import { githubToken } from "./githubAuth.js";
@@ -370,6 +371,16 @@ export const githubToolDefs = [
 // Owner multi-agent adapter. Reuses existing authenticated GitHub REST and commit helpers;
 // models never choose repository/ref/tool addresses or see credentials.
 export function createOwnerMultiRepoAdapter() {
+ const identityCache=new Map<string,number>();
+ async function scopedCredential(){
+  const dedicated=process.env.APEX_OWNER_MULTI_GITHUB_TOKEN?.trim();if(dedicated)return dedicated;
+  const captured=githubToken();if(!captured)throw Object.assign(new Error("owner_multi_github_unconfigured"),{code:"owner_multi_github_unconfigured",cost:0});
+  const digest=createHash("sha256").update(captured).digest("hex");
+  if((identityCache.get(digest)??0)>Date.now())return captured;
+  const res=await fetch("https://api.github.com/user",{headers:{authorization:"Bearer "+captured,accept:"application/vnd.github+json"},redirect:"error",signal:AbortSignal.timeout(15000)});
+  const user=res.ok?await res.json():null;if(String(user?.login??"").toLowerCase()!=="fatihkoc81")throw Object.assign(new Error("owner_multi_github_identity_unverified"),{code:"owner_multi_github_identity_unverified",cost:0});
+  identityCache.clear();identityCache.set(digest,Date.now()+120000);return captured;
+ }
  const refs=(repo:string)=>{const full=resolveRepo(repo).full;if(!/^FatihKoc81\/[A-Za-z0-9._-]+$/i.test(full)||full.toLowerCase()!==repo.toLowerCase())throw new Error("owner_repo_required");return full;};
  const branchOk=(branch:string)=>/^apex\/multi-[A-Za-z0-9_-]{1,70}$/.test(branch);
  const pathOk=(p:string,self:boolean)=>{const safe=checkPath(p,self);if(safe!==p||safe.startsWith(".github/workflows/")||safe.startsWith(".git/"))throw new Error("restricted_file_scope");return safe;};
@@ -446,5 +457,5 @@ export function createOwnerMultiRepoAdapter() {
   }
  }; 
  // Multi jobs are background owner-only work. Do not inherit mutable member OAuth links.
- return new Proxy(adapter,{get(target,key,receiver){const value=Reflect.get(target,key,receiver);if(typeof value!=="function")return value;return (...args:any[])=>{const scoped=process.env.APEX_OWNER_MULTI_GITHUB_TOKEN?.trim();if(!scoped)throw Object.assign(new Error("owner_multi_github_unconfigured"),{code:"owner_multi_github_unconfigured",cost:0});return ownerMultiToken.run(scoped,()=>value.apply(target,args));};}});
+ return new Proxy(adapter,{get(target,key,receiver){const value=Reflect.get(target,key,receiver);if(typeof value!=="function")return value;return async (...args:any[])=>{const scoped=await scopedCredential();return ownerMultiToken.run(scoped,()=>value.apply(target,args));};}});
 }

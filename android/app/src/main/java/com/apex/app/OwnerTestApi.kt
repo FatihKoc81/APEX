@@ -53,6 +53,16 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
             JSONObject(response.body?.string().orEmpty())
         }
     }
+    suspend fun whisperStatus(session:OwnerTestSession)=call("GET","/owner-test/whisper/status",session)
+    suspend fun whisperTranscribe(session:OwnerTestSession,wav:ByteArray):String=withContext(Dispatchers.IO){
+        check(session.active()&&wav.size in 3244..960044)
+        val url=checkNotNull(origin.resolve("/owner-test/whisper/transcribe"));check(url.isHttps&&url.host==origin.host&&url.port==origin.port)
+        val req=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").header("X-Apex-Whisper-Consent","yes").post(wav.toRequestBody("audio/wav".toMediaType())).build()
+        http.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().newCall(req).execute().use{r->
+            if(!r.isSuccessful)throw OwnerHttpError(r.code,if(r.code==429)"whisper_limit"else"whisper_unavailable")
+            JSONObject(r.body?.string().orEmpty()).optString("text").trim().take(4000)
+        }
+    }
     suspend fun realtimeStatus(session:OwnerTestSession)=call("GET","/owner-test/realtime/status",session)
     fun realtimeSocket(session:OwnerTestSession,voice:String,listener:okhttp3.WebSocketListener):okhttp3.WebSocket {
         require(session.active()&&voice in realtime621Voices.map{it.first})

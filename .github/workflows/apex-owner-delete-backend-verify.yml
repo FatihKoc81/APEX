@@ -1,0 +1,318 @@
+name: APEX isolated owner deletion backend verification only
+on:
+  push:
+    branches: [verify/apex-owner-gateway-617]
+    paths: ['.github/workflows/apex-owner-delete-backend-verify.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  server:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/verify/apex-owner-gateway-617'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e54dfedc44c61aedf9f2308b7e7709bccc9fb5ca
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Add atomic isolated owner profile deletion and durable tombstone
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e54dfedc44c61aedf9f2308b7e7709bccc9fb5ca
+          cat > 'server/src/ownerTest/mount.mjs' <<'DELETE_mount_mjs'
+          // This module is inert unless specifically mounted by reviewed owner-service branch.
+          // Uses packages already installed in APEX server; no credentials in source or requests from APK.
+          import express from 'express';
+          import {OAuth2Client,GoogleAuth} from 'google-auth-library';
+          import {readFileSync} from 'node:fs';
+          import {createOwnerFirestore} from './firestore.mjs';
+          import {createFirebaseServerAuth} from './firebase-password-auth.mjs';
+          import {ownerEnrollmentFallback} from './enrollment-fallback.mjs';
+          import {createOwnerStore,hash} from './store.mjs';
+          import {createOwnerMediaAdapter} from './media-adapter.mjs';
+          import {createOwnerTestService} from './service.mjs';
+          import {createResidentAdapter} from './resident-adapter.mjs';
+          import {hkdfSync} from 'node:crypto';
+          import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
+          import {mountSocialStudio} from './social/mount.mjs';
+          export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
+           if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
+           // Explicit separate identities, not public Play PROJECT or old legacy storage.
+           const project=env.APEX_OWNER_TEST_FIRESTORE_PROJECT?.trim(),database=env.APEX_OWNER_TEST_FIRESTORE_DATABASE?.trim()||'(default)';
+           const clientId=env.APEX_OWNER_TEST_GOOGLE_CLIENT_ID?.trim(),ownerSub=env.APEX_OWNER_TEST_VERIFIED_SUB?.trim(),ownerEmail=env.APEX_OWNER_TEST_VERIFIED_EMAIL?.trim();
+           const key=Buffer.from(env.APEX_OWNER_TEST_DATA_KEY_B64?.trim()||'','base64');
+           if(!project||!clientId||!ownerEmail||key.length!==32)throw Error('owner_test_gateway_incomplete');
+           const mode=env.APEX_OWNER_TEST_FIRESTORE_AUTH_MODE?.trim()||'service-account';
+           let auth;
+           if(mode==='firebase-password'){
+             if(project!=='apex-owner-test'||database!=='(default)')throw Error('owner_test_storage_identity_mismatch');
+             auth=createFirebaseServerAuth({project,apiKey:env.APEX_OWNER_TEST_FIREBASE_API_KEY?.trim(),email:env.APEX_OWNER_TEST_FIREBASE_EMAIL?.trim(),password:env.APEX_OWNER_TEST_FIREBASE_PASSWORD,uid:env.APEX_OWNER_TEST_FIREBASE_UID?.trim()});
+           }else if(mode==='service-account'){
+             const file=env.APEX_OWNER_TEST_FIRESTORE_CREDENTIALS_FILE?.trim();if(file!=='/etc/secrets/apex-owner-test-firebase.json')throw Error('owner_test_gateway_incomplete');
+             const credential=JSON.parse(readFileSync(file,'utf8'));if(credential.project_id!==project||!credential.client_email?.endsWith('@'+project+'.iam.gserviceaccount.com')||!credential.private_key?.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('owner_test_storage_identity_mismatch');
+             const serviceAuth=new GoogleAuth({credentials:{client_email:credential.client_email,private_key:credential.private_key},scopes:['https://www.googleapis.com/auth/datastore']});auth={accessToken:async()=>await serviceAuth.getAccessToken()??''};
+           }else throw Error('owner_test_storage_auth_mode_invalid');
+           const google=new OAuth2Client();const db=createOwnerFirestore({project,database,accessToken:auth.accessToken,onAuthRejected:auth.invalidate,optimistic:mode==='firebase-password'});
+           const enrollmentEnabled=env.APEX_OWNER_TEST_ENROLL_ENABLED==='true';
+           if(ownerSub&&enrollmentEnabled)throw Error('owner_test_enrollment_already_configured');
+           if(!ownerSub&&!enrollmentEnabled)throw Error('owner_test_verified_subject_missing');
+           if(ownerSub)return makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}).router;
+           // A single approved deployment may recruit the subject, then lazily activate the exact same owner router.
+           // The enrollment doc is immutable by route, never exposed to clients; server account rules authorize only its exact path.
+           let gateway=null,loading=null;
+           const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true,publicChallenge:publicNonce,onNativeEnrollment:async({record,idToken,nonce,ip})=>{
+             // The same already-verified native Google assertion can be used for the initial owner session.
+             // It is independently verified again by the owner service and consumes the matching public nonce once.
+             try{if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return {requiresSignIn:true};gateway=makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,onOwnerDeleted:()=>{gateway=null}});const reservation=await gateway.store.issue(ip);if(!reservation||!await gateway.store.bindPublicNonce(reservation,nonce))return {requiresSignIn:true};const reply=await gateway.service.handle({method:'POST',path:'/owner-test/login',body:{idToken},ip});return reply.status===200?reply.body:{requiresSignIn:true};}catch{return {requiresSignIn:true};}
+           }});
+           const outer=express.Router();outer.use(enrollment);
+           outer.use(async(req,res,next)=>{
+             if(!req.path.startsWith('/owner-test/'))return next();
+             if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
+             try{
+               if(!gateway){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google,onOwnerDeleted:()=>{gateway=null}});})().finally(()=>{loading=null});gateway=await loading;}
+               if(!gateway)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
+               return gateway.router(req,res,next);
+             }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}
+           });
+           return outer;
+          }
+          async function publicNonce(){
+            const response=await fetch('https://apex-play-api.onrender.com/play/auth/challenge',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:'{}'});
+            if(!response.ok)throw Error('public_challenge_unavailable');const body=await response.json();if(typeof body.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce))throw Error('public_challenge_invalid');return body.nonce;
+          }
+          function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google,onOwnerDeleted}){
+           const store=createOwnerStore({db,secretKey:key,ownerSub});
+           const adapters=createResidentAdapter({providerConfigs});
+           const media=createOwnerMediaAdapter({providerConfigs,env,ownerHash:hash('owner-media:'+ownerSub)});
+           const previews=createOwnerSocialPreviewCache();
+           const service=createOwnerTestService({store,onDeleted:()=>{previews.destroy();onOwnerDeleted?.()},clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:publicNonce,consumePublicOwnerNonce:async idToken=>{
+            const result=await fetch('https://apex-play-api.onrender.com/play/auth/google',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken})});
+            if(!result.ok)return false;const reply=await result.json();const token=reply?.token;
+            if(typeof token!=='string'||!/^apxplay1\.[A-Za-z0-9_-]{43}$/.test(token)||reply.account?.role!=='member'||reply.account?.review===true)return false;
+            const revoked=await fetch('https://apex-play-api.onrender.com/play/auth/logout',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});return revoked.ok;
+           },verifyGoogle:async (idToken,audience)=>{const ticket=await google.verifyIdToken({idToken,audience});const payload=ticket.getPayload();if(!payload)throw Error('owner_test_identity_missing');return payload;}});
+           const r=express.Router(),parser=express.json({limit:'16kb'});
+           const handler=async(req,res)=>{const match=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'');const reply=await service.handle({method:req.method,path:req.path,token:match?.[1],body:req.body??{},ip:req.ip||'unknown'});res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).status(reply.status).json(reply.body);};
+           r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);r.post('/owner-test/account/delete',parser,handler);
+           const social=mountSocialStudio({db,ownerStore:store,ownerHash:hash('owner-social:'+ownerSub),secretKey:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-test'),Buffer.from('social-v1'),32)),savePreview:previews.savePreview,getPreview:previews.getPreview,env:{...env,APEX_SOCIAL_TEST_LIVE_ENABLED:'false'}});
+           if(social)r.use('/owner-test/social',social);
+           r.use('/owner-test',(_req,res)=>res.set('Cache-Control','no-store').status(404).json({error:'unavailable'}));
+           r.use((err,req,res,next)=>{if(!req.path.startsWith('/owner-test'))return next(err);res.set('Cache-Control','no-store').status(err?.type==='entity.too.large'?413:400).json({error:'invalid_request'});});
+           return {router:r,store,service};
+          }
+          DELETE_mount_mjs
+          cat > 'server/src/ownerTest/service.mjs' <<'DELETE_service_mjs'
+          // Framework-independent service core; real Google verification & durable store injected by mount.mjs.
+          import {createHash,timingSafeEqual} from 'node:crypto';
+          const hashMarker=s=>createHash('sha256').update('apex-owner-routing-v1:'+s).digest('hex');
+          const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
+          const MODEL_IDS=['kimi','amazon_ergo','openai','deepseek_v41','muse_ember'];
+          const tokenPattern=/^apxownertest1\.[A-Za-z0-9_-]{43}$/;const idPattern=/^task_[A-Za-z0-9_-]{43}$/;const noncePattern=/^[A-Za-z0-9_-]{43}$/;
+          const yes=(body,status=200)=>({status,body}),no=(status,error)=>({status,body:{error}});
+          const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+          export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verifyGoogle,adapters,media,publicChallenge,consumePublicOwnerNonce,onDeleted,now=Date.now}){
+           if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[A-Za-z0-9_-]{6,255}$/.test(ownerSub)||!/^[^@\s]+@[^@\s]+$/.test(ownerEmail))throw Error('owner_test_identity_invalid');
+           async function models(){const available=new Map((await adapters.listModels()).filter(r=>MODEL_IDS.includes(r.id)&&r.configured).map(r=>[r.id,r.model]));return MODEL_IDS.map(id=>({id,configured:available.has(id),model:available.get(id)??'',free:id==='muse_ember'&&available.get(id)==='meta/muse-ember-1.1:free'}));}
+           async function invoke(provider,prompt,maxTokens){return adapters.text({provider,prompt,maxTokens});}
+           function view(id,row){return{id,status:row.status,steps:row.payload.steps??[],result:row.payload.result};}
+           async function runTask(token,id,prompt,allowed){const payload={prompt,steps:[]};try{if(!await store.reserveTaskCall(token,id)){await store.updateTask(token,id,payload,'failed');return;}const plan=await adapters.plan({provider:'kimi',prompt,allowed,maxSteps:4,maxTokens:2048});if(!Array.isArray(plan)||plan.length<1||plan.length>4||plan.some(x=>!x||Object.keys(x).some(k=>!['provider','prompt'].includes(k))||!allowed.includes(x.provider)||!bounded(x.prompt,2000))){await store.updateTask(token,id,payload,'failed');return;}
+             for(const step of plan){if(!await store.reserveTaskCall(token,id)){await store.updateTask(token,id,payload,'failed');return;}const text=await invoke(step.provider,step.prompt,1024);if(!bounded(text,16000)){await store.updateTask(token,id,payload,'failed');return;}payload.steps.push({provider:step.provider,text});if(!await store.updateTask(token,id,payload))return;}
+             if(!await store.reserveTaskCall(token,id)){await store.updateTask(token,id,payload,'failed');return;}const result=await adapters.summarize({provider:'kimi',prompt,results:payload.steps,maxTokens:2048});if(bounded(result,16000)){payload.result=result;await store.updateTask(token,id,payload,'completed');}else await store.updateTask(token,id,payload,'failed');
+            }catch{await store.updateTask(token,id,payload,'failed').catch(()=>{});}}
+           async function handle({method,path,token,body={},ip='unknown'}){try{
+             if(method==='POST'&&path==='/owner-test/challenge'){const reservation=await store.issue(ip);if(!reservation)return no(429,'challenge_limit');if(typeof publicChallenge!=='function')return no(503,'challenge_unavailable');const nonce=await publicChallenge();return await store.bindPublicNonce(reservation,nonce)?yes({nonce,routingMarker:hashMarker(ownerSub)}):no(503,'challenge_unavailable');}
+             if(method==='POST'&&path==='/owner-test/login'){
+                if(!bounded(body.idToken,8192))return no(401,'owner_auth_required');let claims;try{claims=await verifyGoogle(body.idToken,clientId)}catch{return no(401,'owner_auth_required');}
+                if(typeof claims?.nonce!=='string'||!noncePattern.test(claims.nonce))return no(401,'owner_auth_required');
+                const owner=claims.iss==='https://accounts.google.com'&&claims.aud===clientId&&claims.email_verified===true&&same(claims.sub,ownerSub)&&same(claims.email,ownerEmail)&&typeof claims.exp==='number'&&claims.exp*1000>now();
+                const scoped=await store.consume(claims.nonce,owner);if(!scoped)return no(403,'owner_auth_required');
+                // Consume the matching public nonce too, so the owner's Google assertion cannot be replayed as a public member.
+                try{if(typeof consumePublicOwnerNonce!=='function'||!await consumePublicOwnerNonce(body.idToken))throw Error('public_nonce_not_consumed');}
+                catch{await store.logout(scoped).catch(()=>{});return no(503,'owner_auth_unavailable');}
+                return yes({token:scoped,expiresIn:1800,capabilities:['models','text','bounded_tasks']});
+             }
+             if(typeof token!=='string'||!tokenPattern.test(token)||!await store.auth(token))return no(401,'owner_auth_required');
+             if(method==='POST'&&path==='/owner-test/logout'){await store.logout(token);return yes({ok:true});}
+             if(method==='POST'&&path==='/owner-test/account/delete'){
+                if(body.confirm!=='delete_owner_workspace')return no(409,'owner_delete_confirmation_required');
+                if(!await store.deleteAccount(token))return no(401,'owner_auth_required');
+                onDeleted?.();return yes({deleted:true});
+             }
+             if(method==='GET'&&path==='/owner-test/models')return yes({providers:await models(),creative:media?.capabilities().filter(x=>x.id==='image')??[]});
+             if(method==='POST'&&path==='/owner-test/media'){
+                if(!media||body.kind!=='image'||!bounded(body.prompt,1500)||body.approvePaid!==true||!media.capabilities().some(x=>x.id===body.kind&&x.ready))return no(409,'media_or_cost_approval_required');
+                const reservation=await store.reserve(token);if(!reservation)return no(429,'daily_or_concurrency_limit');try{const result=await media.generate(body.kind,body.prompt);if(!await store.auth(token))return no(401,'owner_auth_required');return yes(result);}finally{await store.release(token,reservation).catch(()=>{});}
+             }
+             if(method==='POST'&&path==='/owner-test/chat'){
+                if(!MODEL_IDS.includes(body.provider)||!bounded(body.prompt,4000))return no(400,'invalid_request');const model=(await models()).find(x=>x.id===body.provider);if(!model?.configured||(!model.free&&body.approvePaid!==true))return no(409,'provider_or_cost_approval_required');
+                const reservation=await store.reserve(token);if(!reservation)return no(429,'daily_or_concurrency_limit');try{const text=await invoke(body.provider,body.prompt,1024);if(!await store.auth(token))return no(401,'owner_auth_required');return bounded(text,16000)?yes({text,provider:body.provider}):no(502,'provider_response_invalid');}finally{await store.release(token,reservation).catch(()=>{});}
+             }
+             if(method==='POST'&&path==='/owner-test/tasks'){
+                if(!bounded(body.prompt,4000)||body.approvePaid!==true)return no(409,'kimi_cost_approval_required');const configured=await models();if(!configured.some(x=>x.id==='kimi'&&x.configured))return no(409,'kimi_unavailable');const allowed=configured.filter(x=>x.id!=='kimi'&&x.configured).map(x=>x.id);if(!allowed.length)return no(409,'specialist_unavailable');
+                const id=await store.createTask(token,body.prompt);if(!id)return no(429,'task_limit');void runTask(token,id,body.prompt,allowed);return yes({id,status:'running'},202);
+             }
+             const m=/^\/owner-test\/tasks\/(task_[A-Za-z0-9_-]{43})(\/cancel)?$/.exec(path);if(m&&idPattern.test(m[1])){if(method==='GET'&&!m[2]){const row=await store.readTask(token,m[1]);return row?yes(view(m[1],row)):no(404,'task_not_found');}if(method==='POST'&&m[2])return await store.cancelTask(token,m[1])?yes({ok:true}):no(404,'task_not_found');}
+             return no(404,'unavailable');
+            }catch{return no(503,'owner_test_unavailable');}}
+           return {handle};
+          }
+          DELETE_service_mjs
+          cat > 'server/src/ownerTest/service.test.mjs' <<'DELETE_service_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createOwnerStore,randomId} from './store.mjs';import {createOwnerTestService} from './service.mjs';
+          const clientId='123-owner.apps.googleusercontent.com',ownerSub='immutable-owner-fixture',ownerEmail='owner@example.test';
+          function dbFixture(){const db=new Map();let q=Promise.resolve();return {get:async k=>structuredClone(db.get(k)??null),transaction(fn){const n=q.then(async()=>{const writes=[];const out=await fn({get:async k=>{if(writes.length)throw Error('read_before_write');return structuredClone(db.get(k)??null)},set:(k,v)=>writes.push([k,structuredClone(v)]),remove:k=>writes.push([k,null])});for(const [k,v]of writes){if(v===null)db.delete(k);else db.set(k,v);}return out});q=n.catch(()=>{});return n;}}}
+          function fixture(){const db=dbFixture(),claims=new Map(),calls=[],publicConsumed=[];let invalid=false,publicFail=false;const store=createOwnerStore({db,secretKey:Buffer.alloc(32,8),ownerSub});const svc=createOwnerTestService({store,clientId,ownerSub,ownerEmail,publicChallenge:async()=>randomId(),consumePublicOwnerNonce:async token=>{publicConsumed.push(token);return !publicFail&&claims.has(token)},verifyGoogle:async(t,aud)=>{assert.equal(aud,clientId);if(!claims.has(t))throw Error();return claims.get(t)},media:{capabilities:()=>['image','speech','music','dubbing','video','poem'].map(id=>({id,ready:true})),generate:async(kind)=>{calls.push('media:'+kind);return {mime:'image/jpeg',data:'fixture'}}},adapters:{listModels:async()=>[{id:'kimi',configured:true,model:'kimi-k3.1-pro'},{id:'muse_ember',configured:true,model:'meta/muse-ember-1.1:free'},{id:'deepseek_v41',configured:true,model:'deepseek-flash'}],text:async x=>{calls.push(x.provider);return 'specialist fixture'},plan:async x=>{calls.push(x.provider);return invalid?[{provider:'shell',prompt:'bad'}]:[{provider:'muse_ember',prompt:'first'},{provider:'deepseek_v41',prompt:'second'}]},summarize:async x=>{calls.push(x.provider);return 'leader synthesis'}}});const req=(method,path,token,body)=>svc.handle({method,path,token,body,ip:'fixture'});async function login(overrides={}){const n=(await req('POST','/owner-test/challenge')).body.nonce;const id='token-'+n;claims.set(id,{nonce:n,iss:'https://accounts.google.com',aud:clientId,sub:ownerSub,email:ownerEmail,email_verified:true,exp:Math.floor(Date.now()/1000)+500,...overrides});return {id,reply:await req('POST','/owner-test/login',null,{idToken:id})};}return {req,login,calls,publicConsumed,setPublicFail:()=>{publicFail=true},setInvalid:()=>{invalid=true}};}
+          test('Google verification, replay and non-owner/reviewer/legacy all denied; no arbitrary routes',async()=>{const x=fixture();for(const bad of [{sub:'other'},{email_verified:false},{aud:'wrong'},{exp:1}])assert.equal((await x.login(bad)).reply.status,403);assert.equal(x.publicConsumed.length,0);const a=await x.login();assert.equal(a.reply.status,200);assert.equal(x.publicConsumed.length,1);assert.equal((await x.req('POST','/owner-test/login',null,{idToken:a.id})).status,403);assert.equal(x.publicConsumed.length,1);const t=a.reply.body.token;assert.equal((await x.req('GET','/owner-test/models',t)).body.providers.length,5);assert.equal((await x.req('GET','/owner-test/models','apxplay1.'+'X'.repeat(43))).status,401);assert.equal((await x.req('GET','/admin',t)).status,404);});
+          test('Kimi task routes actual bounded specialist adapters and returns status; paid opt-in and arbitrary plan rejection',async()=>{const x=fixture(),t=(await x.login()).reply.body.token;assert.equal((await x.req('POST','/owner-test/chat',t,{provider:'kimi',prompt:'hi'})).status,409);assert.equal(x.calls.length,0);const started=await x.req('POST','/owner-test/tasks',t,{prompt:'do work',approvePaid:true});assert.equal(started.status,202);await new Promise(r=>setImmediate(r));const result=await x.req('GET','/owner-test/tasks/'+started.body.id,t);assert.equal(result.body.status,'completed');assert.deepEqual(x.calls,['kimi','muse_ember','deepseek_v41','kimi']);assert.equal(result.body.result,'leader synthesis');x.setInvalid();const bad=await x.req('POST','/owner-test/tasks',t,{prompt:'bad',approvePaid:true});await new Promise(r=>setImmediate(r));assert.equal((await x.req('GET','/owner-test/tasks/'+bad.body.id,t)).body.status,'failed');assert.deepEqual(x.calls,['kimi','muse_ember','deepseek_v41','kimi','kimi']);assert.equal((await x.req('POST','/owner-test/logout',t)).status,200);assert.equal((await x.req('GET','/owner-test/models',t)).status,401);});
+          
+          test('owner public nonce consumption/revocation failure never returns a scoped token',async()=>{const x=fixture();x.setPublicFail();const a=await x.login();assert.equal(a.reply.status,503);assert(!('token' in a.reply.body));assert.equal((await x.req('POST','/owner-test/login',null,{idToken:a.id})).status,403);assert.equal(x.publicConsumed.length,1);});
+          
+          test('owner creative routes allow only image even if stale capability flags exist',async()=>{const x=fixture(),t=(await x.login()).reply.body.token;assert.deepEqual((await x.req('GET','/owner-test/models',t)).body.creative,[{id:'image',ready:true}]);for(const kind of ['speech','audio','music','song','poem','video','dubbing'])assert.equal((await x.req('POST','/owner-test/media',t,{kind,prompt:'fixture',approvePaid:true})).status,409);for(const path of ['/owner-test/video','/owner-test/dubbing','/owner-test/media/jobs'])assert.equal((await x.req('POST',path,t,{})).status,404);assert.equal(x.calls.length,0);assert.equal((await x.req('POST','/owner-test/media',t,{kind:'image',prompt:'fixture',approvePaid:true})).status,200);assert.deepEqual(x.calls,['media:image']);});
+          test('explicit authenticated owner deletion cannot be invoked by member, missing confirmation, or stale token',async()=>{
+           const x=fixture(),one=(await x.login()).reply.body.token,two=(await x.login()).reply.body.token;
+           assert.equal((await x.req('POST','/owner-test/account/delete','apxplay1.'+'X'.repeat(43),{confirm:'delete_owner_workspace'})).status,401);
+           assert.equal((await x.req('POST','/owner-test/account/delete',one,{})).status,409);
+           assert.equal((await x.req('GET','/owner-test/models',two)).status,200);
+           assert.deepEqual((await x.req('POST','/owner-test/account/delete',one,{confirm:'delete_owner_workspace'})).body,{deleted:true});
+           assert.equal((await x.req('GET','/owner-test/models',two)).status,401);
+           assert.equal((await x.req('POST','/owner-test/challenge')).status,429);
+          });
+          DELETE_service_test_mjs
+          cat > 'server/src/ownerTest/store.mjs' <<'DELETE_store_mjs'
+          import {createHash,createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+          export const hash = v => createHash('sha256').update(v).digest('hex');
+          export const randomId=()=>randomBytes(32).toString('base64url');
+          const day=t=>Math.floor(t/86400000);
+          const STATE='apexOwnerTest/state-v1',ENROLL='apexOwnerTest/enrollment-v1',SOCIAL='apexSocialTest/state-v1';
+          const taskPath=id=>'apexOwnerTestTasks/'+hash(id);
+          const cleanState=(s,t)=>({deleted:s?.deleted===true,challenges:Object.fromEntries(Object.entries(s?.challenges??{}).filter(([,v])=>v.exp>t)),sessions:Object.fromEntries(Object.entries(s?.sessions??{}).filter(([,v])=>v.exp>t)),buckets:Object.fromEntries(Object.entries(s?.buckets??{}).filter(([,v])=>v.exp>t)),budget:s?.budget?.day===day(t)?s.budget:{day:day(t),n:0},challengeBudget:s?.challengeBudget?.day===day(t)?s.challengeBudget:{day:day(t),n:0},inflight:Object.fromEntries(Object.entries(s?.inflight??{}).filter(([,v])=>v.exp>t)),taskIndex:s?.taskIndex??{},active:s?.active??null});
+          // AES-GCM wrapper with authenticated task id; never store raw prompts or model outputs.
+          function encrypt(key,id,payload){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv);c.setAAD(Buffer.from('apex-owner-test:v1:'+id));const b=Buffer.concat([c.update(JSON.stringify(payload),'utf8'),c.final()]);return Buffer.concat([iv,c.getAuthTag(),b]).toString('base64url');}
+          function decrypt(key,id,blob){const b=Buffer.from(blob,'base64url');const c=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));c.setAAD(Buffer.from('apex-owner-test:v1:'+id));c.setAuthTag(b.subarray(12,28));return JSON.parse(Buffer.concat([c.update(b.subarray(28)),c.final()]).toString('utf8'));}
+          export function createOwnerStore({db,secretKey,ownerSub,now=Date.now,dailyLimit=30}){
+           if(!Buffer.isBuffer(secretKey)||secretKey.length!==32||typeof ownerSub!=='string'||!ownerSub)throw Error('owner_test_store_configuration');
+           const ownerHash=hash('google-owner:'+ownerSub),valid=(s,token,t)=>!s.deleted&&s.sessions[hash(token)]?.owner===ownerHash&&s.sessions[hash(token)].exp>t;
+           const state=async(tx,t)=>cleanState(await tx.get(STATE),t);
+           const purgeTasks=(tx,s,t)=>{for(const [id,expiry]of Object.entries(s.taskIndex))if(expiry<=t){delete s.taskIndex[id];tx.remove(taskPath(id));if(s.active?.id===id)s.active=null;}};
+           const getTask=async(tx,id)=>tx.get(taskPath(id));
+           const taskOpen=(row,id)=>row&&row.owner===ownerHash?{...row,payload:decrypt(secretKey,id,row.payload)}:null;
+           const taskSave=(tx,row,id,payload)=>tx.set(taskPath(id),{...row,payload:encrypt(secretKey,id,payload)});
+           return {
+            async issue(ip){const nonce=randomId(),t=now();return db.transaction(async tx=>{const s=await state(tx,t),bucket=hash('challenge-ip:'+ip),b=s.buckets[bucket]??{n:0,exp:t+300000};if(s.deleted||b.n>=8||s.challengeBudget.n>=300||Object.keys(s.challenges).length>=100||Object.keys(s.buckets).length>=200)return null;b.n++;s.challengeBudget.n++;s.buckets[bucket]=b;s.challenges[hash(nonce)]={exp:t+300000};purgeTasks(tx,s,t);tx.set(STATE,s);return nonce;});},
+            async bindPublicNonce(reservation,nonce){const t=now();if(!/^[A-Za-z0-9_-]{43}$/.test(nonce))return false;return db.transaction(async tx=>{const s=await state(tx,t),old=s.challenges[hash(reservation)];if(s.deleted||!old||old.exp<=t||s.challenges[hash(nonce)])return false;delete s.challenges[hash(reservation)];s.challenges[hash(nonce)]={exp:old.exp};tx.set(STATE,s);return true;});},
+            async consume(nonce,verified){const t=now(),token='apxownertest1.'+randomId();return db.transaction(async tx=>{const s=await state(tx,t),n=hash(nonce),c=s.challenges[n];if(s.deleted||!c)return null;delete s.challenges[n];if(!verified||c.exp<=t){tx.set(STATE,s);return null;}if(Object.keys(s.sessions).length>=20){tx.set(STATE,s);return null;}s.sessions[hash(token)]={owner:ownerHash,exp:t+1800000};tx.set(STATE,s);return token;});},
+            async auth(token){return valid(cleanState(await db.get(STATE),now()),token,now());},
+            async logout(token){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),h=hash(token),active=s.active?.session===h?s.active:null;const row=active?await getTask(tx,active.id):null;if(s.deleted)return false;delete s.sessions[h];for(const [id,entry] of Object.entries(s.inflight))if(entry.session===h)delete s.inflight[id];if(active){s.active=null;if(row&&row.status==='running')tx.set(taskPath(active.id),{...row,status:'cancelled',lease:0});}tx.set(STATE,s);return true;});},
+            // Clear only the isolated workspace. A durable nonidentifying tombstone blocks all old
+            // tokens, pending writes, challenges and reuse of the one-time enrollment code.
+            async deleteAccount(token){const t=now();return db.transaction(async tx=>{
+              const s=await state(tx,t);
+              if(!valid(s,token,t))return false;
+              // Read all documents first to participate in optimistic conflict detection.
+              await tx.get(ENROLL);await tx.get(SOCIAL);
+              const ids=Object.keys(s.taskIndex);
+              if(ids.length>40||ids.some(id=>!/^(task|job)_[A-Za-z0-9_-]{43}$/.test(id)))throw Error('owner_delete_index_invalid');
+              for(const id of ids)tx.remove(taskPath(id));
+              tx.set(STATE,{deleted:true});tx.set(ENROLL,{deleted:true});tx.set(SOCIAL,{deleted:true});
+              return true;
+            });},
+            async reserve(token){const t=now(),id=randomId();return db.transaction(async tx=>{const s=await state(tx,t);if(!valid(s,token,t)||s.budget.n>=dailyLimit||Object.keys(s.inflight).length>=1||s.active?.lease>t)return null;s.budget.n++;s.inflight[id]={exp:t+180000,session:hash(token)};tx.set(STATE,s);return id;});},
+            async release(token,id){const t=now();return db.transaction(async tx=>{const s=await state(tx,t);if(s.inflight[id]?.session!==hash(token))return false;delete s.inflight[id];tx.set(STATE,s);return true;});},
+            async createTask(token,prompt){const t=now(),id='task_'+randomId();return db.transaction(async tx=>{const s=await state(tx,t);const old=s.active?.lease<=t?s.active:null;const oldRow=old?await getTask(tx,old.id):null;if(!valid(s,token,t)||s.active&&!old||Object.keys(s.inflight).length)return null;purgeTasks(tx,s,t);if(Object.keys(s.taskIndex).length>=40)return null;if(oldRow&&oldRow.status==='running'&&oldRow.expires>t)tx.set(taskPath(old.id),{...oldRow,status:'interrupted',lease:0});s.active={id,session:hash(token),lease:t+180000};s.taskIndex[id]=t+86400000;tx.set(STATE,s);taskSave(tx,{owner:ownerHash,status:'running',lease:t+180000,created:t,expires:t+86400000},id,{prompt,steps:[]});return id;});},
+            async reserveTaskCall(token,id){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||s.active?.id!==id||s.active.session!==hash(token)||s.active.lease<=t||r?.status!=='running'||s.budget.n>=dailyLimit)return false;s.budget.n++;s.active.lease=t+180000;tx.set(STATE,s);tx.set(taskPath(id),{...r,lease:t+180000});return true;});},
+            async readTask(token,id){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||!r||r.expires<=t||r.owner!==ownerHash)return null;if(r.status==='running'&&r.lease<=t){if(s.active?.id===id){s.active=null;tx.set(STATE,s);}tx.set(taskPath(id),{...r,status:'interrupted',lease:0});return taskOpen({...r,status:'interrupted'},id);}return taskOpen(r,id);});},
+            async updateTask(token,id,payload,status='running'){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||s.active?.id!==id||s.active.session!==hash(token)||r?.status!=='running'||r.lease<=t)return false;const final=status!=='running';if(final){s.active=null;tx.set(STATE,s);}taskSave(tx,{...r,status,lease:final?0:r.lease},id,payload);return true;});},
+            async createMediaJob(token,kind){const t=now(),id='job_'+randomId();return db.transaction(async tx=>{const s=await state(tx,t);if(!valid(s,token,t)||s.budget.n>=dailyLimit||Object.keys(s.inflight).length||s.active?.lease>t)return null;purgeTasks(tx,s,t);if(Object.keys(s.taskIndex).length>=40)return null;s.budget.n++;s.inflight[id]={exp:t+180000,session:hash(token)};s.taskIndex[id]=t+86400000;tx.set(STATE,s);taskSave(tx,{owner:ownerHash,status:'starting',kind,lease:t+180000,created:t,expires:t+86400000},id,{});return id;});},
+            async attachMediaJob(token,id,payload){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||s.inflight[id]?.session!==hash(token)||r?.owner!==ownerHash||r.status!=='starting'||r.lease<=t)return false;delete s.inflight[id];tx.set(STATE,s);taskSave(tx,{...r,status:'queued',lease:0},id,payload);return true;});},
+            async listMediaJobs(token){const t=now();return db.transaction(async tx=>{const s=await state(tx,t);if(!valid(s,token,t))return [];const rows=[];for(const [id,exp]of Object.entries(s.taskIndex)){if(!id.startsWith('job_')||exp<=t)continue;const r=await getTask(tx,id);if(r?.owner===ownerHash&&r.status==='queued'&&['video','dubbing'].includes(r.kind))rows.push({id,kind:r.kind,created:r.created});}return rows.sort((a,b)=>b.created-a.created).slice(0,10);});},
+            async readMediaJob(token,id,kind){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||r?.owner!==ownerHash||r.kind!==kind||r.expires<=t||r.status!=='queued')return null;return taskOpen(r,id);});},
+            async cancelTask(token,id){const t=now();return db.transaction(async tx=>{const s=await state(tx,t),r=await getTask(tx,id);if(!valid(s,token,t)||r?.owner!==ownerHash)return false;if(s.active?.id===id){s.active=null;tx.set(STATE,s);}if(r.status==='running')tx.set(taskPath(id),{...r,status:'cancelled',lease:0});return true;});}
+           };
+          }
+          DELETE_store_mjs
+          cat > 'server/src/ownerTest/store.test.mjs' <<'DELETE_store_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createOwnerStore} from './store.mjs';import {createOwnerFirestore} from './firestore.mjs';
+          function memory(){const docs=new Map();let queue=Promise.resolve();return {docs,get:async p=>structuredClone(docs.get(p)??null),transaction(fn){const next=queue.then(async()=>{const pending=[];const r=await fn({get:async p=>{if(pending.length)throw Error('read_before_write');return structuredClone(docs.get(p)??null)},set:(p,v)=>pending.push([p,structuredClone(v)]),remove:p=>pending.push([p,null])});for(const [p,v]of pending){if(v===null)docs.delete(p);else docs.set(p,v);}return r;});queue=next.catch(()=>{});return next;}};}
+          const cfg={secretKey:Buffer.alloc(32,8),ownerSub:'owner-immutable-fixture'};
+          test('durability, replay, quotas and encrypted task data survive service recreation',async()=>{const db=memory();let now=100000;const create=()=>createOwnerStore({...cfg,db,now:()=>now,dailyLimit:2});const a=create();const n=await a.issue('fixture-ip');const tokens=await Promise.all([a.consume(n,true),a.consume(n,true)]);const token=tokens.find(Boolean);assert.equal(tokens.filter(Boolean).length,1);assert(await create().auth(token));const id=await a.createTask(token,'SENSITIVE_FICTIONAL_PROMPT');assert(id);assert.equal(await create().createTask(token,'another'),null);assert(await a.reserveTaskCall(token,id));assert(await create().updateTask(token,id,{prompt:'SENSITIVE_FICTIONAL_PROMPT',steps:[{text:'SENSITIVE_FICTIONAL_RESULT'}]}));assert(!JSON.stringify([...db.docs]).includes('SENSITIVE_FICTIONAL'));assert.equal((await create().readTask(token,id)).payload.steps[0].text,'SENSITIVE_FICTIONAL_RESULT');assert(await a.reserveTaskCall(token,id));assert.equal(await create().reserveTaskCall(token,id),false);now+=180001;assert.equal((await create().readTask(token,id)).status,'interrupted');assert(await create().createTask(token,'new task'));});
+          test('logout current session cancels its task, second owner session stays and account data persists',async()=>{const db=memory();const a=createOwnerStore({...cfg,db});const one=await a.consume(await a.issue('ip1'),true),two=await a.consume(await a.issue('ip2'),true);const id=await a.createTask(one,'fixture');assert(await a.logout(one));assert.equal(await a.auth(one),false);assert(await a.auth(two));assert.equal((await a.readTask(two,id)).status,'cancelled');assert.equal(await a.reserveTaskCall(one,id),false);});
+          test('reject public project and unexpected storage paths, no actual network',async()=>{assert.throws(()=>createOwnerFirestore({project:'apex-play-c9ea6',database:'(default)',accessToken:async()=>''}));let called=false;const f=createOwnerFirestore({project:'apex-owner-test-fixture',database:'(default)',accessToken:async()=> 'fixture',fetchImpl:async()=>{called=true;return new Response('{}',{status:404});}});await assert.rejects(()=>f.get('otherCollection/secret'));assert.equal(called,false);assert.equal(await f.get('apexOwnerTest/state-v1'),null);assert.equal(called,true);});
+          test('account deletion erases owned cloud profile transactionally and durable tombstone never reopens',async()=>{
+           const db=memory();const store=()=>createOwnerStore({...cfg,db});const a=store();const one=await a.consume(await a.issue('owner1'),true),two=await a.consume(await a.issue('owner2'),true);const staleNonce=await a.issue('stale');const task=await a.createTask(one,'private fixture task');assert(task);assert(await a.reserveTaskCall(one,task));
+           db.docs.set('apexOwnerTest/enrollment-v1',{subject:'owner-private-fixture',routingMarker:'marker'});db.docs.set('apexSocialTest/state-v1',{ownerHash:'private',cipher:'secret'});db.docs.set('legacyPersonal/profile',{untouched:true});db.docs.set('publicPlay/members',{untouched:true});
+           assert.equal(await a.deleteAccount('invalid'),false);assert(await a.auth(one));assert(await a.deleteAccount(one));
+           for(const p of ['apexOwnerTest/state-v1','apexOwnerTest/enrollment-v1','apexSocialTest/state-v1'])assert.deepEqual(db.docs.get(p),{deleted:true});
+           assert.equal([...db.docs.keys()].filter(p=>p.startsWith('apexOwnerTestTasks/')).length,0);assert.deepEqual(db.docs.get('legacyPersonal/profile'),{untouched:true});assert.deepEqual(db.docs.get('publicPlay/members'),{untouched:true});
+           assert.equal(await store().auth(one),false);assert.equal(await store().auth(two),false);assert.equal(await store().issue('replay'),null);assert.equal(await store().consume(staleNonce,true),null);assert.equal(await store().updateTask(one,task,{prompt:'stale result'}),false);assert.equal(await store().logout(two),false);assert.equal(await store().deleteAccount(two),false);assert.deepEqual(db.docs.get('apexOwnerTest/state-v1'),{deleted:true});
+          });
+          import {createSocialStore} from './social/core.mjs';
+          test('social writes and snapshots fail closed on the owner cloud profile tombstone',async()=>{const db=memory();const s=createSocialStore({db,secretKey:Buffer.alloc(32,4),ownerHash:'a'.repeat(64)});await s.snapshot();db.docs.set('apexSocialTest/state-v1',{deleted:true});await assert.rejects(()=>s.snapshot());await assert.rejects(()=>s.change(x=>x));assert.deepEqual(db.docs.get('apexSocialTest/state-v1'),{deleted:true});});
+          DELETE_store_test_mjs
+          cat > 'server/src/ownerTest/enrollment-core.mjs' <<'DELETE_enrollment_core_mjs'
+          import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+          const PATH='apexOwnerTest/enrollment-v1';const hash=s=>createHash('sha256').update(s).digest('hex');const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));const random=()=>randomBytes(32).toString('base64url');
+          export function createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash,verifyGoogle,publicChallenge,now=Date.now}){
+           if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[^@\s]+@[^@\s]+$/.test(approvedEmail)||!/^[a-f0-9]{64}$/.test(adminChallengeHash)||typeof verifyGoogle!=='function')throw Error('owner_enrollment_configuration');
+           async function challenge(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!same(hash(code),adminChallengeHash))return null;const nonce=typeof publicChallenge==='function'?await publicChallenge():random(),t=now();if(!/^[A-Za-z0-9_-]{43}$/.test(nonce))return null;const accepted=await db.transaction(async tx=>{const saved=await tx.get(PATH);if(saved?.deleted===true||saved?.subject||Number(saved?.attempts??0)>=3||(saved?.lastIssue&&t-saved.lastIssue<10000)||(saved?.firstIssue&&t-saved.firstIssue>900000))return false;tx.set(PATH,{adminUsed:true,attempts:Number(saved?.attempts??0)+1,firstIssue:saved?.firstIssue??t,lastIssue:t,nonceHash:hash(nonce),expires:t+300000});return true;});return accepted?nonce:null;}
+           async function finish(idToken,nonce){if(typeof idToken!=='string'||idToken.length>8192||typeof nonce!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(nonce))return false;let c;try{c=await verifyGoogle(idToken,clientId);}catch{return false;}const valid=c&&c.iss==='https://accounts.google.com'&&c.aud===clientId&&c.email_verified===true&&same(c.email,approvedEmail)&&same(c.nonce,nonce)&&/^[A-Za-z0-9_-]{6,255}$/.test(c.sub||'')&&typeof c.exp==='number'&&c.exp*1000>now();return db.transaction(async tx=>{const r=await tx.get(PATH);if(r?.deleted===true||r?.subject||!r?.adminUsed||r.expires<=now()||!same(r.nonceHash,hash(nonce)))return false;const record=valid?{subject:c.sub,routingMarker:hash('apex-owner-routing-v1:'+c.sub),verifiedAt:now(),adminUsed:true}:null;tx.set(PATH,record??{adminUsed:true,attempts:r.attempts,firstIssue:r.firstIssue,lastIssue:r.lastIssue,expires:0});return record;});}
+           return {challenge,finish};
+          }
+          DELETE_enrollment_core_mjs
+          cat > 'server/src/ownerTest/enrollment-core.test.mjs' <<'DELETE_enrollment_core_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {createOwnerEnrollment} from './enrollment-core.mjs';
+          const secret='Y'.repeat(43),hash=x=>createHash('sha256').update(x).digest('hex'),clientId='123-owner.apps.googleusercontent.com',approvedEmail='owner@example.invalid';
+          function fixture(initial=null){let saved=initial,queue=Promise.resolve(),claims={},t=10000000;const db={transaction(fn){const p=queue.then(async()=>{let next;const result=await fn({get:async path=>{assert.equal(path,'apexOwnerTest/enrollment-v1');return structuredClone(saved)},set:(path,data)=>{assert.equal(path,'apexOwnerTest/enrollment-v1');next=structuredClone(data)}});if(next)saved=next;return result});queue=p.catch(()=>{});return p;}};const core=createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash:hash(secret),now:()=>t,verifyGoogle:async token=>{if(token!=='signed-fixture')throw Error('invalid');return claims}});return{core,setClaims:(nonce,extra={})=>{claims={iss:'https://accounts.google.com',aud:clientId,sub:'immutable-subject-fixture',email:approvedEmail,email_verified:true,nonce,exp:Math.floor(t/1000)+60,...extra}},saved:()=>saved};}
+          test('one-time private admin challenge + signed owner assertion recruits immutable subject, no replay or overwrite',async()=>{const f=fixture();assert.equal(await f.core.challenge('wrong'),null);const [a,b]=await Promise.all([f.core.challenge(secret),f.core.challenge(secret)]);const nonce=a||b;assert.equal([a,b].filter(Boolean).length,1);f.setClaims(nonce);assert.equal((await f.core.finish('signed-fixture',nonce)).subject,'immutable-subject-fixture');assert.equal(f.saved().subject,'immutable-subject-fixture');assert.equal(f.saved().routingMarker,hash('apex-owner-routing-v1:immutable-subject-fixture'));assert.equal(await f.core.finish('signed-fixture',nonce),false);assert.equal(await f.core.challenge(secret),null);assert(!JSON.stringify(f.saved()).includes(secret));});
+          test('wrong account, unverified email, audience, nonce and expired signed claims never recruit subject',async()=>{for(const extra of [{email:'other@example.invalid'},{email_verified:false},{aud:'wrong'},{nonce:'wrong'},{exp:1}]){const f=fixture(),nonce=await f.core.challenge(secret);f.setClaims(nonce,extra);assert(!await f.core.finish('signed-fixture',nonce));assert.equal(f.saved().subject,undefined);assert.equal(await f.core.challenge(secret),null);}});
+          import {createOwnerStore,randomId} from './store.mjs';import {createOwnerTestService} from './service.mjs';
+          test('native enrollment shares public nonce then creates verified scoped owner session with same Google assertion',async()=>{const docs=new Map();let queue=Promise.resolve();const db={get:async p=>structuredClone(docs.get(p)??null),transaction(fn){const x=queue.then(async()=>{let writes=[];const result=await fn({get:async p=>structuredClone(docs.get(p)??null),set:(p,v)=>writes.push([p,structuredClone(v)]),remove:p=>writes.push([p,null])});for(const [k,v]of writes)v===null?docs.delete(k):docs.set(k,v);return result});queue=x.catch(()=>{});return x;}};const shared=randomId(),subject='immutable-native-owner';let publicUsed=false,claims={iss:'https://accounts.google.com',aud:clientId,sub:subject,email:approvedEmail,email_verified:true,nonce:shared,exp:Math.floor(Date.now()/1000)+100};const verify=async token=>{assert.equal(token,'native-signed-fixture');return claims};const enrollment=createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash:hash(secret),verifyGoogle:verify,publicChallenge:async()=>shared});const nonce=await enrollment.challenge(secret);assert.equal(nonce,shared);const record=await enrollment.finish('native-signed-fixture',nonce);assert.equal(record.subject,subject);const store=createOwnerStore({db,secretKey:Buffer.alloc(32,1),ownerSub:subject});const reservation=await store.issue('fixture');assert(await store.bindPublicNonce(reservation,nonce));const service=createOwnerTestService({store,clientId,ownerSub:subject,ownerEmail:approvedEmail,verifyGoogle:verify,publicChallenge:async()=>randomId(),consumePublicOwnerNonce:async token=>{assert.equal(token,'native-signed-fixture');if(publicUsed)return false;publicUsed=true;return true},adapters:{listModels:async()=>[]}});const reply=await service.handle({method:'POST',path:'/owner-test/login',body:{idToken:'native-signed-fixture'}});assert.equal(reply.status,200);assert(await store.auth(reply.body.token));assert(publicUsed);assert.equal((await service.handle({method:'POST',path:'/owner-test/login',body:{idToken:'native-signed-fixture'}})).status,403);const next=await service.handle({method:'POST',path:'/owner-test/challenge',ip:'fixture'});assert.equal(next.body.routingMarker,record.routingMarker);assert(!JSON.stringify(next).includes(subject));});
+          
+          test('deleted enrollment tombstone cannot be re-enrolled even with original valid challenge and Google fixture',async()=>{const f=fixture({deleted:true});assert.equal(await f.core.challenge(secret),null);f.setClaims('X'.repeat(43));assert.equal(await f.core.finish('signed-fixture','X'.repeat(43)),false);assert.deepEqual(f.saved(),{deleted:true});});
+          DELETE_enrollment_core_test_mjs
+          cat > 'server/src/ownerTest/social-preview-cache.mjs' <<'DELETE_social_preview_cache_mjs'
+          // Disposable owner-only preview cache. No public URL, no Firestore blob, no persistent disk.
+          // One MP4 max 28 MiB for 15 minutes; expired previews require explicit new test generation.
+          export function createOwnerSocialPreviewCache(now=Date.now){let entry=null,deleted=false;const idPattern=/^preview-\d{4}-\d{2}-\d{2}T\d{2}$/;const max=28*1024*1024;
+           return {destroy(){deleted=true;entry=null;},async savePreview({id,media}){if(deleted)throw Error('owner_workspace_deleted');const bytes=media?.bytes;if(!idPattern.test(id)||!Buffer.isBuffer(bytes)||bytes.length<16||bytes.length>max||bytes.subarray(4,8).toString()!=='ftyp')throw Error('invalid_social_preview');entry={id,bytes:Buffer.from(bytes),expires:now()+900000};},async getPreview(id){if(deleted||!entry||entry.expires<=now()){entry=null;return null;}return entry.id===id?Buffer.from(entry.bytes):null;}};
+          }
+          DELETE_social_preview_cache_mjs
+          cat > 'server/src/ownerTest/social-preview-cache.test.mjs' <<'DELETE_social_preview_cache_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
+          test('bounded private one-preview cache, exact id, expiry and no arbitrary resource',async()=>{let now=1;const c=createOwnerSocialPreviewCache(()=>now);const bytes=Buffer.concat([Buffer.alloc(4),Buffer.from('ftyp'),Buffer.alloc(12)]);const id='preview-2026-12-23T18';await c.savePreview({id,media:{bytes}});assert.deepEqual(await c.getPreview(id),bytes);assert.equal(await c.getPreview('other'),null);await assert.rejects(()=>c.savePreview({id:'../../secret',media:{bytes}}));await assert.rejects(()=>c.savePreview({id,media:{bytes:Buffer.alloc(16)}}));now+=900000;assert.equal(await c.getPreview(id),null);});
+          test('deleted account permanently destroys all preview bytes and refuses in-flight late writes',async()=>{const c=createOwnerSocialPreviewCache();const bytes=Buffer.concat([Buffer.alloc(4),Buffer.from('ftyp'),Buffer.alloc(12)]);const id='preview-2026-12-23T18';await c.savePreview({id,media:{bytes}});c.destroy();assert.equal(await c.getPreview(id),null);await assert.rejects(()=>c.savePreview({id,media:{bytes}}));});
+          DELETE_social_preview_cache_test_mjs
+          git diff --check
+      - name: Install disposable media test tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+      - name: Full actual server build and tests; no live credentials
+        working-directory: server
+        env:
+          APEX_OWNER_TEST_GATEWAY_ENABLED: 'false'
+          APEX_OWNER_TEST_ENROLL_ENABLED: 'false'
+          APEX_SOCIAL_TEST_ENABLED: 'false'
+          APEX_SOCIAL_TEST_LIVE_ENABLED: 'false'
+        run: |
+          npm ci
+          npm run build
+          node --test src/ownerTest/*.test.mjs src/ownerTest/social/*.test.mjs
+          npm test
+      - name: Commit verified source to nondeploying backend candidate only
+        id: commit
+        run: |
+          set -euo pipefail
+          git config user.name "APEX verified candidate"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/src/ownerTest/{mount.mjs,service.mjs,service.test.mjs,store.mjs,store.test.mjs,enrollment-core.mjs,enrollment-core.test.mjs,social-preview-cache.mjs,social-preview-cache.test.mjs}
+          git diff --cached --check
+          git commit -m "Add isolated owner workspace deletion, revoke tokens and tombstone"
+          test "$(git rev-parse HEAD^)" = e54dfedc44c61aedf9f2308b7e7709bccc9fb5ca
+          git push origin HEAD:refs/heads/candidate/apex-owner-delete-617
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+

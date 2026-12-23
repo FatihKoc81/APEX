@@ -49,7 +49,8 @@ jobs:
           test -f "$apk"
           test "$(stat -c%s "$apk")" -le 180000000
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
-          "$aapt" dump badging "$apk" | head -n1 | grep -F "package: name='com.fatihkoc.apexassistant.test'"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/owner-apk-badging.txt"
+          grep -m1 -F "package: name='com.fatihkoc.apexassistant.test'" "$RUNNER_TEMP/owner-apk-badging.txt"
           mkdir -p owner-verification
           cp "$apk" owner-verification/APEX-Owner-UNSIGNED.apk
           (cd owner-verification && sha256sum APEX-Owner-UNSIGNED.apk > SHA256SUMS)

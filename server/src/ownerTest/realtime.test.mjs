@@ -5,7 +5,7 @@ import WebSocket,{WebSocketServer} from 'ws';
 import {configureOwnerRealtime,attachOwnerRealtimeUpgrade,realtimeSessionUpdate,REALTIME_MODEL,REALTIME_VOICES,REALTIME_SECONDS} from './realtime.mjs';
 import {createOwnerStore} from './store.mjs';
 const token='apxownertest1.'+'A'.repeat(43),options={Authorization:'Bearer '+token,'X-Apex-Voice':'Kore','X-Apex-Realtime-Consent':'yes'};
-const env={APEX_OWNER_GEMINI_LIVE_ENABLED:'true',APEX_OWNER_GEMINI_LIVE_FREE_VERIFIED:'true',APEX_OWNER_GEMINI_LIVE_KEY:'synthetic-key'};
+const env={APEX_OWNER_GEMINI_LIVE_ENABLED:'true',APEX_OWNER_GEMINI_LIVE_FREE_VERIFIED:'true',APEX_GEMINI_LIVE_FREE_API_KEY:'synthetic-key'};
 const wait=(ws,event)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('socket test timeout '+event)),6000);ws.once(event,(...args)=>{clearTimeout(timer);resolve(args)})});
 const listen=async(s)=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'ws://127.0.0.1:'+s.address().port};
 test('Gemini only, Turkish selectable voices, server VAD waits one second, barge-in and quiet mic sensitivity',()=>{
@@ -35,7 +35,7 @@ test('actual WebSocket relays quiet microphone 16k PCM and 24k native output, se
  let providerSocket=null,received=[],released=0,reserved=0;
  const upstreamServer=createServer(),peer=new WebSocketServer({server:upstreamServer,perMessageDeflate:false}),upstreamUrl=await listen(upstreamServer);
  const store={auth:async t=>t===token,reserveGeminiVoice:async()=>{reserved++;return 'lease'},geminiVoiceLease:async()=>true,releaseGeminiVoice:async()=>{released++}};
- const g=configureOwnerRealtime({store,env,connectUpstream:key=>{assert.equal(key,env.APEX_OWNER_GEMINI_LIVE_KEY);return new WebSocket(upstreamUrl)}});
+ const g=configureOwnerRealtime({store,env,connectUpstream:key=>{assert.equal(key,env.APEX_GEMINI_LIVE_FREE_API_KEY);return new WebSocket(upstreamUrl)}});
  const server=createServer(),relay=attachOwnerRealtimeUpgrade(server,()=>g),url=await listen(server);let client;
  t.after(()=>{client?.terminate();providerSocket?.terminate();relay.close();peer.close();server.close();upstreamServer.close()});
  peer.on('connection',s=>{providerSocket=s;s.on('message',raw=>{let e=JSON.parse(raw.toString());received.push(e);if(e.setup)s.send(JSON.stringify({setupComplete:{}}))})});

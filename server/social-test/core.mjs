@@ -76,7 +76,7 @@ export async function renderSocial(topic,{ffmpeg='ffmpeg',ffprobe='ffprobe',voic
 }
 const code=e=>safe(e?.code,60)?e.code:'worker_error';
 export function createSocialScheduler({store,bindings={},adapters={},discover=discoverTopics,render=renderSocial,putPublicMedia,now=Date.now,liveAllowed=false,savePreview}){
- const status=async()=>{const s=await store.snapshot();return {config:s.config,timeZone:ZONE,slots:[0,6,12,18],nextSlot:slotAt(now()).next,platforms:Object.fromEntries(NETWORKS.map(p=>[p,{desired:s.config.platforms[p],account:bindings[p]?.display??null,state:!bindings[p]?'connection_required':bindings[p].monthlyCost!==0?'cost_approval_required':!adapters[p]?'adapter_unavailable':bindings[p].verified?'connected':'connection_required'}])),recent:Object.values(s.slots).sort((a,b)=>b.start-a.start).slice(0,12)};};
+ const status=async()=>{const s=await store.snapshot();return {config:s.config,timeZone:ZONE,liveAvailable:liveAllowed,slots:[0,6,12,18],nextSlot:slotAt(now()).next,platforms:Object.fromEntries(NETWORKS.map(p=>[p,{desired:s.config.platforms[p],account:bindings[p]?.display??null,accountId:bindings[p]?.verified?bindings[p].accountId:null,state:p==='twitter'?'cost_approval_required':!bindings[p]?'connection_required':bindings[p].monthlyCost!==0?'cost_approval_required':!adapters[p]?'adapter_unavailable':bindings[p].verified?'connected':'connection_required'}])),recent:Object.values(s.slots).sort((a,b)=>b.start-a.start).slice(0,12)};};
  async function configure(input){if(typeof input?.enabled!=='boolean'||!['dry-run','live'].includes(input.mode)||!input.platforms||NETWORKS.some(p=>typeof input.platforms[p]!=='boolean'))throw Error('invalid_config');
  if(input.mode==='live'&&input.enabled&&!liveAllowed)throw Error('live_not_configured');const consent={};for(const p of NETWORKS){const b=bindings[p];if(input.mode==='live'&&input.enabled&&input.platforms[p]&&b?.verified&&adapters[p]&&b.monthlyCost===0&&input.consent?.[p]===b.accountId)consent[p]={accountId:b.accountId,at:now()};}
  return store.settings({enabled:input.enabled,mode:input.mode,platforms:Object.fromEntries(NETWORKS.map(p=>[p,input.platforms[p]])),consent});}
@@ -90,7 +90,7 @@ export function createSocialScheduler({store,bindings={},adapters={},discover=di
  if(!await update((r,s)=>{r.topic=topic;r.render={sha256:media.sha256,duration:media.duration,width:media.width,height:media.height};if(!preview)s.history.push({key:topic.key,kind:topic.kind,time:t});}))return {state:'interrupted'};
  let publicUrl=null;for(const p of NETWORKS){if(job.platforms[p].state==='disabled')continue;
  if(job.mode==='dry-run'){await update(r=>{r.platforms[p]={state:'dry_run_ready',caption:art.platforms[p]};});continue;}
- const b=bindings[p],adapter=adapters[p];if(b?.monthlyCost!==undefined&&b.monthlyCost!==0){await update(r=>{r.platforms[p]={state:'cost_approval_required'};});continue;}
+ const b=bindings[p],adapter=adapters[p];if(p==='twitter'||(b?.monthlyCost!==undefined&&b.monthlyCost!==0)){await update(r=>{r.platforms[p]={state:'cost_approval_required'};});continue;}
  if(!b?.verified||!adapter){await update(r=>{r.platforms[p]={state:'connection_required'};});continue;}
  if(!await canPublish(p)){await update(r=>{r.platforms[p]={state:'paused_or_consent_required'};});continue;}
  let match=false;try{match=await adapter.verify(b);}catch{}

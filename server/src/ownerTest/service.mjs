@@ -29,9 +29,9 @@ export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verif
    }
    if(typeof token!=='string'||!tokenPattern.test(token)||!await store.auth(token))return no(401,'owner_auth_required');
    if(method==='POST'&&path==='/owner-test/logout'){await store.logout(token);return yes({ok:true});}
-   if(method==='GET'&&path==='/owner-test/models')return yes({providers:await models(),creative:media?.capabilities()??[]});
+   if(method==='GET'&&path==='/owner-test/models')return yes({providers:await models(),creative:media?.capabilities().filter(x=>x.id==='image')??[]});
    if(method==='POST'&&path==='/owner-test/media'){
-      if(!media||!['image','speech','music'].includes(body.kind)||!bounded(body.prompt,body.kind==='speech'?1000:1500)||body.approvePaid!==true||!media.capabilities().some(x=>x.id===body.kind&&x.ready))return no(409,'media_or_cost_approval_required');
+      if(!media||body.kind!=='image'||!bounded(body.prompt,1500)||body.approvePaid!==true||!media.capabilities().some(x=>x.id===body.kind&&x.ready))return no(409,'media_or_cost_approval_required');
       const reservation=await store.reserve(token);if(!reservation)return no(429,'daily_or_concurrency_limit');try{const result=await media.generate(body.kind,body.prompt);if(!await store.auth(token))return no(401,'owner_auth_required');return yes(result);}finally{await store.release(token,reservation).catch(()=>{});}
    }
    if(method==='POST'&&path==='/owner-test/chat'){

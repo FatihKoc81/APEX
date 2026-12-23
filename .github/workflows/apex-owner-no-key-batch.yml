@@ -1,0 +1,218 @@
+name: APEX no-key owner enrollment candidate update and verification
+on:
+  push:
+    branches: [verify/apex-owner-gateway-617]
+    paths: ['.github/workflows/apex-owner-no-key-batch.yml']
+permissions:
+  contents: write
+jobs:
+  candidate:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/verify/apex-owner-gateway-617'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f13ec6553fecfd519563d8263f7ff5fb394db853
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Apply only audited no-key auth and one-time enrollment changes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f13ec6553fecfd519563d8263f7ff5fb394db853
+          cat > 'server/src/ownerTest/firebase-password-auth.mjs' <<'NO_KEY_firebase_password_auth_mjs'
+          // Server-only Firebase Auth principal. Never include email/password/API key or ID token in APK or logs.
+          // Firebase ID tokens are accepted by Firestore REST and evaluated by exact-UID Security Rules.
+          const PROJECT='apex-owner-test';
+          const validUid=/^[A-Za-z0-9_-]{12,128}$/;
+          function claimsOf(token){try{const parts=token.split('.');if(parts.length!==3||parts[1].length>20000)return null;return JSON.parse(Buffer.from(parts[1],'base64url').toString('utf8'));}catch{return null;}}
+          export function createFirebaseServerAuth({project,apiKey,email,password,uid,fetchImpl=fetch,now=Date.now}){
+           if(project!==PROJECT||!/^[A-Za-z0-9_-]{25,100}$/.test(apiKey)||!/^[^@\s]+@[^@\s]+$/.test(email)||typeof password!=='string'||password.length<43||password.length>128||!validUid.test(uid))throw Error('owner_test_firebase_auth_configuration');
+           let cached=null,inflight=null;
+           async function signIn(){
+            const response=await fetchImpl('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?'+new URLSearchParams({key:apiKey}),{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
+            if(!response.ok)throw Error('owner_test_firebase_auth_unavailable');
+            const j=await response.json(),token=j?.idToken,c=typeof token==='string'?claimsOf(token):null,t=now();
+            // HTTPS response is the trusted identity provider; decoded claims are additional configuration checks,
+            // not an independently accepted caller assertion. Firestore verifies the actual signature and rules.
+            if(j.localId!==uid||!c||c.sub!==uid||c.aud!==project||c.iss!=='https://securetoken.google.com/'+project||c.firebase?.sign_in_provider!=='password'||typeof c.exp!=='number'||c.exp*1000<=t+60000||c.exp*1000>t+3700000||typeof j.expiresIn!=='string'||!/^\d+$/.test(j.expiresIn))throw Error('owner_test_firebase_identity_mismatch');
+            const expires=Math.min(c.exp*1000,t+Number(j.expiresIn)*1000)-60000;if(expires<=t)throw Error('owner_test_firebase_token_expired');
+            cached={token,expires};return token;
+           }
+           // No refresh token saved. Reauthenticate once/hour with server-only password and coalesce concurrent requests.
+           const accessToken=async()=>{if(cached&&cached.expires>now())return cached.token;if(inflight)return inflight;inflight=signIn().finally(()=>{inflight=null});return inflight;};
+           return {accessToken,invalidate:()=>{cached=null}};
+          }
+          NO_KEY_firebase_password_auth_mjs
+          cat > 'server/src/ownerTest/firebase-password-auth.test.mjs' <<'NO_KEY_firebase_password_auth_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createFirebaseServerAuth} from './firebase-password-auth.mjs';
+          const uid='fixture-server-only-UID',project='apex-owner-test',key='fixture-api-key-12345678901234567890',password='X'.repeat(55),email='server-fixture@example.invalid';let t=1_000_000_000;
+          const token=(claims={})=>'header.'+Buffer.from(JSON.stringify({sub:uid,aud:project,iss:'https://securetoken.google.com/'+project,firebase:{sign_in_provider:'password'},exp:Math.floor(t/1000)+3600,...claims})).toString('base64url')+'.synthetic';
+          function fixture(response){let calls=[];let auth=createFirebaseServerAuth({project,apiKey:key,email,password,uid,now:()=>t,fetchImpl:async(url,options)=>{calls.push({url,options});return response?.()??Response.json({localId:uid,idToken:token(),expiresIn:'3600',refreshToken:'discarded-fixture'})}});return{auth,calls};}
+          test('server-only password sign-in fixed official endpoint; coalesced cache, expiry, invalidation, no refresh token retained',async()=>{const {auth,calls}=fixture();const a=await Promise.all([auth.accessToken(),auth.accessToken(),auth.accessToken()]);assert.equal(calls.length,1);assert(a.every(x=>x===a[0]));assert(calls[0].url.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?'));assert.equal(calls[0].options.redirect,'error');assert.equal(JSON.parse(calls[0].options.body).returnSecureToken,true);assert.equal(await auth.accessToken(),a[0]);auth.invalidate();await auth.accessToken();assert.equal(calls.length,2);t+=3550000;await auth.accessToken();assert.equal(calls.length,3);});
+          test('fail closed for other project/UID/sign-in provider/expired token and no weak password',async()=>{for(const c of [{sub:'other'},{aud:'other-project'},{iss:'https://wrong.test'},{firebase:{sign_in_provider:'google.com'}},{exp:1}]){const {auth}=fixture(()=>Response.json({localId:uid,idToken:token(c),expiresIn:'3600'}));await assert.rejects(()=>auth.accessToken(),/identity_mismatch/);}const {auth}=fixture(()=>Response.json({localId:'wrong',idToken:token(),expiresIn:'3600'}));await assert.rejects(()=>auth.accessToken(),/identity_mismatch/);assert.throws(()=>createFirebaseServerAuth({project:'apex-play-c9ea6',apiKey:key,uid,email,password}));assert.throws(()=>createFirebaseServerAuth({project,apiKey:key,uid,email,password:'weak'}));});
+          import {createOwnerFirestore} from './firestore.mjs';
+          test('Firebase Auth token is used only on fixed Firestore path, transaction commit and rejected-token invalidation',async()=>{const {auth,calls}=fixture();let requests=[];let reject=false;const db=createOwnerFirestore({project,database:'(default)',accessToken:auth.accessToken,onAuthRejected:auth.invalidate,fetchImpl:async(url,opts)=>{requests.push({url,opts});assert(url.startsWith('https://firestore.googleapis.com/v1/projects/apex-owner-test/databases/(default)/documents'));assert.equal(opts.headers.Authorization,'Bearer '+token());assert.equal(opts.redirect,'error');if(reject)return new Response('{}',{status:401});if(url.endsWith(':beginTransaction'))return Response.json({transaction:'fixture-tx'});if(url.includes('/state-v1'))return Response.json({fields:{payload:{stringValue:'{"safe":true}'}}});return Response.json({});}});await db.transaction(async tx=>{assert.equal((await tx.get('apexOwnerTest/state-v1')).safe,true);tx.set('apexOwnerTest/state-v1',{safe:false})});assert(requests.some(x=>x.url.endsWith(':commit')));assert.equal(calls.length,1);await assert.rejects(()=>db.get('random/private'));reject=true;await assert.rejects(()=>db.get('apexOwnerTest/state-v1'));reject=false;await db.get('apexOwnerTest/state-v1');assert.equal(calls.length,2);});
+          NO_KEY_firebase_password_auth_test_mjs
+          cat > 'server/src/ownerTest/firestore.mjs' <<'NO_KEY_firestore_mjs'
+          // Separate project/database ONLY. GoogleAuth is injected by the approved mounting module.
+          export function createOwnerFirestore({project,database,accessToken,onAuthRejected,fetchImpl=fetch}){
+           if(!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)||project==='apex-play-c9ea6'||!/^\(default\)$|^[a-z][a-z0-9-]{2,62}$/.test(database))throw Error('owner_test_storage_must_be_separate');
+           const db=`projects/${project}/databases/${database}`, base=`https://firestore.googleapis.com/v1/${db}/documents`;
+           const path=p=>{if(p!=='apexOwnerTest/state-v1'&&p!=='apexOwnerTest/enrollment-v1'&&p!=='apexSocialTest/state-v1'&&!/^apexOwnerTestTasks\/[a-f0-9]{64}$/.test(p))throw Error('invalid_owner_test_document');return p;};
+           async function call(suffix,method='GET',data){const token=await accessToken();if(!token)throw Error('owner_test_storage_auth');const res=await fetchImpl(base+suffix,{method,redirect:'error',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});if(method==='GET'&&res.status===404)return null;if(!res.ok){if(res.status===401)onAuthRejected?.();const e=Error('owner_test_storage_unavailable');e.retry=res.status===409;throw e;}return await res.json();}
+           async function get(p,t){const r=await call('/'+path(p)+(t?'?'+new URLSearchParams({transaction:t}):''));if(!r)return null;const payload=r?.fields?.payload?.stringValue;if(typeof payload!=='string')throw Error('owner_test_storage_invalid');return JSON.parse(payload);}
+           return {get,async transaction(fn){for(let n=0;n<4;n++){let transaction;try{transaction=(await call(':beginTransaction','POST',{options:{readWrite:{}}}))?.transaction;if(!transaction)throw Error('owner_test_transaction_invalid');const writes=[];const result=await fn({get(p){if(writes.length)throw Error('read_before_write');return get(p,transaction)},set(p,data){const payload=JSON.stringify(data);if(Buffer.byteLength(payload)>700000)throw Error('owner_test_document_limit');const fields={payload:{stringValue:payload}};if(typeof data.expires==='number')fields.expireAt={timestampValue:new Date(data.expires).toISOString()};writes.push({update:{name:db+'/documents/'+path(p),fields}})},remove(p){writes.push({delete:db+'/documents/'+path(p)})}});if(writes.length)await call(':commit','POST',{transaction,writes});else await call(':rollback','POST',{transaction});return result;}catch(e){if(transaction)await call(':rollback','POST',{transaction}).catch(()=>{});if(!e.retry||n===3)throw e;await new Promise(r=>setTimeout(r,20*(n+1)));}}throw Error('owner_test_storage_retry_limit');}};
+          }
+          NO_KEY_firestore_mjs
+          cat > 'server/src/ownerTest/mount.mjs' <<'NO_KEY_mount_mjs'
+          // This module is inert unless specifically mounted by reviewed owner-service branch.
+          // Uses packages already installed in APEX server; no credentials in source or requests from APK.
+          import express from 'express';
+          import {OAuth2Client,GoogleAuth} from 'google-auth-library';
+          import {readFileSync} from 'node:fs';
+          import {createOwnerFirestore} from './firestore.mjs';
+          import {createFirebaseServerAuth} from './firebase-password-auth.mjs';
+          import {ownerEnrollmentFallback} from './enrollment-fallback.mjs';
+          import {createOwnerStore,hash} from './store.mjs';
+          import {createOwnerMediaAdapter} from './media-adapter.mjs';
+          import {createOwnerTestService} from './service.mjs';
+          import {createResidentAdapter} from './resident-adapter.mjs';
+          import {createOwnerDubbingAdapter} from './dubbing-adapter.mjs';
+          import {createOwnerVideoAdapter} from './video-adapter.mjs';
+          import {ownerMediaJobsRouter} from './jobs-router.mjs';
+          import {gh,ghJson,streamArtifactFile} from '../dubbing.js';
+          import {githubToken} from '../githubAuth.js';
+          import {hkdfSync} from 'node:crypto';
+          import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
+          import {mountSocialStudio} from './social/mount.mjs';
+          export function ownerTestRouterFromEnv(providerConfigs,env=process.env){
+           if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
+           // Explicit separate identities, not public Play PROJECT or old legacy storage.
+           const project=env.APEX_OWNER_TEST_FIRESTORE_PROJECT?.trim(),database=env.APEX_OWNER_TEST_FIRESTORE_DATABASE?.trim()||'(default)';
+           const clientId=env.APEX_OWNER_TEST_GOOGLE_CLIENT_ID?.trim(),ownerSub=env.APEX_OWNER_TEST_VERIFIED_SUB?.trim(),ownerEmail=env.APEX_OWNER_TEST_VERIFIED_EMAIL?.trim();
+           const key=Buffer.from(env.APEX_OWNER_TEST_DATA_KEY_B64?.trim()||'','base64');
+           if(!project||!clientId||!ownerEmail||key.length!==32)throw Error('owner_test_gateway_incomplete');
+           const mode=env.APEX_OWNER_TEST_FIRESTORE_AUTH_MODE?.trim()||'service-account';
+           let auth;
+           if(mode==='firebase-password'){
+             if(project!=='apex-owner-test'||database!=='(default)')throw Error('owner_test_storage_identity_mismatch');
+             auth=createFirebaseServerAuth({project,apiKey:env.APEX_OWNER_TEST_FIREBASE_API_KEY?.trim(),email:env.APEX_OWNER_TEST_FIREBASE_EMAIL?.trim(),password:env.APEX_OWNER_TEST_FIREBASE_PASSWORD,uid:env.APEX_OWNER_TEST_FIREBASE_UID?.trim()});
+           }else if(mode==='service-account'){
+             const file=env.APEX_OWNER_TEST_FIRESTORE_CREDENTIALS_FILE?.trim();if(file!=='/etc/secrets/apex-owner-test-firebase.json')throw Error('owner_test_gateway_incomplete');
+             const credential=JSON.parse(readFileSync(file,'utf8'));if(credential.project_id!==project||!credential.client_email?.endsWith('@'+project+'.iam.gserviceaccount.com')||!credential.private_key?.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('owner_test_storage_identity_mismatch');
+             const serviceAuth=new GoogleAuth({credentials:{client_email:credential.client_email,private_key:credential.private_key},scopes:['https://www.googleapis.com/auth/datastore']});auth={accessToken:async()=>await serviceAuth.getAccessToken()??''};
+           }else throw Error('owner_test_storage_auth_mode_invalid');
+           const google=new OAuth2Client();const db=createOwnerFirestore({project,database,accessToken:auth.accessToken,onAuthRejected:auth.invalidate});
+           const enrollmentEnabled=env.APEX_OWNER_TEST_ENROLL_ENABLED==='true';
+           if(ownerSub&&enrollmentEnabled)throw Error('owner_test_enrollment_already_configured');
+           if(!ownerSub&&!enrollmentEnabled)throw Error('owner_test_verified_subject_missing');
+           if(ownerSub)return makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google});
+           // A single approved deployment may recruit the subject, then lazily activate the exact same owner router.
+           // The enrollment doc is immutable by route, never exposed to clients; server account rules authorize only its exact path.
+           const enrollment=ownerEnrollmentFallback({db,clientId,approvedEmail:ownerEmail,adminChallengeHash:env.APEX_OWNER_TEST_ENROLL_CHALLENGE_SHA256?.trim(),enabled:true});
+           const outer=express.Router();outer.use(enrollment);
+           let router=null,loading=null;
+           outer.use(async(req,res,next)=>{
+             if(!req.path.startsWith('/owner-test/'))return next();
+             if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true')return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_only'});
+             try{
+               if(!router){if(!loading)loading=(async()=>{const record=await db.get('apexOwnerTest/enrollment-v1');if(!record?.adminUsed||typeof record.subject!=='string'||!record.verifiedAt||record.routingMarker!==hash('apex-owner-routing-v1:'+record.subject))return null;return makeOwnerRouter({db,key,clientId,ownerSub:record.subject,ownerEmail,providerConfigs,env,google});})().finally(()=>{loading=null});router=await loading;}
+               if(!router)return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_enrollment_required'});
+               return router(req,res,next);
+             }catch{return res.set('Cache-Control','no-store').status(503).json({error:'owner_test_unavailable'});}
+           });
+           return outer;
+          }
+          function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,env,google}){
+           const store=createOwnerStore({db,secretKey:key,ownerSub});
+           const adapters=createResidentAdapter({providerConfigs});
+           const mediaBase=createOwnerMediaAdapter({providerConfigs,env,ownerHash:hash('owner-media:'+ownerSub)});
+           const dubbing=createOwnerDubbingAdapter({env}),video=createOwnerVideoAdapter({env,gh,ghJson,streamArtifactFile});
+           const videoReady=()=>video.configured()&&Boolean(env.DUB_GITHUB_TOKEN?.trim()||githubToken());
+           const media={...mediaBase,capabilities:()=>mediaBase.capabilities().map(c=>c.id==='dubbing'?{...c,ready:dubbing.configured()}:c.id==='video'?{...c,ready:videoReady()}:c)};
+           const service=createOwnerTestService({store,clientId,ownerSub,ownerEmail,adapters,media,publicChallenge:async()=>{
+            const response=await fetch('https://apex-play-api.onrender.com/play/auth/challenge',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:'{}'});
+            if(!response.ok)throw Error('public_challenge_unavailable');const body=await response.json();if(typeof body.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce))throw Error('public_challenge_invalid');return body.nonce;
+           },consumePublicOwnerNonce:async idToken=>{
+            const result=await fetch('https://apex-play-api.onrender.com/play/auth/google',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken})});
+            if(!result.ok)return false;const reply=await result.json();const token=reply?.token;
+            if(typeof token!=='string'||!/^apxplay1\.[A-Za-z0-9_-]{43}$/.test(token)||reply.account?.role!=='member'||reply.account?.review===true)return false;
+            const revoked=await fetch('https://apex-play-api.onrender.com/play/auth/logout',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});return revoked.ok;
+           },verifyGoogle:async (idToken,audience)=>{const ticket=await google.verifyIdToken({idToken,audience});const payload=ticket.getPayload();if(!payload)throw Error('owner_test_identity_missing');return payload;}});
+           const r=express.Router(),parser=express.json({limit:'16kb'});
+           r.use(ownerMediaJobsRouter({store,dubbing,video:{...video,configured:videoReady}}));
+           const handler=async(req,res)=>{const match=/^Bearer (apxownertest1\.[A-Za-z0-9_-]{43})$/.exec(req.header('authorization')||'');const reply=await service.handle({method:req.method,path:req.path,token:match?.[1],body:req.body??{},ip:req.ip||'unknown'});res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).status(reply.status).json(reply.body);};
+           r.post('/owner-test/challenge',parser,handler);r.post('/owner-test/login',parser,handler);r.get('/owner-test/models',handler);r.post('/owner-test/chat',parser,handler);r.post('/owner-test/media',parser,handler);r.post('/owner-test/tasks',parser,handler);r.get('/owner-test/tasks/:id',handler);r.post('/owner-test/tasks/:id/cancel',parser,handler);r.post('/owner-test/logout',parser,handler);
+           const previews=createOwnerSocialPreviewCache();
+           const social=mountSocialStudio({db,ownerStore:store,ownerHash:hash('owner-social:'+ownerSub),secretKey:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-test'),Buffer.from('social-v1'),32)),savePreview:previews.savePreview,getPreview:previews.getPreview,env:{...env,APEX_SOCIAL_TEST_LIVE_ENABLED:'false'}});
+           if(social)r.use('/owner-test/social',social);
+           r.use('/owner-test',(_req,res)=>res.set('Cache-Control','no-store').status(404).json({error:'unavailable'}));
+           r.use((err,req,res,next)=>{if(!req.path.startsWith('/owner-test'))return next(err);res.set('Cache-Control','no-store').status(err?.type==='entity.too.large'?413:400).json({error:'invalid_request'});});
+           return r;
+          }
+          NO_KEY_mount_mjs
+          cat > 'server/src/ownerTest/enrollment-fallback.mjs' <<'NO_KEY_enrollment_fallback_mjs'
+          // OPTIONAL one-time admin-authorized owner enrollment. Not wired or deployed by default.
+          // Use only if earlier verified immutable Google subject evidence cannot be recovered.
+          import express from 'express';import {OAuth2Client} from 'google-auth-library';
+          import {createOwnerEnrollment} from './enrollment-core.mjs';
+          export function ownerEnrollmentFallback({db,clientId,approvedEmail,adminChallengeHash,enabled,now=Date.now,verifyGoogle}){
+           if(enabled!==true)return null;
+           if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[^@\s]+@[^@\s]+$/.test(approvedEmail)||!/^[a-f0-9]{64}$/.test(adminChallengeHash))throw Error('owner_enrollment_configuration');
+           const google=new OAuth2Client();const verify=verifyGoogle??(async token=>(await google.verifyIdToken({idToken:token,audience:clientId})).getPayload());
+           const r=express.Router(),json=express.json({limit:'12kb'}),secure=res=>res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+           r.get('/owner-test/enroll',(_req,res)=>secure(res).set('Content-Security-Policy',"default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style; base-uri 'none'; frame-ancestors 'none'; form-action 'none'").type('html').send('<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>APEX kişisel hesap doğrulama</title><h1>APEX kişisel hesap doğrulama</h1><p>Yalnızca Google hesabını seç. Hesap kimliğini veya şifreni sohbette paylaşma.</p><p id="status">Bağlantı hazırlanıyor…</p><div id="google"></div><script src="https://accounts.google.com/gsi/client" defer></script><script src="/owner-test/enroll.js" defer></script></html>'));
+           r.get('/owner-test/enroll.js',(_req,res)=>secure(res).type('application/javascript').send(`(()=>{const s=document.getElementById('status');const challenge=location.hash.slice(1);history.replaceState(null,'',location.pathname);const post=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('İşlem doğrulanamadı');return r.json()};(async()=>{if(!/^[A-Za-z0-9_-]{43}$/.test(challenge))throw Error('Kurulum bağlantısı geçersiz');const n=await post('/owner-test/enroll/challenge',{challenge});google.accounts.id.initialize({client_id:${JSON.stringify(clientId)},nonce:n.nonce,callback:async x=>{try{const r=await post('/owner-test/enroll/verify',{idToken:x.credential,nonce:n.nonce});s.textContent=r.ok?'Hesap doğrulandı. Bu pencereyi kapatabilirsin.':'Doğrulanamadı';document.getElementById('google').replaceChildren()}catch(e){s.textContent='Hesap doğrulanamadı. Yeni kurulum bağlantısı iste.'}});google.accounts.id.renderButton(document.getElementById('google'),{theme:'outline',size:'large',text:'signin_with'});s.textContent='Doğrulanacak Google hesabını seç.'})().catch(()=>{s.textContent='Kurulum bağlantısı geçersiz veya kullanılmış.'})})();`));
+           const core=createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash,now,verifyGoogle:verify});
+           r.post('/owner-test/enroll/challenge',json,async(req,res)=>{try{const nonce=await core.challenge(req.body?.challenge);return secure(res).status(nonce?200:403).json(nonce?{nonce}:{error:'enrollment_denied'});}catch{return secure(res).status(503).json({error:'enrollment_unavailable'});}});
+           r.post('/owner-test/enroll/verify',json,async(req,res)=>{try{const accepted=await core.finish(req.body?.idToken,req.body?.nonce);return secure(res).status(accepted?200:403).json(accepted?{ok:true}:{error:'enrollment_denied'});}catch{return secure(res).status(503).json({error:'enrollment_unavailable'});}});
+           return r;
+          }
+          NO_KEY_enrollment_fallback_mjs
+          cat > 'server/src/ownerTest/enrollment-core.mjs' <<'NO_KEY_enrollment_core_mjs'
+          import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+          const PATH='apexOwnerTest/enrollment-v1';const hash=s=>createHash('sha256').update(s).digest('hex');const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));const random=()=>randomBytes(32).toString('base64url');
+          export function createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash,verifyGoogle,now=Date.now}){
+           if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[^@\s]+@[^@\s]+$/.test(approvedEmail)||!/^[a-f0-9]{64}$/.test(adminChallengeHash)||typeof verifyGoogle!=='function')throw Error('owner_enrollment_configuration');
+           async function challenge(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!same(hash(code),adminChallengeHash))return null;const nonce=random(),t=now();const accepted=await db.transaction(async tx=>{const saved=await tx.get(PATH);if(saved?.subject||saved?.adminUsed)return false;tx.set(PATH,{adminUsed:true,nonceHash:hash(nonce),expires:t+300000});return true;});return accepted?nonce:null;}
+           async function finish(idToken,nonce){if(typeof idToken!=='string'||idToken.length>8192||typeof nonce!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(nonce))return false;let c;try{c=await verifyGoogle(idToken,clientId);}catch{return false;}const valid=c&&c.iss==='https://accounts.google.com'&&c.aud===clientId&&c.email_verified===true&&same(c.email,approvedEmail)&&same(c.nonce,nonce)&&/^[A-Za-z0-9_-]{6,255}$/.test(c.sub||'')&&typeof c.exp==='number'&&c.exp*1000>now();return db.transaction(async tx=>{const r=await tx.get(PATH);if(r?.subject||!r?.adminUsed||r.expires<=now()||!same(r.nonceHash,hash(nonce)))return false;tx.set(PATH,valid?{subject:c.sub,routingMarker:hash('apex-owner-routing-v1:'+c.sub),verifiedAt:now(),adminUsed:true}:{adminUsed:true,expires:0});return !!valid;});}
+           return {challenge,finish};
+          }
+          NO_KEY_enrollment_core_mjs
+          cat > 'server/src/ownerTest/enrollment-core.test.mjs' <<'NO_KEY_enrollment_core_test_mjs'
+          import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {createOwnerEnrollment} from './enrollment-core.mjs';
+          const secret='Y'.repeat(43),hash=x=>createHash('sha256').update(x).digest('hex'),clientId='123-owner.apps.googleusercontent.com',approvedEmail='owner@example.invalid';
+          function fixture(){let saved=null,queue=Promise.resolve(),claims={},t=10000000;const db={transaction(fn){const p=queue.then(async()=>{let next;const result=await fn({get:async path=>{assert.equal(path,'apexOwnerTest/enrollment-v1');return structuredClone(saved)},set:(path,data)=>{assert.equal(path,'apexOwnerTest/enrollment-v1');next=structuredClone(data)}});if(next)saved=next;return result});queue=p.catch(()=>{});return p;}};const core=createOwnerEnrollment({db,clientId,approvedEmail,adminChallengeHash:hash(secret),now:()=>t,verifyGoogle:async token=>{if(token!=='signed-fixture')throw Error('invalid');return claims}});return{core,setClaims:(nonce,extra={})=>{claims={iss:'https://accounts.google.com',aud:clientId,sub:'immutable-subject-fixture',email:approvedEmail,email_verified:true,nonce,exp:Math.floor(t/1000)+60,...extra}},saved:()=>saved};}
+          test('one-time private admin challenge + signed owner assertion recruits immutable subject, no replay or overwrite',async()=>{const f=fixture();assert.equal(await f.core.challenge('wrong'),null);const [a,b]=await Promise.all([f.core.challenge(secret),f.core.challenge(secret)]);const nonce=a||b;assert.equal([a,b].filter(Boolean).length,1);f.setClaims(nonce);assert.equal(await f.core.finish('signed-fixture',nonce),true);assert.equal(f.saved().subject,'immutable-subject-fixture');assert.equal(f.saved().routingMarker,hash('apex-owner-routing-v1:immutable-subject-fixture'));assert.equal(await f.core.finish('signed-fixture',nonce),false);assert.equal(await f.core.challenge(secret),null);assert(!JSON.stringify(f.saved()).includes(secret));});
+          test('wrong account, unverified email, audience, nonce and expired signed claims never recruit subject',async()=>{for(const extra of [{email:'other@example.invalid'},{email_verified:false},{aud:'wrong'},{nonce:'wrong'},{exp:1}]){const f=fixture(),nonce=await f.core.challenge(secret);f.setClaims(nonce,extra);assert.equal(await f.core.finish('signed-fixture',nonce),false);assert.equal(f.saved().subject,undefined);assert.equal(await f.core.challenge(secret),null);}});
+          NO_KEY_enrollment_core_test_mjs
+          git diff --check
+      - name: Install disposable render fixture tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+      - name: Full integrated build and tests, all live flags disabled
+        working-directory: server
+        env:
+          APEX_OWNER_TEST_GATEWAY_ENABLED: 'false'
+          APEX_OWNER_TEST_ENROLL_ENABLED: 'false'
+          APEX_SOCIAL_TEST_ENABLED: 'false'
+          APEX_SOCIAL_TEST_LIVE_ENABLED: 'false'
+        run: |
+          npm ci
+          npm run build
+          node --test src/ownerTest/*.test.mjs src/ownerTest/social/*.test.mjs
+          npm test
+      - name: Commit verified source only to nondeploying candidate branch
+        run: |
+          set -euo pipefail
+          git config user.name "APEX verified candidate"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/src/ownerTest/firebase-password-auth.mjs server/src/ownerTest/firebase-password-auth.test.mjs server/src/ownerTest/firestore.mjs server/src/ownerTest/mount.mjs server/src/ownerTest/enrollment-fallback.mjs server/src/ownerTest/enrollment-core.mjs server/src/ownerTest/enrollment-core.test.mjs
+          git diff --cached --check
+          test "$(git diff --cached --name-only | wc -l)" -eq 7
+          git commit -m "Add restricted Firebase password-auth storage and one-time Google owner enrollment"
+          test "$(git rev-parse HEAD^)" = f13ec6553fecfd519563d8263f7ff5fb394db853
+          git push origin HEAD:refs/heads/candidate/apex-owner-gateway-617
+          echo "Verified candidate commit: $(git rev-parse HEAD)"

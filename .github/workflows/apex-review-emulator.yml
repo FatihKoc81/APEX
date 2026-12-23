@@ -1,0 +1,306 @@
+name: APEX reviewer emulator controlled fixture verification
+on:
+  push:
+    branches:
+      - verify/apex-review-fixture-614
+    paths:
+      - .github/workflows/apex-review-emulator.yml
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: apex-review-fixture-614
+  cancel-in-progress: false
+jobs:
+  reviewer-device:
+    if: github.ref == 'refs/heads/verify/apex-review-fixture-614' && github.repository == 'FatihKoc81/APEX' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51310687045'
+          github-token: ${{ github.token }}
+          name: apex-614-verification
+          path: candidate
+      - name: Make disposable APK from exact verified release payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=candidate/outputs/bundle/release/app-release.aab
+          echo "7af954c3c648e6b04ba6662fe07d839e8eaa71b87af71c0f7a5f7f061e1cd779  $AAB" | sha256sum --check --strict
+          curl --fail --location --silent --show-error -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo '2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  bundletool.jar' | sha256sum --check --strict
+          keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator
+          java -jar bundletool.jar build-apks --bundle="$AAB" --output=candidate.apks --mode=universal --ks=runner-test.jks --ks-key-alias=runner-test --ks-pass=pass:runner-test-only --key-pass=pass:runner-test-only
+          unzip -p candidate.apks universal.apk > candidate.apk
+      - name: Prepare disposable API 33 Google APIs emulator (no secret in this step)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          AVM="$SDK/cmdline-tools/latest/bin/avdmanager"
+          "$MANAGER" --install 'emulator' 'platform-tools' 'system-images;android-33;google_apis;x86_64' >/dev/null
+          echo no | "$AVM" create avd --force -n apex_verify_614 -k 'system-images;android-33;google_apis;x86_64' -d pixel_6
+          "$SDK/emulator/emulator" -avd apex_verify_614 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -wipe-data -writable-system > "$RUNNER_TEMP/apex-emulator.log" 2>&1 &
+          adb wait-for-device
+          for _ in $(seq 1 120); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Establish emulator-only controlled fixture trust
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-play-api.onrender.com' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-play-api.onrender.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          adb wait-for-device
+          adb disable-verity
+          adb reboot
+          adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+      - name: Write local synthetic fixture and exact candidate UI harness
+        shell: bash
+        run: |
+          FIX="$RUNNER_TEMP/apex-fixture"
+          cat > "$FIX/proxy.py" <<'PROXY'
+          #!/usr/bin/env python3
+          """Disposable TLS/CONNECT fixture. Does not contact real APEX or Groq at all.
+          Only synthetic login/token and the API contract needed by the exact Android UI.
+          Rejects every other host/path to fail closed. Trace contains only route names.
+          """
+          import http.server, json, os, socketserver, ssl, sys, threading, secrets
+          HOST = 'apex-play-api.onrender.com'
+          CODE = os.environ['APEX_FIXTURE_CODE']
+          TOKEN = 'apxreview1.' + secrets.token_urlsafe(32)
+          REPORT = secrets.token_urlsafe(32)
+          CERT, KEY, TRACE = sys.argv[1:4]
+          ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(CERT, KEY)
+          lock=threading.Lock()
+          def trace(kind):
+              with lock:
+                  with open(TRACE,'a') as log: log.write(kind+'\n')
+          def claims():
+              return {'account':{'role':'member','review':True,'displayName':'Fixture reviewer'},'capabilities':{'legacyOwner':False,'byokText':False,'groqText':True,'reviewVision':True}}
+          class API(http.server.BaseHTTPRequestHandler):
+              protocol_version='HTTP/1.1'
+              def log_message(self,*args): pass
+              def reply(self,status,data):
+                  raw=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw);self.close_connection=True
+              def read_json(self):
+                  size=int(self.headers.get('Content-Length','0'))
+                  if size>1_000_000: raise ValueError()
+                  return json.loads(self.rfile.read(size) or b'{}')
+              def auth(self): return self.headers.get('Authorization')=='Bearer '+TOKEN
+              def do_GET(self):
+                  if self.path=='/play/auth/options': trace('OPTIONS');return self.reply(200,{'reviewAccess':True})
+                  if not self.auth():return self.reply(401,{'error':'fixture_unauthorized'})
+                  if self.path=='/play/auth/me':trace('ME');return self.reply(200,claims())
+                  if self.path=='/play/providers':
+                      trace('PROVIDERS');return self.reply(200,{'providers':[{'id':'groq','label':'Fixture Groq','defaultModel':'fixture-model','configured':True}]})
+                  return self.reply(404,{'error':'fixture_unknown_path'})
+              def do_POST(self):
+                  try: data=self.read_json()
+                  except (ValueError,TypeError): return self.reply(400,{'error':'fixture_bad_json'})
+                  if self.path=='/play/auth/review':
+                      if data.get('code')!=CODE:return self.reply(401,{'error':'fixture_invalid_code'})
+                      trace('REVIEW_LOGIN');return self.reply(200,{'token':TOKEN,'expiresIn':900,**claims()})
+                  if not self.auth():return self.reply(401,{'error':'fixture_unauthorized'})
+                  if self.path=='/play/chat' and data.get('provider')=='groq' and data.get('messages'):
+                      trace('CHAT');return self.reply(200,{'text':'4 (controlled fixture response)','reportId':REPORT})
+                  if self.path=='/play/report' and data.get('reportId')==REPORT and data.get('confirm') is True:
+                      trace('REPORT');return self.reply(200,{'ok':True})
+                  if self.path=='/play/auth/logout': trace('LOGOUT');return self.reply(200,{'ok':True})
+                  # Do not simulate a vision response as evidence. Screen grant is the OS check.
+                  return self.reply(404,{'error':'fixture_unknown_path'})
+          class Proxy(socketserver.StreamRequestHandler):
+              def handle(self):
+                  self.request.settimeout(10)
+                  line=self.rfile.readline(4096).decode('ascii','replace').strip()
+                  for _ in range(100):
+                      h=self.rfile.readline(4096)
+                      if h in (b'\r\n',b'\n',b''): break
+                  if line not in ('CONNECT '+HOST+':443 HTTP/1.1','CONNECT '+HOST+':443 HTTP/1.0'):
+                      self.wfile.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');return
+                  self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n');self.wfile.flush()
+                  try:
+                      with ctx.wrap_socket(self.request,server_side=True) as wrapped:
+                          API(wrapped,self.client_address,self.server)
+                  except (OSError,ssl.SSLError): pass
+          class Server(socketserver.ThreadingTCPServer):
+              allow_reuse_address=True;daemon_threads=True
+          with Server(('127.0.0.1',18443), Proxy) as server:
+              server.serve_forever()
+          PROXY
+          cat > "$FIX/smoke.py" <<'PYTHON'
+          #!/usr/bin/env python3
+          """Run against a fresh, screen-unlocked API 34/35 Google APIs emulator only.
+          Install the exact AAB-derived universal APK first. APEX_REVIEW_CODE is supplied
+          from masked CI secret. No screenshots, XML, logs, token or code are emitted.
+          No microphone commands are injected: proves wake listener readiness and actual
+          OS projection grant/revoke, NOT acoustic recognition or screenshot inference.
+          """
+          import os, re, subprocess, time, xml.etree.ElementTree as ET
+          PKG='com.fatihkoc.apexassistant'
+
+          def adb(*args, stdin=None):
+              p=subprocess.run(['adb', *args],input=stdin,text=True,capture_output=True,timeout=40)
+              if p.returncode: raise RuntimeError('ADB command failed (output omitted)')
+              return p.stdout
+
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/apex-ui.xml')
+              try: return ET.fromstring(adb('shell','cat','/sdcard/apex-ui.xml'))
+              finally: adb('shell','rm','-f','/sdcard/apex-ui.xml')
+
+          def node(pattern):
+              return next((n for n in tree().iter('node') if n.attrib.get('enabled')=='true' and any(re.search(pattern,n.attrib.get(k,''),re.I) for k in ('text','content-desc'))),None)
+
+          def await_pred(label, fn, timeout=40):
+              t=time.monotonic()+timeout
+              while time.monotonic()<t:
+                  try:
+                      x=fn()
+                      if x is not None and x is not False: return x
+                  except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired): pass
+                  time.sleep(.8)
+              raise RuntimeError('Timed out: '+label)
+
+          def click(pat, label, timeout=40):
+              n=await_pred(label, lambda:node(pat),timeout)
+              x1,y1,x2,y2=map(int,re.findall(r'\d+', n.attrib['bounds']))
+              adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+
+          def see(pat,label,timeout=40): await_pred(label,lambda:node(pat),timeout)
+
+          def hide_ime():
+              if 'mInputShown=true' in adb('shell','dumpsys','input_method'):
+                  adb('shell','input','keyevent','KEYCODE_BACK')
+
+          def secret_input(value):
+              if not re.fullmatch(r'[A-Za-z0-9_-]{43,96}',value): raise RuntimeError('Reviewer credential missing or malformed')
+              adb('shell','-T',stdin="input text '"+value+"'\n")
+
+          def service(name, foreground=False):
+              val=adb('shell','dumpsys','activity','services',PKG+'/'+name)
+              return 'ServiceRecord{' in val and name in val and (not foreground or 'isForeground=true' in val)
+
+          def projection(): return PKG in adb('shell','dumpsys','media_projection')
+
+          def done(label): print('PASS: '+label,flush=True)
+
+          def main():
+              code=os.environ.pop('APEX_REVIEW_CODE','')
+              if adb('shell','getprop','ro.kernel.qemu').strip()!='1': raise RuntimeError('Refusing non-emulator')
+              adb('shell','input','keyevent','KEYCODE_WAKEUP'); adb('shell','wm','dismiss-keyguard')
+              adb('shell','pm','clear',PKG); adb('shell','am','start','-n',PKG+'/.MainActivity')
+              click(r'^Menüyü aç$','Guest menu'); click(r'^Google Play inceleme girişi$','review option',90)
+              # Use EditText bounds (label may be a passive Compose semantics node).
+              n=await_pred('review password field',lambda:next((n for n in tree().iter('node') if n.attrib.get('class')=='android.widget.EditText'),None))
+              a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds'])); adb('shell','input','tap',str((a+c)//2),str((b+d)//2))
+              secret_input(code); hide_ime()
+              click(r'^İncelemeye başla$','review submit'); see(r'^Ücretsiz$','review member home',90); done('exact candidate reviewer UI login against synthetic TLS fixture')
+              see(r'^Mesaj$','composer'); n=await_pred('message text field',lambda:next((n for n in tree().iter('node') if n.attrib.get('class')=='android.widget.EditText'),None)); a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds'])); adb('shell','input','tap',str((a+c)//2),str((b+d)//2)); adb('shell','input','text','Reply%sonly%swith%sthe%snumber%s4'); hide_ime()
+              click(r'^Gönder$','send'); see(r'^Yanıtı bildir$','fixture reportable response',90); done('synthetic text answer and real report UI affordance')
+              click(r'^Yanıtı bildir$','report consent'); see(r'^Bu yanıtı bildir\?$','report dialog'); click(r'^Vazgeç$','cancel report')
+              click(r'^Menüyü aç$','member menu'); click(r'^Hey APEX: başlat$','wake start'); see(r'^Hey APEX$','wake disclosure'); click(r'^Vazgeç$','decline wake consent')
+              if service('.WakeService'): raise RuntimeError('Wake started without consent')
+              done('declined wake consent leaves service stopped')
+              click(r'^Hey APEX: başlat$','wake start'); click(r'^Devam$','wake consent')
+              # System dialogs vary by API; allow real mic and notification grants.
+              for pat,label in [(r'^While using the app$','microphone permission'),(r'^Allow$','notification permission')]:
+                  try: click(pat,label,15)
+                  except RuntimeError: pass
+              see(r'^Hey APEX: dinliyor','bundled wake listener ready',180)
+              await_pred('microphone foreground service',lambda:service('.WakeService', True))
+              done('real wake model initialized and foreground microphone listener running')
+              click(r'^Ekran paylaşımını başlat$','projection start'); see(r'^Ekran paylaşımı$','screen disclosure'); click(r'^Vazgeç$','decline projection')
+              if projection() or service('.ScreenShareService'): raise RuntimeError('Projection started without consent')
+              done('declined screen consent leaves projection stopped')
+              click(r'^Ekran paylaşımını başlat$','projection start'); click(r'^Devam$','projection disclosure continue')
+              # Actual Android MediaProjection consent. This emulator contains only fixtures.
+              try:
+                  click(r'^(A single app|Share one app|Single app)$','projection mode chooser',10)
+                  click(r'^(Entire screen|Share entire screen)$','entire fixture screen',10)
+              except RuntimeError: pass
+              click(r'^(Start now|Start recording|Share screen|Start)$','Android projection consent',30)
+              see(r'^Ekran paylaşımını durdur$','projection ready',45)
+              await_pred('system projection active', projection); await_pred('projection foreground service',lambda:service('.ScreenShareService', True))
+              done('real Android screen projection granted and foreground service running')
+              click(r'^Ekran paylaşımını durdur$','stop projection'); await_pred('projection revoked',lambda:not projection()); done('projection revoked')
+              click(r'^Hey APEX: (dinliyor|açık).*kapat$','stop wake'); await_pred('wake stopped',lambda:not service('.WakeService')); done('wake foreground service stopped')
+              print('SCOPE: Actual APK UI + OS permissions against fixture HTTPS, not live login, model inference, acoustic recognition or TTS.',flush=True)
+
+          if __name__=='__main__':
+              try: main()
+              except Exception as e:
+                  print('FAIL: '+(str(e) if isinstance(e,RuntimeError) else type(e).__name__),flush=True)
+                  raise SystemExit(1)
+              finally:
+                  # Temp XML may contain transient UI state; always delete and clear only disposable emulator app data.
+                  try:
+                      if adb('shell','getprop','ro.kernel.qemu').strip()=='1':
+                          adb('shell','rm','-f','/sdcard/apex-ui.xml'); adb('shell','am','force-stop',PKG); adb('shell','pm','clear',PKG)
+                  except Exception: pass
+          PYTHON
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Real Android permission smoke using synthetic account; no real credential
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in OPTIONS REVIEW_LOGIN PROVIDERS CHAT; do grep -qx "$path" "$FIX/routes.log"; done
+          echo 'PASS: exact Android APK reached isolated fixture OPTIONS, REVIEW_LOGIN, PROVIDERS, CHAT'
+      - name: Destroy disposable emulator and fixture
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+          adb emu kill >/dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/apex-fixture" "$RUNNER_TEMP/apex-emulator.log" runner-test.jks candidate.apk candidate.apks

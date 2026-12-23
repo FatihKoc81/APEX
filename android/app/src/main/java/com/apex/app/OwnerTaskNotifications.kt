@@ -12,11 +12,21 @@ import android.os.Build
 import androidx.work.*
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
  * No push credential or task text leaves the device through the notification API.
- * Periodic checks stop when encrypted owner session expires or owner signs out.
+ * Receipts permit terminal-only background checks after session expiry; explicit sign-out revokes and clears them.
  * Android may defer background work; visible UI polls more frequently.
  */
 internal object OwnerTaskNotifications{
@@ -37,32 +47,43 @@ internal object OwnerTaskNotifications{
     }
     fun disable(context:Context){
         prefs(context).edit().putBoolean("enabled",false).apply()
-        suspendChecks(context)
+        suspendChecks(context,clearReceipts=false)
     }
-    fun suspendChecks(context:Context){
+    fun suspendChecks(context:Context,clearReceipts:Boolean=true){
+        if(clearReceipts)CompletionReceiptStore.clear(context)
         runCatching{WorkManager.getInstance(context).cancelUniqueWork(WORK)}
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         runCatching{manager?.cancel("owner-task",4101)}
     }
     fun resumeIfEnabled(context:Context){if(enabled(context))enable(context)}
-    private fun marker(task:OwnerTaskView):String{
+    fun recordReceipt(context:Context,reply:OwnerIngressReply){
+        val id=reply.id?:return;val receipt=reply.receipt?:return
+        if(context.packageName!="com.fatihkoc.apexassistant.test")return
+        CompletionReceiptStore.put(context,id,receipt)
+        resumeIfEnabled(context)
+    }
+    private fun marker(task:OwnerTaskView):String=marker(task.id,task.status)
+    private fun marker(id:String,status:String):String{
         // Each task and terminal status produces at most one notification.
-        val bytes=MessageDigest.getInstance("SHA-256").digest((task.id+"|"+task.status).toByteArray(Charsets.UTF_8))
+        val bytes=MessageDigest.getInstance("SHA-256").digest((id+"|"+status).toByteArray(Charsets.UTF_8))
         return bytes.joinToString(""){"%02x".format(it.toInt() and 255)}
     }
     @Synchronized fun observe(context:Context,tasks:List<OwnerTaskView>,session:OwnerTestSession){
         if(!enabled(context)||!session.active())return
         val saved=OwnerSessionStore.load(context)?:return
         if(saved.token!=session.token)return
+        post(context,tasks.filter{it.status in setOf("completed","failed")}.map{it.id to it.status})
+    }
+    @Synchronized fun post(context:Context,terminal:List<Pair<String,String>>){
+        if(!enabled(context))return
         val p=prefs(context)
         val seen=p.getStringSet("seen",emptySet()).orEmpty().toMutableSet()
-        val terminal=tasks.filter{it.status in setOf("completed","failed")}
-        val unseen=terminal.filter{marker(it)!in seen}
+        val unseen=terminal.filter{marker(it.first,it.second)!in seen}
         if(unseen.isEmpty())return
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager?:return
         if(!manager.areNotificationsEnabled())return
         if(Build.VERSION.SDK_INT>=26)manager.createNotificationChannel(NotificationChannel(CHANNEL,"Görev sonuçları",NotificationManager.IMPORTANCE_DEFAULT))
-        val completed=unseen.count{it.status=="completed"}
+        val completed=unseen.count{it.second=="completed"}
         val failed=unseen.size-completed
         val body=buildList<String>{if(completed>0)add("$completed görev tamamlandı.");if(failed>0)add("$failed görev durdu.")}.joinToString(" ")+" Ayrıntılar Görevler ekranında."
         val intent=Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -71,24 +92,75 @@ internal object OwnerTaskNotifications{
         val notification=builder.setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("APEX · Görevler").setContentText(body)
             .setContentIntent(pending).setAutoCancel(true).setVisibility(Notification.VISIBILITY_SECRET).build()
-        // Persist before posting to avoid duplicate delivery by foreground and worker.
-        seen.addAll(unseen.map(::marker));val limited=seen.toList().takeLast(1000).toSet()
+        seen.addAll(unseen.map{marker(it.first,it.second)});val limited=seen.toList().takeLast(1000).toSet()
         if(!p.edit().putStringSet("seen",limited).commit())return
         runCatching{manager.notify("owner-task",4101,notification)}
     }
+
 }
 internal class OwnerTaskNotificationWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params){
     override suspend fun doWork():Result{
         if(!OwnerTaskNotifications.enabled(applicationContext))return Result.success()
-        val session=OwnerSessionStore.load(applicationContext)?:return Result.success()
+
         val api=OwnerTestApi.create(applicationContext.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST)
             ?:return Result.success()
-        return try{
-            val rows=api.multiTasks(session)
-            OwnerTaskNotifications.observe(applicationContext,rows,session)
-            Result.success()
-        }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){
-            if(e.status in setOf(401,403,404))Result.success()else Result.retry()
-        }catch(_:Exception){Result.retry()}
+        var retry=false
+        val receipts=CompletionReceiptStore.load(applicationContext)
+        for(receipt in receipts){
+            try{
+                val state=api.completionReceipt(receipt.id,receipt.token)
+                if(state!="pending"){
+                    if(state in setOf("completed","failed"))OwnerTaskNotifications.post(applicationContext,listOf(receipt.id to state))
+                    CompletionReceiptStore.remove(applicationContext,receipt.id)
+                }
+            }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){
+                if(e.status in setOf(401,403,404,410))CompletionReceiptStore.remove(applicationContext,receipt.id)else retry=true
+            }catch(_:Exception){retry=true}
+        }
+        val session=OwnerSessionStore.load(applicationContext)
+        if(session!=null)try{
+            val rows=api.multiTasks(session);OwnerTaskNotifications.observe(applicationContext,rows,session)
+        }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(e.status !in setOf(401,403,404))retry=true}catch(_:Exception){retry=true}
+        return if(retry)Result.retry()else Result.success()
+    }
+}
+/** Independent encrypted, opaque receipts contain only terminal status authority, never owner auth. */
+private data class CompletionReceipt(val id:String,val token:String,val expires:Long)
+private object CompletionReceiptStore{
+    private const val ALIAS="apex.owner.test.receipts.v1"
+    private fun prefs(context:Context)=context.getSharedPreferences("apex_owner_task_receipts",Context.MODE_PRIVATE)
+    private fun key(create:Boolean):SecretKey?{
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        (ks.getKey(ALIAS,null) as? SecretKey)?.let{return it}
+        if(!create)return null
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+            init(KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        }.generateKey()
+    }
+    @Synchronized fun load(context:Context):List<CompletionReceipt>{
+        val raw=prefs(context).getString("v1",null)?:return emptyList()
+        return runCatching{
+            val bytes=Base64.decode(raw,Base64.NO_WRAP);require(bytes.size>28)
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,bytes,0,12))
+            val json=JSONArray(String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8))
+            (0 until minOf(json.length(),150)).map{val j=json.getJSONObject(it);CompletionReceipt(j.getString("id"),j.getString("token"),j.getLong("expires"))}.filter{it.expires>System.currentTimeMillis()}
+        }.getOrDefault(emptyList())
+    }
+    private fun save(context:Context,list:List<CompletionReceipt>){
+        runCatching{
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));require(cipher.iv.size==12)
+            val json=JSONArray(list.takeLast(150).map{JSONObject().put("id",it.id).put("token",it.token).put("expires",it.expires)})
+            prefs(context).edit().putString("v1",Base64.encodeToString(cipher.iv+cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)).commit()
+        }
+    }
+    @Synchronized fun put(context:Context,id:String,receipt:String){
+        save(context,load(context).filter{it.id!=id}+CompletionReceipt(id,receipt,System.currentTimeMillis()+48*60*60*1000L))
+    }
+    @Synchronized fun remove(context:Context,id:String){save(context,load(context).filter{it.id!=id})}
+    @Synchronized fun clear(context:Context){
+        prefs(context).edit().clear().commit()
+        runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(ALIAS)}}
     }
 }

@@ -25,7 +25,7 @@ internal data class OwnerIngressRequest(
 }
 internal data class OwnerIngressReply(
     val kind:String,val text:String,val id:String?=null,val status:String?=null,
-    val provider:String?=null,val requestId:String?=null,val action:String?=null
+    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null
 )
 internal data class OwnerTaskApproval(val id:String,val action:String,val description:String)
 internal data class OwnerTaskStep(
@@ -37,7 +37,7 @@ internal data class OwnerTaskView(
     val id:String,val prompt:String,val status:String,val priority:Int,
     val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
     val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
-    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
@@ -102,7 +102,7 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
         progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",false),steps,
         j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
-        j.optString("created").take(40),j.optString("updated").take(40),apks)
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
@@ -126,7 +126,7 @@ internal suspend fun OwnerTestApi.ingress(
     val text=j.textOrNull("text",12000).orEmpty()
     require(text.isNotBlank()||(kind=="chat"&&request.classifyOnly))
     return OwnerIngressReply(kind,text,id,j.textOrNull("status",60),
-        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60))
+        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
 }
 internal suspend fun OwnerTestApi.multiTasks(session:OwnerTestSession):List<OwnerTaskView> =
     call("GET","/owner-test/tasks",session).getJSONArray("tasks").objects(150).map(::parseOwnerTaskView)
@@ -161,4 +161,10 @@ internal fun ownerMultiFailureText(e:Throwable):String=when(e){
         else->if(e.status==404)"Yeni görev bağlantısı henüz yayında değil. İstek düşürüldü; eski ücretli bağlantıya geçilmedi."else ownerFailureText(e)
     }
     else->"Görev bağlantısı doğrulanamadı. Bağlantını kontrol edip tekrar dene."
+}
+
+internal suspend fun OwnerTestApi.completionReceipt(id:String,receipt:String):String{
+    ownerMultiTaskPath(id);require(receipt.matches(Regex("[A-Za-z0-9_-]{43,128}")))
+    val status=call("POST","/owner-test/task-notification",body=JSONObject().put("id",id).put("receipt",receipt)).getString("status")
+    require(status in setOf("pending","completed","failed","cancelled"));return status
 }

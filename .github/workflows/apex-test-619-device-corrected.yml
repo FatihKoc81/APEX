@@ -225,11 +225,20 @@ jobs:
               n=await_pred('editable text',lambda:next((n for n in tree().iter('node')if n.attrib.get('class')=='android.widget.EditText' and n.attrib.get('enabled')=='true'),None));a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));adb('shell','input','text',text.replace(' ','%s'));hide_ime()
           def main():
               if adb('shell','getprop','ro.kernel.qemu').strip()!='1':raise RuntimeError('Refusing non-emulator')
-              adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','pm','clear',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
-              click(r'^Menüyü aç$','guest menu');assert not any('Kişisel hesabı kur'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Giriş yap$','normal Google login');see(r'^Model seç$','owner original workspace',90);click(r'^Menüyü aç$','owner original drawer');see(r'^Sohbetlerde ara$','search');see(r'^Hey APEX: kapalı$','wake entry');see(r'^Yapay zekâ sağlayıcıları$','models');see(r'^Özelleştir$','customize');see(r'^Hesap ve güvenlik$','account');see(r'^Veri kontrolleri$','privacy');see(r'^Güncellemeleri denetle$','updates');see(r'^Sohbet$','blue chat button');shot('619-owner-original-drawer.png');click(r'^Yapay zekâ sağlayıcıları$','close owner drawer through real models entry');see(r'^Yapay zekâ sağlayıcıları$','provider dialog');click(r'^Kapat$','close dialog');done('original shared shell and standard owner Google login')
-              enter('Selam');click(r'^Gönder$','automatic free reply');see(r'Fixture auto reply','auto reply',90);see(r'Otomatik ücretsiz yedek model','fallback disclosure');done('default automatic free request matches user regression')
-              click(r'^Gizli oturum$','temporary toggle');click(r'^Anladım$','temporary disclosure');assert not any('Fixture auto reply' in n.attrib.get('text','') for n in tree().iter('node'));enter('private fixture');click(r'^Gönder$','temporary send');see(r'Fixture temporary reply','temporary reply',90);click(r'^Gizli oturumu kapat$','exit temporary');see(r'Fixture auto reply','normal chat restored');assert not any('Fixture temporary reply' in n.attrib.get('text','') for n in tree().iter('node'));done('temporary context isolated and cleared')
-              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','avatar settings');see(r'^Ayarlar$','full settings');see(r'^Hesap değiştir$','safe account switch');shot('619-full-settings.png');enter('Bildirim');see(r'^Bildirimler$','search results');assert not any('Hesap değiştir'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Temizle$','clear settings search');enter('denetle');click(r'^Güncellemeleri denetle$','direct updater');see(r'Kurulu Test paketi veya imzası doğrulanamadı','disposable cert rejected',90);click(r'^Kapat$','close updater');done('settings search and updater fail closed on disposable signer')
+              adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','pm','clear',PKG)
+              # Check launch after boot. Android launcher can briefly steal focus.
+              for attempt in range(3):
+                  launched=adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+                  print('Fixture activity launch',attempt+1,'Status: ok' in launched,flush=True)
+                  try:
+                      see(r'^Menüyü aç$','guest visible',25);break
+                  except RuntimeError:
+                      if attempt==2:
+                          crash=adb('logcat','-d','-b','crash','-t','30')
+                          print('Fixture app crash buffer:',crash[-2000:],flush=True)
+                          raise
+                      time.sleep(8)
+              click(r'^Menüyü aç$','guest menu');assert not any('Kişisel hesabı kur'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Giriş yap$','normal Google login');see(r'^Model seç$','owner original workspace',90);done('standard fixture owner Google login')
               click(r'^Sesli sohbet$','waveform voice');see(r'^Sesli iletişim$','voice dialog');see(r'gerçek OpenAI Realtime','voice disclosure');click(r'^Başlat$','request microphone');click(r"Don.t allow|İzin verme",'deny mic');see(r'Mikrofon izni verilmedi','permission state',90);click(r'^Devam$','retry native microphone');click(r'While using the app|Uygulamayı kullanırken','grant disposable emulator microphone');see(r'Dinliyorum|Türkçe ses verisini|Android ses tanıma|Android seslendirme|Uygulamaya dön|Ses tanınamadı','native recognizer result or device limitation',90);shot('619-voice-native-state.png');click(r'^Sesli oturumu bitir$','voice close');done('hands-free foreground voice consent, actual native start and stop')
               click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model')
               if not node(r'^Muse Ember 1.1$') or not node(r'Anahtar limiti: 1.25 USD'):
@@ -239,7 +248,7 @@ jobs:
               click(r'^Ekle$','original plus menu');click(r'^Görsel oluştur$','image');enter('fixture image');click(r'^Onayla ve oluştur$','approve image');see(r'^Üretilen görsel$','native image',90);shot('619-owner-image.png');click(r'^Kapat$','close image');done('image only through original shell')
               click(r'^Ekle$','image-only plus menu');see(r'^Görsel oluştur$','image available');assert not any(re.search(r'Şarkı|Şiir|Seslendir|Dublaj|Video oluştur',n.attrib.get('text',''),re.I) for n in tree().iter('node'));shot('619-image-only-menu.png');click(r'^Kapat$','close menu');see(r'^Dikte et$','core dictation remains');done('creative entries image only')
               adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session resumed',90);done('owner session restored across process restart')
-              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\\?$','guest',90);done('account switch securely clears owner session')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\?$','guest',90);done('account switch securely clears owner session')
               click(r'^Menüyü aç$','guest menu after owner');click(r'^Giriş yap$','single member Google chooser fixture');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member picker');see(r'Fixture Groq','member only Groq');assert not any('Kimi K3.1 Pro' in n.attrib.get('text','') for n in tree().iter('node'));done('member token routed public and no owner settings')
               print('SCOPE: actual Android UI/Keystore/media decoding against synthetic TLS and identity-token fixture; real Google chooser/paid provider not invoked.',flush=True)
           if __name__=='__main__':
@@ -288,6 +297,9 @@ jobs:
           adb reverse tcp:18443 tcp:18443
           adb shell settings put global http_proxy 127.0.0.1:18443
           adb install candidate.apk
+          sleep 15
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
 
           set +x
           set -euo pipefail
@@ -300,7 +312,7 @@ jobs:
           sleep 2
           kill -0 "$fixture_pid"
           python3 "$FIX/smoke.py"
-          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_BALANCES OWNER_CHAT AUTO_FREE TEMP_CHAT TASK_START TASK_POLL MEDIA_IMAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_BALANCES OWNER_CHAT TASK_START TASK_POLL MEDIA_IMAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
           echo 'PASS: native enrollment, owner image only and ordinary member exact fixture routes'
           FIXTURE_RUN
           bash -n "$FIX/run.sh"

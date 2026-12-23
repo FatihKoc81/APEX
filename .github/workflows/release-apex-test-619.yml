@@ -30,7 +30,7 @@ jobs:
           # Combined exact-source evidence: prior device run passed the first four user paths
           # before a native permission-dialog selector timeout. Focused final device run covers the remainder.
           test "$(gh api repos/$repo/actions/runs/51440324473 --jq .head_sha)" = 09c4dec1c89525f19774ca18a5735ca19ef5ad58
-          gh api repos/$repo/actions/jobs/158955684818/logs > prior-device.log
+          gh api --allow-escape-sequences repos/$repo/actions/jobs/158955684818/logs > prior-device.log
           grep -F 'Z PASS: original shared shell and standard owner Google login' prior-device.log
           grep -F 'Z PASS: default automatic free request matches user regression' prior-device.log
           grep -F 'Z PASS: temporary context isolated and cleared' prior-device.log

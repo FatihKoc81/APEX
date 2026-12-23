@@ -43,7 +43,7 @@ private data class Realtime621Status(val model:String,val seconds:Int,val respon
 private fun parseStatus621(j:JSONObject):Realtime621Status?{
     if(!j.optBoolean("enabled")||j.optString("model")!="gpt-realtime-2.1-mini")return null
     val n=j.optInt("maxSeconds");val r=j.optInt("maxResponses");val d=j.optInt("dailySessions");val t=j.optInt("totalSessions")
-    if(n !in 1..120||r !in 1..4||d !in 1..2||t !in 1..10)return null
+    if(n !in 1..120||r !in 1..4||d!=1||t!=1)return null
     val rows=j.optJSONArray("voices")?:return null
     val voices=(0 until rows.length()).map{rows.optString(it)}.filter{v->realtime621Voices.any{it.first==v}}.toSet()
     if(voices.isEmpty())return null
@@ -54,6 +54,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     var detail by mutableStateOf("Hazır");private set
     var effectText by mutableStateOf("");private set
     var active by mutableStateOf(false);private set
+    var handover by mutableStateOf(false);private set
     private val closed=AtomicBoolean(false)
     private val gate=Any()
     private var sequence=0L
@@ -63,7 +64,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     private var currentVoice=""
     private fun valid(id:Long)=synchronized(gate){!closed.get()&&sequence==id}
     private fun ui(id:Long,block:()->Unit){main.post{if(valid(id))block()}}
-    private fun stop(id:Long?,reason:String,final:Boolean=false){
+    private fun stop(id:Long?,reason:String,final:Boolean=false,freeAfter:Boolean=false){
         val stoppedPair=synchronized(gate){
             if(id!=null&&id!=sequence)return
             if(final)closed.set(true)
@@ -73,14 +74,14 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
         // Stop mic and output before sending the server termination; no continued capture.
         stoppedPair.second?.close()
         stoppedPair.first?.let{ws->runCatching{ws.send("""{"type":"stop"}""")};runCatching{ws.close(1000,"ended")};main.postDelayed({runCatching{ws.cancel()}},700)}
-        main.post{active=false;detail=reason;effectText=""}
+        main.post{active=false;detail=reason;effectText="";if(freeAfter&&!closed.get()&&activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))handover=true}
     }
     fun end(reason:String="Sesli oturum kapatıldı.")=stop(null,reason)
     fun destroy()=stop(null,"Kapalı",true)
     fun start(voice:String){
         if(closed.get()||active||!session.active()||activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
         val id=synchronized(gate){if(socket!=null)return;sequence++;currentVoice=voice;sequence}
-        active=true;detail="OpenAI bağlantısı kuruluyor…";effectText=""
+        handover=false;active=true;detail="OpenAI bağlantısı kuruluyor…";effectText=""
         val listener=object:WebSocketListener(){
             override fun onOpen(ws:WebSocket,response:Response){if(!valid(id))ws.cancel()}
             override fun onMessage(ws:WebSocket,text:String){
@@ -97,7 +98,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                             // No mic or audio sent until consent, owner verification and effective server VAD acknowledgement.
                             device.start()
                             ui(id){detail="Seni dinliyorum"}
-                            main.postDelayed({if(valid(id))stop(id,"İki dakikalık oturum sınırı doldu.")},e.optInt("seconds")*1000L)
+                            main.postDelayed({if(valid(id))stop(id,"İki dakikalık oturum sınırı doldu.",freeAfter=true)},e.optInt("seconds")*1000L)
                         }
                         "speech_started"->{
                             val item=e.optString("item_id").takeIf{realtime621Item.matches(it)}
@@ -122,7 +123,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                             "disabled"->"Ücretli Realtime etkin değil."
                             "provider_unavailable","configuration_failed"->"OpenAI Realtime bağlantısı kurulamadı."
                             else->"Sesli oturum kapatıldı."
-                        })
+                        },freeAfter=e.optString("reason")=="session_limit")
                     }
                 }catch(_:Exception){stop(id,"Sesli oturum başlatılamadı veya bağlantı kesildi.")}
             }
@@ -138,7 +139,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
         }catch(_:Exception){stop(id,"Kişisel oturum sona erdi veya bağlantı hazır değil.")}
     }
 }
-@Composable internal fun Realtime621Dialog(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onUseFree:()->Unit){
+@Composable internal fun Realtime621Dialog(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onUseFree:(Boolean)->Unit){
     val controller=remember(activity,session.token){Realtime621Controller(activity,api,session)}
     var status by remember(session.token){mutableStateOf<Realtime621Status?>(null)}
     var checked by remember{mutableStateOf(false)}
@@ -147,10 +148,13 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     var denied by remember{mutableStateOf(false)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok&&status!=null)controller.start(voice)else denied=true}
     LaunchedEffect(session.token){
-        status=runCatching{parseStatus621(api.realtimeStatus(session))}.getOrNull()
+        val response=runCatching{api.realtimeStatus(session)}.getOrNull()
+        if(response?.optBoolean("spent")==true){controller.destroy();onUseFree(true);return@LaunchedEffect}
+        status=response?.let{parseStatus621(it)}
         status?.let{if(voice !in it.voices)voice=it.voices.first()}
         checked=true
     }
+    LaunchedEffect(controller.handover){if(controller.handover){controller.destroy();onUseFree(true)}}
     fun end(){controller.destroy();onClose()}
     DisposableEffect(controller,activity){val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP)controller.end("Uygulama arka plana geçti; sesli oturum kapatıldı.")};activity.lifecycle.addObserver(observer);onDispose{activity.lifecycle.removeObserver(observer);controller.destroy()}}
     Dialog(onDismissRequest={end()},properties=DialogProperties(usePlatformDefaultWidth=false)){
@@ -168,14 +172,14 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                 OutlinedButton(enabled=!controller.active,onClick={selecting=true},modifier=Modifier.fillMaxWidth()){Text("Ses: "+(realtime621Voices.firstOrNull{it.first==voice}?.second?:voice),color=Color.White)}
                 if(!controller.active){
                     Text("Konuşmanın tamamlanmasını sunucu algılar. Sen tekrar konuşmaya başlayınca APEX sesi keser. Mikrofon yalnız oturum boyunca dinler; ses OpenAI'ye gönderilir. APEX ses kaydı saklamaz; sağlayıcı veri politikaları geçerlidir.",color=Color(0xFFADB4C1),fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
-                    Text("Bu ücretli API'dir. Ses giriş/çıkış: 1 milyon token için 10/20 USD. Oturum en fazla "+(status?.seconds?:120)+" saniye ve "+(status?.responses?:4)+" yanıt; tahsilat gerçek kullanıma göre değişir. Ücretsiz modu da kullanabilirsin.",color=Color(0xFFFFC66D),fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
+                    Text("Bu ücretli API'dir. Ses giriş/çıkış: 1 milyon token için 10/20 USD. Tek seferlik deneme en fazla "+(status?.seconds?:120)+" saniye ve "+(status?.responses?:4)+" yanıt; tahsilat gerçek kullanıma göre değişir. Süre dolunca ücretsiz moda geçilir; elle bitirirsen mikrofon kapanır.",color=Color(0xFFFFC66D),fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
                     if(denied)Text("Mikrofon izni verilmedi.",color=Color(0xFFFF9999),fontSize=13.sp)
                 }
             }
             if(controller.active)Button(onClick={controller.end()},modifier=Modifier.fillMaxWidth()){Text("Oturumu bitir")}
             else{
                 Button(enabled=status!=null&&checked,onClick={denied=false;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)controller.start(voice)else permission.launch(Manifest.permission.RECORD_AUDIO)},modifier=Modifier.fillMaxWidth()){Text("Ücretli oturumu başlat")}
-                TextButton(onClick={controller.destroy();onUseFree()},modifier=Modifier.fillMaxWidth()){Text("Ücretsiz Android sesli sohbet")}
+                TextButton(onClick={controller.destroy();onUseFree(false)},modifier=Modifier.fillMaxWidth()){Text("Ücretsiz Android sesli sohbet")}
             }
             TextButton(onClick={end()}){Text("Kapat",color=Color.White)}
         }

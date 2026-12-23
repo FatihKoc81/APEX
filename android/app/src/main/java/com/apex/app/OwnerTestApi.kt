@@ -53,6 +53,39 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
             JSONObject(response.body?.string().orEmpty())
         }
     }
+    suspend fun downloadTaskApk(context:android.content.Context,session:OwnerTestSession,id:String,artifact:OwnerTaskArtifact):android.net.Uri = withContext(Dispatchers.IO){
+        check(session.active()&&context.packageName=="com.fatihkoc.apexassistant.test"&&ownerPrivateApk(id,artifact.url))
+        val sha=artifact.sha256?.lowercase(java.util.Locale.ROOT)?:error("APK doğrulama bilgisi eksik.")
+        require(sha.matches(Regex("[a-f0-9]{64}")))
+        val url=checkNotNull(origin.resolve(artifact.url))
+        require(url.host==origin.host&&url.scheme=="https"&&url.port==origin.port)
+        val dir=java.io.File(context.filesDir,"apex-files/owner-apks").apply{mkdirs()}
+        val file=java.io.File(dir,"$sha.apk")
+        val temp=java.io.File.createTempFile("download-", ".partial",dir)
+        try{
+            val req=Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()
+            http.newCall(req).execute().use{response->
+                if(!response.isSuccessful)throw OwnerHttpError(response.code,"")
+                val body=checkNotNull(response.body)
+                require(body.contentLength()<=256L*1024*1024)
+                val digest=java.security.MessageDigest.getInstance("SHA-256")
+                var total=0L
+                body.byteStream().use{input->temp.outputStream().use{output->
+                    val buffer=ByteArray(64*1024)
+                    while(true){
+                        val n=input.read(buffer);if(n<0)break
+                        total+=n;require(total<=256L*1024*1024)
+                        digest.update(buffer,0,n);output.write(buffer,0,n)
+                    }
+                }}
+                require(total>0&&digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==sha)
+                require(session.active())
+                if(file.exists())require(file.delete())
+                require(temp.renameTo(file))
+                androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".paylas",file)
+            }
+        }finally{if(temp.exists())temp.delete()}
+    }
     suspend fun challenge(): OwnerGatewayChallenge {
         val reply=call("POST","/owner-test/challenge",body=JSONObject());val nonce=reply.getString("nonce");val marker=reply.getString("routingMarker")
         require(nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&marker.matches(Regex("[a-f0-9]{64}")))

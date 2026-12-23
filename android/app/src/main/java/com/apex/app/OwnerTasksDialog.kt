@@ -215,7 +215,16 @@ internal fun OwnerTasksDialog(
                     if(task.apks.isNotEmpty())item("apks"){TaskBox{
                         Text("Doğrulanmış APK çıktıları",color=Color.White,fontWeight=FontWeight.SemiBold)
                         task.apks.forEach{apk->
-                            TextButton(onClick={runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(apk.url)))}.onFailure{localError="APK bağlantısı açılamadı."}}){Text(apk.name+" · İndir")}
+                            TextButton(enabled=!controlBusy,onClick={
+                                if(ownerVerifiedApk(apk.url))runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(apk.url)))}.onFailure{localError="APK bağlantısı açılamadı."}
+                                else{
+                                    controlBusy=true;localError=null
+                                    scope.launch{try{
+                                        val uri=api.downloadTaskApk(activity,session,task.id,apk)
+                                        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                    }catch(e:CancellationException){throw e}catch(_:Exception){localError="APK indirilemedi veya SHA-256 doğrulaması başarısız."}finally{controlBusy=false}}
+                                }
+                            }){Text(apk.name+" · İndir")}
                             apk.sha256?.let{Text("SHA-256: $it",fontSize=11.sp,color=TasksMuted)}
                         }
                     }}

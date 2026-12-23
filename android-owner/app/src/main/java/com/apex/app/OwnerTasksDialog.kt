@@ -176,6 +176,12 @@ internal fun OwnerTasksDialog(
                     }
                 }
                 if(notify)Text("Arka planda Android’in izin verdiği aralıklarla denetlenir; sonuçları açmak için oturum gerekir.",fontSize=11.sp,color=TasksMuted)
+                // Keep archive pagination reachable even with many recent task rows.
+                if(archiveCursor!=null)OutlinedButton(
+                    onClick={loadArchive()},enabled=!archiveBusy&&!controlBusy,
+                    modifier=Modifier.fillMaxWidth().heightIn(min=40.dp).padding(top=4.dp)
+                ){Text(if(archiveStarted)"Daha fazla"else"Eski görevler")}
+                if(archiveError!=null)Text(archiveError.orEmpty(),color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=4.dp))
                 if(initialTasks.isEmpty()&&!loading&&archiveRows.isEmpty()&&archiveCursor==null&&!archiveStarted)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                     Text(if(error==null)"Henüz görev yok. Sohbete emrini yaz veya söyle."else"Liste alınamadı.",color=TasksMuted,modifier=Modifier.padding(18.dp))
                 }else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
@@ -191,14 +197,7 @@ internal fun OwnerTasksDialog(
                             OwnerTaskListCard(task){selectedId=task.id;detail=task}
                         }
                     }
-                    if(archiveError!=null)item("archive-error"){
-                        Text(archiveError.orEmpty(),color=Color(0xffffb4a9),fontSize=13.sp)
-                    }
-                    if(archiveCursor!=null)item("archive-more"){
-                        OutlinedButton(onClick={loadArchive()},enabled=!archiveBusy&&!controlBusy,modifier=Modifier.fillMaxWidth()){
-                            Text(if(archiveStarted)"Daha fazla"else"Eski görevler")
-                        }
-                    }else if(archiveStarted)item("archive-end"){
+                    if(archiveCursor==null&&archiveStarted)item("archive-end"){
                         Text("Görev geçmişinin sonu.",fontSize=12.sp,color=TasksMuted,modifier=Modifier.padding(vertical=8.dp))
                     }
                 }

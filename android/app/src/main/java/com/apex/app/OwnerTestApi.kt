@@ -71,10 +71,10 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
     suspend fun models(session: OwnerTestSession) = configuration(session).getJSONArray("providers")
     suspend fun media(session:OwnerTestSession,kind:String,prompt:String,approvedPaid:Boolean):OwnerMediaOutput {
-        require(approvedPaid&&kind in setOf("image","speech","music")&&prompt.isNotBlank()&&prompt.length<=if(kind=="speech")1000 else 1500)
+        require(approvedPaid&&kind=="image"&&prompt.isNotBlank()&&prompt.length<=1500)
         val reply=call("POST","/owner-test/media",session,JSONObject().put("kind",kind).put("prompt",prompt).put("approvePaid",true)); val mime=reply.getString("mime");val encoded=reply.getString("data");require(encoded.length<=2_800_000)
         val bytes=Base64.getDecoder().decode(encoded);require(bytes.size in 16..2_097_152)
-        require(if(kind=="image")mime=="image/jpeg"&&bytes[0].toInt() and 255==255&&bytes[1].toInt() and 255==216 else mime=="audio/mpeg")
+        require(mime=="image/jpeg"&&bytes[0].toInt() and 255==255&&bytes[1].toInt() and 255==216)
         return OwnerMediaOutput(mime,bytes)
     }
     suspend fun chat(session: OwnerTestSession, provider: String, prompt: String, approvedPaid: Boolean): String {
@@ -84,19 +84,6 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     suspend fun startTask(session: OwnerTestSession,prompt:String,approvedPaid:Boolean): String {
         require(approvedPaid && prompt.isNotBlank() && prompt.length<=4000)
         return call("POST","/owner-test/tasks",session,JSONObject().put("prompt",prompt).put("approvePaid",true)).getString("id").also { ownerTestTaskPath(it) }
-    }
-    suspend fun startVideo(session:OwnerTestSession,prompt:String):String = call("POST","/owner-test/video",session,JSONObject().put("prompt",prompt).put("approvePaid",true)).getString("id").also{require(it.matches(Regex("job_[A-Za-z0-9_-]{43}")))}
-    suspend fun startDubbing(session:OwnerTestSession,bytes:ByteArray,mime:String):String=withContext(Dispatchers.IO){
-        require(session.active()&&bytes.size in 32..8*1024*1024&&mime in setOf("audio/mpeg","audio/wav","audio/mp4","audio/x-wav","video/mp4"))
-        val url=checkNotNull(origin.resolve("/owner-test/dubbing"));require(url.host==origin.host&&url.isHttps)
-        val request=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").header("x-apex-rights-consent","true").header("x-apex-cost-consent","true").post(bytes.toRequestBody(mime.toMediaType())).build()
-        http.newCall(request).execute().use{response->if(!response.isSuccessful)throw IOException("Dublaj isteği tamamlanamadı (${response.code}).");JSONObject(response.body?.string().orEmpty()).getString("id").also{require(it.matches(Regex("job_[A-Za-z0-9_-]{43}")))}}
-    }
-    suspend fun mediaJobs(session:OwnerTestSession)=call("GET","/owner-test/media/jobs",session).getJSONArray("jobs")
-    suspend fun mediaJobStatus(session:OwnerTestSession,kind:String,id:String):String {require(kind in setOf("video","dubbing")&&id.matches(Regex("job_[A-Za-z0-9_-]{43}")));return call("GET","/owner-test/$kind/$id",session).getString("status")}
-    suspend fun downloadMediaJob(session:OwnerTestSession,kind:String,id:String,destination:java.io.File):Boolean {
-        require(kind in setOf("video","dubbing")&&id.matches(Regex("job_[A-Za-z0-9_-]{43}")))
-        return downloadOwnerFile(session,"/owner-test/$kind/$id/file",destination,if(kind=="video")28L*1024*1024 else 8L*1024*1024,if(kind=="video")"ftyp" else "fLaC")
     }
     suspend fun socialStatus(session:OwnerTestSession)=call("GET","/owner-test/social/status",session)
     suspend fun socialConfigure(session:OwnerTestSession,body:JSONObject)=call("POST","/owner-test/social/configure",session,body)

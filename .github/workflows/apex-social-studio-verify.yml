@@ -1,0 +1,53 @@
+name: Verify isolated APEX Social Studio
+on:
+  push:
+    branches: [verify/apex-social-studio-617]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend-social:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install local renderer only
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+          espeak-ng --voices=tr
+      - name: Syntax and dry-run safety verification
+        run: |
+          node --check server/social-test/core.mjs
+          node --check server/social-test/publishers.mjs
+          node --check server/social-test/mount.mjs
+          node --check server/social-test/cron-worker.mjs
+          SOCIAL_RENDER_TEST=1 node --test server/social-test/social.test.mjs
+      - name: Preserve non-published fixture sample
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-social-test-evidence
+          path: |
+            social-preview.mp4
+            social-preview.json
+          retention-days: 7
+          if-no-files-found: error
+  standalone-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile panel without APK signing or release
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compileDebugKotlin --no-daemon

@@ -230,7 +230,201 @@ jobs:
               enter('Selam');click(r'^Gönder$','automatic free reply');see(r'Fixture auto reply','auto reply',90);see(r'Otomatik ücretsiz yedek model','fallback disclosure');done('default automatic free request matches user regression')
               click(r'^Gizli oturum$','temporary toggle');click(r'^Anladım$','temporary disclosure');assert not any('Fixture auto reply' in n.attrib.get('text','') for n in tree().iter('node'));enter('private fixture');click(r'^Gönder$','temporary send');see(r'Fixture temporary reply','temporary reply',90);click(r'^Gizli oturumu kapat$','exit temporary');see(r'Fixture auto reply','normal chat restored');assert not any('Fixture temporary reply' in n.attrib.get('text','') for n in tree().iter('node'));done('temporary context isolated and cleared')
               click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','avatar settings');see(r'^Ayarlar$','full settings');see(r'^Hesap değiştir$','safe account switch');shot('619-full-settings.png');enter('Bildirim');see(r'^Bildirimler$','search results');assert not any('Hesap değiştir'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Temizle$','clear settings search');enter('denetle');click(r'^Güncellemeleri denetle$','direct updater');see(r'Kurulu Test paketi veya imzası doğrulanamadı','disposable cert rejected',90);click(r'^Kapat$','close updater');done('settings search and updater fail closed on disposable signer')
-              click(r'^Sesli sohbet$','waveform voice');see(r'^Sesli iletişim$','voice dialog');see(r'gerçek OpenAI Realtime','voice disclosure');click(r'^Başlat$','request microphone');click(r"Don't allow|İzin verme",'deny mic');see(r'Mikrofon izni verilmedi','permission state',90);click(r'^Sesli oturumu bitir$','voice close');done('hands-free foreground voice consent and stop')
+              click(r'^Sesli sohbet$','waveform voice');see(r'^Sesli iletişim$','voice dialog');see(r'gerçek OpenAI Realtime','voice disclosure');click(r'^Başlat$','request microphone');click(r"Don.t allow|İzin verme",'deny mic');see(r'Mikrofon izni verilmedi','permission state',90);click(r'^Devam
+              click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model')
+              if not node(r'^Muse Ember 1.1$') or not node(r'Anahtar limiti: 1.25 USD'):
+                  size=adb('shell','wm','size');w,h=map(int,re.findall(r'(\d+)x(\d+)',size)[-1]);adb('shell','input','swipe',str(w//2),str(h*7//10),str(w//2),str(h*4//10),'400')
+              see(r'^Muse Ember 1.1$','Muse model');see(r'Anahtar limiti: 1.25 USD','verified fixture credit');shot('619-owner-models.png');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner response',90);done('owner model selector and actual app API chat')
+              click(r'^Ekle$','original composer plus');click(r'^Kimi ile görev yürüt$','task menu');enter('coordinate task');click(r'^Gönder$','task send');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Onayla$','approve fixture task');see(r'Fixture Kimi synthesis','task result',90);done('Kimi task through original composer')
+              click(r'^Ekle$','original plus menu');click(r'^Görsel oluştur$','image');enter('fixture image');click(r'^Onayla ve oluştur$','approve image');see(r'^Üretilen görsel$','native image',90);shot('619-owner-image.png');click(r'^Kapat$','close image');done('image only through original shell')
+              click(r'^Ekle$','image-only plus menu');see(r'^Görsel oluştur$','image available');assert not any(re.search(r'Şarkı|Şiir|Seslendir|Dublaj|Video oluştur',n.attrib.get('text',''),re.I) for n in tree().iter('node'));shot('619-image-only-menu.png');click(r'^Kapat$','close menu');see(r'^Dikte et$','core dictation remains');done('creative entries image only')
+              adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session resumed',90);done('owner session restored across process restart')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\\?$','guest',90);done('account switch securely clears owner session')
+              click(r'^Menüyü aç$','guest menu after owner');click(r'^Giriş yap$','single member Google chooser fixture');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member picker');see(r'Fixture Groq','member only Groq');assert not any('Kimi K3.1 Pro' in n.attrib.get('text','') for n in tree().iter('node'));done('member token routed public and no owner settings')
+              print('SCOPE: actual Android UI/Keystore/media decoding against synthetic TLS and identity-token fixture; real Google chooser/paid provider not invoked.',flush=True)
+          if __name__=='__main__':
+           try:main()
+           except Exception:
+            try:shot('619-failure-screen.png')
+            except Exception:pass
+            raise
+           finally:
+            try:adb('shell','am','force-stop',PKG);adb('shell','pm','clear',PKG)
+            except Exception:pass
+          SMOKE
+          echo /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooor7k+IP//Z | base64 -d > "$FIX/fixture.jpg"
+          echo SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/+xDEAAAEdBNVVJCAMKYJrzcaIAIAAa05QAABWTo9UFAIBgkB8HwfB8oCAIBhEHwf1Ag7E4f4g3AEk/bAYDgcDgAAAAAAKIkqmRRkCOkCSBaj94UB8BMb8CKUL6gaEvwkDSoKABgwAP/7EsQCg8VYHSAd4AAomwPjQa9oTMwJALxABIYA4Hhn7vamYwOWYcQRJgwAfmBCBgYFIExgXgPFmrSVh5gghmT5xLRhfiimq9Sian4ophhAzHPemfSmaPGbjmJCuJTgm76qMNDjDh0x0//7EMQDg8UEHxgN+yJArYRigb9sSIM+gzCvG+NQzhw06xtDCeBtNcwCBm6odX5rBsmloc/X9CRBiYiZscG7xpiXDtHBX1wb/A7hiahPnCMhniMZmfmZPBiwsweMU+Af+r6KMKETDxwx//sSxAMDxQAfGA37IkCrBCKBv2xIo7M9hjCmHJNNvms0uBvzCXBwNJEBBG8mdvhrhM1ng3+v6EfzFA4zk1N6hDE1HHOFbiE4IxyTE6CaOFZTO0czA+MvfTFRddEvqA5+z7owsQMMHzGT//sQxAODxQAfGA37IkCnBCKBr2xIwziJMJ8dI0pOtDSFHIMIwHUzVAMKcKB3cmwCzadDn6foSQMuNN0wP7/MTobA4f9gjhKG0MT8JU4ZiM6SDL0Eyx+MSGF1yjME/3eqMMLMOWMgzNX/+xLEBAPE0B8aDXsiQI+D44GvaE32MIAZ8z4dIzPEGVMHEGYwkQwI2iTnqA0zNZ4z+n7Gbg4IZcecB0YWYdJqMPNmnyHWYWgJBxV5lz5jjRjYIBBw5XI1MKKMMZMe0NN7MHkaYzrtWjP/+xDECIPEpB8aDXsiYJAD44GvaE2VGcMGgGsAqBwpujHNOCpWbTpr9TQAcHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBiowAcwJIwyszeowXhdTMLvlMvQW0wUQXAoiNP/7EsQNA8SYHxwNeyJghIOjwZ9kTRGsCcLQQ83toz+pq4YAaYp7UGE+FiaTC+po+hamFABsfMZnsmMsYfINBjAZMKKMEZMW2M9/MGcbIzQtwDMrGqMFYHEQtDxpvgHU+DqWhTpr9DHQwf/7EMQUA8SkHxoNeyJgjwPjga9oTWZoQcVaYXgYBqpsvGpgGEYXoHpxFRlDxizphogMCP/ULDBAswMYMINzG4AwXhuTML3tMvQbEwTQchh0mSAXp1tBFTQZ5VbwcIM2FOIoML8LE1Yl//sSxBkDxIgfGg37ImiPA+OBr2hN7TVBC1ML4Dg46kyZ8xB4wscGhYYrkQCGAhMwKwyG8wRxhDJ0xYMmMXwwOAYywwUGA7I4kQ51vrJr9azRIeZwEcdGYYAUBq5q6GqcFMYYIGpxFBkk//sQxB8DxIQfHA17ImCOg+OBr2hNBhz5gIwUCQ3UqgwAR3AKBGYGoHZg2hwmGKqyYtwL5gVgAgIBdBOpWW6WdFBAIIH+AwGA4GAoAAAAAHtF90XALqLf9z/K1yxbvIrgQHB0/A4KAzD/+xLEJIAEVB0oFeAAKQ4TrXcxMAo/C+ge+MZ/hygAwwtHEf/+SxFyJjMEE//QdA0L6dWZnXSL/GERlEBhJhO9GZ2af5/n+h6NRoBEr4UFAoKCgov//qpMQU1FMy4xMDCqqqqqqqqqqqr/+xDEGwPEZCs8HYGACAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg== | base64 -d > "$FIX/fixture.mp3"
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-fixture.test' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-fixture.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" "$FIX/fixture.jpg" "$FIX/fixture.mp3" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_BALANCES OWNER_CHAT AUTO_FREE TEMP_CHAT TASK_START TASK_POLL MEDIA_IMAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          echo 'PASS: native enrollment, owner image only and ordinary member exact fixture routes'
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Preserve synthetic preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-619-original-shell-ui-fixture-corrected
+          path: ${{ runner.temp }}/apex-ui-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove all disposable fixture files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks
+,'retry native microphone');click(r'While using the app|Uygulamayı kullanırken','grant disposable emulator microphone');see(r'Dinliyorum|Türkçe ses hazırlanıyor|Türkçe ses verisini|Android ses tanıma|Android seslendirme|Uygulamaya dön','native recognizer state',90);shot('619-voice-native-state.png');click(r'^Sesli oturumu bitir
+              click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model')
+              if not node(r'^Muse Ember 1.1$') or not node(r'Anahtar limiti: 1.25 USD'):
+                  size=adb('shell','wm','size');w,h=map(int,re.findall(r'(\d+)x(\d+)',size)[-1]);adb('shell','input','swipe',str(w//2),str(h*7//10),str(w//2),str(h*4//10),'400')
+              see(r'^Muse Ember 1.1$','Muse model');see(r'Anahtar limiti: 1.25 USD','verified fixture credit');shot('619-owner-models.png');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner response',90);done('owner model selector and actual app API chat')
+              click(r'^Ekle$','original composer plus');click(r'^Kimi ile görev yürüt$','task menu');enter('coordinate task');click(r'^Gönder$','task send');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Onayla$','approve fixture task');see(r'Fixture Kimi synthesis','task result',90);done('Kimi task through original composer')
+              click(r'^Ekle$','original plus menu');click(r'^Görsel oluştur$','image');enter('fixture image');click(r'^Onayla ve oluştur$','approve image');see(r'^Üretilen görsel$','native image',90);shot('619-owner-image.png');click(r'^Kapat$','close image');done('image only through original shell')
+              click(r'^Ekle$','image-only plus menu');see(r'^Görsel oluştur$','image available');assert not any(re.search(r'Şarkı|Şiir|Seslendir|Dublaj|Video oluştur',n.attrib.get('text',''),re.I) for n in tree().iter('node'));shot('619-image-only-menu.png');click(r'^Kapat$','close menu');see(r'^Dikte et$','core dictation remains');done('creative entries image only')
+              adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session resumed',90);done('owner session restored across process restart')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\\?$','guest',90);done('account switch securely clears owner session')
+              click(r'^Menüyü aç$','guest menu after owner');click(r'^Giriş yap$','single member Google chooser fixture');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member picker');see(r'Fixture Groq','member only Groq');assert not any('Kimi K3.1 Pro' in n.attrib.get('text','') for n in tree().iter('node'));done('member token routed public and no owner settings')
+              print('SCOPE: actual Android UI/Keystore/media decoding against synthetic TLS and identity-token fixture; real Google chooser/paid provider not invoked.',flush=True)
+          if __name__=='__main__':
+           try:main()
+           except Exception:
+            try:shot('619-failure-screen.png')
+            except Exception:pass
+            raise
+           finally:
+            try:adb('shell','am','force-stop',PKG);adb('shell','pm','clear',PKG)
+            except Exception:pass
+          SMOKE
+          echo /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooor7k+IP//Z | base64 -d > "$FIX/fixture.jpg"
+          echo SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/+xDEAAAEdBNVVJCAMKYJrzcaIAIAAa05QAABWTo9UFAIBgkB8HwfB8oCAIBhEHwf1Ag7E4f4g3AEk/bAYDgcDgAAAAAAKIkqmRRkCOkCSBaj94UB8BMb8CKUL6gaEvwkDSoKABgwAP/7EsQCg8VYHSAd4AAomwPjQa9oTMwJALxABIYA4Hhn7vamYwOWYcQRJgwAfmBCBgYFIExgXgPFmrSVh5gghmT5xLRhfiimq9Sian4ophhAzHPemfSmaPGbjmJCuJTgm76qMNDjDh0x0//7EMQDg8UEHxgN+yJArYRigb9sSIM+gzCvG+NQzhw06xtDCeBtNcwCBm6odX5rBsmloc/X9CRBiYiZscG7xpiXDtHBX1wb/A7hiahPnCMhniMZmfmZPBiwsweMU+Af+r6KMKETDxwx//sSxAMDxQAfGA37IkCrBCKBv2xIo7M9hjCmHJNNvms0uBvzCXBwNJEBBG8mdvhrhM1ng3+v6EfzFA4zk1N6hDE1HHOFbiE4IxyTE6CaOFZTO0czA+MvfTFRddEvqA5+z7owsQMMHzGT//sQxAODxQAfGA37IkCnBCKBr2xIwziJMJ8dI0pOtDSFHIMIwHUzVAMKcKB3cmwCzadDn6foSQMuNN0wP7/MTobA4f9gjhKG0MT8JU4ZiM6SDL0Eyx+MSGF1yjME/3eqMMLMOWMgzNX/+xLEBAPE0B8aDXsiQI+D44GvaE32MIAZ8z4dIzPEGVMHEGYwkQwI2iTnqA0zNZ4z+n7Gbg4IZcecB0YWYdJqMPNmnyHWYWgJBxV5lz5jjRjYIBBw5XI1MKKMMZMe0NN7MHkaYzrtWjP/+xDECIPEpB8aDXsiYJAD44GvaE2VGcMGgGsAqBwpujHNOCpWbTpr9TQAcHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBiowAcwJIwyszeowXhdTMLvlMvQW0wUQXAoiNP/7EsQNA8SYHxwNeyJghIOjwZ9kTRGsCcLQQ83toz+pq4YAaYp7UGE+FiaTC+po+hamFABsfMZnsmMsYfINBjAZMKKMEZMW2M9/MGcbIzQtwDMrGqMFYHEQtDxpvgHU+DqWhTpr9DHQwf/7EMQUA8SkHxoNeyJgjwPjga9oTWZoQcVaYXgYBqpsvGpgGEYXoHpxFRlDxizphogMCP/ULDBAswMYMINzG4AwXhuTML3tMvQbEwTQchh0mSAXp1tBFTQZ5VbwcIM2FOIoML8LE1Yl//sSxBkDxIgfGg37ImiPA+OBr2hN7TVBC1ML4Dg46kyZ8xB4wscGhYYrkQCGAhMwKwyG8wRxhDJ0xYMmMXwwOAYywwUGA7I4kQ51vrJr9azRIeZwEcdGYYAUBq5q6GqcFMYYIGpxFBkk//sQxB8DxIQfHA17ImCOg+OBr2hNBhz5gIwUCQ3UqgwAR3AKBGYGoHZg2hwmGKqyYtwL5gVgAgIBdBOpWW6WdFBAIIH+AwGA4GAoAAAAAHtF90XALqLf9z/K1yxbvIrgQHB0/A4KAzD/+xLEJIAEVB0oFeAAKQ4TrXcxMAo/C+ge+MZ/hygAwwtHEf/+SxFyJjMEE//QdA0L6dWZnXSL/GERlEBhJhO9GZ2af5/n+h6NRoBEr4UFAoKCgov//qpMQU1FMy4xMDCqqqqqqqqqqqr/+xDEGwPEZCs8HYGACAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg== | base64 -d > "$FIX/fixture.mp3"
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-fixture.test' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-fixture.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" "$FIX/fixture.jpg" "$FIX/fixture.mp3" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS OWNER_BALANCES OWNER_CHAT AUTO_FREE TEMP_CHAT TASK_START TASK_POLL MEDIA_IMAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          echo 'PASS: native enrollment, owner image only and ordinary member exact fixture routes'
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Preserve synthetic preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-619-original-shell-ui-fixture-corrected
+          path: ${{ runner.temp }}/apex-ui-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove all disposable fixture files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks
+,'voice close');done('hands-free foreground voice consent, actual native start and stop')
               click(r'^Model seç$','owner model selector');see(r'^Kimi K3.1 Pro$','Kimi model');see(r'^Amazon Ergo 1.0$','Amazon model');see(r'^OpenAI / ChatGPT$','OpenAI model');see(r'^DeepSeek V4.1$','DeepSeek model')
               if not node(r'^Muse Ember 1.1$') or not node(r'Anahtar limiti: 1.25 USD'):
                   size=adb('shell','wm','size');w,h=map(int,re.findall(r'(\d+)x(\d+)',size)[-1]);adb('shell','input','swipe',str(w//2),str(h*7//10),str(w//2),str(h*4//10),'400')

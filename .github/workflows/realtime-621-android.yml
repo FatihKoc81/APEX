@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2a5314445d0fb80e8ab6b933e9a83fc321d27266
+          ref: bb0441300c35accf48d1ade9802d9eaaad59349a
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 2a5314445d0fb80e8ab6b933e9a83fc321d27266
+          test "$(git rev-parse HEAD)" = bb0441300c35accf48d1ade9802d9eaaad59349a
           python3 - <<'PYTHON'
           import os, re
           from pathlib import Path
@@ -76,7 +76,7 @@ jobs:
         id: commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 2a5314445d0fb80e8ab6b933e9a83fc321d27266
+          test "$(git rev-parse HEAD)" = bb0441300c35accf48d1ade9802d9eaaad59349a
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2a5314445d0fb80e8ab6b933e9a83fc321d27266
+          ref: bb0441300c35accf48d1ade9802d9eaaad59349a
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:

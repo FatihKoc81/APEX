@@ -1,0 +1,89 @@
+name: APEX Test 622 exact owner release build (unsigned)
+on:
+  push:
+    branches: [candidate/apex-test-622-exact-build]
+    paths: ['.github/workflows/apex-owner-622-release-build.yml']
+permissions:
+  contents: read
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/candidate/apex-test-622-exact-build' && github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b87928cabe0d2d0f53f589fab0abb465c0695113
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure approved owner origin; optional pinned marker until enrollment
+        env:
+          OWNER_ORIGIN: https://apex-oknl.onrender.com
+          OWNER_MARKER: 0c23302c6514dd7d026ee7acb627f2677ff3786881300145088f7d73b5613d65
+        run: |
+          set +x
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b87928cabe0d2d0f53f589fab0abb465c0695113
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          origin=os.environ.get('OWNER_ORIGIN','').rstrip('/');marker=os.environ.get('OWNER_MARKER','')
+          assert origin=='https://apex-oknl.onrender.com', 'Approved owner origin missing or incorrect'
+          assert not marker or re.fullmatch('[0-9a-f]{64}',marker), 'Verified routing marker invalid'
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text()
+          for old,new in [('const val ORIGIN = ""','const val ORIGIN = "'+origin+'"'),('const val HOST = ""','const val HOST = "apex-oknl.onrender.com"'),('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "'+marker+'"')]:
+              assert s.count(old)==1;s=s.replace(old,new)
+          p.write_text(s)
+          p=Path('android-owner/app/src/main/AndroidManifest.xml');s=p.read_text();old='android:label="APEX"';assert s.count(old)==1;s=s.replace(old,'android:label="APEX Test"');assert 'android.permission.REQUEST_INSTALL_PACKAGES' not in s;s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');assert 'android.permission.REQUEST_INSTALL_PACKAGES' in s;p.write_text(s)
+          p=Path('android-owner/app/build.gradle.kts');assert p.read_text().count('applicationId = "com.fatihkoc.apexassistant.test"')==1
+          PYTHON
+      - name: Fetch pinned wake model
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          echo "APEX_WAKE_MODEL_ARCHIVE=$model" >> "$GITHUB_ENV"
+      - name: Build exact Test package and source tests
+        working-directory: android-owner
+        env:
+          APEX_OWNER_TEST_VERSION_CODE: '622'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          "$SDK/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/APEX-Test-622-unsigned.apk"
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-622-unsigned.apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='622'" "$RUNNER_TEMP/badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$RUNNER_TEMP/APEX-Test-622-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-622-unsigned.sha256"
+      - name: Record pinned source (no branch writes)
+        id: commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b87928cabe0d2d0f53f589fab0abb465c0695113
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-622-unsigned
+          path: |
+            ${{ runner.temp }}/APEX-Test-622-unsigned.apk
+            ${{ runner.temp }}/APEX-Test-622-unsigned.sha256
+            android-owner/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7

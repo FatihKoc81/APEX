@@ -45,15 +45,58 @@ export function createResidentAdapter({providerConfigs,modelFetch=fetch,diagnost
  async function readCredits(){
    if(creditCache&&Date.now()-creditAt<120000)return creditCache;
    if(creditPending)return creditPending;
-   creditPending=(async()=>{const rows=await Promise.all(cfgs().map(async c=>{
-     const unknown={id:c.id,credit:null};
-     const url=c.baseUrl==='https://openrouter.ai/api/v1'?'https://openrouter.ai/api/v1/key':c.id==='deepseek_v41'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(c.baseUrl)?'https://api.deepseek.com/user/balance':null;
-     if(!url)return unknown;
-     try{const r=await modelFetch(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+c.key,Accept:'application/json'}});if(!r.ok)return unknown;const j=await r.json();
-       if(url.endsWith('/key')){const n=j?.data?.limit_remaining;return typeof n==='number'&&Number.isFinite(n)&&n>=0?{id:c.id,credit:{kind:'key_limit',amount:n.toFixed(2),currency:'USD'}}:unknown;}
-       const b=j?.balance_infos;if(!Array.isArray(b))return unknown;const row=b.find(x=>['USD','CNY'].includes(x?.currency)&&typeof x.total_balance==='string'&&/^[0-9]{1,12}(\.[0-9]{1,8})?$/.test(x.total_balance));return row?{id:c.id,credit:{kind:'account_balance',amount:Number(row.total_balance).toFixed(2),currency:row.currency}}:unknown;
-     }catch{return unknown;}
-   }));creditAt=Date.now();creditCache=rows;return rows;})().finally(()=>{creditPending=null});return creditPending;
+   creditPending=(async()=>{
+     const requests=new Map();
+     function get(c,url){
+       // Only callers below supply exact allowlisted URLs. Never reuse credentials across different hosts.
+       const id=c.baseUrl+'\u0000'+c.key+'\u0000'+url;
+       if(!requests.has(id))requests.set(id,(async()=>{try{
+         const r=await modelFetch(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+c.key,Accept:'application/json'}});
+         return {status:r.status,ok:r.ok,json:r.ok?await r.json():null};
+       }catch{return {status:null,ok:false,json:null};}})());
+       return requests.get(id);
+     }
+     function credit(c,kind,n,currency){
+       return typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e12?{id:c.id,credit:{kind,amount:n.toFixed(2),currency}}:null;
+     }
+     function absent(c,creditStatus='unavailable'){return {id:c.id,credit:null,creditStatus};}
+     const rows=await Promise.all(cfgs().map(async c=>{
+       if(c.baseUrl==='https://openrouter.ai/api/v1'){
+         // Account credits are not a per-key spend cap. Existing inference key only; no management key escalation.
+         const full=await get(c,'https://openrouter.ai/api/v1/credits');
+         if(full.ok){
+           const {total_credits:paid,total_usage:used}=full.json?.data??{};
+           if(typeof paid==='number'&&typeof used==='number'&&paid>=0&&used>=0&&paid<=1e12&&used<=1e12){
+             const row=credit(c,'account_balance',paid-used,'USD');if(row)return row;
+           }
+           return absent(c);
+         }
+         if(![401,403].includes(full.status))return absent(c);
+         const limit=await get(c,'https://openrouter.ai/api/v1/key');
+         if(!limit.ok)return absent(c,[401,403].includes(limit.status)?'access_denied':'unavailable');
+         const d=limit.json?.data;
+         if(d?.limit===null&&d?.limit_remaining===null)return absent(c,'no_limit');
+         if(typeof d?.limit_remaining==='number'&&d.limit_remaining>=0)return credit(c,'key_limit',d.limit_remaining,'USD')??absent(c);
+         return absent(c,'access_denied');
+       }
+       if(c.id==='kimi'&&c.baseUrl==='https://api.moonshot.ai/v1'){
+         const r=await get(c,'https://api.moonshot.ai/v1/users/me/balance');
+         if(!r.ok)return absent(c,[401,403].includes(r.status)?'access_denied':'unavailable');
+         if(r.json?.code===0&&r.json?.status===true)return credit(c,'account_balance',r.json.data?.available_balance,'USD')??absent(c);
+         return absent(c);
+       }
+       if(c.id==='deepseek_v41'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(c.baseUrl)){
+         const r=await get(c,'https://api.deepseek.com/user/balance');
+         if(!r.ok)return absent(c,[401,403].includes(r.status)?'access_denied':'unavailable');
+         const b=r.json?.balance_infos;if(!Array.isArray(b))return absent(c);
+         const row=b.find(x=>x?.currency==='USD'&&typeof x.total_balance==='string'&&/^-?[0-9]{1,12}(\.[0-9]{1,8})?$/.test(x.total_balance))??b.find(x=>x?.currency==='CNY'&&typeof x.total_balance==='string'&&/^-?[0-9]{1,12}(\.[0-9]{1,8})?$/.test(x.total_balance));
+         return row?credit(c,'account_balance',Number(row.total_balance),row.currency)??absent(c):absent(c);
+       }
+       // Other inference-only APIs do not expose a verified account prepaid balance with these credentials.
+       return absent(c,'access_denied');
+     }));
+     creditAt=Date.now();creditCache=rows;return rows;
+   })().finally(()=>{creditPending=null});return creditPending;
  }
  const msg=(role,content)=>({role,content});
  return {

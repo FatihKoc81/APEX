@@ -1,0 +1,63 @@
+# Owner Test source CI only: this never signs, deploys, releases or uploads to Play.
+name: APEX Owner Android Read-only Verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-owner/**'
+      - '.github/workflows/android-owner-build.yml'
+  pull_request:
+    paths:
+      - 'android-owner/**'
+      - '.github/workflows/android-owner-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-android-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Pinned model, unsigned APK build and JVM unit tests
+        working-directory: android-owner
+        shell: bash
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          export APEX_WAKE_MODEL_ARCHIVE="$model"
+          gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+      - name: Bound artifact, verify package and record digest (unsigned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android-owner/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$apk"
+          test "$(stat -c%s "$apk")" -le 180000000
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$aapt" dump badging "$apk" | head -n1 | grep -F "package: name='com.fatihkoc.apexassistant.test'"
+          mkdir -p owner-verification
+          cp "$apk" owner-verification/APEX-Owner-UNSIGNED.apk
+          (cd owner-verification && sha256sum APEX-Owner-UNSIGNED.apk > SHA256SUMS)
+          printf 'source_commit=%s\nunsigned=true\nnot_installable=true\n' "$GITHUB_SHA" > owner-verification/SOURCE.txt
+      - name: Preserve bounded unsigned verification artifact (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-android-unsigned-verification
+          path: owner-verification/
+          if-no-files-found: error
+          retention-days: 3

@@ -16,3 +16,5 @@ Verification fixture credentials, mock providers and disposable APK signing are 
 Voice transport is Gemini Live Free only, with owner authentication and input-transcript gating. There is no paid OpenAI voice or separate paid transcription. Android fallback uses its existing speech recognition/installed offline TTS; free-model task routing remains separate from voice and model quota limits.
 
 Recent task state retains 12 active/recent rows; completed lease-free tasks move atomically to separate owner-encrypted archive documents without deletion. Older history is explicitly paginated; archive request IDs, receipts, detail/retry, and verified APK references remain available. Existing free Firestore quota still applies; no billing service is enabled here.
+
+The permanent read-only Android owner CI builds JVM tests and unsigned APK on owner paths only, verifies package/digest, and retains a short-lived bounded artifact. It cannot publish or sign. Signed Test artifacts require the separate protected release approval/process; unsigned artifact is not installable and the task adapter rejects it as a completed APK.

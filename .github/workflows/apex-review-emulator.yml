@@ -322,7 +322,7 @@ jobs:
               adb('shell','-T',stdin="input text '"+value+"'\n")
 
           def service(name, foreground=False):
-              val=adb('shell','dumpsys','activity','services',PKG+'/'+name)
+              val=adb('shell','dumpsys','activity','services',PKG+'/com.apex.app'+name)
               return 'ServiceRecord{' in val and name in val and (not foreground or 'isForeground=true' in val)
 
           def projection(): return PKG in adb('shell','dumpsys','media_projection')
@@ -333,7 +333,9 @@ jobs:
               code=os.environ.pop('APEX_REVIEW_CODE','')
               if adb('shell','getprop','ro.kernel.qemu').strip()!='1': raise RuntimeError('Refusing non-emulator')
               adb('shell','input','keyevent','KEYCODE_WAKEUP'); adb('shell','wm','dismiss-keyguard')
-              adb('shell','pm','clear',PKG); adb('shell','am','start','-n',PKG+'/.MainActivity')
+              adb('shell','pm','clear',PKG); launch=adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+              if 'Status: ok' not in launch: raise RuntimeError('Android launch did not report Status: ok')
+              done('real MainActivity launch')
               click(r'^Menüyü aç$','Guest menu'); click(r'^Google Play inceleme girişi$','review option',90)
               # Use EditText bounds (label may be a passive Compose semantics node).
               n=await_pred('review password field',lambda:next((n for n in tree().iter('node') if n.attrib.get('class')=='android.widget.EditText'),None))

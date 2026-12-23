@@ -104,6 +104,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
  const candidates=(x,t)=>{const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...routes[x.role]])].filter(p=>!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
  async function archiveOne(s,io){
+  requeueExpired(s);
   const rows=s.tasks.filter(t=>FINAL.has(t.status)&&![t.planning,t.finalizing,...(t.steps??[])].some(x=>x?.status==='running')).sort((a,b)=>a.updated-b.updated||a.created-b.created);
   const t=rows[0];if(!t)return false;const old=await io.getArchive(t.id);if(old&&old.id!==t.id)throw Error('owner_multi_archive_mismatch');
   // Keep original linked position on re-archive; never append same task twice or create a loop.

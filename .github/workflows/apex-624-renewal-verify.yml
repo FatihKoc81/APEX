@@ -420,7 +420,9 @@ jobs:
                   assert not any(x in labels for x in ['Giriş yap','Menüyü aç','Model seç','Görevler','Başlamak için menüden giriş yap.']),labels
               def cold_expire():
                   import datetime
-                  adb('shell','am','force-stop',PKG);adb('root');adb('wait-for-device')
+                  adb('shell','am','force-stop',PKG)
+                  if adb('shell','id','-u').strip()!='0':adb('root');adb('wait-for-device')
+                  adb('reverse','tcp:18443','tcp:18443');adb('shell','settings','put','global','http_proxy','127.0.0.1:18443')
                   adb('shell','settings','put','global','auto_time','0')
                   now=int(adb('shell','date','+%s').strip());target=now+1865
                   fmt=datetime.datetime.fromtimestamp(target,datetime.timezone.utc).strftime('%m%d%H%M%Y.%S')
@@ -430,6 +432,7 @@ jobs:
                   if abs(actual-target)>60:
                       adb('shell','date','-u','-s',fmt);actual=int(adb('shell','date','+%s').strip())
                   assert abs(actual-target)<=60,(now,target,actual)
+                  adb('reverse','tcp:18443','tcp:18443');assert 'tcp:18443' in adb('reverse','--list')
                   adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
               assert count('DEVICE_ENROLLED')==1 and count('OWNER_LOGIN')==1
               mode('offline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access while offline',45);assert_neutral();assert count('RENEW_OFFLINE')>=2, (fix/'routes.log').read_text()

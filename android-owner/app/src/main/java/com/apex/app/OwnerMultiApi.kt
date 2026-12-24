@@ -181,7 +181,7 @@ internal fun ownerMultiFailureText(e:Throwable):String=when(e){
         "budget_exceeded","daily_budget_exceeded","task_budget_exceeded"->"Harcama sınırına ulaşıldı. Görev ayarlarını ve gerekli onayı kontrol et."
         "approval_required"->"Bu işlem için açık onay gerekli."
         "task_conflict","invalid_state"->"Görev durumu değişti; yeniden denetle."
-        else->if(e.status==404)"Yeni görev bağlantısı henüz yayında değil. İstek düşürüldü; eski ücretli bağlantıya geçilmedi."else ownerFailureText(e)
+        else->if(e.status==404&&!e.code.orEmpty().startsWith("provider_")&&e.code!="free_provider_unavailable"&&e.code!="owner_multi_unavailable")"Yeni görev bağlantısı henüz yayında değil. İstek düşürüldü; eski ücretli bağlantıya geçilmedi."else ownerFailureText(e)
     }
     else->"Görev bağlantısı doğrulanamadı. Bağlantını kontrol edip tekrar dene."
 }

@@ -1,0 +1,76 @@
+name: Sign only verified APEX Test 622 integrated owner build
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-622.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    environment: apex-test-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require pinned successful compile and real emulator gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51467900734 --jq .head_sha)" = 2c4b1f450ba6eecaeccbe9305311046879531938
+          test "$(gh api repos/$repo/actions/runs/51467900734 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51467900734/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51465153585 --jq .head_sha)" = 4641c08404bec16a3eada60239622dc5f1652e53
+          test "$(gh api repos/$repo/actions/runs/51465153585 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51465153585/jobs --jq '.jobs[]|select(.name=="device")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51461796229 --jq .head_sha)" = e3d6c46767e9cb1461f9787c97e5d0fabbfdc1f6
+          test "$(gh api repos/$repo/actions/runs/51461796229/jobs --jq '.jobs[]|select(.name=="android-source")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51461796229/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51467900734/artifacts --jq '.artifacts[] | select(.id==17719717867 and .name=="apex-test-622-unsigned" and .expired==false and .digest=="sha256:2883892e56f8e3ae6ea7b99726915ef77cc2034a9fceff7a465818303c6fbdcb") | .id' | grep -Fx 17719717867
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51467900734'
+          github-token: ${{ github.token }}
+          name: apex-test-622-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Sign only with dedicated stable Test certificate
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}"
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$expected" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          key="$RUNNER_TEMP/apex-test-only.jks"; trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          APK=$(find unsigned -name 'APEX-Test-622-unsigned.apk' -type f | head -1); test -n "$APK"
+          digest=$(find unsigned -name 'APEX-Test-622-unsigned.sha256' -type f | head -1); test -n "$digest"
+          sha=$(cut -d' ' -f1 "$digest"); [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$sha" "$APK" | sha256sum --check --strict
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-622.apk "$APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-622.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          "$SDK/aapt" dump badging APEX-Test-622.apk > "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='622'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/signed-badging.txt"
+          sha256sum APEX-Test-622.apk | tee APEX-Test-622.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-622-signed
+          path: |
+            APEX-Test-622.apk
+            APEX-Test-622.sha256
+          if-no-files-found: error
+          retention-days: 7

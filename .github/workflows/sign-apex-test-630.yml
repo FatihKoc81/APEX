@@ -19,15 +19,15 @@ jobs:
         run: |
           set -euo pipefail
           repo=FatihKoc81/APEX
-          test "$(gh api repos/$repo/actions/runs/51670313717 --jq .head_sha)" = b11240cf6c4bde9d2ac2d760d8d17b0fcadc1c44
-          test "$(gh api repos/$repo/actions/runs/51670313717 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/51670313717/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
-          test "$(gh api repos/$repo/actions/runs/51670313717/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
-          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = 995e715a8d35153684d15d335fba5db656566c83
-          gh api repos/$repo/actions/runs/51670313717/artifacts --jq '.artifacts[] | select(.name=="apex-test-630-unsigned" and .expired==false) | .id' | grep .
+          test "$(gh api repos/$repo/actions/runs/51672574061 --jq .head_sha)" = e4c3503659f9edbf69e65425b941cec7c835765d
+          test "$(gh api repos/$repo/actions/runs/51672574061 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51672574061/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51672574061/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = f1b7f6f22d87593cc6eee47e05e33c77836470fc
+          gh api repos/$repo/actions/runs/51672574061/artifacts --jq '.artifacts[] | select(.name=="apex-test-630-unsigned" and .expired==false) | .id' | grep .
       - uses: actions/download-artifact@v4
         with:
-          run-id: '51670313717'
+          run-id: '51672574061'
           github-token: ${{ github.token }}
           name: apex-test-630-unsigned
           path: unsigned

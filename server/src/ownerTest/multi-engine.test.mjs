@@ -109,7 +109,7 @@ test('auto chat uses only verified free fallback on missing consent, quota failu
  const budget=await chat('greeting_budget',{approvePaid:true});assert.equal(budget.body.provider,'muse_ember');assert.equal(calls.length,2);
  await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});const paid=await chat('greeting_paid',{approvePaid:true});assert.equal(paid.body.provider,'openai');assert.equal((await engine.settings()).dailySpentUsd,.003);
  failOpenAI=true;const failed=await chat('greeting_failed',{approvePaid:true});assert.equal(failed.body.provider,'muse_ember');assert.equal(failed.body.fallback,true);assert.equal((await engine.settings()).dailySpentUsd,.006);
- const explicitFail=await chat('greeting_explicit_fail',{provider:'openai',approvePaid:true});assert.equal(explicitFail.status,502);assert.equal((await engine.settings()).dailySpentUsd,.009);
+ const explicitFail=await chat('greeting_explicit_fail',{provider:'openai',approvePaid:true});assert.equal(explicitFail.status,429);assert.equal(explicitFail.body.error,'provider_rate_limit');assert.equal((await engine.settings()).dailySpentUsd,.009);
  available=false;const missing=await chat('greeting_missing');assert.equal(missing.body.provider,'muse_ember');assert.equal(missing.body.fallback,true);
  assert.equal((await engine.list()).tasks.length,0);assert.deepEqual(calls,['muse_ember','muse_ember','openai','openai','muse_ember','openai','muse_ember']);
  }finally{engine.close();}

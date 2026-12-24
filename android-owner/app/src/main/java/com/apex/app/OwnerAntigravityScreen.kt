@@ -333,7 +333,7 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
             Text(summary, color = TextMain, fontSize = 17.sp, lineHeight = 24.sp)
         }
         if (job.hasFile) Column(Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(16.dp))
-            .then(if (file?.kind == OwnerAgFiles.Kind.SAVED) Modifier.clickable { OwnerAgFiles.open(context, file) } else Modifier).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            .then(if (file?.kind == OwnerAgFiles.Kind.SAVED) Modifier.clickable { file?.let { OwnerAgFiles.open(context, it) } } else Modifier).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(when (file?.kind) {
                 null -> "Dosya kaydediliyor"
                 OwnerAgFiles.Kind.SAVED -> "İndirilenler'e kaydedildi"
@@ -342,11 +342,11 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
                 OwnerAgFiles.Kind.OLD -> "Eski sürümde biten iş"
             }, color = if (file?.kind == OwnerAgFiles.Kind.SAVED) AgGreen else if (file?.kind == OwnerAgFiles.Kind.FAILED) AgRed else TextMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             when (file?.kind) {
-                OwnerAgFiles.Kind.SAVED -> Text(file.name, color = TextMain, fontSize = 15.sp)
+                OwnerAgFiles.Kind.SAVED -> Text(file?.name.orEmpty(), color = TextMain, fontSize = 15.sp)
                 OwnerAgFiles.Kind.OLD -> Text("Dosyası kendiliğinden inmez; istersen aşağıdan al.", color = TextMuted, fontSize = 14.sp)
                 null -> {}
                 OwnerAgFiles.Kind.NONE -> {}
-                else -> if (file.reason.isNotBlank()) Text(file.reason, color = TextMuted, fontSize = 14.sp)
+                else -> if (!file?.reason.isNullOrBlank()) Text(file?.reason.orEmpty(), color = TextMuted, fontSize = 14.sp)
             }
         }
         if (job.title.isNotBlank()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -94,7 +94,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     // False until the server has confirmed the stored owner session once in this process.
     var ownerVerified by remember { mutableStateOf(false) }
     // Only the short read of the encrypted local session: nothing but the plain background is drawn meanwhile.
-    var restoring by remember { mutableStateOf(testPackage) }
+    var restoring by remember { mutableStateOf(true) }
     var ownerMarker by remember { mutableStateOf(OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(activity)) }
     var enrollDialog by remember { mutableStateOf(false) }
     var enrollCode by remember { mutableStateOf("") }
@@ -107,7 +107,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var reviewDialog by remember { mutableStateOf(false) }
     var reviewCode by remember { mutableStateOf("") }
     LaunchedEffect(restoring,ownerSession,session) {
-        if (!PlayAccountApi.reviewConfigured || (testPackage&&(restoring||ownerSession!=null||session!=null))) return@LaunchedEffect
+        if (!PlayAccountApi.reviewConfigured || restoring||ownerSession!=null||session!=null) return@LaunchedEffect
         try { reviewAvailable = PlayAccountApi.reviewAvailable() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { }
@@ -165,7 +165,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 }
                 // One-time Test-only migration: old member token lacks owner routing evidence.
                 val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)=="owner-routing-v1";if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker","owner-routing-v1").commit()};done}
-                if(!migrated){error="Google ile giriş yap.";return@LaunchedEffect}
+                if(!migrated)return@LaunchedEffect
             }
             val saved = withContext(Dispatchers.IO) {
                 activity.getSharedPreferences("apex_device_auth", android.content.Context.MODE_PRIVATE)
@@ -362,6 +362,7 @@ internal fun playInitials(name: String?): String {
 }
 
 internal const val APEX_TEST_PACKAGE = "com.fatihkoc.apexassistant.test"
+private fun testPackageName(activity: ComponentActivity) = activity.packageName == APEX_TEST_PACKAGE
 internal const val APEX_TEST_CERT_SHA256 = "99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634"
 internal fun testReleaseUrl(packageName: String, version: Int, signerSha256: String): String? =
     if (packageName == APEX_TEST_PACKAGE && version > 0 && signerSha256.replace(":", "").lowercase(Locale.ROOT) == APEX_TEST_CERT_SHA256)
@@ -928,7 +929,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı","Test ${BuildConfig.VERSION_CODE}",{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null)
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null)
     if(ownerVoiceEnrollment&&owner!=null)OwnerVoiceEnrollment623Dialog(activity,owner.session,{ownerVoiceEnrollment=false},{ownerVoiceFilterVersion++})
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)

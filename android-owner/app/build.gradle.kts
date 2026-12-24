@@ -136,7 +136,12 @@ android {
     defaultConfig {
         // Kept from the NEXORA era on purpose: changing it would make installed
         // apps unable to update in place (Android treats it as a different app).
-        applicationId = "com.fatihkoc.apexassistant.test"
+        // The Play app ("APEX") is built from this same source, so it can never show an older design than APEX Test.
+        // It has no owner gateway (OwnerTestBuild stays blank) and is delivered unsigned; the upload key is not here.
+        val playBuild = System.getenv("APEX_PLAY_BUILD") == "true"
+        applicationId = if (playBuild) "com.fatihkoc.apexassistant" else "com.fatihkoc.apexassistant.test"
+        manifestPlaceholders["appLabel"] = if (playBuild) "APEX" else "APEX Test"
+        manifestPlaceholders["appIcon"] = if (playBuild) "@mipmap/ic_launcher_play" else "@mipmap/ic_launcher"
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

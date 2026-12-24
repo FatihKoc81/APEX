@@ -231,7 +231,7 @@ internal fun OwnerAntigravityScreen(desk: OwnerAgDesk) {
             job != null && desk.detail -> AgTechnical(job, desk)
             job != null -> AgJob(job, desk)
             else -> {
-                AgHeader("Google Antigravity", desk.status?.takeIf { it.available }?.let { "Bugün kalan ${it.remainingToday}/${it.dailyLimit}" }, desk::back) {
+                AgHeader(if (LocalDensity.current.fontScale > 1.25f) "Antigravity" else "Google Antigravity", desk.status?.takeIf { it.available }?.let { "Bugün kalan ${it.remainingToday}/${it.dailyLimit}" }, desk::back) {
                     AgIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Antigravity uygulamasını aç") { openAntigravityApp(context, ownerAgHandoff(desk.order, desk.following?.repo ?: desk.repo)) }
                 }
                 if (desk.jobsTab) AgJobs(desk, Modifier.weight(1f)) else AgOrder(desk, typing, context, Modifier.weight(1f))

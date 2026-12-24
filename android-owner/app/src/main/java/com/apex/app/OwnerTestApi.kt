@@ -42,6 +42,9 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     }
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
+    // Cold-start verification has a bounded deadline; ordinary task calls retain their existing timeouts.
+    private val restoreHttp = http.newBuilder().connectTimeout(5,TimeUnit.SECONDS)
+        .readTimeout(14,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
     internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         check(session == null || session.active())
@@ -115,6 +118,20 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000).also { require(it.active()) }
     }
     suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
+    suspend fun startupConfiguration(session:OwnerTestSession):JSONObject=withContext(Dispatchers.IO){
+        check(session.active())
+        val url=checkNotNull(origin.resolve("/owner-test/models"))
+        check(url.host==origin.host&&url.scheme=="https"&&url.port==origin.port)
+        val req=Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()
+        restoreHttp.newCall(req).execute().use{response->
+            if(!response.isSuccessful){
+                val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("")
+                throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())
+            }
+            check(session.active())
+            JSONObject(response.body?.string().orEmpty()).also{it.getJSONArray("providers")}
+        }
+    }
     suspend fun models(session: OwnerTestSession) = configuration(session).getJSONArray("providers")
     suspend fun media(session:OwnerTestSession,kind:String,prompt:String,approvedPaid:Boolean):OwnerMediaOutput {
         require(approvedPaid&&kind=="image"&&prompt.isNotBlank()&&prompt.length<=1500)

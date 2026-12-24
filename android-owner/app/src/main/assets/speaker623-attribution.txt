@@ -15,3 +15,4 @@ Apache 2.0 license text bundled separately.
 Speaker verification is a probabilistic filter, not authentication or anti-spoofing.
 No recorded audio or speaker profile is downloaded, synced or included in the APK.
 Only test-only speech samples from open LibriSpeech and Wikimedia Commons spoken articles (CC BY-SA 3.0) used in CI; not packaged in production APK.
+ONNX Runtime v1.28.2 (static runtime in Sherpa's publisher AAR), Microsoft Corporation, MIT license; full third-party notices bundled. https://github.com/microsoft/onnxruntime/tree/v1.28.2

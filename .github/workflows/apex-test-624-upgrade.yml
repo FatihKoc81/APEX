@@ -1,0 +1,74 @@
+name: Verify exact signed APEX Test624 in-place ARM-compatible upgrade
+on:
+  push:
+    branches: [verify/apex-test-624-signed-upgrade]
+    paths: ['.github/workflows/apex-test-624-upgrade.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-upgrade:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/verify/apex-test-624-signed-upgrade' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51539964753'
+          github-token: ${{ github.token }}
+          name: apex-test-624-signed
+          path: signed
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Validate released predecessor and signed candidate
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/FatihKoc81/APEX/releases/download/apex-test-623/APEX-Test.apk -o "$RUNNER_TEMP/APEX-Test-623.apk"
+          printf '%s  %s\n' 9f7198f013c8779a4ed2a6ef20b97913acfd039d3ef0ad66a5c5b2afd3c2c915 "$RUNNER_TEMP/APEX-Test-623.apk" | sha256sum --check --strict
+          cd signed
+          sha256sum --check --strict APEX-Test-624.sha256
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          for f in "$RUNNER_TEMP/APEX-Test-623.apk" APEX-Test-624.apk; do
+            cert=$("$SDK/apksigner" verify --print-certs "$f" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          done
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-623.apk" | grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='623'"
+          "$SDK/aapt" dump badging APEX-Test-624.apk | grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='624'"
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write isolated offline upgrade validation
+        run: |
+          cat > "$RUNNER_TEMP/verify-upgrade.sh" <<'UPGRADE_SCRIPT'
+          set -euo pipefail
+          adb shell getprop ro.product.cpu.abilist
+          adb shell svc wifi disable
+          adb shell svc data disable
+          pkg=com.fatihkoc.apexassistant.test
+          adb install "$RUNNER_TEMP/APEX-Test-623.apk"
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/old-package"
+          grep -F 'versionCode=623' "$RUNNER_TEMP/old-package"
+          old_uid=$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/old-package" | tr -d ' \r')
+          old_time=$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/old-package" | tr -d '\r')
+          test -n "$old_uid" && test -n "$old_time"
+          adb install -r signed/APEX-Test-624.apk
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/new-package"
+          grep -F 'versionCode=624' "$RUNNER_TEMP/new-package"
+          test "$old_uid" = "$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/new-package" | tr -d ' \r')"
+          test "$old_time" = "$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/new-package" | tr -d '\r')"
+          echo 'PASS exact published 623 -> signed 624 adb install -r same package UID/firstInstallTime; no uninstall, no external calls'
+          
+          UPGRADE_SCRIPT
+      - name: Verify actual in-place install without data deletion
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save
+          script: bash "$RUNNER_TEMP/verify-upgrade.sh"

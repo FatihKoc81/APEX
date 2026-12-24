@@ -19,7 +19,7 @@ private const val ANTIGRAVITY_PACKAGE="com.google.android.apps.antigravity"
 private val AG_POLLED=setOf("starting","in_progress")
 internal val AG_OPEN=AG_POLLED+setOf("requires_action","requires_continuation")
 internal data class OwnerAgStatus(val available:Boolean,val reason:String,val remainingToday:Int,val dailyLimit:Int)
-internal data class OwnerAgJob(val id:String,val state:String,val title:String,val repo:String?,val result:String,val tokens:Long?,val cancelRequested:Boolean,val continuable:Boolean,val error:String?,val createdAt:Long=0,val updatedAt:Long=0)
+internal data class OwnerAgJob(val id:String,val state:String,val title:String,val repo:String?,val result:String,val tokens:Long?,val cancelRequested:Boolean,val continuable:Boolean,val error:String?,val createdAt:Long=0,val updatedAt:Long=0,val round:Int=1)
 
 internal fun ownerAgJobPath(id:String):String{
     require(id.matches(Regex("ag_[A-Za-z0-9_-]{32}")))
@@ -43,7 +43,7 @@ internal fun ownerAgJob(j:JSONObject):OwnerAgJob{
     require(j.getString("provider")=="antigravity")
     val state=j.getString("state")
     require(state in setOf("starting","unknown_start","in_progress","requires_action","requires_continuation","completed","failed","cancelled","incomplete"))
-    return OwnerAgJob(id,state,j.optString("title").take(80),if(j.isNull("repo"))null else ownerAgRepo(j.optString("repo")),j.optString("result").take(12000),if(j.isNull("totalTokens"))null else j.optLong("totalTokens").takeIf{it>=0},j.optBoolean("cancelRequested"),j.optBoolean("continuable"),if(j.isNull("error"))null else j.optString("error").take(80),j.optLong("createdAt").coerceAtLeast(0),j.optLong("updatedAt").coerceAtLeast(0))
+    return OwnerAgJob(id,state,j.optString("title").take(80),if(j.isNull("repo"))null else ownerAgRepo(j.optString("repo")),j.optString("result").take(12000),if(j.isNull("totalTokens"))null else j.optLong("totalTokens").takeIf{it>=0},j.optBoolean("cancelRequested"),j.optBoolean("continuable"),if(j.isNull("error"))null else j.optString("error").take(80),j.optLong("createdAt").coerceAtLeast(0),j.optLong("updatedAt").coerceAtLeast(0),j.optInt("round",1).coerceIn(1,9))
 }
 internal fun ownerAgRequest(prompt:String,id:String,consent:Boolean,repo:String?=null,continueId:String?=null):JSONObject{
     require(prompt.isNotBlank()&&prompt.length<=OWNER_AG_MAX_PROMPT&&id.matches(Regex("[A-Za-z0-9_-]{16,90}"))&&consent)
@@ -87,6 +87,9 @@ internal val OwnerAgJob.look get()=when(state){
     "cancelled"->OwnerAgLook.STOPPED
     else->OwnerAgLook.FAILED
 }
+/** A large order goes on by itself in further rounds; it stays one job. */
+internal val OwnerAgJob.label get()=if(look==OwnerAgLook.RUNNING&&round>1)"Devam ediyor, $round. tur" else look.label
+internal const val OWNER_AG_GO_ON="Kaldığın yerden devam et ve işi bitir."
 internal val OwnerAgJob.hasFile get()=state=="completed"||state=="incomplete"
 /** Why a job shows "Olmadı"; null for the other states. */
 internal fun ownerAgReason(j:OwnerAgJob):String?=when{
@@ -137,7 +140,7 @@ internal fun ownerAgSummary(plain:String):String{
 }
 /** One line on the chat screen: a job that runs, or one that ended and was not opened yet. */
 internal fun ownerAgStripJob(jobs:List<OwnerAgJob>,seen:Set<String>):OwnerAgJob?=jobs.firstOrNull{it.look==OwnerAgLook.RUNNING}?:jobs.firstOrNull{it.id !in seen}
-internal fun ownerAgStrip(jobs:List<OwnerAgJob>,seen:Set<String>):String?=ownerAgStripJob(jobs,seen)?.let{"Antigravity · "+ownerAgName(it)+": "+it.look.label}
+internal fun ownerAgStrip(jobs:List<OwnerAgJob>,seen:Set<String>):String?=ownerAgStripJob(jobs,seen)?.let{"Antigravity · "+ownerAgName(it)+": "+it.label}
 internal fun ownerAgErrorText(code:String?):String?=when(code){
     null->null
     "antigravity_quota"->"Google'ın ücretsiz kotası doldu. Ücretli kullanıma geçilmedi."

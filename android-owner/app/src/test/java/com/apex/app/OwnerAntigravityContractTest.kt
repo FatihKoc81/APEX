@@ -58,6 +58,10 @@ class OwnerAntigravityContractTest {
         assertEquals(listOf("Çalışıyor","Bitti","Yarım kaldı","Olmadı","Durduruldu"),listOf("in_progress","completed","incomplete","failed","cancelled").map{job(it).look.label})
         assertEquals("Google'ın ücretsiz kotası doldu. Ücretli kullanıma geçilmedi.",ownerAgReason(job("failed",error="antigravity_quota")))
     }
+    @Test fun largeOrderShowsItsRoundsAsOneJob(){
+        assertEquals("Çalışıyor",job("in_progress").label);assertEquals("Devam ediyor, 2. tur",job("in_progress").copy(round=2).label);assertEquals("Bitti",job("completed").copy(round=3).label)
+        assertTrue(runCatching{ownerAgRequest(OWNER_AG_GO_ON,"request1234567890",true,null,"ag_"+"a".repeat(32))}.isSuccess)
+    }
     @Test fun jobNameComesFromTheRepositoryOrTheOrder(){
         assertEquals("APEX",ownerAgName(job("completed",title="hepsini düzelt",repo="FatihKoc81/APEX")))
         assertEquals("İki kişilik tavla",ownerAgName(job("completed",title="iki kişilik tavla")))

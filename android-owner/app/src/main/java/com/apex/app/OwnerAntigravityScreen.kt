@@ -137,6 +137,8 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     }
     fun stop(job: OwnerAgJob) = act { upsert(api.agCancel(session, job.id)) }
     fun improve(job: OwnerAgJob) { following = job; order = ""; jobId = null; detail = false; jobsTab = false; error = null }
+    /** One tap for a job that is still unfinished after its own rounds; the owner agreed to Google's terms when sending it. */
+    fun goOn(job: OwnerAgJob) { following = job; order = OWNER_AG_GO_ON; repoText = ""; if (missing() == null) send() else { error = missing(); following = null; order = "" } }
     fun download(job: OwnerAgJob) = act {
         OwnerAgFiles.again(context, api, session, job)
     }
@@ -186,12 +188,12 @@ private fun AgBottom(error: String?, content: @Composable ColumnScope.() -> Unit
 }
 
 @Composable
-private fun AgStatusMark(look: OwnerAgLook, size: Int = 14) {
+private fun AgStatusMark(look: OwnerAgLook, size: Int = 14, text: String = look.label) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (look == OwnerAgLook.RUNNING) CircularProgressIndicator(Modifier.size(13.dp), color = AccentBlue, strokeWidth = 2.dp)
         else Box(Modifier.size(10.dp).background(lookColor(look), CircleShape))
         Spacer(Modifier.width(7.dp))
-        Text(look.label, color = if (look == OwnerAgLook.RUNNING) Color(0xFF7FA5FF) else lookColor(look), fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = if (look == OwnerAgLook.RUNNING) Color(0xFF7FA5FF) else lookColor(look), fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -296,7 +298,7 @@ private fun AgJobs(desk: OwnerAgDesk, modifier: Modifier) {
                 }
                 if (job.repo != null && job.title.isNotBlank()) Text(job.title, color = TextMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    AgStatusMark(job.look)
+                    AgStatusMark(job.look, text = job.label)
                     Spacer(Modifier.weight(1f))
                     Text(ownerAgWhen(job.createdAt), color = TextMuted, fontSize = 13.sp, maxLines = 1)
                 }
@@ -317,7 +319,7 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
     AgHeader(ownerAgName(job), null, desk::back)
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AgStatusMark(job.look, 22)
+            AgStatusMark(job.look, 22, job.label)
             Text("Gönderildi: " + ownerAgWhen(job.createdAt), color = TextMuted, fontSize = 14.sp)
             if (job.look == OwnerAgLook.RUNNING) Text("Geçen süre: " + ownerAgElapsed(job.createdAt, now), color = TextMain, fontSize = 17.sp)
         }
@@ -358,8 +360,9 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
         if (plain.isNotBlank()) TextButton(onClick = { desk.detail = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ayrıntı", color = Color(0xFF7FA5FF), fontSize = 16.sp) }
         if (job.hasFile && file?.kind in setOf(OwnerAgFiles.Kind.FAILED, OwnerAgFiles.Kind.OLD)) AgPrimary("Tekrar indir", true, desk.busy) { desk.download(job) }
         if (job.continuable) {
-            AgSecondary("Düzeltme iste", !desk.busy) { desk.improve(job) }
-            Text("Aynı işin üstüne yeni isteğini yazarsın; baştan başlamaz.", color = TextMuted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            if (job.look == OwnerAgLook.HALF) AgPrimary("Kaldığı yerden devam", desk.running == null, desk.busy) { desk.goOn(job) }
+            else AgSecondary("Düzeltme iste", !desk.busy) { desk.improve(job) }
+            Text(if (job.look == OwnerAgLook.HALF) "Aynı çalışma alanında sürer; bugünkü haktan bir tane kullanır." else "Aynı işin üstüne yeni isteğini yazarsın; baştan başlamaz.", color = TextMuted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
         if (job.open) AgSecondary(if (job.cancelRequested) "Durduruluyor" else "Durdur", !desk.busy && !job.cancelRequested, AgRed) { desk.stop(job) }
         else if (!job.continuable) AgSecondary("Yeni emir yaz", true) { desk.back(); desk.jobsTab = false }

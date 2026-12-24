@@ -87,18 +87,18 @@ val prepareWakeAsset = tasks.register("prepareWakeAsset") {
 // Offline owner voice verification dependencies. Exact official release artifacts,
 // never downloaded or initialized by the phone while it is listening.
 val speaker623Dir = layout.buildDirectory.dir("speaker623")
-val speaker623Aar = speaker623Dir.map { it.file("sherpa-onnx-2.0.4.aar") }
+val speaker623Aar = speaker623Dir.map { it.file("sherpa-onnx-static-link-onnxruntime-2.0.4.aar") }
 val speaker623Assets = speaker623Dir.map { it.dir("assets") }
 val prepareSpeaker623 = tasks.register("prepareSpeaker623") {
     val entries = listOf(
-        Triple("sherpa-onnx-2.0.4.aar", "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar", "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"),
+        Triple("sherpa-onnx-static-link-onnxruntime-2.0.4.aar", "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar", "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"),
         Triple("assets/wespeaker_en_voxceleb_resnet34_LM.onnx", "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx", "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
         Triple("assets/vosk-model-small-tr-0.3.zip", "https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip", "8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5")
     )
     inputs.property("pinnedSpeaker623Artifacts", entries.joinToString(";"))
     outputs.files(entries.map { speaker623Dir.map { d -> d.file(it.first) } })
     doLast {
-        val limits = listOf(58117176L, 26530589L, 45_000_000L)
+        val limits = listOf(42076452L, 26530589L, 45_000_000L)
         val localNames = listOf("APEX_SPEAKER_AAR", "APEX_SPEAKER_MODEL", "APEX_TURKISH_ASR_MODEL")
         entries.forEachIndexed { i, (name,url,expected) ->
             val dest = speaker623Dir.get().file(name).asFile

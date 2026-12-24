@@ -80,33 +80,43 @@ internal class OwnerVerifiedRelay623(private val verifier:OwnerSpeakerVerifier62
     private val onAccepted:()->Unit,private val onRejected:(Speaker623Decision)->Unit,private val onError:()->Unit):AutoCloseable{
     private val collector=UtteranceCollector623();private val worker=Executors.newSingleThreadExecutor()
     private val closed=AtomicBoolean(false);private val busy=AtomicBoolean(false)
+    @Volatile private var capturePaused=false
+    private val captureEpoch=java.util.concurrent.atomic.AtomicLong(0)
     @Volatile private var pending:ByteArray?=null
     @Synchronized fun feed(pcm:ByteArray):Boolean{
         if(closed.get())return false
+        if(capturePaused){pcm.fill(0);return true}
         if(busy.get()){pcm.fill(0);return true}
         val turn=try{collector.feed(pcm)}finally{pcm.fill(0)}
         if(turn!=null){
             if(turn.isEmpty()){onRejected(Speaker623Decision.TOO_SHORT);return true}
             busy.set(true);pending=turn
+            val ticket=captureEpoch.get()
+            fun current()=!closed.get()&&!capturePaused&&captureEpoch.get()==ticket
             try{worker.execute{
                 try{
                     val result=verifier.verify(turn)
-                    if(closed.get())return@execute
+                    if(!current())return@execute
                     if(result!=Speaker623Decision.ACCEPT){onRejected(result);return@execute}
                     onAccepted()
                     // The authenticated relay enforces realtime-rate pacing. Only a
                     // fully verified utterance goes through, followed by generated silence.
                     var i=0
-                    while(i<turn.size&&!closed.get()){
+                    while(i<turn.size&&current()){
                         val part=turn.copyOfRange(i,minOf(i+640,turn.size))
-                        try{if(!send(part)){if(!closed.get())onError();return@execute}}finally{part.fill(0)}
+                        try{if(!send(part)){if(current())onError();return@execute}}finally{part.fill(0)}
                         i+=640;Thread.sleep(20)
                     }
-                    if(!closed.get())repeat(60){if(closed.get())return@execute;val z=ByteArray(640);if(!send(z)){if(!closed.get())onError();return@execute};Thread.sleep(20)}
-                }catch(_:InterruptedException){}catch(_:Throwable){if(!closed.get())onError()}finally{turn.fill(0);pending=null;busy.set(false)}
+                    if(current())repeat(60){if(!current())return@execute;val z=ByteArray(640);if(!send(z)){if(current())onError();return@execute};Thread.sleep(20)}
+                }catch(_:InterruptedException){}catch(_:Throwable){if(current())onError()}finally{turn.fill(0);pending=null;busy.set(false)}
             }}catch(_:RejectedExecutionException){turn.fill(0);busy.set(false);return false}
         }
         return true
+    }
+    @Synchronized fun setCapturePaused(value:Boolean){
+        if(closed.get()||capturePaused==value)return
+        capturePaused=value;captureEpoch.incrementAndGet();collector.clear()
+        // An in-progress verification may finish locally but its old epoch cannot relay.
     }
     @Synchronized override fun close(){
         if(!closed.compareAndSet(false,true))return

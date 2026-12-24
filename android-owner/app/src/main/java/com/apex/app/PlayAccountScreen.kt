@@ -520,8 +520,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     // A renewable owner session is usable: every server call renews it first.
     fun sessionActive()=session?.active()?:owner?.session?.let{it.usable()}==true
     val scope = rememberCoroutineScope()
-    // A new width gets a new, closed menu: the old offset would otherwise read as "open" after rotating the phone.
-    val drawer = key(LocalConfiguration.current.screenWidthDp) { rememberDrawerState(DrawerValue.Closed) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    // Nearly the same menu width in both orientations: with a much wider one the closed menu would read as "open" after rotating.
+    val drawerWidth = minOf(LocalConfiguration.current.screenWidthDp * .8f, 340f).dp
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     var settings by remember { mutableStateOf(false) }
@@ -768,7 +769,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     // Back closes the open menu first; dialogs and screens close themselves.
     BackHandler(enabled=drawer.isOpen){closeDrawer()}
     ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
-        ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
+        ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.width(drawerWidth)) {
             Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (searching) {

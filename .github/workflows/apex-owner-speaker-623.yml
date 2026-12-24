@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          ref: f88d01af39de153d671241e6f763423a2ca35c35
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          test "$(git rev-parse HEAD)" = f88d01af39de153d671241e6f763423a2ca35c35
           python3 - <<'PYTHON'
           import os, re
           from pathlib import Path
@@ -71,12 +71,13 @@ jobs:
           "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='623'" "$RUNNER_TEMP/badging.txt"
           grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/badging.txt"
+          size=$(stat -c %s "$RUNNER_TEMP/APEX-Test-623-unsigned.apk"); echo "CONFIGURED_OWNER_APK_BYTES=$size"; test "$size" -le 180000000
           sha256sum "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-623-unsigned.sha256"
       - name: Record pinned source (no branch writes)
         id: commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          test "$(git rev-parse HEAD)" = f88d01af39de153d671241e6f763423a2ca35c35
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -94,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          ref: f88d01af39de153d671241e6f763423a2ca35c35
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -109,6 +110,7 @@ jobs:
       - name: Disposable x86 fixture owner marker and open speech data
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
           python3 - <<'PYTHON'
           from pathlib import Path
           p=Path('android-owner/app/build.gradle.kts');s=p.read_text();old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")';assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))

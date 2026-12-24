@@ -70,7 +70,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
         Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(11.dp)){
             Text("Bu telefonda ses sahibini doğrulama. İsteğe bağlıdır; başka cihazlarda yeniden kayıt gerekir.")
             Text("Ham mikrofon kayıtları bellekte işlenir ve silinir. Yalnızca sayısal ses profili Android Keystore ile şifrelenir. Buluta biyometrik profil gönderilmez.")
-            Text("Bu özellik başka konuşanları ve TV sesini azaltmaya çalışır; gürültü, benzer ses, taklit ve karışan konuşmalarda kusursuz değildir. Kısa veya belirsiz cümleleri tekrar ister. Gizli oturumda ve ücretsiz yedekte de geçerlidir.")
+            Text("Bu özellik başka konuşanları ve TV sesini azaltmaya çalışır; gürültü, benzer ses, taklit ve karışan konuşmalarda kusursuz değildir. Yaklaşık 1,6 saniyeden kısa, 10 saniyeden uzun veya belirsiz cümleleri tekrar ister. Gizli oturumda ve ücretsiz yedekte de geçerlidir.")
             if(enrolled&&!replacing){
                 Text("Ses doğrulaması açık.")
                 OutlinedButton(onClick={replacing=true;index=0;detail="Hazır";wipe()},modifier=Modifier.fillMaxWidth()){Text("Sesimi yeniden kaydet")}
@@ -92,7 +92,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     },confirmButton={TextButton(onClick={cancel()}){Text("Kapat")}})
     if(removeConfirm)AlertDialog(onDismissRequest={removeConfirm=false},title={Text("Ses profilini sil?")},text={Text("Şifreli profil silinir; mikrofon yeniden normal çalışır.")},confirmButton={TextButton(onClick={removeConfirm=false;if(OwnerVoiceProfileStore623.remove(activity,session)){enrolled=false;replacing=false;index=0;wipe();latestChanged()}else detail="Profil silinemedi; filtre açık kalır."}){Text("Sil")}},dismissButton={TextButton(onClick={removeConfirm=false}){Text("Vazgeç")}})
 }
-private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623):Pair<String?,String?>=withContext(Dispatchers.IO){
+private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623):Pair<String?,String?> = withContext(Dispatchers.IO){
     val profile=OwnerVoiceProfileStore623.load(activity,session)?:return@withContext null to "Ses profilini açamadım. Ayarlardan yeniden kaydet."
     val pcm=capture.capture()
     if(pcm==null){profile.zero();return@withContext null to "Konuşma algılanmadı; mesaj gönderilmedi."}

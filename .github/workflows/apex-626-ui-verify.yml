@@ -434,7 +434,7 @@ jobs:
                   assert 'result=1' in result,result
                   adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
               mode('normal');click(r'^Menüyü aç$','guest menu');click(r'^Giriş yap$','verified owner login');see(r'^Model seç$','owner private workspace',90);assert count('DEVICE_ENROLLED')==1
-              see(r'^APEX$','branded header');see(r'Nasıl yardımcı olabilirim','welcome');see(r'^Gizli sohbet$','private icon');see(r'^Emret\.\.\.$','pill composer')
+              see(r'^APEX$','branded header');see(r'Nasıl yardımcı olabilirim','welcome');see(r'^Gizli sohbet$','private icon');see(r'^Ekle$','pill composer add');see(r'^Dikte et$','pill composer mic');see(r'^Sesli sohbet$','pill composer live')
               assert not any(n.attrib.get('text','')=='Ücretsiz'for n in tree().iter('node')), 'legacy header appeared'
               shot('626-owner-branded-home.png');done('exact current APEX brand, welcome and composer, no legacy free header')
               click(r'^Menüyü aç$','owner drawer')

@@ -1,0 +1,77 @@
+name: Publish only verified APEX Test 624 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-624.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-624
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51539132606 --jq .head_sha)" = 246e82807973bcdc0405a2a4bbf5589ecbbbbf3c
+          test "$(gh api repos/$repo/actions/runs/51539132606 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51534587433 --jq .head_sha)" = 1b7592b3b7d9ef6e459e8f7382997b398aaec942
+          test "$(gh api repos/$repo/actions/runs/51534587433 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51535781084 --jq .head_sha)" = faf7c2ba3eb1ba41060a69c62dea25d8d2d19d87
+          test "$(gh api repos/$repo/actions/runs/51535781084 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51539964753 --jq .head_sha)" = 995df0dfd1af3b831997d4b373c7530932fc606d
+          test "$(gh api repos/$repo/actions/runs/51539964753/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51540689657 --jq .head_sha)" = c346c061b0b1f44dc2d61eda605608fb99bd9221
+          test "$(gh api repos/$repo/actions/runs/51540689657 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51540689657/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = 7071a438337f075a8bf13db4cc509b0c3499a0d1
+          gh api repos/$repo/actions/runs/51539964753/artifacts --jq '.artifacts[] | select(.id==17748589361 and .name=="apex-test-624-signed" and .expired==false and .digest=="sha256:daa83c083b7a6149731b9b1700cc5a92e077e18d1d1309f37a9429d7588ed9bd") | .id' | grep -Fx 17748589361
+          if gh api repos/$repo/git/ref/tags/apex-test-624 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51539964753'
+          github-token: ${{ github.token }}
+          name: apex-test-624-signed
+          path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-624.apk
+          echo '1f2ee5199e08ff6370ae40a7c4ad929a9cc52639aeefaaa9ef79045e71908bd4  verified-test/APEX-Test-624.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-624.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-624.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='624'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-624.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-624.apk APEX-Test.apk
+          echo '1f2ee5199e08ff6370ae40a7c4ad929a9cc52639aeefaaa9ef79045e71908bd4  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-624 APEX-Test.apk --repo FatihKoc81/APEX --target 7071a438337f075a8bf13db4cc509b0c3499a0d1 --title 'APEX Test 624' --notes 'Bağımsız APEX Test APK, Google Play değildir. Sürüm 624. Otomatik modda Naber ve gündelik mesajlar sohbet olarak ayrılır. 30 dakikalık erişim oturumu cihaz anahtarıyla yenilenir; 623 kullanıcıları güvenli cihaz kaydı için bir defa Google ile yeniden giriş yapmalıdır. 30 günlük cihaz kaydı sonunda yeniden doğrulama gerekir. Önceki sohbet/görev, gizli oturum ve isteğe bağlı cihaz içi ses doğrulaması korunur. Gerçek Android emülatöründe sentetik hizmetlerle doğrulandı; gerçek ücretli çağrı yapılmadı. SHA-256: 1f2ee5199e08ff6370ae40a7c4ad929a9cc52639aeefaaa9ef79045e71908bd4. Test sertifikası: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-624 --jq .object.sha)" = 7071a438337f075a8bf13db4cc509b0c3499a0d1
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-624 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-624") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:1f2ee5199e08ff6370ae40a7c4ad929a9cc52639aeefaaa9ef79045e71908bd4") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-624/APEX-Test.apk'

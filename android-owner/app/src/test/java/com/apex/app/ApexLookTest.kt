@@ -35,6 +35,19 @@ class ApexLookTest {
             c.surfaceBright, c.surfaceDim, c.surfaceContainer, c.surfaceContainerHigh, c.surfaceContainerHighest, c.surfaceContainerLow, c.surfaceContainerLowest)
         roles.forEachIndexed { i, x -> assertFalse("role $i", purple((x.red * 255).toInt(), (x.green * 255).toInt(), (x.blue * 255).toInt())) }
     }
+    /** Owner, 2026-12-24: "Hey Apex'in sağındaki açma kapama butonunu oradan kaldır... O çizgiler mavi olsun Hey Apex açık olduğu zaman." */
+    @Test fun heyApexRowHasNoSwitchAndOnlyRealListeningTurnsTheWavesBlue() {
+        for (state in listOf("ready", "listening", "screen_paused", "paused", "woke")) assertEquals(state, HeyApexLook.ON, heyApexLook(state))
+        assertEquals(HeyApexLook.OFF, heyApexLook("off")); assertEquals(HeyApexLook.OFF, heyApexLook("error")); assertEquals(HeyApexLook.PREPARING, heyApexLook("preparing"))
+        assertEquals(AccentBlue, heyApexWaveColor(HeyApexLook.ON)); assertEquals(TextMain, heyApexWaveColor(HeyApexLook.OFF)); assertEquals(TextMain, heyApexWaveColor(HeyApexLook.PREPARING))
+        val row = sources.single { it.name == "HeyApex.kt" }.readText()
+        assertFalse(Regex("""\bSwitch\(""").containsMatchIn(row)); assertTrue(row.contains("heyApexPerson, null, tint = TextMain"))
+    }
+    /** Owner, 2026-12-24: "kayan ekran değil de ekranın belli yerlerinde butonlar olsun". */
+    @Test fun antigravityIsItsOwnScreenAndNeverEndsTheSession() {
+        val screen = sources.single { it.name == "OwnerAntigravityScreen.kt" }.readText()
+        assertFalse(screen.contains("AlertDialog")); assertFalse(screen.contains("onSessionEnd")); assertFalse(screen.contains("Yenile\"")); assertTrue(screen.contains("BackHandler { desk.back() }"))
+    }
     @Test fun chatsSurviveRestartBoundedAndWithoutForeignFields() {
         val open = MemberChat("chat-open-0001", listOf(MemberTurn("user", "Merhaba"), MemberTurn("assistant", "Selam", "report-id")))
         val many = listOf(open) + (1..60).map { MemberChat("chat-many-%04d".format(it), List(130) { n -> MemberTurn("user", "m$n") }) } + MemberChat()

@@ -124,11 +124,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) OwnerAgWatch.request(intent?.getStringExtra(OwnerAgWatch.EXTRA_JOB))
         setContent { PlayAccountGate(this) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        OwnerAgWatch.request(intent.getStringExtra(OwnerAgWatch.EXTRA_JOB))
         if (PlaySessionStore.ownerToken(this).isNotBlank() && !GithubLink.handleIntent(this, intent)) Links.handleIntent(this, intent)
     }
 }

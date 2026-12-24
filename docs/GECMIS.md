@@ -1057,3 +1057,9 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   Eski ana ekran (`ApexHome`) ve yalnız ondan açılan dublaj/video/şiir/ses/beceri ekranları `android-owner`'dan silindi (hiçbiri Test'te
   açılamıyordu; kişisel APK `android/` içinde duruyor). Tek tema `ApexTheme.kt`; `ApexLookTest` eski metin, ikinci çekmece veya mor renk
   gelirse testi düşürür. Sahibin ekran görüntüsündeki mor menü APEX Test'ten değil, ayrı "APEX" (com.fatihkoc.apexassistant, Play adayı) uygulamasından.
+  Aynı sürümde "Hey APEX" satırının düğmesi kalktı: satırın kendisi açıp kapatır, açıkken simgede yalnız ses çizgileri mavi olur (`HeyApex.kt`,
+  gerçek servis durumundan). Kişisel oturumda ilk kez gerçekten çalışır: uyanınca soru ücretsiz yola gider, kayıtlı ses profili varsa yalnız
+  sahibin sesi kabul edilir; uygulama öne gelince son seçim geri açılır. Antigravity (sahip: "kayan ekran değil de ekranın belli yerlerinde
+  butonlar olsun"): kayan pencere yerine sohbetin üstünde tam ekran (`OwnerAntigravityScreen.kt`), altta sabit "Yeni emir" / "İşlerim" ve sabit
+  düğmeler, iş başına tek durum (Çalışıyor, Bitti, Hata, Durduruldu), açılmamış sonuçta "Yeni", ayrı "Ayrıntı" sayfası, kendiliğinden yenileme.
+  İzin zaten verilmişse biten iş bildirilir (`OwnerAgWatch.kt`). Bu ekran oturumu hiçbir hatada kapatmaz; geri hep bir adım geri gider.

@@ -53,7 +53,8 @@ internal object OwnerTaskNotifications{
         if(clearReceipts)CompletionReceiptStore.clear(context)
         runCatching{WorkManager.getInstance(context).cancelUniqueWork(WORK)}
         val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        runCatching{manager?.cancel("owner-task",4101)}
+        runCatching{manager?.cancel("owner-task",4101);manager?.cancel("owner-antigravity",4102)}
+        OwnerAgWatch.cancel(context)
     }
     fun resumeIfEnabled(context:Context){if(enabled(context))enable(context)}
     /** Triggered only by an accepted owner command. A denial is not repeatedly prompted. */
@@ -72,6 +73,31 @@ internal object OwnerTaskNotifications{
         if(context.packageName!="com.fatihkoc.apexassistant.test")return
         CompletionReceiptStore.put(context,id,receipt)
         resumeIfEnabled(context)
+    }
+    /** True when results may be announced; uses a permission that was already given and never asks for one. */
+    fun allowQuietly(context:Context):Boolean{
+        if(context.packageName!="com.fatihkoc.apexassistant.test"||prefs(context).getBoolean("muted",false))return false
+        if(!enabled(context)&&(Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED))enable(context)
+        return enabled(context)
+    }
+    /** Ended Antigravity jobs: each one is announced once, and not at all while APEX shows it anyway. */
+    @Synchronized fun postAntigravity(context:Context,jobs:List<OwnerAgJob>,alreadyVisible:Boolean){
+        if(!enabled(context))return
+        val p=prefs(context);val seen=p.getStringSet("seen",emptySet()).orEmpty()
+        val recent=System.currentTimeMillis()-3*60*60*1000L
+        val fresh=jobs.filter{!it.polled&&it.state!="cancelled"&&it.updatedAt>recent&&marker(it.id,it.state)!in seen}
+        if(fresh.isEmpty())return
+        if(!p.edit().putStringSet("seen",(seen+fresh.map{marker(it.id,it.state)}).toList().takeLast(1000).toSet()).commit()||alreadyVisible)return
+        val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager?:return
+        if(!manager.areNotificationsEnabled())return
+        if(Build.VERSION.SDK_INT>=26)manager.createNotificationChannel(NotificationChannel(CHANNEL,"Görev sonuçları",NotificationManager.IMPORTANCE_DEFAULT))
+        val job=fresh.first();val name=if(job.repo!=null)ownerAgName(job) else "Antigravity işin"
+        val body=name+if(job.look==OwnerAgLook.DONE)" bitti. Sonuca bakmak için dokun." else " tamamlanamadı. Nedenini görmek için dokun."
+        val intent=Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(OwnerAgWatch.EXTRA_JOB,job.id)
+        val pending=PendingIntent.getActivity(context,4102,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(context,CHANNEL)else Notification.Builder(context)
+        runCatching{manager.notify("owner-antigravity",4102,builder.setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("APEX · Antigravity").setContentText(body).setContentIntent(pending).setAutoCancel(true).setVisibility(Notification.VISIBILITY_SECRET).build())}
     }
     private fun marker(task:OwnerTaskView):String=marker(task.id,task.status)
     private fun marker(id:String,status:String):String{

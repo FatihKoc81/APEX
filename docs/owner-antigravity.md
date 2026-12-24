@@ -7,7 +7,7 @@ yazılımda kullanılmasını yasaklıyor. Bu yüzden oturum/çerez kopyalama yo
 
 ## Ne yapar
 - Çekmece → **Google Antigravity** (veya Model seç): emir, isteğe bağlı herkese açık GitHub deposu, sonuç, durdurma,
-  aynı çalışma alanında "Devam et", ajanın hazırladığı `sonuc.zip` dosyasını İndirilenler/APEX klasörüne indirme.
+  aynı çalışma alanında "Düzeltme iste", ajanın hazırladığı `sonuc.zip` dosyasını İndirilenler/APEX klasörüne indirme.
 - Süren veya yeni biten iş sohbet ekranında tek satırla görünür ("Gör"). Sonuç Markdown'sız, kısa gösterilir; tamamı açılabilir.
 - "Emri kopyala, uygulamada aç": emri panoya koyar, telefondaki Antigravity'yi açar (yüklü değilse Play sayfası).
 - GitHub'a yazmaz; Google'a GitHub anahtarı, sohbet geçmişi veya başka hesap bilgisi gönderilmez (sahip kararı 2026-12-12).

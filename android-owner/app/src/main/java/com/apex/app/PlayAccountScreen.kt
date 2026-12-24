@@ -610,10 +610,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     } else selectReadyProvider(providers, chosen)
     var ownerTaskMode by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskScreen by remember(sessionKey){mutableStateOf(false)}
-    var ownerAntigravityOpen by remember(sessionKey){mutableStateOf(false)}
-    var ownerAgLatest by remember(sessionKey){mutableStateOf<OwnerAgJob?>(null)}
-    val ownerAgSeenStore=remember(sessionKey){activity.getSharedPreferences("apex_owner_antigravity",android.content.Context.MODE_PRIVATE)}
-    var ownerAgSeen by remember(sessionKey){mutableStateOf(ownerAgSeenStore.getString("seen",null))}
+    val ownerAg=remember(sessionKey){owner?.let{OwnerAgDesk(activity.applicationContext,it.api,it.session,scope)}}
+    fun openAntigravity(job:String?=null){if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAg?.show(job)}
     var ownerTaskRows by remember(sessionKey){mutableStateOf(emptyList<OwnerTaskView>())}
     var ownerTaskNextCursor by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerTasksLoading by remember(sessionKey){mutableStateOf(false)}
@@ -708,15 +706,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         ownerDictationSubmission=null
         if(owner!=null&&!busy&&sessionActive()&&input==dictated)sendOwner("microphone")
     }
-    // The chat screen shows a running or freshly finished Antigravity job; the dialog itself polls while it is open.
-    LaunchedEffect(sessionKey,ownerAntigravityOpen){
-        val o=owner?:return@LaunchedEffect
-        if(ownerAntigravityOpen)return@LaunchedEffect
-        while(sessionActive()){
-            val rows=try{o.api.agJobs(o.session)}catch(e:CancellationException){throw e}catch(e:Exception){null}
-            if(rows!=null){ownerAgLatest=rows.firstOrNull();if(rows.none{it.polled})break}
-            kotlinx.coroutines.delay(if(rows==null)60000 else 15000)
+    // Antigravity refreshes itself beside the chat; opening or closing its screen only changes how often.
+    if(ownerAg!=null){
+        LaunchedEffect(ownerAg,ownerAg.open){ownerAg.follow()}
+        DisposableEffect(ownerAg){
+            val watch=androidx.lifecycle.LifecycleEventObserver{_,_->OwnerAgWatch.visible=activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)}
+            activity.lifecycle.addObserver(watch);onDispose{activity.lifecycle.removeObserver(watch);OwnerAgWatch.visible=false}
         }
+        val asked by OwnerAgWatch.requested.collectAsState()
+        LaunchedEffect(asked){asked?.let{OwnerAgWatch.requested.value=null;closeDrawer();openAntigravity(it)}}
     }
     LaunchedEffect(sessionKey,ownerTaskScreen,ownerTaskRefresh){
         val o=owner?:return@LaunchedEffect
@@ -792,7 +790,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
                         // The owner's data controls live in the settings behind the profile picture; Antigravity takes this row.
-                        if(owner!=null)item("antigravity"){PlayDrawerIconRow(Icons.Default.Tune,"Google Antigravity"){closeDrawer();if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAntigravityOpen=true}}
+                        if(owner!=null)item("antigravity"){PlayDrawerIconRow(Icons.Default.Tune,"Google Antigravity"){closeDrawer();openAntigravity()}}
                         else item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
                         if(owner==null)item("updates"){PlayDrawerIconRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
                         item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
@@ -843,9 +841,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Text("$activeCount çalışan/sırada"+if(approvalCount>0)" · $approvalCount onay bekliyor"else "",modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
                     TextButton(onClick={ownerTaskScreen=true;ownerTaskRefresh++}){Text("Görevler")}
                 }
-                if(owner!=null&&!temporary)ownerAgStrip(ownerAgLatest,ownerAgSeen)?.let{line->Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(line,modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
-                    TextButton(onClick={ownerAntigravityOpen=true}){Text("Gör")}
+                if(ownerAg!=null&&!temporary)ownerAgStrip(ownerAg.jobs,ownerAg.seenIds)?.let{line->Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(line,modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    TextButton(onClick={openAntigravity(ownerAgStripJob(ownerAg.jobs,ownerAg.seenIds)?.id)}){Text("Gör")}
                 }}
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
                 Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
@@ -956,7 +954,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
 
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
-    if(owner!=null&&ownerAntigravityOpen&&!temporary)OwnerAntigravityDialog(owner.api,owner.session,{ownerAntigravityOpen=false},{id->ownerAgSeen=id;ownerAgSeenStore.edit().putString("seen",id).apply()},{ownerAntigravityOpen=false;onSessionEnd(false)})
+    if(ownerAg!=null&&ownerAg.open&&!temporary)OwnerAntigravityScreen(ownerAg)
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Apex619ModelCard("Otomatik","APEX uygun modeli seçer",chosen=="auto",active!=null) {
@@ -969,7 +967,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     else { chooseModel = false; configure = true }
                 }
             }
-            if(owner!=null)TextButton(onClick={chooseModel=false;if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAntigravityOpen=true},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
+            if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }
         }
     }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })

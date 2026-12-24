@@ -223,12 +223,15 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
             if(ownerSession?.identityKey!=old.identityKey)return@LaunchedEffect
             var definitive=false
             if(old.renewable()){
+                if(old.expiresAt-System.currentTimeMillis()<=30000){
+                    startupChecking=true;busy=true;ownerSession=null;ownerInitialConfig=null;startupAttempt++;return@LaunchedEffect
+                }
                 try{
                     checkNotNull(ownerApi).ensureFresh(old)
                     if(old.active()){kotlinx.coroutines.delay(1000);continue}
                 }catch(e:CancellationException){throw e}catch(e:Exception){
                     definitive=ownerRestoreRejected(e)
-                    if(!definitive&&old.active()){kotlinx.coroutines.delay(30000);continue}
+                    if(!definitive&&old.active()){kotlinx.coroutines.delay(minOf(30000,(old.expiresAt-System.currentTimeMillis()).coerceAtLeast(1000)));continue}
                 }
                 if(!definitive&&old.renewable()){
                     // Offline at access expiry: hide private workspace, retain encrypted grant,

@@ -14,7 +14,7 @@ test('device key rotates access after 30m, rejects replay/mismatch, revokes only
  const nonce=await a.deviceChallenge(one.deviceId);assert.equal(nonce,await factory().deviceChallenge(one.deviceId));
  assert.equal(await a.renewDevice(one.deviceId,nonce,other.sign('renew',one.deviceId,nonce)),null);
  assert.equal(await a.renewDevice(one.deviceId,nonce,d.sign('logout',one.deviceId,nonce)),null);
- const [r1,r2]=await Promise.all([a.renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce)),factory().renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce))]);assert.equal([r1,r2].filter(Boolean).length,1);const r=r1??r2;assert.notEqual(r.token,one.token);assert.equal(await a.sessionIdentity(r.token),family);
+ const [r1,r2]=await Promise.all([a.renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce)),factory().renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce))]);assert.equal([r1,r2].filter(x=>x?.token).length,1);assert.equal([r1,r2].filter(x=>x?.retry).length,1);const r=r1?.token?r1:r2;assert.notEqual(r.token,one.token);assert.equal(await a.sessionIdentity(r.token),family);
  now+=15000;assert.equal(await a.auth(one.token),false);assert(await a.auth(r.token));assert(await a.reserveTaskCall(r.token,id));assert(await a.updateTask(r.token,id,{prompt:'fixture',steps:[]},'completed'));
  // A lost response is recovered with a fresh signed nonce, no replay. Device key is never stored in private form.
  const fresh=await a.deviceChallenge(one.deviceId);const lost=await a.renewDevice(one.deviceId,fresh,d.sign('renew',one.deviceId,fresh));assert(lost);const next=await factory().deviceChallenge(one.deviceId);assert.notEqual(next,fresh);const recovered=await factory().renewDevice(one.deviceId,next,d.sign('renew',one.deviceId,next));assert(recovered);assert.equal(await factory().sessionIdentity(recovered.token),family);
@@ -35,7 +35,7 @@ test('verified Google owner alone may register device key; legacy bearer unchang
 test('renew/logout sharing one nonce cannot both win; fresh signed logout revokes every rotated access',async()=>{
  const db=memory(),a=createOwnerStore({...cfg,db}),d=makeDevice();const one=await a.consume(await a.issue('race'),true,d.publicKey),f=await a.sessionIdentity(one.token);
  const nonce=await a.deviceChallenge(one.deviceId);const [renew,logout]=await Promise.all([a.renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce)),a.revokeDevice(one.deviceId,nonce,d.sign('logout',one.deviceId,nonce))]);
- assert.equal([renew,logout].filter(Boolean).length,1);
- if(renew){const n=await a.deviceChallenge(one.deviceId);assert.equal(await a.revokeDevice(one.deviceId,n,d.sign('logout',one.deviceId,n)),f);assert.equal(await a.auth(renew.token),false);}
+ assert.equal(Number(!!renew?.token)+Number(!!logout),1);
+ if(renew?.token){const n=await a.deviceChallenge(one.deviceId);assert.equal(await a.revokeDevice(one.deviceId,n,d.sign('logout',one.deviceId,n)),f);assert.equal(await a.auth(renew.token),false);}
  assert.equal(await a.auth(one.token),false);assert.equal(await a.familyReceiptAllowed(f),false);
 });

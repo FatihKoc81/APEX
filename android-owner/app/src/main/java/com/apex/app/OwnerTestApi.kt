@@ -49,7 +49,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
     // Cold-start verification has a bounded deadline; ordinary task calls retain their existing timeouts.
-    private val restoreHttp = http.newBuilder().connectTimeout(5,TimeUnit.SECONDS)
+    private val restoreHttp = http.newBuilder().retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS)
         .readTimeout(14,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
     private suspend fun deviceCall(path:String,body:JSONObject):JSONObject=withContext(Dispatchers.IO){
@@ -232,7 +232,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             if(session.deviceId!=null&&session.deviceAlias!=null){
                 for(attempt in 0..1){
                     try{deviceCall("/owner-test/device/logout",proof(session,"logout"));break}
-                    catch(e:OwnerHttpError){if(e.status!=401||attempt==1)throw e}
+                    catch(e:OwnerHttpError){if(e.status !in setOf(401,409)||attempt==1)throw e}
                 }
             }else if(session.active())call("POST","/owner-test/logout",session,JSONObject())
         }

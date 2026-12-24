@@ -2,6 +2,7 @@
 // Never accept client model/key, prompts/tools or arbitrary upstream events. No raw audio storage or logs.
 import WebSocket,{WebSocketServer} from 'ws';
 import {createGeminiTurnGate} from './gemini-command-ingress.mjs';
+import {TURKISH_CHAT_SYSTEM} from './chat-dialogue.mjs';
 export const REALTIME_MODEL='gemini-live-1';
 export const REALTIME_VOICES=Object.freeze(['Kore','Zephyr','Puck','Charon','Aoede','Fenrir','Leda','Orus']);
 export const REALTIME_SECONDS=300;
@@ -13,7 +14,7 @@ export function realtimeSessionUpdate(voice,commands=false){
  if(!voiceChoice(voice))throw Error('voice_invalid');
  return {setup:{model:'models/'+REALTIME_MODEL,...(commands?{inputAudioTranscription:{languageCodes:['tr-TR']}}:{}),
   generationConfig:{responseModalities:['AUDIO'],maxOutputTokens:768,speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}},languageCode:'tr-TR'}},
-  systemInstruction:{parts:[{text:'Türkçe, doğal ve kısa cevap ver. Kullanıcının sözünü tamamlamasını bekle. Araç çağırma, dış işlem yapma. Bitirmediği sürece araya girme.'}]},
+  systemInstruction:{parts:[{text:TURKISH_CHAT_SYSTEM+' Sesli sohbette kısa cevap ver. Kullanıcının sözünü tamamlamasını bekle; bitirmediği sürece araya girme.'}]},
   realtimeInputConfig:{automaticActivityDetection:{disabled:false,startOfSpeechSensitivity:'START_SENSITIVITY_HIGH',endOfSpeechSensitivity:'END_SENSITIVITY_LOW',prefixPaddingMs:300,silenceDurationMs:1000},activityHandling:'START_OF_ACTIVITY_INTERRUPTS'}}};
 }
 let activeGateway=null;

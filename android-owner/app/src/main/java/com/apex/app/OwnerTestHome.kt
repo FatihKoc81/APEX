@@ -52,17 +52,17 @@ internal fun OwnerWorkspaceSettings(displayName:String?,close:()->Unit,models:()
 internal fun OwnerWorkspaceExtras(activity:ComponentActivity, api:OwnerTestApi, session:OwnerTestSession,
     creativeOpen:Boolean,onCreativeClose:()->Unit,imageReady:Boolean,socialOpen:Boolean,onSocialClose:()->Unit){
     val scope=rememberCoroutineScope()
-    var busy by remember(session.token){mutableStateOf(false)}
-    var error by remember(session.token){mutableStateOf<String?>(null)}
-    var mediaPrompt by remember(session.token){mutableStateOf("")}
-    var mediaResult by remember(session.token){mutableStateOf<OwnerMediaOutput?>(null)}
+    var busy by remember(session.identityKey){mutableStateOf(false)}
+    var error by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var mediaPrompt by remember(session.identityKey){mutableStateOf("")}
+    var mediaResult by remember(session.identityKey){mutableStateOf<OwnerMediaOutput?>(null)}
     val saveImage=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")){uri->val bytes=mediaResult?.bytes;if(uri!=null&&bytes!=null)scope.launch{withContext(Dispatchers.IO){runCatching{activity.contentResolver.openOutputStream(uri)?.use{it.write(bytes)}}}}}
-    var socialVideo by remember(session.token){mutableStateOf<File?>(null)}
+    var socialVideo by remember(session.identityKey){mutableStateOf<File?>(null)}
     val saveVideo=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")){uri->val f=socialVideo;if(uri!=null&&f!=null)scope.launch{withContext(Dispatchers.IO){runCatching{activity.contentResolver.openOutputStream(uri)?.use{out->f.inputStream().use{it.copyTo(out)}}}}}}
-    var socialStatus by remember(session.token){mutableStateOf<JSONObject?>(null)};var socialBusy by remember{mutableStateOf(false)};var socialError by remember{mutableStateOf<String?>(null)}
+    var socialStatus by remember(session.identityKey){mutableStateOf<JSONObject?>(null)};var socialBusy by remember{mutableStateOf(false)};var socialError by remember{mutableStateOf<String?>(null)}
     fun socialRequest(block:suspend()->JSONObject){if(socialBusy)return;socialBusy=true;socialError=null;scope.launch{try{socialStatus=block()}catch(e:CancellationException){throw e}catch(_:Exception){socialError="Social Studio bağlantısı hazır değil veya istek tamamlanamadı."}finally{socialBusy=false}}}
     suspend fun loadSocialVideo(id:String){val f=withContext(Dispatchers.IO){File.createTempFile("apex-social-preview-",".mp4",activity.cacheDir)};if(api.downloadSocialPreview(session,id,f)){socialVideo?.delete();socialVideo=f}else{f.delete();socialError="Önizleme dosyası hazır değil veya süresi doldu."}}
-    DisposableEffect(session.token){onDispose{socialVideo?.delete()}}
+    DisposableEffect(session.identityKey){onDispose{socialVideo?.delete()}}
     LaunchedEffect(socialOpen){if(socialOpen)socialRequest{api.socialStatus(session)}}
     fun closeSocial(){socialVideo?.delete();socialVideo=null;onSocialClose()}
     if(socialOpen)androidx.compose.ui.window.Dialog(onDismissRequest={closeSocial()},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){

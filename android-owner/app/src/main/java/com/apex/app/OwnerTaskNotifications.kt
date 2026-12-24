@@ -82,7 +82,7 @@ internal object OwnerTaskNotifications{
     @Synchronized fun observe(context:Context,tasks:List<OwnerTaskView>,session:OwnerTestSession){
         if(!enabled(context)||!session.active())return
         val saved=OwnerSessionStore.load(context)?:return
-        if(saved.token!=session.token)return
+        if(saved.identityKey!=session.identityKey)return
         post(context,tasks.filter{it.status in setOf("completed","failed")}.map{it.id to it.status})
     }
     @Synchronized fun post(context:Context,terminal:List<Pair<String,String>>){
@@ -113,7 +113,7 @@ internal class OwnerTaskNotificationWorker(context:Context,params:WorkerParamete
     override suspend fun doWork():Result{
         if(!OwnerTaskNotifications.enabled(applicationContext))return Result.success()
 
-        val api=OwnerTestApi.create(applicationContext.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST)
+        val api=OwnerTestApi.create(applicationContext.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,applicationContext)
             ?:return Result.success()
         var retry=false
         val receipts=CompletionReceiptStore.load(applicationContext)

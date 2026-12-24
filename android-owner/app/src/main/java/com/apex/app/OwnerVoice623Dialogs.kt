@@ -28,9 +28,9 @@ private fun rejection623(d:Speaker623Decision)=when(d){
 }
 @Composable internal fun OwnerVoiceEnrollment623Dialog(activity:ComponentActivity,session:OwnerTestSession,onClose:()->Unit,onChanged:()->Unit){
     val scope=rememberCoroutineScope()
-    var enrolled by remember(session.token){mutableStateOf(OwnerVoiceProfileStore623.required(activity,session))}
+    var enrolled by remember(session.identityKey){mutableStateOf(OwnerVoiceProfileStore623.required(activity,session))}
     fun hasUsableProfile()=OwnerVoiceProfileStore623.load(activity,session)?.let{it.zero();true}?:false
-    var usable by remember(session.token){mutableStateOf(hasUsableProfile())}
+    var usable by remember(session.identityKey){mutableStateOf(hasUsableProfile())}
     var replacing by remember{mutableStateOf(false)}
     var removeConfirm by remember{mutableStateOf(false)}
     var index by remember{mutableIntStateOf(0)}
@@ -67,7 +67,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
     fun askMic(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
-    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{valid=false;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();wipe()}}
+    DisposableEffect(session.identityKey){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{valid=false;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();wipe()}}
     AlertDialog(onDismissRequest={cancel()},title={Text("Yalnızca benim sesim")},text={
         Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(11.dp)){
             Text("Bu telefonda ses sahibini doğrulama. İsteğe bağlıdır; başka cihazlarda yeniden kayıt gerekir.")
@@ -126,7 +126,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
     fun ask(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
     LaunchedEffect(Unit){ask()}
-    DisposableEffect(session.token){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);capture?.close();job?.cancel()}}
+    DisposableEffect(session.identityKey){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);capture?.close();job?.cancel()}}
     AlertDialog(onDismissRequest={cancel()},title={Text("Kayıtlı sesle dikte")},text={Text(detail)},confirmButton={TextButton(enabled=job==null&&!closed,onClick={ask()}){Text("Tekrar konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Vazgeç")}})
 }
 @Composable internal fun OwnerVerifiedVoice623Dialog(activity:ComponentActivity,session:OwnerTestSession,autoStart:Boolean,onClose:()->Unit,reply:suspend(List<Voice619Turn>)->String){
@@ -170,7 +170,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
         }}}
         if(autoStart)ask()
     }
-    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
+    DisposableEffect(session.identityKey){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
     AlertDialog(onDismissRequest={cancel()},title={Text("Ücretsiz, kayıtlı sesli iletişim")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text(detail);if(heard.isNotBlank())Text(heard);if(answer.isNotBlank())Text(answer)
         Text("Çevrimdışı ses doğrulama ve Türkçe dikte kullanılır; doğrulanmış metin ücretsiz APEX yönlendiricisine gider. Başka sesler gönderilmez. Kısa/karışık cümlelerde tekrar gerekebilir.")

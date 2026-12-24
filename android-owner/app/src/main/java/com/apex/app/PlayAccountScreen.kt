@@ -85,7 +85,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var error by remember { mutableStateOf<String?>(null) }
     var googleHelp by remember { mutableStateOf(false) }
     val testPackage = activity.packageName == APEX_TEST_PACKAGE
-    val ownerApi=remember(testPackage) { OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST) }
+    val ownerApi=remember(testPackage) { OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,activity) }
     val ownerEnabled=ownerApi!=null
     var ownerSession by remember { mutableStateOf<OwnerTestSession?>(null) }
     var ownerInitialConfig by remember { mutableStateOf<JSONObject?>(null) }
@@ -148,28 +148,28 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         try {
             if(ownerEnabled){
                 val local=withContext(Dispatchers.IO){OwnerSessionStore.restore(activity)}
-                if(local.status==OwnerRestoreStatus.VALID){
+                if(local.status in setOf(OwnerRestoreStatus.VALID,OwnerRestoreStatus.RENEWABLE)){
                     val savedOwner=checkNotNull(local.session)
                     startupName=savedOwner.displayName
                     val api=checkNotNull(ownerApi)
                     // One automatic retry, never a long generic task timeout.
                     for(attempt in 0..1){
-                        if(!savedOwner.active())break
+                        if(!savedOwner.active()&&!savedOwner.renewable())break
                         try{
                             val config=api.startupConfiguration(savedOwner)
                             acceptOwner(savedOwner,config,alreadyStored=true)
                             startupName=null;error=null;return@LaunchedEffect
                         }catch(e:CancellationException){throw e}catch(e:Exception){
                             if(ownerRestoreRejected(e)){
-                                withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity)}
+                                withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity);savedOwner.deviceAlias?.let{OwnerDeviceProof.clear(it)}}
                                 OwnerTaskNotifications.suspendChecks(activity)
                                 startupName=null;error="Kişisel APEX oturumu artık geçerli değil. Google ile yeniden giriş yap."
                                 return@LaunchedEffect
                             }
-                            if(attempt==0&&savedOwner.active())kotlinx.coroutines.delay(800)
+                            if(attempt==0&&(savedOwner.active()||savedOwner.renewable()))kotlinx.coroutines.delay(800)
                         }
                     }
-                    if(!savedOwner.active()){
+                    if(!savedOwner.active()&&!savedOwner.renewable()){
                         withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity)}
                         startupName=null;error="Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."
                     }else{
@@ -214,18 +214,41 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     }
     // A local token's expiry is not a fresh authenticated account. Remove private workspace
     // immediately and require verified login, while opaque completion receipts remain usable.
-    LaunchedEffect(ownerSession?.token) {
+    LaunchedEffect(ownerSession?.identityKey) {
         val old=ownerSession?:return@LaunchedEffect
-        val delay=(old.expiresAt-System.currentTimeMillis()).coerceAtLeast(0)
-        kotlinx.coroutines.delay(delay)
-        if(ownerSession?.token==old.token)scope.launch{
-            if(ownerSession?.token!=old.token)return@launch
-            busy=true;startupChecking=true;ownerSession=null;ownerInitialConfig=null
-            try{
-                withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)}
-                ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
-                error="Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."
-            }finally{startupChecking=false;busy=false}
+        while(ownerSession?.identityKey==old.identityKey){
+            val now=System.currentTimeMillis()
+            val wait=(old.expiresAt-now-(if(old.renewable())360000 else 0)).coerceAtLeast(1000)
+            kotlinx.coroutines.delay(wait)
+            if(ownerSession?.identityKey!=old.identityKey)return@LaunchedEffect
+            var definitive=false
+            if(old.renewable()){
+                try{
+                    checkNotNull(ownerApi).ensureFresh(old)
+                    if(old.active()){kotlinx.coroutines.delay(1000);continue}
+                }catch(e:CancellationException){throw e}catch(e:Exception){
+                    definitive=ownerRestoreRejected(e)
+                    if(!definitive&&old.active()){kotlinx.coroutines.delay(30000);continue}
+                }
+                if(!definitive&&old.renewable()){
+                    // Offline at access expiry: hide private workspace, retain encrypted grant,
+                    // and re-enter the same bounded startup validation/retry flow.
+                    startupChecking=true;busy=true;ownerSession=null;ownerInitialConfig=null
+                    startupAttempt++;return@LaunchedEffect
+                }
+            }
+            // Actual revocation, invalid key or absolute expiry requires Google verification.
+            scope.launch{
+                if(ownerSession?.identityKey!=old.identityKey)return@launch
+                busy=true;startupChecking=true;ownerSession=null;ownerInitialConfig=null
+                try{
+                    withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);old.deviceAlias?.let{OwnerDeviceProof.clear(it)}}
+                    if(definitive)OwnerTaskNotifications.suspendChecks(activity)
+                    ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+                    error="Kişisel APEX oturumu artık geçerli değil. Google ile yeniden giriş yap."
+                }finally{startupChecking=false;busy=false}
+            }
+            return@LaunchedEffect
         }
     }
     fun discardStartupAccount(){
@@ -243,7 +266,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 runCatching{PlayAccountApi.clearGoogleState(activity)}
             }finally{startupName=null;startupRetryable=false;startupChecking=false;busy=false;error=null}
             // Local isolation is immediate. Revoke the old session best-effort without delaying another login.
-            previousOwner?.let{old->scope.launch{runCatching{ownerApi?.logout(old)}}}
+            previousOwner?.let{old->scope.launch{try{ownerApi?.logout(old)}catch(_:Exception){}finally{old.deviceAlias?.let{OwnerDeviceProof.clear(it)}}}}
             previousMember?.let{old->scope.launch{runCatching{PlayAccountApi.revoke(old)}}}
         }
     }
@@ -291,12 +314,12 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
 
     fun closeOwnerSession(revoke:Boolean=true){val old=ownerSession?:return;ownerSession=null;ownerInitialConfig=null;busy=true;error=if(revoke)null else "Kişisel oturum artık geçerli değil. Google ile yeniden giriş yap.";OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
-        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};if(revoke)ownerApi?.logout(old)}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
+        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};if(revoke)ownerApi?.logout(old)else old.deviceAlias?.let{OwnerDeviceProof.clear(it)}}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
     }
     MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
         val currentOwner=ownerSession
         val current = session
-        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig))}
+        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.identityKey){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig))}
         else if(testPackage&&(startupChecking||startupRetryable)){
             OwnerStartupGate(startupChecking,startupName,
                 onRetry={if(!busy&&!startupChecking){startupChecking=true;startupAttempt++}},
@@ -555,7 +578,7 @@ private data class OwnerPendingIngress(val chatId:String,val request:OwnerIngres
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null) {
     check((session!=null)!=(owner!=null))
-    val sessionKey=session?.token?:checkNotNull(owner).session.token
+    val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
     val displayName=session?.displayName?:owner?.session?.displayName
     fun sessionActive()=session?.active()?:owner?.session?.active()==true
     val scope = rememberCoroutineScope()

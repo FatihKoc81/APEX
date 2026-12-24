@@ -7,7 +7,7 @@ const trim=x=>String(x??'').trim();
 export function makeGeminiCommandIngress({engine,store,hashSession}){
  return async({token,lease,turn,text,temporary,history})=>{
   if(!await store.auth(token)||typeof text!=='string'||!trim(text)||text.length>MAX_TEXT)return {kind:'clarify',text:'Tekrar söyler misin?'};
-  const r=await engine.ingress({text,source:'realtime',provider:'auto',requestId:sha(lease+':gemini:'+turn),classifyOnly:true,temporary:temporary===true,history:temporary?[]:history},hashSession(token));
+  const r=await engine.ingress({text,source:'realtime',provider:'auto',requestId:sha(lease+':gemini:'+turn),classifyOnly:true,temporary:temporary===true,history:temporary?[]:history},await hashSession(token));
   const v=r?.body;
   if(r?.status===202&&v?.kind==='command'&&/^multi_[A-Za-z0-9_-]{32}$/.test(v.id??'')&&/^[A-Za-z0-9_-]{43}$/.test(v.receipt??'')&&['queued','running','waiting_approval','completed','failed','cancelled','paused'].includes(v.status))return v;
   if(r?.status===200&&v?.kind==='chat')return {kind:'chat'};

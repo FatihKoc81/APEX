@@ -6,7 +6,7 @@ const MODEL_IDS=['kimi','amazon_ergo','openai','deepseek_v41','muse_ember'];
 const tokenPattern=/^apxownertest1\.[A-Za-z0-9_-]{43}$/;const idPattern=/^task_[A-Za-z0-9_-]{43}$/;const noncePattern=/^[A-Za-z0-9_-]{43}$/;
 const yes=(body,status=200)=>({status,body}),no=(status,error)=>({status,body:{error}});
 const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
-export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verifyGoogle,adapters,media,publicChallenge,consumePublicOwnerNonce,now=Date.now}){
+export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verifyGoogle,adapters,media,publicChallenge,consumePublicOwnerNonce,revokeDeviceReceipts,now=Date.now}){
  if(!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)||!/^[A-Za-z0-9_-]{6,255}$/.test(ownerSub)||!/^[^@\s]+@[^@\s]+$/.test(ownerEmail))throw Error('owner_test_identity_invalid');
  async function models(){const available=new Map((await adapters.listModels()).filter(r=>MODEL_IDS.includes(r.id)&&r.configured).map(r=>[r.id,r.model]));return MODEL_IDS.map(id=>({id,configured:available.has(id),model:available.get(id)??'',free:id==='muse_ember'&&available.get(id)==='meta/muse-ember-1.1:free'}));}
  async function invoke(provider,prompt,maxTokens){return adapters.text({provider,prompt,maxTokens});}
@@ -21,12 +21,15 @@ export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verif
       if(!bounded(body.idToken,8192))return no(401,'owner_auth_required');let claims;try{claims=await verifyGoogle(body.idToken,clientId)}catch{return no(401,'owner_auth_required');}
       if(typeof claims?.nonce!=='string'||!noncePattern.test(claims.nonce))return no(401,'owner_auth_required');
       const owner=claims.iss==='https://accounts.google.com'&&claims.aud===clientId&&claims.email_verified===true&&same(claims.sub,ownerSub)&&same(claims.email,ownerEmail)&&typeof claims.exp==='number'&&claims.exp*1000>now();
-      const scoped=await store.consume(claims.nonce,owner);if(!scoped)return no(403,'owner_auth_required');
+      const scoped=await store.consume(claims.nonce,owner,body.deviceKey??null);if(!scoped)return no(403,'owner_auth_required');
       // Consume the matching public nonce too, so the owner's Google assertion cannot be replayed as a public member.
       try{if(typeof consumePublicOwnerNonce!=='function'||!await consumePublicOwnerNonce(body.idToken))throw Error('public_nonce_not_consumed');}
-      catch{await store.logout(scoped).catch(()=>{});return no(503,'owner_auth_unavailable');}
-      return yes({token:scoped,expiresIn:1800,capabilities:['models','text','bounded_tasks']});
+      catch{await store.logout(typeof scoped==='string'?scoped:scoped.token).catch(()=>{});return no(503,'owner_auth_unavailable');}
+      return yes({...(typeof scoped==='string'?{token:scoped}:scoped),expiresIn:1800,capabilities:['models','text','bounded_tasks']});
    }
+   if(method==='POST'&&path==='/owner-test/device/challenge'){const nonce=await store.deviceChallenge(body.deviceId);return nonce?yes({nonce}):no(401,'owner_auth_required');}
+   if(method==='POST'&&path==='/owner-test/device/renew'){const v=await store.renewDevice(body.deviceId,body.nonce,body.signature);return v?.busy?no(429,'owner_renewal_limit'):v?yes(v):no(401,'owner_auth_required');}
+   if(method==='POST'&&path==='/owner-test/device/logout'){const f=await store.revokeDevice(body.deviceId,body.nonce,body.signature);if(!f)return no(401,'owner_auth_required');if(revokeDeviceReceipts)await revokeDeviceReceipts(f);return yes({ok:true});}
    if(typeof token!=='string'||!tokenPattern.test(token)||!await store.auth(token))return no(401,'owner_auth_required');
    if(method==='POST'&&path==='/owner-test/logout'){await store.logout(token);return yes({ok:true});}
    if(method==='GET'&&path==='/owner-test/models')return yes({providers:await models(),creative:media?.capabilities().filter(x=>x.id==='image')??[]});

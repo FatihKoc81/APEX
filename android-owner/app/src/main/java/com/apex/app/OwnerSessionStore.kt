@@ -11,12 +11,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-internal enum class OwnerRestoreStatus { ABSENT, VALID, EXPIRED, UNREADABLE }
+internal enum class OwnerRestoreStatus { ABSENT, VALID, RENEWABLE, EXPIRED, UNREADABLE }
 internal data class OwnerRestoreRecord(val status:OwnerRestoreStatus,val session:OwnerTestSession?=null)
 
 internal fun ownerRestoreStatus(value:OwnerTestSession?,now:Long=System.currentTimeMillis()):OwnerRestoreStatus=when{
     value==null->OwnerRestoreStatus.UNREADABLE
     !value.token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}"))->OwnerRestoreStatus.UNREADABLE
+    value.deviceId!=null&&!value.renewable(now)->OwnerRestoreStatus.EXPIRED
+    !value.active(now)&&value.renewable(now)->OwnerRestoreStatus.RENEWABLE
     !value.active(now)->OwnerRestoreStatus.EXPIRED
     else->OwnerRestoreStatus.VALID
 }
@@ -38,7 +40,7 @@ internal object OwnerSessionStore {
     @Synchronized fun save(context:Context,s:OwnerTestSession):Boolean=runCatching {
         require(context.packageName=="com.fatihkoc.apexassistant.test" && s.active())
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));require(c.iv.size==12)
-        val raw=JSONObject().put("token",s.token).put("expiresAt",s.expiresAt).put("displayName",s.displayName).toString().toByteArray(Charsets.UTF_8)
+        val raw=JSONObject().put("token",s.token).put("expiresAt",s.expiresAt).put("displayName",s.displayName).put("deviceId",s.deviceId).put("deviceExpiresAt",s.deviceExpiresAt).put("deviceAlias",s.deviceAlias).toString().toByteArray(Charsets.UTF_8)
         context.getSharedPreferences(prefs,Context.MODE_PRIVATE).edit().putString("v1",Base64.encodeToString(c.iv+c.doFinal(raw),Base64.NO_WRAP)).commit()
     }.getOrDefault(false)
     @Synchronized fun restore(context:Context):OwnerRestoreRecord {
@@ -51,13 +53,20 @@ internal object OwnerSessionStore {
             c.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,b,0,12))
             val j=JSONObject(String(c.doFinal(b,12,b.size-12),Charsets.UTF_8))
             OwnerTestSession(j.getString("token"),j.getLong("expiresAt"),
-                j.optString("displayName").takeIf{it.isNotBlank()&&it!="null"}?.take(80))
+                j.optString("displayName").takeIf{it.isNotBlank()&&it!="null"}?.take(80),
+                j.optString("deviceId").takeIf{it.matches(Regex("dev_[A-Za-z0-9_-]{43}"))},j.optLong("deviceExpiresAt",0),j.optString("deviceAlias").takeIf{OwnerDeviceProof.validAlias(it)})
         }.getOrNull()
-        val status=ownerRestoreStatus(session)
-        if(status!=OwnerRestoreStatus.VALID)clear(context)
-        return OwnerRestoreRecord(status,session.takeIf{status==OwnerRestoreStatus.VALID})
+        val status=if(session?.deviceId!=null&&!OwnerDeviceProof.exists(session.deviceAlias))OwnerRestoreStatus.UNREADABLE else ownerRestoreStatus(session)
+        val usable=status in setOf(OwnerRestoreStatus.VALID,OwnerRestoreStatus.RENEWABLE)
+        if(!usable){session?.deviceAlias?.let{OwnerDeviceProof.clear(it)};clear(context)}
+        return OwnerRestoreRecord(status,session.takeIf{usable})
     }
     @Synchronized fun load(context:Context):OwnerTestSession? = restore(context).session
+    @Synchronized fun replaceRenewed(context:Context,old:OwnerTestSession,fresh:OwnerTestSession):Boolean{
+        val current=restore(context).session?:return false
+        if(current.identityKey!=old.identityKey||current.deviceAlias!=old.deviceAlias||current.token!=old.token)return false
+        return save(context,fresh)
+    }
     @Synchronized fun clear(context:Context) {
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(alias)}}
         context.getSharedPreferences(prefs,Context.MODE_PRIVATE).edit().clear().commit()

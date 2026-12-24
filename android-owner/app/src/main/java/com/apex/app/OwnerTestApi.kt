@@ -2,6 +2,9 @@ package com.apex.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import android.content.Context
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,8 +27,10 @@ internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: Strin
         raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == pinnedHost && it.port == 443 &&
             it.username.isEmpty() && it.password.isEmpty() && it.encodedPath == "/" && it.query == null && it.fragment == null }
 
-internal data class OwnerTestSession(val token: String, val expiresAt: Long, val displayName:String?=null) {
+internal data class OwnerTestSession(@Volatile var token:String,@Volatile var expiresAt:Long,val displayName:String?=null,val deviceId:String?=null,val deviceExpiresAt:Long=0,val deviceAlias:String?=null) {
     fun active(now: Long = System.currentTimeMillis()) = token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}")) && expiresAt > now
+    fun renewable(now:Long=System.currentTimeMillis())=deviceId?.matches(Regex("dev_[A-Za-z0-9_-]{43}"))==true&&OwnerDeviceProof.validAlias(deviceAlias)&&deviceExpiresAt>now
+    val identityKey:String get()=deviceId?:token
 }
 internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {
     require(id.matches(Regex("task_[A-Za-z0-9_-]{43}")))
@@ -35,10 +40,11 @@ internal val ownerTestModelIds = setOf("kimi", "amazon_ergo", "openai", "deepsee
 internal data class OwnerGatewayChallenge(val nonce:String,val routingMarker:String)
 internal data class OwnerNativeEnrollment(val routingMarker:String,val session:OwnerTestSession?)
 internal data class OwnerMediaOutput(val mime:String,val bytes:ByteArray)
-internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
+internal class OwnerTestApi private constructor(private val origin: HttpUrl,private val context:Context?) {
     companion object {
-        fun create(packageName: String, pinnedOrigin: String, pinnedHost: String): OwnerTestApi? =
-            ownerTestOrigin(packageName,pinnedOrigin,pinnedHost)?.let { OwnerTestApi(it) }
+        private val renewalMutex=Mutex()
+        fun create(packageName: String, pinnedOrigin: String, pinnedHost: String, context:Context?=null): OwnerTestApi? =
+            ownerTestOrigin(packageName,pinnedOrigin,pinnedHost)?.let { OwnerTestApi(it,context?.applicationContext) }
     }
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
@@ -46,7 +52,49 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
     private val restoreHttp = http.newBuilder().connectTimeout(5,TimeUnit.SECONDS)
         .readTimeout(14,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
+    private suspend fun deviceCall(path:String,body:JSONObject):JSONObject=withContext(Dispatchers.IO){
+        val url=checkNotNull(origin.resolve(path));require(url.isHttps&&url.host==origin.host&&url.port==origin.port)
+        val req=Request.Builder().url(url).post(body.toString().toRequestBody(jsonType)).build()
+        restoreHttp.newCall(req).execute().use{r->
+            if(!r.isSuccessful){val code=runCatching{JSONObject(r.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(r.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
+            JSONObject(r.body?.string().orEmpty())
+        }
+    }
+    private suspend fun proof(session:OwnerTestSession,action:String):JSONObject{
+        val id=session.deviceId?:throw OwnerHttpError(401,"owner_auth_required")
+        val alias=session.deviceAlias?:throw OwnerHttpError(401,"owner_auth_required")
+        val challenge=deviceCall("/owner-test/device/challenge",JSONObject().put("deviceId",id))
+        val nonce=challenge.getString("nonce");require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val signature=try{OwnerDeviceProof.sign(alias,action,id,nonce)}catch(_:Exception){throw OwnerHttpError(401,"owner_auth_required")}
+        return JSONObject().put("deviceId",id).put("nonce",nonce).put("signature",signature)
+    }
+    suspend fun ensureFresh(session:OwnerTestSession,minMs:Long=360000){
+        if(session.active()&&session.expiresAt-System.currentTimeMillis()>minMs)return
+        if(!session.renewable()){
+            if(session.active())return
+            throw OwnerHttpError(401,"owner_auth_required")
+        }
+        val ctx=context?:throw OwnerHttpError(401,"owner_auth_required")
+        renewalMutex.withLock{
+            if(session.active()&&session.expiresAt-System.currentTimeMillis()>minMs)return@withLock
+            val saved=withContext(Dispatchers.IO){OwnerSessionStore.load(ctx)}
+                ?:throw OwnerHttpError(401,"owner_auth_required")
+            if(saved.identityKey!=session.identityKey||saved.deviceAlias!=session.deviceAlias)throw OwnerHttpError(401,"owner_auth_required")
+            if(saved.active()&&saved.expiresAt-System.currentTimeMillis()>minMs){
+                session.token=saved.token;session.expiresAt=saved.expiresAt;return@withLock
+            }
+            session.token=saved.token;session.expiresAt=saved.expiresAt
+            val response=deviceCall("/owner-test/device/renew",proof(session,"renew"))
+            val ttl=response.getLong("expiresIn");require(ttl in 1..1800&&response.getString("deviceId")==session.deviceId)
+            val token=response.getString("token");val renewed=session.copy(token=token,expiresAt=System.currentTimeMillis()+ttl*1000)
+            require(renewed.active())
+            // Compare-and-save within synchronized store; logout or account switch cannot resurrect a grant.
+            if(!withContext(Dispatchers.IO){OwnerSessionStore.replaceRenewed(ctx,session,renewed)})throw OwnerHttpError(401,"owner_auth_required")
+            session.token=renewed.token;session.expiresAt=renewed.expiresAt
+        }
+    }
     internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        if(session!=null)ensureFresh(session)
         check(session == null || session.active())
         val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
@@ -57,6 +105,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         }
     }
     suspend fun downloadTaskApk(context:android.content.Context,session:OwnerTestSession,id:String,artifact:OwnerTaskArtifact):android.net.Uri = withContext(Dispatchers.IO){
+        ensureFresh(session)
         check(session.active()&&context.packageName=="com.fatihkoc.apexassistant.test"&&ownerPrivateApk(id,artifact.url))
         val sha=artifact.sha256?.lowercase(java.util.Locale.ROOT)?:error("APK doğrulama bilgisi eksik.")
         require(sha.matches(Regex("[a-f0-9]{64}")))
@@ -112,14 +161,22 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         val session=if(reply.has("token")){val expiry=reply.getLong("expiresIn");require(expiry in 1..1800);OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+expiry*1000).also{require(it.active())}}else null
         return OwnerNativeEnrollment(marker,session)
     }
-    suspend fun exchangeGoogleToken(token: String): OwnerTestSession {
-        val reply = call("POST", "/owner-test/login", body=JSONObject().put("idToken",token))
-        val ttl = reply.getLong("expiresIn"); require(ttl in 1..1800)
-        return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000).also { require(it.active()) }
+    suspend fun exchangeGoogleToken(token:String):OwnerTestSession{
+        val key=if(context!=null)withContext(Dispatchers.IO){OwnerDeviceProof.create()}else null
+        try{
+            val body=JSONObject().put("idToken",token);if(key!=null)body.put("deviceKey",key.publicKey)
+            val reply=call("POST","/owner-test/login",body=body);val ttl=reply.getLong("expiresIn");require(ttl in 1..1800)
+            val id=reply.optString("deviceId").takeIf{it.matches(Regex("dev_[A-Za-z0-9_-]{43}"))}
+            val deviceTtl=reply.optLong("deviceExpiresIn",0).takeIf{it in 1..2592000}
+            if(id==null||deviceTtl==null){key?.let{OwnerDeviceProof.clear(it.alias)}}
+            return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000,
+                deviceId=id?.takeIf{deviceTtl!=null&&key!=null},deviceExpiresAt=if(deviceTtl!=null&&key!=null)System.currentTimeMillis()+deviceTtl*1000 else 0,
+                deviceAlias=key?.alias?.takeIf{id!=null&&deviceTtl!=null}).also{require(it.active())}
+        }catch(e:Exception){key?.let{OwnerDeviceProof.clear(it.alias)};throw e}
     }
     suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
     suspend fun startupConfiguration(session:OwnerTestSession):JSONObject=withContext(Dispatchers.IO){
-        check(session.active())
+        ensureFresh(session,60000);check(session.active())
         val url=checkNotNull(origin.resolve("/owner-test/models"))
         check(url.host==origin.host&&url.scheme=="https"&&url.port==origin.port)
         val req=Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()
@@ -162,12 +219,15 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl) {
         return downloadOwnerFile(session,"/owner-test/social/preview/$id",destination,28L*1024*1024,"ftyp")
     }
     private suspend fun downloadOwnerFile(session:OwnerTestSession,path:String,destination:java.io.File,max:Long,magic:String):Boolean=withContext(Dispatchers.IO){
-        require(session.active());val url=checkNotNull(origin.resolve(path));require(url.host==origin.host&&url.isHttps)
+        ensureFresh(session);require(session.active());val url=checkNotNull(origin.resolve(path));require(url.host==origin.host&&url.isHttps)
         val request=Request.Builder().url(url).header("Authorization","Bearer ${session.token}").get().build()
         val result=try{http.newCall(request).execute().use{response->if(!response.isSuccessful)return@use false;val body=response.body?:return@use false;if(body.contentLength()>max)return@use false;var total=0L;body.byteStream().use{src->destination.outputStream().use{out->val b=ByteArray(32768);while(true){val n=src.read(b);if(n<0)break;total+=n;require(total<=max);out.write(b,0,n)}}};if(total<16)return@use false;destination.inputStream().use{val b=ByteArray(8);require(it.read(b)==8);require(String(b,if(magic=="ftyp")4 else 0,4,Charsets.US_ASCII)==magic)};true}}catch(_:Exception){false}
         if(!result)destination.delete();result
     }
     suspend fun task(session:OwnerTestSession,id:String)=call("GET",ownerTestTaskPath(id),session)
     suspend fun cancelTask(session:OwnerTestSession,id:String){call("POST",ownerTestTaskPath(id,true),session,JSONObject())}
-    suspend fun logout(session:OwnerTestSession){try { call("POST","/owner-test/logout",session,JSONObject()) } finally { http.dispatcher.cancelAll() }}
+    suspend fun logout(session:OwnerTestSession){try{
+        if(session.deviceId!=null&&session.deviceAlias!=null)deviceCall("/owner-test/device/logout",proof(session,"logout"))
+        else if(session.active())call("POST","/owner-test/logout",session,JSONObject())
+    }finally{session.deviceAlias?.let{OwnerDeviceProof.clear(it)};http.dispatcher.cancelAll()}}
 }

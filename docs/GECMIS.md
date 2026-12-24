@@ -1037,3 +1037,8 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   clone_app.py, ownvoice.ts, proclone.ts); its name is historical. Owner deletes on Render: `LEBREL_API_KEY`
   (+ `LEBREL_BASE_URL`, `LEBREL_MODEL` if set), `HERETIC_BASE_URL`, `HERETIC_MODEL`, `HERETIC_TIMEOUT_MS`, `APEX_IMAGE_URL`,
   `HORDE_API_KEY`, `HORDE_MODELS`, `HORDE_SIZE`, `HORDE_BASE_URL` (whichever exist).
+- 2026-12-24 (sahip: "Ayrıca bunu Apexe bağlayalım." — Google Antigravity mobil haberi): APEX Test'e Antigravity bağlantısı
+  (`server/src/ownerTest/antigravity.mjs`, `OwnerAntigravityDialog.kt`, `docs/owner-antigravity.md`). Aynı gün
+  `verify/owner-antigravity-connector` dalında başlanan taslağın üstüne yapıldı: 12.000 token/günde 2 iş/24 saatlik elle doğrulama yerine
+  250.000 token/günde 10 iş ve ücretsizliği doğrulanmış mevcut anahtar; herkese açık depo, devam ettirme, ZIP indirme, telefondaki
+  Antigravity'ye emir kopyalama. Sahte yanıtlı testler; canlı Google isteği ve gerçek telefon denenmedi.

@@ -138,6 +138,28 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             }
         }finally{if(temp.exists())temp.delete()}
     }
+    /** The zip an Antigravity job left in Google's sandbox, relayed by the owner server (max 20 MB). */
+    suspend fun downloadAntigravityZip(context:android.content.Context,session:OwnerTestSession,id:String):OutFile = withContext(Dispatchers.IO){
+        ensureFresh(session);check(session.active())
+        val url=checkNotNull(origin.resolve(ownerAgJobPath(id)+"/file"));require(url.host==origin.host&&url.isHttps&&url.port==origin.port)
+        val dir=java.io.File(context.filesDir,"apex-files/antigravity").apply{mkdirs()}
+        val name="antigravity-"+java.text.SimpleDateFormat("yyyyMMdd-HHmmss",java.util.Locale.ROOT).format(java.util.Date())+".zip"
+        val temp=java.io.File.createTempFile("download-",".partial",dir)
+        try{
+            http.newCall(Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()).execute().use{response->
+                if(!response.isSuccessful){val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
+                val limit=20L*1024*1024;var total=0L
+                checkNotNull(response.body).byteStream().use{input->temp.outputStream().use{output->
+                    val buffer=ByteArray(64*1024)
+                    while(true){val n=input.read(buffer);if(n<0)break;total+=n;require(total<=limit);output.write(buffer,0,n)}
+                }}
+                require(total>0)
+            }
+            dir.listFiles()?.filter{it.extension=="zip"}?.forEach{it.delete()}
+            val file=java.io.File(dir,name);require(temp.renameTo(file))
+            OutFile(name,"application/zip",file.absolutePath,file.length())
+        }finally{if(temp.exists())temp.delete()}
+    }
     suspend fun realtimeStatus(session:OwnerTestSession)=call("GET","/owner-test/realtime/status",session)
     fun realtimeSocket(session:OwnerTestSession,voice:String,listener:okhttp3.WebSocketListener):okhttp3.WebSocket {
         require(session.active()&&voice in realtime621Voices.map{it.first})

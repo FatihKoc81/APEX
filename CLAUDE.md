@@ -23,6 +23,7 @@ Diğer depoların haritası: `docs/DEPO-HARITASI.md`.
   Ş `PoemScreen.kt`/`Poems.kt`/`Songs.kt`, S `SesScreen.kt`, `CoverWorker.kt`, `DubSaveWorker.kt`, `VoiceLibrary.kt`,
   `VoiceStyle.kt`, `VoiceTts.kt`, `WakeService.kt` (Hey APEX), `Messages.kt`/`WaSendService.kt`/`PhoneActions.kt`,
   `MediaOrders.kt`, `Gallery.kt`, `PhoneDownload.kt`, `ModelList.kt`, `OutputFiles.kt`, `ScreenShareService.kt`, `GithubLink.kt`.
+- `android-owner/` + `server/src/ownerTest/`: APEX Test (sahip); Google Antigravity bağlantısı `docs/owner-antigravity.md`.
 - `livedub/` ayrı uygulama DublajTR (`com.apex.canlidublaj`, telefon + TV).
 - `media/` Python dublaj/video hattı (`dub_clone.py`, `dub_pipeline.py`, `eleven_self` betikleri `scripts/`, `face_swap.py`,
   `video_pipeline.py`, `kinetic.py`, `voice_match.py`, `chatterbox_worker.py`); testler `media/tests`.

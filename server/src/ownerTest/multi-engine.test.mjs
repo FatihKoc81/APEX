@@ -125,3 +125,7 @@ test('freeOnly voice never spends even with paid consent or misconfigured provid
  const adapter={repo:()=>undefined,configured:()=>true,estimate:()=>1000,call:async p=>{calls.push(p);return {text:'unexpected',cost:1000}}};
  const engine=createOwnerMultiEngine({storage,adapter});try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});const r=await engine.ingress({text:'Fotosentez nedir?',source:'realtime',provider:'auto',freeOnly:true,approvePaid:true,requestId:'free_voice_guard'});assert.equal(r.status,409);assert.equal(r.body.error,'free_provider_unavailable');assert.deepEqual(calls,[]);assert.equal((await engine.settings()).dailySpentUsd,0);}finally{engine.close();}
 });
+test('questions using verbs with a second meaning are answered, real orders stay orders',()=>{
+ for(const q of ['mavi ve kırmızı birleşirse hangi renk ortaya çıkar','Hangi renk ortaya çıkar?','bu işin sonunda ne çıkar','yaz ne zaman başlar','dolar kur kaç lira','insan neden aç kalır'])assert.equal(classifyMessage(q).kind,'chat',q);
+ for(const c of ['şu listeden adresleri çıkar','APEX uygulamasından hangi buton fazlaysa çıkar','bunun nasıl yapılacağını yaz','listede kaç dosya varsa bul','orada ne varsa sil'])assert.equal(classifyMessage(c).kind,'command',c);
+});

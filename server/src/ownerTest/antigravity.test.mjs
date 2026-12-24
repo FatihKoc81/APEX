@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createOwnerAntigravity,mountOwnerAntigravity,ANTIGRAVITY_AGENT,ANTIGRAVITY_MODEL} from './antigravity.mjs';
+import {createOwnerAntigravity,verifiedFreeGeminiKey,mountOwnerAntigravity,ANTIGRAVITY_AGENT,ANTIGRAVITY_MODEL} from './antigravity.mjs';
 import {createEncryptedMultiStore} from './multi-engine.mjs';
 const fakeKey='A'.repeat(39),liveKey='L'.repeat(35)+'v-pA',ENV_ID='env_mock_12345678';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -17,8 +17,8 @@ function fixture({env=settings(),database=db(),sub='owner_fixture',fetcher}={}){
  if(url.endsWith('/cancel')){remoteStatus='cancelled';return new Response('',{status:200});}
  return Response.json({id:url.split('/').pop(),status:remoteStatus,environment_id:ENV_ID,usage:{total_tokens:331},steps:[{type:'thought',content:[{type:'text',text:'secret-thought'}]},{type:'model_output',content:[{type:'text',text:'Sonuç: 42'}]}]});};
  const fetchImpl=async(url,opt)=>{calls.push({url,method:opt.method,headers:opt.headers,redirect:opt.redirect,body:opt.body?JSON.parse(opt.body):null});return (fetcher??defaultFetch)(url,opt);};
- const agent=createOwnerAntigravity({storage,env,now:()=>now,fetchImpl});
- return {agent,storage,database,env,calls,advance:n=>now+=n,setRemote:s=>remoteStatus=s,restart:()=>createOwnerAntigravity({storage,env,now:()=>now,fetchImpl})};
+ const agent=createOwnerAntigravity({storage,env,now:()=>now,fetchImpl,diagnostic:()=>{}});
+ return {agent,storage,database,env,calls,advance:n=>now+=n,setRemote:s=>remoteStatus=s,restart:()=>createOwnerAntigravity({storage,env,now:()=>now,fetchImpl,diagnostic:()=>{}})};
 }
 const finish=async(f,id)=>{f.setRemote('completed');f.advance(16000);const v=await f.agent.detail(id);f.setRemote('in_progress');return v.body;};
 test('no key, switched off, or an unverified ordinary Gemini key causes zero outbound requests',async()=>{
@@ -110,4 +110,14 @@ test('owner-only route entry denies member, invalid or revoked sessions before c
  assert.equal(callCount,0);assert.equal((await attempt(create,'Bearer '+token)).status,201);
  const got=await attempt(file,'Bearer '+token);assert.equal(got.status,200);assert(Buffer.isBuffer(got.body));assert.equal(got.headers['Content-Type'],'application/zip');
  auth=false;assert.equal((await attempt(create,'Bearer '+token)).status,401);assert.equal(callCount,1);
+});
+test('log lines carry state, error and tokens on change only; never the order, result, repository, id or key',async()=>{
+ const logs=[],storage=createEncryptedMultiStore({db:db(),key:Buffer.alloc(32,7),ownerSub:'owner_log'});let state='in_progress',now=clock0;
+ const agent=createOwnerAntigravity({storage,env:settings(),now:()=>now,diagnostic:v=>logs.push(v),fetchImpl:async()=>Response.json({id:'v1_mock_123456789',status:state,usage:{total_tokens:331},steps:[{type:'model_output',content:[{type:'text',text:'Sonuç: 42'}]}]})});
+ const a=await agent.start(request('request_abcdef123456',prompt,{repo:'a/b'}));now+=16000;await agent.detail(a.body.id);state='completed';now+=16000;await agent.detail(a.body.id);await agent.detail(a.body.id);agent.stopMonitor();
+ assert.deepEqual(logs,[{state:'in_progress',error:null,tokens:331},{state:'completed',error:null,tokens:331}]);
+});
+test('only the key the Live gate holds as verified Free tier may be reused for free chat',()=>{
+ assert.equal(verifiedFreeGeminiKey({GEMINI_API_KEY:liveKey,APEX_GEMINI_LIVE_FREE_VERIFIED:'true'}),liveKey);
+ for(const env of [{},{GEMINI_API_KEY:liveKey},{GEMINI_API_KEY:fakeKey,APEX_GEMINI_LIVE_FREE_VERIFIED:'true'},{APEX_ANTIGRAVITY_API_KEY:fakeKey,APEX_GEMINI_LIVE_FREE_VERIFIED:'true'}])assert.equal(verifiedFreeGeminiKey(env),'');
 });

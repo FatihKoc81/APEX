@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
@@ -77,6 +78,28 @@ internal suspend fun OwnerTestApi.agJobs(session:OwnerTestSession):List<OwnerAgJ
 internal suspend fun OwnerTestApi.agStart(session:OwnerTestSession,request:JSONObject)=ownerAgJob(call("POST","$OWNER_AG_ROOT/jobs",session,request))
 internal suspend fun OwnerTestApi.agDetail(session:OwnerTestSession,id:String)=ownerAgJob(call("GET",ownerAgJobPath(id),session)).also{require(it.id==id)}
 internal suspend fun OwnerTestApi.agCancel(session:OwnerTestSession,id:String)=ownerAgJob(call("POST",ownerAgJobPath(id)+"/cancel",session,JSONObject())).also{require(it.id==id)}
+/** The agent answers in Markdown with sandbox paths; the phone shows plain text only. */
+internal fun ownerAgPlain(raw:String):String{
+    val link=Regex("\\[([^\\]\\n]+)]\\([^)\\s]*\\s*\\)")
+    val lines=raw.replace("\r","").replace(link){it.groupValues[1]}.lines()
+        .filterNot{it.trim().startsWith("```")||it.trim().matches(Regex("[-*_=| :]{3,}"))}
+        .map{line->
+            line.replace(Regex("^\\s*#{1,6}\\s+"),"").replace(Regex("^\\s*>\\s?"),"").replace(Regex("^\\s*[-*+]\\s+"),"• ")
+                .replace("**","").replace("__","").replace("`","")
+                .replace(Regex("(?:file://)?/workspace/(?:cikti/)?"),"").trim()
+        }
+    return lines.joinToString("\n").replace(Regex("\n{3,}"),"\n\n").trim()
+}
+/** First sentences or lines of a long result; null when all of it is short enough to show at once. */
+internal fun ownerAgPreview(plain:String,limit:Int=260):String?{
+    if(plain.length<=limit+60)return null
+    val head=plain.take(limit);val cut=maxOf(head.lastIndexOf('\n'),head.lastIndexOf(". ")+1)
+    return head.take(if(cut>=limit/3)cut else head.lastIndexOf(' ').takeIf{it>0}?:limit).trim()+"…"
+}
+internal val OwnerAgJob.open get()=state in AG_OPEN
+internal val OwnerAgJob.polled get()=state in AG_POLLED
+/** One line on the chat screen: running, or finished and not opened yet. */
+internal fun ownerAgStrip(job:OwnerAgJob?,seenId:String?):String?=job?.takeIf{it.open||it.id!=seenId}?.let{"Antigravity: "+agState(it)}
 private fun agState(j:OwnerAgJob)=when(j.state){
     "starting"->"Başlıyor"
     "unknown_start"->"Başladığı doğrulanamadı; kendiliğinden tekrar gönderilmedi"
@@ -123,7 +146,7 @@ private fun openAntigravityApp(context:Context,text:String){
 }
 
 @Composable
-internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,onDismiss:()->Unit,onAuthError:()->Unit){
+internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,onDismiss:()->Unit,onSeen:(String)->Unit={},onAuthError:()->Unit){
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     var status by remember{mutableStateOf<OwnerAgStatus?>(null)}
@@ -136,6 +159,7 @@ internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,on
     var error by remember{mutableStateOf<String?>(null)}
     var refresh by remember{mutableIntStateOf(0)}
     var pending by remember{mutableStateOf<Pair<List<String?>,String>?>(null)}
+    var expanded by remember{mutableStateOf(emptySet<String>())}
     val repo=if(repoText.isBlank())null else ownerAgRepo(repoText)
     val repoOk=repoText.isBlank()||repo!=null
     val ready=status?.available==true
@@ -152,6 +176,31 @@ internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,on
             }
         }catch(e:CancellationException){throw e}catch(e:Exception){failed(e)}
     }
+    val jobCard:@Composable (OwnerAgJob)->Unit={j->
+        Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(j.polled)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                Text(agState(j),style=MaterialTheme.typography.titleSmall,color=if(j.state=="failed")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+            if(j.title.isNotBlank())Text(j.title+(j.repo?.let{" · $it"}?:""),style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(j.polled)Text("Birkaç dakika sürebilir. Bu ekranı kapatabilirsin, iş sürer.",style=MaterialTheme.typography.bodySmall)
+            if(j.state !in setOf("completed","cancelled"))ownerAgErrorText(j.error)?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            if(j.state in setOf("completed","incomplete"))Button(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={act{
+                val file=api.downloadAntigravityZip(context,session,j.id)
+                val saved=withContext(Dispatchers.IO){saveToDownloads(context,file)}
+                if(saved!=null)Toast.makeText(context,"İndirilenler/APEX: "+file.name,Toast.LENGTH_LONG).show() else error="Dosya telefona kaydedilemedi."
+            }}){Text("Dosyayı indir")}
+            val plain=remember(j.result){ownerAgPlain(j.result)}
+            if(plain.isNotBlank()){
+                val short=remember(plain){ownerAgPreview(plain)};val whole=short==null||j.id in expanded
+                SelectionContainer{Text(if(whole)plain else short.orEmpty())}
+                if(short!=null)TextButton(onClick={expanded=if(whole)expanded-j.id else expanded+j.id}){Text(if(whole)"Kısalt" else "Tamamını göster")}
+            }
+            if(j.open)OutlinedButton(enabled=!busy&&!j.cancelRequested,onClick={act{upsert(api.agCancel(session,j.id));refresh++}}){Text(if(j.cancelRequested)"Durduruluyor" else "Durdur")}
+            if(j.continuable)TextButton(enabled=!busy,onClick={following=j}){Text("Devam et")}
+        }}
+    }
+    LaunchedEffect(jobs){jobs.firstOrNull()?.takeIf{!it.open}?.let{onSeen(it.id)}}
     AlertDialog(
         modifier=Modifier.fillMaxWidth(.94f),properties=DialogProperties(usePlatformDefaultWidth=false),
         onDismissRequest={if(!busy)onDismiss()},title={Text("Google Antigravity")},
@@ -167,6 +216,8 @@ internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,on
                 for((label,url) in listOf("Anahtar al" to "https://aistudio.google.com/api-keys","Render'ı aç" to "https://dashboard.render.com/"))
                     OutlinedButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}}){Text(label)}
             }
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            jobs.firstOrNull()?.let{jobCard(it);Text("Yeni emir",style=MaterialTheme.typography.titleSmall)}
             following?.let{f->Row(verticalAlignment=Alignment.CenterVertically){Text("Devam: "+f.title,Modifier.weight(1f));TextButton(onClick={following=null}){Text("Vazgeç")}}}
             OutlinedTextField(value=prompt,onValueChange={prompt=it.take(OWNER_AG_MAX_PROMPT)},enabled=!busy,label={Text("Emir")},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=7)
             if(following==null)OutlinedTextField(value=repoText,onValueChange={repoText=it.take(200)},enabled=!busy,singleLine=true,isError=!repoOk,label={Text("GitHub deposu (isteğe bağlı)")},placeholder={Text("FatihKoc81/APEX")},supportingText={Text(if(repoOk)"Yalnız herkese açık depo. GitHub'a yazmaz, dosyayı ZIP verir." else "sahip/depo biçiminde yaz.")},modifier=Modifier.fillMaxWidth())
@@ -183,27 +234,8 @@ internal fun OwnerAntigravityDialog(api:OwnerTestApi,session:OwnerTestSession,on
                     refresh++}
             },enabled=!busy&&ready&&(status?.remainingToday?:0)>0&&prompt.isNotBlank()&&consent&&(repoOk||following!=null)&&jobs.none{it.state in AG_OPEN},modifier=Modifier.fillMaxWidth()){Text(if(following!=null)"Devam ettir" else "Antigravity'ye yaptır")}
             OutlinedButton(onClick={openAntigravityApp(context,ownerAgHandoff(prompt,following?.repo?:repo))},modifier=Modifier.fillMaxWidth()){Text(if(prompt.isBlank())"Antigravity uygulamasını aç" else "Emri kopyala, uygulamada aç")}
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             TextButton(onClick={error=null;refresh++},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Yenile")}
-            jobs.forEach{j->
-                HorizontalDivider()
-                if(j.title.isNotBlank())Text(j.title,style=MaterialTheme.typography.titleSmall)
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    if(j.state in AG_POLLED)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-                    Text(listOfNotNull(agState(j),j.repo,j.tokens?.let{"$it token"}).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
-                }
-                if(j.state !in setOf("completed","cancelled"))ownerAgErrorText(j.error)?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-                if(j.result.isNotBlank())SelectionContainer{Text(j.result)}
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    if(j.state in AG_OPEN)OutlinedButton(enabled=!busy&&!j.cancelRequested,onClick={act{upsert(api.agCancel(session,j.id));refresh++}}){Text(if(j.cancelRequested)"Durduruluyor" else "Durdur")}
-                    if(j.state in setOf("completed","incomplete"))OutlinedButton(enabled=!busy,onClick={act{
-                        val file=api.downloadAntigravityZip(context,session,j.id)
-                        val saved=withContext(Dispatchers.IO){saveToDownloads(context,file)}
-                        if(saved!=null)Toast.makeText(context,"İndirilenler/APEX: "+file.name,Toast.LENGTH_LONG).show() else error="Dosya telefona kaydedilemedi."
-                    }}){Text("Dosyayı indir")}
-                    if(j.continuable)TextButton(enabled=!busy,onClick={following=j}){Text("Devam et")}
-                }
-            }
+            if(jobs.size>1){HorizontalDivider();Text("Önceki işler",style=MaterialTheme.typography.titleSmall);jobs.drop(1).forEach{jobCard(it)}}
         }},
         confirmButton={TextButton(enabled=!busy,onClick=onDismiss){Text("Kapat")}}
     )

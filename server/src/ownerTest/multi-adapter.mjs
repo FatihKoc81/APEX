@@ -44,9 +44,13 @@ const FREE_MODELS=new Set(['meta/muse-ember-1.1:free','openrouter/free']);
 const FREE_CATALOG_URL='https://openrouter.ai/api/v1/models';
 const zero=v=>(typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))&&Number(v)===0;
 function freePricing(model){const p=model?.pricing;return p&&typeof p==='object'&&!Array.isArray(p)&&zero(p.prompt)&&zero(p.completion)&&Object.values(p).every(zero);}
+// Free chat backup on Google's own API (free tier for input and output, verified 2026-12-24:
+// https://aistudio.google.com/docs/pricing). Used only with the key the owner's gate holds as verified Free tier.
+const GEMINI_CHAT_URL='https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+export const GEMINI_FREE_MODELS=['gemini-3.8-flash','gemini-3.5-flash-lite'];
 const safeModel=s=>typeof s==='string'&&/^[A-Za-z0-9._:/-]{1,150}$/.test(s);
 const retryFreeCodes=new Set(['provider_model_unavailable','provider_upstream','provider_empty_response','provider_network','provider_request_rejected','provider_response_invalid','provider_response_quality','provider_rate_limit','provider_price_unknown']);
-export function createOwnerMultiAdapter({providerConfigs,fetchImpl=fetch,diagnostic=({provider,route,code,status})=>console.warn('[owner-test/multi-provider]',{provider,route,code,status})}){
+export function createOwnerMultiAdapter({providerConfigs,freeGeminiKey=()=>'',fetchImpl=fetch,diagnostic=({provider,route,code,status})=>console.warn('[owner-test/multi-provider]',{provider,route,code,status})}){
  const get=p=>{const c=providerConfigs().find(c=>c.id===p&&c.configured);if(!c)return undefined;return [c,...(c.alternates??[]).map(a=>({...c,...a}))].find(rate);};
  let catalogCache=null,catalogAt=0,catalogPending=null;
  async function freeCatalog(){
@@ -81,9 +85,10 @@ export function createOwnerMultiAdapter({providerConfigs,fetchImpl=fetch,diagnos
    // Simple free chat needs no advanced provider parameters; relaxing require_parameters permits free endpoints.
    const body={model,messages,max_tokens:limit,stream:false,...(openRouter?{usage:{include:true},provider:{...(free&&ctx.role==='chat'?{}:{require_parameters:true}),max_price:{prompt:r[0],completion:r[1],request:0,image:0}}}:{})};
    let res,data;
-   try{res=await fetchImpl(c.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(free&&ctx.role==='chat'?20000:90000),headers:{'content-type':'application/json',Authorization:'Bearer '+c.key},body:JSON.stringify(body)});}catch{throw error(p,route,'provider_network',null,free?0:undefined);}
+   try{res=await fetchImpl(c.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(free&&ctx.role==='chat'?(route==='free-router'?35000:20000):90000),headers:{'content-type':'application/json',Authorization:'Bearer '+c.key},body:JSON.stringify(body)});}catch{throw error(p,route,'provider_network',null,free?0:undefined);}
    if(!res.ok)throw error(p,route,statusCode(res.status),res.status,free?0:undefined);
-   try{data=await res.json();}catch{throw error(p,route,'provider_response_invalid',res.status,free?0:undefined);}
+   // A slow free model times out while its body is read: that is a network failure, not a malformed answer.
+   try{data=await res.json();}catch(e){throw error(p,route,['TimeoutError','AbortError'].includes(e?.name)?'provider_network':'provider_response_invalid',res.status,free?0:undefined);}
    // The request is zero-priced by catalog, exact model ID and max_price; detect any contradictory cost and stop.
    const reported=data?.usage?.cost;if(free&&reported!==undefined&&reported!==null){if(!['number','string'].includes(typeof reported)||String(reported).trim()===''||!Number.isFinite(Number(reported))||Number(reported)<0)throw error(p,route,'provider_response_invalid',res.status,0);if(Number(reported)>0)throw error(p,route,'provider_price_mismatch',res.status,Math.ceil(Number(reported)*1000000));}
    if(data?.error){const code=Number(data.error.code);throw error(p,route,Number.isInteger(code)&&code>=400&&code<=599?statusCode(code):'provider_response_invalid',Number.isInteger(code)?code:res.status,free?0:undefined);}
@@ -97,9 +102,24 @@ export function createOwnerMultiAdapter({providerConfigs,fetchImpl=fetch,diagnos
    if(ctx.role==='chat'&&knownBadTurkishReply(text,ctx.prompt))throw error(p,route,'provider_response_quality',res.status,cost?.cost);
    return {text,data:parse(text),cost:cost?.cost,estimated:cost?.estimated??true,model:safeModel(actual)?actual:model,...(route==='free-router'?{fallback:true,provider:'openrouter_free'}:{})};
   }
+  async function geminiAttempt(model,key){
+   const route='gemini-free';let res,data;
+   // Thinking counts toward max_tokens, so the answer limit gets headroom. No tools, no stored conversation.
+   try{res=await fetchImpl(GEMINI_CHAT_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'content-type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model,messages,max_tokens:limit+3072,reasoning_effort:'low',stream:false})});}catch{throw error(p,route,'provider_network',null,0);}
+   if(!res.ok)throw error(p,route,statusCode(res.status),res.status,0);
+   try{data=await res.json();}catch(e){throw error(p,route,['TimeoutError','AbortError'].includes(e?.name)?'provider_network':'provider_response_invalid',res.status,0);}
+   const message=data?.choices?.[0]?.message;if(Array.isArray(message?.tool_calls)&&message.tool_calls.length)throw error(p,route,'provider_response_invalid',res.status,0);
+   const text=typeof message?.content==='string'?message.content.trim():'';
+   if(!text||secret.test(text))throw error(p,route,'provider_empty_response',res.status,0);
+   if(knownBadTurkishReply(text,ctx.prompt))throw error(p,route,'provider_response_quality',res.status,0);
+   return {text,data:parse(text),cost:0,estimated:false,model,fallback:true,provider:'gemini_free'};
+  }
   try{return await attempt(c.model,'configured');}
   catch(err){
-   if(p==='muse_ember'&&c.model==='meta/muse-ember-1.1:free'&&free&&ctx.role==='chat'&&options.automatic===true&&retryFreeCodes.has(err?.code))return attempt('openrouter/free','free-router');
+   if(p==='muse_ember'&&c.model==='meta/muse-ember-1.1:free'&&free&&ctx.role==='chat'&&options.automatic===true&&retryFreeCodes.has(err?.code)){
+    const key=freeGeminiKey();if(key)for(const model of GEMINI_FREE_MODELS){try{return await geminiAttempt(model,key);}catch{/* next free route; the reason is already in the diagnostic */}}
+    return attempt('openrouter/free','free-router');
+   }
    throw err;
   }
  }};

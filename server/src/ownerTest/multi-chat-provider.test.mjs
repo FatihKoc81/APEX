@@ -3,8 +3,8 @@ const muse='meta/muse-ember-1.1:free',router='openrouter/free',actual='fixture/f
 const providerConfigs=()=>[{id:'openai',model:'gpt-4.1-mini',baseUrl:'https://api.openai.com/v1',configured:true,kind:'openai',key:'synthetic-openai-key'},{id:'muse_ember',model:muse,baseUrl:'https://openrouter.ai/api/v1',configured:true,kind:'openai',key:'synthetic-router-key'}];
 const row=(id,pricing={prompt:'0',completion:'0',request:'0',image:'0'})=>({id,pricing});
 const success=(model,text='Merhaba, seni duyuyorum.')=>({model,choices:[{message:{content:text}}],usage:{cost:0}});
-function fixture({catalog=[row(muse),row(router),row(actual)],answer=model=>model===muse?{status:404}:{status:200,data:success(actual)}}={}){
- const calls=[],logs=[];const adapter=createOwnerMultiAdapter({providerConfigs,diagnostic:v=>logs.push(v),fetchImpl:async(url,init)=>{
+function fixture({freeGeminiKey,catalog=[row(muse),row(router),row(actual)],answer=model=>model===muse?{status:404}:{status:200,data:success(actual)}}={}){
+ const calls=[],logs=[];const adapter=createOwnerMultiAdapter({providerConfigs,...(freeGeminiKey?{freeGeminiKey}:{}),diagnostic:v=>logs.push(v),fetchImpl:async(url,init)=>{
   if(init.method==='GET'){calls.push({kind:'catalog',url,auth:!!init.headers.Authorization});return new Response(JSON.stringify({data:catalog}),{status:200,headers:{'content-type':'application/json'}});}
   const body=JSON.parse(init.body);calls.push({kind:'chat',url,model:body.model,provider:body.provider,tools:body.tools,plugins:body.plugins,models:body.models,messages:body.messages});const result=answer(body.model,body);return new Response(JSON.stringify(result.data??{error:{code:result.status}}),{status:result.status,headers:{'content-type':'application/json'}});
  }});let rows={},q=Promise.resolve();const db={get:async p=>rows[p]??null,transaction:fn=>{const next=q.then(()=>fn({get:async p=>rows[p]??null,set:(p,v)=>{rows[p]=JSON.parse(JSON.stringify(v));}}));q=next.catch(()=>{});return next;}};
@@ -69,4 +69,28 @@ test('correct discussion of a quoted misspelling is not hidden; secret checks ke
   const denied=await ingress(f,'blocked_credentials',{text:'Bu anahtarın anlamı nedir? sk-'+ 'x'.repeat(24)});assert.equal(denied.status,400);assert.equal(denied.body.error,'input_too_large_or_secret');
   assert.equal(f.calls.filter(x=>x.kind==='chat').length,before);
  }finally{f.engine.close();}
+});
+const geminiKey='G'.repeat(35)+'v-pA',geminiUrl='https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+const question='mavi ve kırmızı birleşirse hangi renk ortaya çıkar';
+test('Muse gone from the free catalog: verified free Gemini answers the exact reported question, no paid call and no task',async()=>{
+ const f=fixture({freeGeminiKey:()=>geminiKey,catalog:[row(router),row(actual)],answer:()=>({status:200,data:success('gemini-3.8-flash','Mor renk ortaya çıkar.')})});try{
+  const r=await ingress(f,'gemini_free_01',{text:question});assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.kind,'chat');assert.equal(r.body.text,'Mor renk ortaya çıkar.');assert.equal(r.body.provider,'gemini_free');assert.equal(r.body.fallback,true);
+  const chats=f.calls.filter(x=>x.kind==='chat');assert.deepEqual(chats.map(x=>[x.url,x.model]),[[geminiUrl,'gemini-3.8-flash']]);assert.equal(chats[0].tools,undefined);assert.equal(chats[0].messages[0].role,'system');
+  assert.equal((await f.engine.settings()).dailySpentUsd,0);assert.equal((await f.engine.list()).tasks.length,0);assert.ok(!JSON.stringify(f.logs).includes(geminiKey));
+ }finally{f.engine.close();}
+});
+test('busy Gemini tries the lighter free model, then the free router; each step bounded to one call',async()=>{
+ const f=fixture({freeGeminiKey:()=>geminiKey,answer:model=>model===router?{status:200,data:success(actual)}:{status:model===muse?404:503}});try{
+  const r=await ingress(f,'gemini_free_02');assert.equal(r.status,200);assert.equal(r.body.provider,'openrouter_free');
+  assert.deepEqual(f.calls.filter(x=>x.kind==='chat').map(x=>x.model),[muse,'gemini-3.8-flash','gemini-3.5-flash-lite',router]);
+ }finally{f.engine.close();}
+});
+test('Gemini never replaces an explicitly chosen model and is skipped without a verified free key',async()=>{
+ const f=fixture({freeGeminiKey:()=>geminiKey});try{assert.equal((await ingress(f,'gemini_free_03',{provider:'muse_ember'})).status,503);assert.ok(f.calls.every(x=>!x.url.includes('googleapis')));}finally{f.engine.close();}
+ const g=fixture({freeGeminiKey:()=>''});try{assert.equal((await ingress(g,'gemini_free_04')).body.provider,'openrouter_free');assert.ok(g.calls.every(x=>!x.url.includes('googleapis')));}finally{g.engine.close();}
+});
+test('time running out while a slow free answer is read is a connection problem, not a malformed answer',async()=>{
+ const logs=[],adapter=createOwnerMultiAdapter({providerConfigs,diagnostic:v=>logs.push(v),fetchImpl:async(url,init)=>init.method==='GET'?Response.json({data:[row(router)]}):{ok:true,status:200,json:async()=>{throw new DOMException('late','TimeoutError');}}});
+ await assert.rejects(adapter.call('muse_ember',{role:'chat',prompt:'Selam',history:[]},100,{automatic:true}),{code:'provider_network'});
+ assert.deepEqual(logs.map(x=>x.code),['provider_price_unknown','provider_network']);
 });

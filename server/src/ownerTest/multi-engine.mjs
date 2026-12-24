@@ -24,6 +24,9 @@ const politeCommand=/(?<![\p{L}\p{N}_])(?:yapar|yapabilir|yazar|yazabilir|düzel
 const greetingPrefix=/^(?:n['’]?aber|ne\s+haber|ne\s+var\s+ne\s+yok|n['’]?ap[ıi]yorsun|ne\s+yap[ıi]yorsun|nas[ıi]ls[ıi]n(?:[ıi]z)?|nas[ıi]l\s+gidiyor|selam(?:lar)?|merhaba(?:lar)?|günayd[ıi]n|iyi\s+(?:geceler|akşamlar|günler|sabahlar)|hoş\s+geldin|teşekkür(?:ler|\s+ederim)?|sağ\s*ol(?:un)?|saol|hey|alo|görüşürüz|hoş[çc]a\s+kal)(?![\p{L}\p{N}_])/iu;
 const casual=/^(?:iyiyim|çok iyiyim|iyi(?:dir)?|fena değil|idare eder|kötüyüm|yorgunum|mutluyum|üzgünüm|açım|susadım|harika|süper|mükemmel|güzel|aynen|evet|hayır|rica ederim|bir şey değil|olur öyle|çok şükür|neyse|görüşürüz|sonra görüşürüz)(?:[\s.!?,;:…\p{Extended_Pictographic}])*$/iu;
 const followup=/^(?:yap|devam et|başla|tamam|olur|uygula|düzelt|bitir)[.! ]*$/u;
+// "çıkar" is also "comes out", "yaz" summer, "kur" exchange rate, "aç" hungry: inside a question they are not orders.
+const question=/(?<![\p{L}\p{N}_])(?:hangi(?:si|leri)?|ne|neyi|neye|neler|neden|niye|niçin|nasıl|kaç|kim(?:in|e|i)?|nere(?:de|den|ye|si)|m[ıiuü])(?![\p{L}\p{N}_])/u;
+const ambiguousVerb=/(?<![\p{L}\p{N}_])(?:çıkar|(?:yaz|kur|aç)(?=\s+\p{L}))(?![\p{L}\p{N}_])/gu;
 export function classifyMessage(text,history=[],legacy){
  const t=normalize(str(text,MAX_PROMPT)).replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
@@ -41,6 +44,7 @@ export function classifyMessage(text,history=[],legacy){
  if(casual.test(t)&&!actionable&&!unsafe.test(t))return {kind:'chat'};
  // Questions about concepts/status are conversations, not tools, unless explicitly requesting work.
  if(/^(?:nedir|ne demek|nasıl çalışır|ne zaman|ne durumda|kaç|kim|neden|niçin|hangi|nerede|nasıl|sence|acaba)(?![\p{L}\p{N}_])/u.test(t)&&!/(?:benim için|şu işi|bunu yap|kontrol et|düzelt|ekle)/u.test(t)&&!politeCommand.test(t))return {kind:'chat'};
+ if(question.test(t)&&command.test(t)&&!command.test(t.replace(ambiguousVerb,' '))&&!project.test(t)&&!unsafe.test(t)&&!politeCommand.test(t))return {kind:'chat'};
  if(unsafe.test(t)||politeCommand.test(t)||command.test(t)&&(project.test(t)||!t.endsWith('?'))||legacy?.(text)===true&&!t.endsWith('?'))return {kind:'command',prompt:text};
  if(t.endsWith('?')||/(?<![\p{L}\p{N}_])(?:mı|mi|mu|mü|misin|mısın|musun|müsün)(?![\p{L}\p{N}_])/u.test(t))return {kind:'chat'};
  if(t.length>12&&!actionable)return {kind:'chat'};
@@ -265,7 +269,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        catch(second){if(Number.isSafeInteger(second?.cost)&&second.cost>0)actualCost+=second.cost;throw second;}
      }else throw err;
    }
-   return {status:200,body:{kind:'chat',text:result.text,provider:result.provider==='openrouter_free'?'openrouter_free':provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{})}};
+   return {status:200,body:{kind:'chat',text:result.text,provider:['openrouter_free','gemini_free'].includes(result.provider)?result.provider:provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{})}};
  }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';if(code==='provider_response_quality')return {status:200,body:{kind:'chat',provider:'apex_local',text:'Yanıtı düzgün oluşturamadım. Tekrar dener misin?'}};return {status:errorStatus[code]??502,body:{error:code}};}
  finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
 

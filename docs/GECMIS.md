@@ -1042,3 +1042,10 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   `verify/owner-antigravity-connector` dalında başlanan taslağın üstüne yapıldı: 12.000 token/günde 2 iş/24 saatlik elle doğrulama yerine
   250.000 token/günde 10 iş ve ücretsizliği doğrulanmış mevcut anahtar; herkese açık depo, devam ettirme, ZIP indirme, telefondaki
   Antigravity'ye emir kopyalama. Sahte yanıtlı testler; canlı Google isteği ve gerçek telefon denenmedi.
+- 2026-12-24 akşam (sahip: "Ee" + sohbet hata ekranları; "Veri kontrollerine FK'nın içindeki ayarlara koy. Gravity'yi veri kontrollerinin
+  olduğu yere koy."): Otomatik sohbet susmuştu; neden güncelleme değil: Muse Ember OpenRouter ücretsiz listesinden çıkmış, `openrouter/free`
+  yanıtı 20 saniyede bitirememiş (aynı hata eski sürümde 16:50'de de var). Artık Muse → ücretsiz Gemini (`gemini-3.8-flash`,
+  `gemini-3.5-flash-lite`; yalnız ücretsizliği doğrulanmış Live anahtarı, ücret 0) → OpenRouter ücretsiz (35 sn). Elle seçilen model değişmez.
+  "Hangi renk ortaya çıkar" gibi sorular artık görev sayılmaz. Antigravity: son iş en üstte, düz ve kısa metin, "Dosyayı indir" sonucun
+  üstünde, sohbet ekranında durum satırı; sunucu günlüğüne yalnız durum/hata/token yazılır. Çekmecede Veri kontrolleri'nin yerinde
+  Antigravity var; Veri kontrolleri FK → Ayarlar'da. Sahte yanıtlı testler; telefonda denenmedi.

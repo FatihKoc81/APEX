@@ -33,4 +33,21 @@ class OwnerAntigravityContractTest {
         assertTrue(ownerAgErrorText("antigravity_quota")!!.contains("Ücretli kullanıma geçilmedi"))
         assertTrue(ownerAgErrorText("something_new")!!.isNotBlank())
     }
+    @Test fun resultIsPlainShortTextWithoutMarkdownOrSandboxPaths(){
+        val raw="### Ne Yapıldı?\n- **[index.html](file:///workspace/index.html)** oluşturuldu:\n  - **Kaleci:** `sağa` sola gider.\n\n\n\n### Dosyalar\n- `/workspace/cikti/sonuc.zip`\n```\nkod\n```"
+        val plain=ownerAgPlain(raw)
+        assertEquals("Ne Yapıldı?\n• index.html oluşturuldu:\n• Kaleci: sağa sola gider.\n\nDosyalar\n• sonuc.zip\nkod",plain)
+        assertNull(ownerAgPreview(plain))
+        val long="Oyun hazır. "+"Uzun açıklama sürüyor. ".repeat(60)
+        val short=ownerAgPreview(long)!!
+        assertTrue(short.length<=262&&short.startsWith("Oyun hazır.")&&short.endsWith("…"))
+        assertEquals("5 * 3 = 15",ownerAgPlain("5 * 3 = 15"))
+    }
+    @Test fun chatScreenShowsRunningAndUnseenJobsOnly(){
+        fun job(state:String)=OwnerAgJob("ag_"+"a".repeat(32),state,"",null,"",null,false,false,null)
+        assertEquals("Antigravity: Çalışıyor",ownerAgStrip(job("in_progress"),job("in_progress").id))
+        assertEquals("Antigravity: Tamamlandı",ownerAgStrip(job("completed"),null))
+        assertNull(ownerAgStrip(job("completed"),job("completed").id))
+        assertNull(ownerAgStrip(null,null))
+    }
 }

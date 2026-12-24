@@ -17,7 +17,7 @@ import {createResidentAdapter} from './resident-adapter.mjs';
 import {hkdfSync} from 'node:crypto';
 import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
 import {mountSocialStudio} from './social/mount.mjs';
-import {createOwnerAntigravity,mountOwnerAntigravity} from './antigravity.mjs';
+import {createOwnerAntigravity,verifiedFreeGeminiKey,mountOwnerAntigravity} from './antigravity.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env,multiDeps={}){
  if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
@@ -81,7 +81,7 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  const antigravity=createOwnerAntigravity({storage:createEncryptedMultiStore({db,key,ownerSub}),env});
  mountOwnerAntigravity({router:r,parser,ownerStore:store,agent:antigravity});antigravity.startMonitor();
  if(env.APEX_OWNER_MULTI_ENABLED==='true'&&multiDeps.repoAdapter){
-   const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
+   const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs,freeGeminiKey:()=>verifiedFreeGeminiKey(env)}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
    engine.start();
    // Owner gateway precedes the general HTTP logger. Report only static ingress error codes/status,
    // never requestId, user text, history, tokens, account IDs, raw upstream bodies or exception messages.

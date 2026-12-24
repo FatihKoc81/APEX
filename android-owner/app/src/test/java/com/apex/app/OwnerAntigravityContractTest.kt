@@ -81,7 +81,7 @@ class OwnerAntigravityContractTest {
         assertNotNull(OwnerAgFiles.notOwn(at+60_000,"aa",j,known)) // the penalty game must never be saved as another job's result
         assertNotNull(OwnerAgFiles.notOwn(at-3_600_000,"bb",j,known))
         assertNull(OwnerAgFiles.notOwn(at+60_000,"aa",saved.copy(createdAt=at),known))
-        val zip=java.io.File.createTempFile("ag",".zip");val stamp=java.time.LocalDateTime.of(2026,12,24,19,42,0)
+        val zip=java.io.File.createTempFile("agzip",".zip");val stamp=java.time.LocalDateTime.of(2026,12,24,19,42,0)
         java.util.zip.ZipOutputStream(zip.outputStream()).use{z->z.putNextEntry(java.util.zip.ZipEntry("index.html").apply{timeLocal=stamp});z.write(1);z.closeEntry()}
         assertEquals(stamp.toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),OwnerAgFiles.newestEntry(zip));zip.delete()
     }

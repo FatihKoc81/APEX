@@ -1,0 +1,98 @@
+name: APEX Test 623 exact owner release build (unsigned)
+on:
+  push:
+    branches: [candidate/apex-test-623-exact-build]
+    paths: ['.github/workflows/apex-owner-623-release-build.yml']
+permissions:
+  contents: read
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/candidate/apex-test-623-exact-build' && github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cca12f9aa9707b298483b55d25d0aa40164eb481
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure approved owner origin; optional pinned marker until enrollment
+        env:
+          OWNER_ORIGIN: https://apex-oknl.onrender.com
+          OWNER_MARKER: 0c23302c6514dd7d026ee7acb627f2677ff3786881300145088f7d73b5613d65
+        run: |
+          set +x
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = cca12f9aa9707b298483b55d25d0aa40164eb481
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          origin=os.environ.get('OWNER_ORIGIN','').rstrip('/');marker=os.environ.get('OWNER_MARKER','')
+          assert origin=='https://apex-oknl.onrender.com', 'Approved owner origin missing or incorrect'
+          assert not marker or re.fullmatch('[0-9a-f]{64}',marker), 'Verified routing marker invalid'
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text()
+          for old,new in [('const val ORIGIN = ""','const val ORIGIN = "'+origin+'"'),('const val HOST = ""','const val HOST = "apex-oknl.onrender.com"'),('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "'+marker+'"')]:
+              assert s.count(old)==1;s=s.replace(old,new)
+          p.write_text(s)
+          p=Path('android-owner/app/src/main/AndroidManifest.xml');s=p.read_text();old='android:label="APEX"';assert s.count(old)==1;s=s.replace(old,'android:label="APEX Test"');assert 'android.permission.REQUEST_INSTALL_PACKAGES' not in s;s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');assert 'android.permission.REQUEST_INSTALL_PACKAGES' in s;p.write_text(s)
+          p=Path('android-owner/app/build.gradle.kts');assert p.read_text().count('applicationId = "com.fatihkoc.apexassistant.test"')==1
+          PYTHON
+      - name: Fetch exact pinned runtime and licensed offline models
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"; mkdir -p "$p"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
+          echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
+          echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
+          echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Build exact Test package and source tests
+        working-directory: android-owner
+        env:
+          APEX_OWNER_TEST_VERSION_CODE: '623'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          "$SDK/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/APEX-Test-623-unsigned.apk"
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='623'" "$RUNNER_TEMP/badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/badging.txt"
+          unzip -l "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" | grep -F "lib/arm64-v8a/libsherpa-onnx-jni.so"
+          unzip -l "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" | grep -F "lib/armeabi-v7a/libsherpa-onnx-jni.so"
+          size=$(stat -c %s "$RUNNER_TEMP/APEX-Test-623-unsigned.apk"); echo "CONFIGURED_OWNER_APK_BYTES=$size"; test "$size" -le 180000000
+          sha256sum "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-623-unsigned.sha256"
+      - name: Record pinned source (no branch writes)
+        id: commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = cca12f9aa9707b298483b55d25d0aa40164eb481
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-623-unsigned
+          path: |
+            ${{ runner.temp }}/APEX-Test-623-unsigned.apk
+            ${{ runner.temp }}/APEX-Test-623-unsigned.sha256
+            android-owner/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7

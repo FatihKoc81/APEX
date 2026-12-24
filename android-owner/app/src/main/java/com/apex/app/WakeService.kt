@@ -63,8 +63,11 @@ class WakeService : Service() {
         guide = WakeScreenGuide(this, { reviewMode }) { ready() && !voiceActive }
     }
 
+    private fun allowed() = if (reviewMode) reviewToken != null && ReviewVoiceScope.wakeSession()?.token == reviewToken
+        else OwnerWakeScope.current() != null && OwnerWakeScope.wanted(this)
+
     private fun ready() = running && canUseHeyApex(
-        enabled = if (reviewMode) reviewToken != null && ReviewVoiceScope.wakeSession()?.token == reviewToken else getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false),
+        enabled = allowed(),
         screenOn = !screenOff && getSystemService(PowerManager::class.java).isInteractive,
         locked = getSystemService(KeyguardManager::class.java).let { it.isKeyguardLocked || it.isDeviceLocked },
         covered = covered,
@@ -76,7 +79,7 @@ class WakeService : Service() {
         when (intent?.action) {
             ACTION_STOP, ACTION_STOP_REVIEW -> {
                 if (reviewMode) { ReviewVoiceScope.disableWake(reviewToken); ScreenShare.stop(this) }
-                else if (intent?.action == ACTION_STOP) getSharedPreferences("apex_device_auth", MODE_PRIVATE).edit().putBoolean("hey_apex", false).apply()
+                else if (intent?.action == ACTION_STOP) OwnerWakeScope.want(this, false)
                 stopEverything()
                 getSystemService(NotificationManager::class.java).cancel(NOTE)
                 stopSelf(); return START_NOT_STICKY
@@ -92,7 +95,7 @@ class WakeService : Service() {
                 reviewToken = candidate.token
             }
         }
-        if (if (reviewMode) reviewToken == null || ReviewVoiceScope.wakeSession()?.token != reviewToken else !getSharedPreferences("apex_device_auth", MODE_PRIVATE).getBoolean("hey_apex", false)) {
+        if (!allowed()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -115,7 +118,7 @@ class WakeService : Service() {
                 sm.registerListener(l, sensor, SensorManager.SENSOR_DELAY_NORMAL)
             }
         }
-        return if (reviewMode) START_NOT_STICKY else START_STICKY
+        return START_NOT_STICKY // A restart from the background may not open the microphone; the app turns it on again.
     }
 
     override fun onDestroy() {
@@ -136,7 +139,7 @@ class WakeService : Service() {
     }
 
     private fun loop() {
-        val model = try { loadModel() } catch (_: InterruptedException) { return } catch (e: Exception) {
+        val model = try { loadModel() } catch (_: InterruptedException) { return } catch (e: Throwable) {
             if (alive()) {
                 android.util.Log.w("ApexWakeService", "Bundled wake model could not be initialized", e)
                 publish("error", "Ses modeli açılamadı. Hey APEX’e dokunarak tekrar deneyin.")
@@ -161,7 +164,7 @@ class WakeService : Service() {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val buf = ByteArray(maxOf(min, 4096))
         while (running) {
-            if (reviewMode && (reviewToken == null || ReviewVoiceScope.wakeSession()?.token != reviewToken)) { stopSelf(); return }
+            if (!allowed()) { stopSelf(); return }
             if (!ready()) {
                 publish("screen_paused", "Hey APEX beklemede. Ekran kapalı, kilitli veya örtülü.")
                 if (!waitFor(250)) return
@@ -309,7 +312,11 @@ class WakeService : Service() {
         /** off / preparing / ready / listening / screen_paused / paused / woke / error */
         val state = MutableStateFlow("off")
 
-        fun start(context: Context) { paused = false; context.startForegroundService(Intent(context, WakeService::class.java)) }
+        internal fun startOwner(context: Context): Boolean {
+            if (OwnerWakeScope.current() == null) return false
+            paused = false
+            return runCatching { context.startForegroundService(Intent(context, WakeService::class.java)); true }.getOrDefault(false)
+        }
         internal fun startReview(context: Context, session: PlaySession): Boolean {
             if (!ReviewVoiceScope.enableWake(session)) return false
             paused = false

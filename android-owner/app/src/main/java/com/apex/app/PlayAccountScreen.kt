@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -224,7 +225,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 try{
                     withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity);current.deviceAlias?.let{OwnerDeviceProof.clear(it)}}
                     if(refused)OwnerTaskNotifications.suspendChecks(activity)
-                    ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+                    ReviewVoiceScope.clear();OwnerWakeScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
                     error=if(refused)"Kişisel APEX oturumu artık geçerli değil. Google ile yeniden giriş yap."else"Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."
                 }finally{busy=false}
             }
@@ -274,8 +275,8 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
     fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
 
-    fun closeOwnerSession(revoke:Boolean=true){val old=ownerSession?:return;ownerSession=null;ownerInitialConfig=null;ownerVerified=false;busy=true;error=if(revoke)null else "Kişisel oturum artık geçerli değil. Google ile yeniden giriş yap.";OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
-        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);if(revoke)OwnerWorkspaceStore.clear(activity)};if(revoke)ownerApi?.logout(old)else old.deviceAlias?.let{OwnerDeviceProof.clear(it)}}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
+    fun closeOwnerSession(revoke:Boolean=true){val old=ownerSession?:return;ownerSession=null;ownerInitialConfig=null;ownerVerified=false;busy=true;error=if(revoke)null else "Kişisel oturum artık geçerli değil. Google ile yeniden giriş yap.";OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear();OwnerWakeScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);if(revoke){OwnerWorkspaceStore.clear(activity);OwnerWakeScope.want(activity,false)}};if(revoke)ownerApi?.logout(old)else old.deviceAlias?.let{OwnerDeviceProof.clear(it)}}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
     }
     ApexTheme {
         val currentOwner=ownerSession
@@ -378,17 +379,6 @@ internal fun PlayDrawerIconRow(icon: ImageVector, title: String, enabled: Boolea
         Icon(icon, null, tint = if (enabled) TextMain else TextMuted, modifier = Modifier.size(25.dp))
         Spacer(Modifier.width(18.dp))
         Text(title, color = if (enabled) TextMain else TextMuted, fontSize = 18.sp)
-    }
-}
-
-/** Owner wake is not enabled in background; display a visual status without implying a live toggle. */
-@Composable
-private fun PlayOwnerWakeRow(onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).semantics { stateDescription = "Arka planda uyandırma kapalı" }.padding(horizontal=24.dp, vertical=10.dp), verticalAlignment=Alignment.CenterVertically) {
-        Icon(Icons.Default.RecordVoiceOver, null, tint=TextMain, modifier=Modifier.size(25.dp))
-        Spacer(Modifier.width(18.dp))
-        Text("Hey APEX", color=TextMain, fontSize=18.sp, modifier=Modifier.weight(1f))
-        Switch(checked=false, onCheckedChange=null, enabled=false)
     }
 }
 
@@ -530,7 +520,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     // A renewable owner session is usable: every server call renews it first.
     fun sessionActive()=session?.active()?:owner?.session?.let{it.usable()}==true
     val scope = rememberCoroutineScope()
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    // A new width gets a new, closed menu: the old offset would otherwise read as "open" after rotating the phone.
+    val drawer = key(LocalConfiguration.current.screenWidthDp) { rememberDrawerState(DrawerValue.Closed) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     var settings by remember { mutableStateOf(false) }
@@ -633,7 +624,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerCreative by remember{mutableStateOf(false)}
     var ownerSocial by remember{mutableStateOf(false)}
     var ownerMediaReady by remember(sessionKey){mutableStateOf(false)}
-    var ownerWakeInfo by remember{mutableStateOf(false)}
     val acceptsInput=if(owner!=null){if(chosen=="auto")providers.isEmpty()||providers.any{it.configured}else providers.any{it.id==chosen&&it.configured}}else active!=null
     fun closeDrawer() { scope.launch { drawer.close() } }
     fun openDrawer() { keyboard?.hide(); focus.clearFocus(force = true); scope.launch { drawer.open() } }
@@ -797,7 +787,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     if (query.isBlank()) {
                         if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
                         if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
-                        if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){PlayOwnerWakeRow{closeDrawer();ownerWakeInfo=true}}
+                        if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){OwnerWakeRow(activity)}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
                         if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
@@ -955,7 +945,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text
         }
     }
-    if(ownerWakeInfo)AlertDialog(onDismissRequest={ownerWakeInfo=false},title={Text("Hey APEX")},text={Text("Kişisel model oturumunda arka planda sesli uyandırma henüz bağlı değil. Android mikrofon diktesi kullanılabilir.")},confirmButton={TextButton(onClick={ownerWakeInfo=false;dictationConsent=true}){Text("Dikte et")}},dismissButton={TextButton(onClick={ownerWakeInfo=false}){Text("Kapat")}})
+    if(owner!=null)OwnerWakeKeeper(activity,owner.api,owner.session,realtimeOpen||voiceOpen||autoDictation)
     ownerPendingApproval?.let{pending->AlertDialog(
         onDismissRequest={ownerPendingApproval=null},title={Text("Ücretli model kullanımı")},
         text={Column{Text(pending.approvalText);Spacer(Modifier.height(8.dp));Text("Onay yalnız bu istek için geçerlidir.")}},

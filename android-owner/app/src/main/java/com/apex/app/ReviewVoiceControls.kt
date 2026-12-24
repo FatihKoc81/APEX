@@ -54,14 +54,8 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
             }
         }
     }
-    val label = when {
-        !requested || state == "off" || state == "error" -> "Hey APEX: kapalı"
-        state == "preparing" -> "Hey APEX: model hazırlanıyor %$progress"
-        state == "listening" -> "Hey APEX: dinliyor – kapat"
-        else -> "Hey APEX: açık – kapat"
-    }
-    PlayDrawerIconRow(Icons.Default.RecordVoiceOver, label, onClick = {
-        if (!ReviewVoiceScope.matches(session)) return@PlayDrawerIconRow
+    HeyApexRow(if (requested) heyApexLook(state) else HeyApexLook.OFF, progress) {
+        if (!ReviewVoiceScope.matches(session)) return@HeyApexRow
         if (requested && state != "off" && state != "error") {
             requested = false; ReviewVoiceScope.disableWake(session.token); ScreenShare.stop(activity)
             activity.stopService(android.content.Intent(activity, WakeService::class.java))
@@ -77,7 +71,7 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
                     }
                 }.show()
         }
-    })
+    }
     lastReport?.takeIf { ReviewVoiceScope.matches(session) }?.let { ticket ->
         PlayDrawerIconRow(Icons.Outlined.Flag, "Son sesli yanıtı bildir", enabled = !reporting, onClick = {
             AlertDialog.Builder(activity)

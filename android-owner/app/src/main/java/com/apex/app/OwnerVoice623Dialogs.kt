@@ -94,7 +94,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     },confirmButton={TextButton(onClick={cancel()}){Text("Kapat")}})
     if(removeConfirm)AlertDialog(onDismissRequest={removeConfirm=false},title={Text("Ses profilini sil?")},text={Text("Şifreli profil silinir; mikrofon yeniden normal çalışır.")},confirmButton={TextButton(onClick={removeConfirm=false;if(OwnerVoiceProfileStore623.remove(activity,session)){enrolled=false;usable=false;replacing=false;index=0;wipe();latestChanged()}else detail="Profil silinemedi; filtre açık kalır."}){Text("Sil")}},dismissButton={TextButton(onClick={removeConfirm=false}){Text("Vazgeç")}})
 }
-private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623,onCaptured:()->Unit={}):Pair<String?,String?> = withContext(Dispatchers.IO){
+internal suspend fun verifiedTurkish623(activity:android.content.Context,session:OwnerTestSession,capture:VoiceCapture623,onCaptured:()->Unit={}):Pair<String?,String?> = withContext(Dispatchers.IO){
     val profile=OwnerVoiceProfileStore623.load(activity,session)?:return@withContext null to "Ses profilini açamadım. Ayarlardan yeniden kaydet."
     val pcm=try{capture.capture()}catch(e:CancellationException){profile.zero();capture.close();throw e}catch(_:Throwable){profile.zero();capture.close();return@withContext null to "Mikrofon başlatılamadı. Mesaj gönderilmedi."}
     if(pcm==null){profile.zero();capture.close();return@withContext null to "Konuşma algılanmadı; mesaj gönderilmedi."}

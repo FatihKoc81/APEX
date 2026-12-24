@@ -141,11 +141,11 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         }finally{if(temp.exists())temp.delete()}
     }
     /** The zip an Antigravity job left in Google's sandbox, relayed by the owner server (max 20 MB). */
-    suspend fun downloadAntigravityZip(context:android.content.Context,session:OwnerTestSession,id:String):OutFile = withContext(Dispatchers.IO){
+    suspend fun downloadAntigravityZip(context:android.content.Context,session:OwnerTestSession,id:String,name:String):OutFile = withContext(Dispatchers.IO){
         ensureFresh(session);check(session.active())
         val url=checkNotNull(origin.resolve(ownerAgJobPath(id)+"/file"));require(url.host==origin.host&&url.isHttps&&url.port==origin.port)
         val dir=java.io.File(context.filesDir,"apex-files/antigravity").apply{mkdirs()}
-        val name="antigravity-"+java.text.SimpleDateFormat("yyyyMMdd-HHmmss",java.util.Locale.ROOT).format(java.util.Date())+".zip"
+        require(name.matches(Regex("[\\p{L}\\p{N}-]{1,60}\\.zip")))
         val temp=java.io.File.createTempFile("download-",".partial",dir)
         try{
             http.newCall(Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()).execute().use{response->

@@ -67,6 +67,9 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     var error by mutableStateOf<String?>(null)
     private var pending: Pair<List<String?>, String>? = null
 
+    /** Jobs the server found no file for; their button disappears instead of failing again. */
+    var noFile by mutableStateOf(emptySet<String>()); private set
+
     fun agree(value: Boolean) { consent = value; prefs.edit().putBoolean("consent", value).apply() }
     val seenIds get() = seen.orEmpty()
     fun unread(job: OwnerAgJob) = job.look != OwnerAgLook.RUNNING && job.id !in seenIds
@@ -138,7 +141,8 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     fun stop(job: OwnerAgJob) = act { upsert(api.agCancel(session, job.id)) }
     fun improve(job: OwnerAgJob) { following = job; order = ""; jobId = null; detail = false; jobsTab = false; error = null }
     fun download(job: OwnerAgJob) = act {
-        val file = api.downloadAntigravityZip(context, session, job.id)
+        val file = try { api.downloadAntigravityZip(context, session, job.id, ownerAgFileName(job)) }
+            catch (e: OwnerHttpError) { if (e.code == "antigravity_no_file") noFile = noFile + job.id; throw e }
         val saved = withContext(Dispatchers.IO) { saveToDownloads(context, file) }
         if (saved != null) Toast.makeText(context, "İndirilenler/APEX: " + file.name, Toast.LENGTH_LONG).show() else error = "Dosya telefona kaydedilemedi."
     }
@@ -336,7 +340,7 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
     }
     AgBottom(desk.error) {
         if (plain.isNotBlank()) TextButton(onClick = { desk.detail = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ayrıntı", color = Color(0xFF7FA5FF), fontSize = 16.sp) }
-        if (job.hasFile) AgPrimary("Dosyayı indir", true, desk.busy) { desk.download(job) }
+        if (job.hasFile && job.id !in desk.noFile) AgPrimary(if (job.state == "completed") "Dosyayı indir" else "Varsa dosyasını indir", true, desk.busy) { desk.download(job) }
         if (job.continuable) {
             AgSecondary("Düzeltme iste", !desk.busy) { desk.improve(job) }
             Text("Aynı işin üstüne yeni isteğini yazarsın; baştan başlamaz.", color = TextMuted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

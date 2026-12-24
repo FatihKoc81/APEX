@@ -63,6 +63,12 @@ class OwnerAntigravityContractTest {
         assertEquals("Tek dosyalık, telefonda parmakla…",ownerAgName(job("completed",title="Tek dosyalık, telefonda parmakla oynanan basit bir penaltı oyunu")))
         assertEquals("Antigravity işi",ownerAgName(job("completed")))
     }
+    @Test fun downloadedFileCarriesTheJobsOwnName(){
+        val at=java.util.Calendar.getInstance().apply{set(2026,11,25,0,20,0)}.timeInMillis
+        assertEquals("DERBİ-25-12-0020.zip",ownerAgFileName(job("completed",repo="FatihKoc81/DERBI").copy(createdAt=at)))
+        assertEquals("Tek-dosyalık-telefonda-parmakla-25-12-0020.zip",ownerAgFileName(job("completed",title="Tek dosyalık, telefonda parmakla oynanan basit bir oyun").copy(createdAt=at)))
+        assertEquals("Antigravity-işi.zip",ownerAgFileName(job("completed",title="../..").copy(title="")))
+    }
     @Test fun summaryIsShortProseAndTimesAreReadable(){
         val plain=ownerAgPlain("Penaltı oyunu hazırlandı ve tarayıcıda açılarak denendi.\n\n### Ne Yapıldı?\n"+"* **Kaleci:** sağa sola gider, her atışta biraz daha hızlanır ve topu tutabilir.\n".repeat(20))
         val summary=ownerAgSummary(plain)

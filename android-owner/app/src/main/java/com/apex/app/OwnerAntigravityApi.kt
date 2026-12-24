@@ -102,6 +102,11 @@ internal fun ownerAgName(j:OwnerAgJob):String{
     if(first.length<=34)return first
     return first.take(34).let{it.substring(0,it.lastIndexOf(' ').takeIf{at->at>12}?:it.length)}.trimEnd(',','.',';',':',' ')+"…"
 }
+/** "DERBİ-25-12-0020.zip": the job's own name and sending time, so two results cannot be mixed up. */
+internal fun ownerAgFileName(j:OwnerAgJob):String{
+    val name=ownerAgName(j).replace(Regex("[^\\p{L}\\p{N}]+"),"-").trim('-').take(40).trimEnd('-').ifBlank{"antigravity"}
+    return name+(if(j.createdAt>0)"-"+SimpleDateFormat("dd-MM-HHmm",Locale.ROOT).format(Date(j.createdAt)) else "")+".zip"
+}
 internal fun ownerAgWhen(at:Long,now:Long=System.currentTimeMillis()):String{
     if(at<=0)return ""
     val tr=Locale.forLanguageTag("tr");val clock=SimpleDateFormat("HH:mm",tr).format(Date(at))

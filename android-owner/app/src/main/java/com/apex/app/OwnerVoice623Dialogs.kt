@@ -94,11 +94,12 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     },confirmButton={TextButton(onClick={cancel()}){Text("Kapat")}})
     if(removeConfirm)AlertDialog(onDismissRequest={removeConfirm=false},title={Text("Ses profilini sil?")},text={Text("Şifreli profil silinir; mikrofon yeniden normal çalışır.")},confirmButton={TextButton(onClick={removeConfirm=false;if(OwnerVoiceProfileStore623.remove(activity,session)){enrolled=false;usable=false;replacing=false;index=0;wipe();latestChanged()}else detail="Profil silinemedi; filtre açık kalır."}){Text("Sil")}},dismissButton={TextButton(onClick={removeConfirm=false}){Text("Vazgeç")}})
 }
-private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623):Pair<String?,String?> = withContext(Dispatchers.IO){
+private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623,onCaptured:()->Unit={}):Pair<String?,String?> = withContext(Dispatchers.IO){
     val profile=OwnerVoiceProfileStore623.load(activity,session)?:return@withContext null to "Ses profilini açamadım. Ayarlardan yeniden kaydet."
     val pcm=try{capture.capture()}catch(e:CancellationException){profile.zero();capture.close();throw e}catch(_:Throwable){profile.zero();capture.close();return@withContext null to "Mikrofon başlatılamadı. Mesaj gönderilmedi."}
     if(pcm==null){profile.zero();capture.close();return@withContext null to "Konuşma algılanmadı; mesaj gönderilmedi."}
     try{
+        onCaptured()
         val result=Speaker623Engine(activity).use{e->OwnerSpeakerVerifier623(profile,e).use{v->v.verify(pcm)}}
         if(result!=Speaker623Decision.ACCEPT)return@withContext null to rejection623(result)
         if(!session.active())return@withContext null to "Oturum sona erdi."
@@ -108,26 +109,33 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
     finally{pcm.fill(0);profile.zero();capture.close()}
 }
 @Composable internal fun OwnerVerifiedDictation623Dialog(activity:ComponentActivity,session:OwnerTestSession,onClose:()->Unit,onSubmit:(String)->Unit){
-    val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Yalnızca kayıtlı ses dinlenir.")};var job by remember{mutableStateOf<Job?>(null)}
+    val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Mikrofon hazırlanıyor…")};var job by remember{mutableStateOf<Job?>(null)}
     var capture by remember{mutableStateOf<VoiceCapture623?>(null)};var closed by remember{mutableStateOf(false)}
+    var level by remember{mutableStateOf(0f)};var processing by remember{mutableStateOf(false)};var failed by remember{mutableStateOf(false)}
     val latestClose by rememberUpdatedState(onClose);val latestSubmit by rememberUpdatedState(onSubmit)
-    fun cancel(){closed=true;capture?.close();job?.cancel();latestClose()}
+    fun cancel(){if(closed)return;closed=true;capture?.close();job?.cancel();latestClose()}
+    fun finish(){if(closed||processing||capture==null)return;processing=true;level=0f;detail="Kayıtlı ses doğrulanıyor…";capture?.finish()}
     fun start(){
-        if(closed||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
-        val rec=VoiceCapture623(activity);capture=rec;detail="Dinliyorum. Sözün bittikten sonra yalnızca doğrulanmış ses çözümlenir…"
+        if(closed||job!=null)return
+        if(!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){failed=true;detail="Oturumu kontrol edip yeniden dene.";return}
+        failed=false;processing=false;level=0f
+        val rec=VoiceCapture623(activity){value->activity.runOnUiThread{if(!closed&&!processing&&capture!=null)level=value}}
+        capture=rec;detail="Dinliyorum…"
         job=scope.launch{
-            try{val (text,error)=verifiedTurkish623(activity,session,rec);if(closed)return@launch
+            try{
+                val (text,error)=verifiedTurkish623(activity,session,rec){activity.runOnUiThread{if(!closed&&capture===rec){processing=true;level=0f;detail="Kayıtlı ses doğrulanıyor…"}}}
+                if(closed)return@launch
                 if(text!=null&&session.active()){closed=true;latestClose();latestSubmit(text)}
-                else detail=error?:"Ses doğrulanamadı."
-            }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Ses doğrulama tamamlanamadı. Mesaj gönderilmedi."}
-            finally{rec.close();capture=null;job=null}
+                else{failed=true;detail=error?:"Ses doğrulanamadı."}
+            }catch(e:CancellationException){throw e}catch(_:Throwable){failed=true;detail="Ses doğrulama tamamlanamadı. Mesaj gönderilmedi."}
+            finally{rec.close();capture=null;job=null;processing=false;level=0f}
         }
     }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
-    fun ask(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(!closed){if(ok)start()else{failed=true;detail="Mikrofon izni verilmedi."}}}
+    fun ask(){if(closed)return;failed=false;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
     LaunchedEffect(Unit){ask()}
     DisposableEffect(session.identityKey){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);capture?.close();job?.cancel()}}
-    AlertDialog(onDismissRequest={cancel()},title={Text("Kayıtlı sesle dikte")},text={Text(detail)},confirmButton={TextButton(enabled=job==null&&!closed,onClick={ask()}){Text("Tekrar konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Vazgeç")}})
+    Dictation627Panel(detail,"",level,job!=null&&!processing,processing,failed&&job==null,true,{cancel()},{finish()},{ask()})
 }
 @Composable internal fun OwnerVerifiedVoice623Dialog(activity:ComponentActivity,session:OwnerTestSession,autoStart:Boolean,onClose:()->Unit,reply:suspend(List<Voice619Turn>)->String){
     val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Sadece kayıtlı ses dinlenir.")}

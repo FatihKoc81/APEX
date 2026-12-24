@@ -1,0 +1,141 @@
+name: APEX Test627 actual offline verified voice relay pause
+on:
+  push:
+    branches: [verify/apex-owner-voice-627-speaker]
+    paths: ['.github/workflows/apex-owner-voice-627-speaker.yml']
+permissions:
+  contents: read
+jobs:
+  device-speaker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0a9b1ff7abb47f747fac28d05218f72da74295a
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Disposable x86 fixture owner marker and open speech data
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('android-owner/app/build.gradle.kts');s=p.read_text();old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")';assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text();old='const val SUBJECT_MARKER = ""';assert s.count(old)==1;p.write_text(s.replace(old,'const val SUBJECT_MARKER = "'+'a'*64+'"'))
+          PYTHON
+          tmp="$RUNNER_TEMP/speaker623";mkdir -p "$tmp" android-owner/app/src/androidTest/assets/speaker623
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://www.openslr.org/resources/31/dev-clean-2.tar.gz -o "$tmp/dev-clean-2.tar.gz"
+          curl --fail --location --retry 2 --max-time 30 --silent --show-error https://www.openslr.org/resources/31/md5sum.txt -o "$tmp/md5sum.txt"
+          (cd "$tmp" && grep 'dev-clean-2.tar.gz' md5sum.txt | md5sum --check --strict)
+          tar -xzf "$tmp/dev-clean-2.tar.gz" -C "$tmp" --no-same-owner
+          export FIXTURE_ROOT="$tmp"
+          python3 - <<'PYTHON'
+          import os,sys,pathlib,subprocess,array,math,json,urllib.request
+          root=pathlib.Path(os.environ['FIXTURE_ROOT']);out=pathlib.Path('android-owner/app/src/androidTest/assets/speaker623')
+          groups={}
+          for p in sorted(root.rglob('*.flac')):
+              groups.setdefault(p.stem.split('-')[0],[]).append(p)
+          def pcm(p):
+              return subprocess.check_output(['ffmpeg','-nostdin','-v','error','-i',str(p),'-ar','16000','-ac','1','-f','s16le','-'])
+          def trim(b):
+              if len(b)<96000 or len(b)>288000:return None
+              x=array.array('h');x.frombytes(b);assert sys.byteorder=='little'
+              levels=[]
+              for i in range(0,len(x)-319,320):levels.append(math.sqrt(sum(v*v for v in x[i:i+320])/320))
+              active=[i for i,r in enumerate(levels)if r>=65]
+              if not active:return None
+              a=max(0,active[0]-2)*320;z=min(len(x),(active[-1]+3)*320)
+              if z-a<44000 or z-a>126000 or len(active)<100:return None
+              if any(not any(q>=65 for q in levels[i:i+45]) for i in range(active[0],max(active[0],active[-1]-44))):return None
+              return x[a:z].tobytes()
+          rows=[]
+          for key,paths in groups.items():
+              arr=[]
+              for path in paths:
+                  raw=trim(pcm(path))
+                  if raw:arr.append((path.name,raw))
+                  if len(arr)>=6:break
+              if len(arr)>=6:rows.append((key,arr))
+              if len(rows)>=2:break
+          assert len(rows)==2, 'Not enough independent open speech examples'
+          owner=rows[0][1];other=rows[1][1];print('LibriSpeech CC BY 4.0 independent speakers, files:',[p for p,_ in owner],[p for p,_ in other])
+          for name,row in zip(['enroll0','enroll1','enroll2','enroll3','owner','owner2'],owner):(out/(name+'.pcm')).write_bytes(row[1])
+          (out/'other.pcm').write_bytes(other[0][1])
+          aa=array.array('h');aa.frombytes(owner[4][1]);bb=array.array('h');bb.frombytes(other[0][1]);n=min(len(aa),len(bb))
+          mixed=array.array('h',[int(max(-32767,min(32767,.28*aa[i]+.72*bb[i]))) for i in range(n)])
+          (out/'mixed.pcm').write_bytes(mixed.tobytes());(out/'sequence.pcm').write_bytes(aa[:32000].tobytes()+bb[:32000].tobytes())
+          # Genuine Turkish speech from two separately credited Spoken Wikipedia
+          # volunteers (CC BY-SA 3.0). Cropped only in disposable test assets.
+          import hashlib
+          sources=[
+              ('https://upload.wikimedia.org/wikipedia/commons/4/4c/Tr-Ha%C3%A7kar-article.ogg','Noumenon','5796d96c5a3c62bceeee4231fa8680614cd06871'),
+              ('https://upload.wikimedia.org/wikipedia/commons/0/0d/Tr-Koronavir%C3%BCs-article.ogg','Gogolplex',None)
+          ]
+          def article(url,author,sha):
+              target=root/(author+'.ogg')
+              req=urllib.request.Request(url,headers={'User-Agent':'APEX-OfflineVerification/1.0 (open test fixture)'})
+              with urllib.request.urlopen(req,timeout=60)as r,target.open('wb')as w:w.write(r.read(12000000))
+              data=target.read_bytes();assert 1000000<len(data)<12000000
+              if sha:assert hashlib.sha1(data).hexdigest()==sha
+              print('CC BY-SA 3.0 spoken Wikipedia fixture:',author,url,hashlib.sha256(data).hexdigest())
+              raw=pcm(target);clips=[]
+              for i in range(16000*2*6,len(raw)-16000*2*5,16000*2*6):
+                  row=trim(raw[i:i+16000*2*6])
+                  if row:clips.append(row)
+                  if len(clips)>=6:break
+              assert len(clips)>=5
+              return clips
+          tr=article(*sources[0]);different=article(*sources[1])
+          for i in range(4):(out/('tr_enroll'+str(i)+'.pcm')).write_bytes(tr[i])
+          (out/'tr_owner.pcm').write_bytes(tr[4]);(out/'tr_other.pcm').write_bytes(different[0])
+          (out/'turkish.pcm').write_bytes(tr[4])
+          (out/'ATTRIBUTION.txt').write_text('LibriSpeech CC BY 4.0, https://openslr.org/31/; Noumenon and Gogolplex, Spoken Turkish Wikipedia CC BY-SA 3.0, cropped/resampled fixtures, original links in CI log. Test only.')
+          PYTHON
+      - name: Fetch exact pinned runtime and licensed offline models
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
+          echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
+          echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
+          echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Build actual x86_64 APK and instrumentation test with native library
+        working-directory: android-owner
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'lib/x86_64/libsherpa-onnx-jni.so'
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run actual offline Android speaker instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: adb install -r android-owner/app/build/outputs/apk/debug/app-debug.apk && adb install -r android-owner/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && adb shell svc wifi disable && adb shell svc data disable && adb shell am instrument -w -e class com.apex.app.Speaker623InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/speaker623-result.log && grep -F 'OK (7 tests)' /tmp/speaker623-result.log
+      - name: Remove disposable speech fixtures
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/speaker623" android-owner/app/src/androidTest/assets/speaker623

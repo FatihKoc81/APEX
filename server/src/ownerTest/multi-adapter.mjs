@@ -56,7 +56,7 @@ export function createOwnerMultiAdapter({providerConfigs,fetchImpl=fetch,diagnos
    if(!res.ok||Number(res.headers?.get?.('content-length')??0)>8000000)return null;
    let data;if(res.body?.getReader){const reader=res.body.getReader(),parts=[];let bytes=0;try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>8000000)return null;parts.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}data=JSON.parse(Buffer.concat(parts,bytes).toString('utf8'));}else data=await res.json();
    if(!Array.isArray(data?.data)||data.data.length>10000)return null;
-   const requested=new Set(),actual=new Set();for(const model of data.data){if(!safeModel(model?.id)||!freePricing(model))continue;actual.add(model.id);if(safeModel(model.canonical_slug))actual.add(model.canonical_slug);if(FREE_MODELS.has(model.id))requested.add(model.id);}
+   const requested=new Map(),actual=new Set();for(const model of data.data){if(!safeModel(model?.id)||!freePricing(model))continue;actual.add(model.id);const aliases=new Set([model.id]);if(safeModel(model.canonical_slug)){actual.add(model.canonical_slug);aliases.add(model.canonical_slug);}if(FREE_MODELS.has(model.id))requested.set(model.id,aliases);}
    catalogCache={requested,actual};catalogAt=Date.now();return catalogCache;
   }catch{return null;}})().finally(()=>{catalogPending=null});return catalogPending;
  }
@@ -78,13 +78,13 @@ export function createOwnerMultiAdapter({providerConfigs,fetchImpl=fetch,diagnos
    try{res=await fetchImpl(c.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(free&&ctx.role==='chat'?20000:90000),headers:{'content-type':'application/json',Authorization:'Bearer '+c.key},body:JSON.stringify(body)});}catch{throw error(p,route,'provider_network',null,free?0:undefined);}
    if(!res.ok)throw error(p,route,statusCode(res.status),res.status,free?0:undefined);
    try{data=await res.json();}catch{throw error(p,route,'provider_response_invalid',res.status,free?0:undefined);}
-   if(data?.error){const code=Number(data.error.code);throw error(p,route,Number.isInteger(code)&&code>=400&&code<=599?statusCode(code):'provider_response_invalid',Number.isInteger(code)?code:res.status,free?0:undefined);}
    // The request is zero-priced by catalog, exact model ID and max_price; detect any contradictory cost and stop.
    const reported=data?.usage?.cost;if(free&&reported!==undefined&&reported!==null){if(!['number','string'].includes(typeof reported)||String(reported).trim()===''||!Number.isFinite(Number(reported))||Number(reported)<0)throw error(p,route,'provider_response_invalid',res.status,0);if(Number(reported)>0)throw error(p,route,'provider_price_mismatch',res.status,Math.ceil(Number(reported)*1000000));}
+   if(data?.error){const code=Number(data.error.code);throw error(p,route,Number.isInteger(code)&&code>=400&&code<=599?statusCode(code):'provider_response_invalid',Number.isInteger(code)?code:res.status,free?0:undefined);}
    const cost=usageCost(c,data?.usage),message=data?.choices?.[0]?.message,content=message?.content;if(Array.isArray(message?.tool_calls)&&message.tool_calls.length||message?.function_call)throw error(p,route,'provider_response_invalid',res.status,cost?.cost);
    const text=(typeof content==='string'?content:Array.isArray(content)?content.filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join(''):'').trim();
    if(!text||secret.test(text))throw error(p,route,'provider_empty_response',res.status,cost?.cost);
-   const actual=data?.model;if(free){if(!safeModel(actual)||!catalog.actual.has(actual))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);}
+   const actual=data?.model;if(free){if(!safeModel(actual)||!(route==='free-router'?catalog.actual.has(actual):catalog.requested.get(model)?.has(actual)))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);}
    else if(actual&&openRouter&&(!safeModel(actual)||!actual.startsWith(c.model.replace(/:free$/,''))))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);
    return {text,data:parse(text),cost:cost?.cost,estimated:cost?.estimated??true,model:safeModel(actual)?actual:model,...(route==='free-router'?{fallback:true,provider:'openrouter_free'}:{})};
   }

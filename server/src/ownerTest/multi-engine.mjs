@@ -234,7 +234,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const automatic=b.freeOnly!==true&&!PROVIDERS.includes(b.provider),preferred=b.freeOnly===true?'muse_ember':PROVIDERS.includes(b.provider)?b.provider:'openai';
+ const explicit=PROVIDERS.includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?'muse_ember':'openai';
  const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null;
  // Automatic fallback is strictly free and known-price. Explicitly selected providers never change.
@@ -248,7 +248,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  let reservation=await reserve();if(reservation.denied&&cost>0&&switchFree())reservation=await reserve();
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
  const reservedCost=cost;let actualCost=reservedCost;
- const adapterOptions={automatic:automatic||b.freeOnly===true};
+ const adapterOptions={automatic:!explicit};
  const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
  try{
    let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}

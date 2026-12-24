@@ -54,9 +54,14 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     var detail by mutableStateOf("Hazır");private set
     var effectText by mutableStateOf("");private set
     var active by mutableStateOf(false);private set
+    var phase by mutableStateOf(Voice627Phase.READY);private set
+    var ready by mutableStateOf(false);private set
+    var muted by mutableStateOf(false);private set
     var handover by mutableStateOf(false);private set
     private val closed=AtomicBoolean(false)
     private val gate=Any()
+    private val micSendLock=Any()
+    private val captureMuteFlag=AtomicBoolean(false)
     private var sequence=0L
     private var socket:WebSocket?=null
     private var audio:Realtime621Audio?=null
@@ -71,7 +76,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     private fun stopLocalSpeech(){ pendingSpeech=null; runCatching{speechTts?.stop()} }
     private fun speakLocal(id:Long,text:String){
         if(!valid(id))return
-        stopLocalSpeech(); detail=text
+        stopLocalSpeech(); detail=text;phase=Voice627Phase.SPEAKING
         pendingSpeech=id to text
         fun deliver(){val p=pendingSpeech?:return;if(!valid(p.first)||!speechReady)return;pendingSpeech=null;runCatching{speechTts?.speak(p.second,android.speech.tts.TextToSpeech.QUEUE_FLUSH,android.os.Bundle(),"apex_gemini_ack_"+p.first)}}
         if(speechTts==null){
@@ -99,15 +104,31 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
         // Stop mic and output before sending the server termination; no continued capture.
         stoppedPair.third?.close();stoppedPair.second?.close()
         stoppedPair.first?.let{ws->runCatching{ws.send("""{"type":"stop"}""")};runCatching{ws.close(1000,"ended")};main.postDelayed({runCatching{ws.cancel()}},700)}
-        main.post{stopLocalSpeech();if(final){runCatching{speechTts?.shutdown()};speechTts=null;speechReady=false};active=false;detail=reason;effectText="";if(freeAfter&&!closed.get()&&activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))handover=true}
+        main.post{stopLocalSpeech();if(final){runCatching{speechTts?.shutdown()};speechTts=null;speechReady=false};active=false;ready=false;muted=false;phase=Voice627Phase.READY;detail=reason;effectText="";if(freeAfter&&!closed.get()&&activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))handover=true}
     }
     fun end(reason:String="Sesli oturum kapatıldı.")=stop(null,reason)
     fun destroy()=stop(null,"Kapalı",true)
+    fun toggleMute(){
+        if(!active||!ready)return
+        val pair=synchronized(gate){audio to verifiedRelay}
+        val device=pair.first?:return
+        if(!muted){
+            synchronized(micSendLock){captureMuteFlag.set(true)}
+            pair.second?.setCapturePaused(true)
+            if(!device.setCaptureMuted(true)){stop(null,"Mikrofon güvenli biçimde kapatılamadı; oturum sonlandırıldı.");return}
+            muted=true
+        }else{
+            pair.second?.setCapturePaused(false)
+            if(!device.setCaptureMuted(false)){stop(null,"Mikrofon yeniden açılamadı; oturum sonlandırıldı.");return}
+            synchronized(micSendLock){captureMuteFlag.set(false)}
+            muted=false
+        }
+    }
     fun start(voice:String){
         if(closed.get()||active||!session.active()||activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
         if(verificationRequired){val p=OwnerVoiceProfileStore623.load(activity,session);if(p==null){detail="Kayıtlı ses profili açılamadı; yeniden kaydet.";return};p.zero()}
         val id=synchronized(gate){if(socket!=null)return;sequence++;currentVoice=voice;sequence}
-        handover=false;active=true;detail="Gemini Live bağlantısı kuruluyor…";effectText=""
+        handover=false;active=true;ready=false;muted=false;phase=Voice627Phase.CONNECTING;captureMuteFlag.set(false);detail="Bağlantı kuruluyor…";effectText=""
         val listener=object:WebSocketListener(){
             override fun onOpen(ws:WebSocket,response:Response){if(!valid(id))ws.cancel()}
             override fun onMessage(ws:WebSocket,text:String){
@@ -117,7 +138,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                     when(e.optString("type")){
                         "ready"->{
                             if(e.optString("voice")!=voice||e.optInt("seconds") !in 1..300)throw IllegalStateException("invalid ready")
-                            fun sendVerified(pcm:ByteArray)=valid(id)&&session.active()&&ws.queueSize()<128000&&ws.send(pcm.toByteString())
+                            fun sendVerified(pcm:ByteArray)=synchronized(micSendLock){if(captureMuteFlag.get())true else valid(id)&&session.active()&&ws.queueSize()<128000&&ws.send(pcm.toByteString())}
                             val gate623=if(verificationRequired){
                                 val profile=OwnerVoiceProfileStore623.load(activity,session)
                                 if(profile==null){stop(id,"Kayıtlı ses profili açılmadı; Ayarlar'dan yeniden kaydet.");return}
@@ -126,7 +147,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                                     if(valid(id)){
                                         verifiedSuppress.set(true)
                                         synchronized(gate){audio}?.interrupt(null,0)
-                                        ui(id){stopLocalSpeech();detail="Sesin doğrulandı, iletiliyor…"}
+                                        ui(id){if(!muted){stopLocalSpeech();detail="Sesin doğrulandı, iletiliyor…";phase=Voice627Phase.THINKING}}
                                     }
                                 },{decision->ui(id){detail=when(decision){Speaker623Decision.TOO_SHORT->"Ses çok kısa, tekrar konuş.";Speaker623Decision.UNAVAILABLE->"Ses doğrulaması yapılamadı.";else->"Ses sahibi doğrulanamadı, başka sesler gönderilmedi."}}},{
                                     stop(id,"Doğrulanmış ses bağlantısı kesildi.")
@@ -138,7 +159,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                             synchronized(gate){if(!valid(id)||connected){gate623?.close();device.close();return};connected=true;audio=device;verifiedRelay=gate623}
                             // No mic or audio sent until consent, owner verification and effective server VAD acknowledgement.
                             device.start()
-                            ui(id){detail="Seni dinliyorum"}
+                            ui(id){ready=true;detail="Seni dinliyorum";phase=Voice627Phase.LISTENING}
                             main.postDelayed({if(valid(id))stop(id,"Gemini Live oturum sınırı doldu.",freeAfter=true)},e.optInt("seconds")*1000L)
                         }
                         "speech_started"->{
@@ -147,17 +168,17 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                             val part=e.optInt("content_index",0)
                             val device=synchronized(gate){audio}
                             device?.interrupt(item,part) // Gemini server already cancels the interrupted model turn.
-                            ui(id){stopLocalSpeech();detail="Seni dinliyorum"}
+                            ui(id){stopLocalSpeech();detail="Seni dinliyorum";phase=Voice627Phase.LISTENING}
                         }
-                        "speech_stopped"->ui(id){detail="Yanıt hazırlanıyor…"}
-                        "thinking"->{verifiedSuppress.set(false);ui(id){detail="Yanıt hazırlanıyor…"}}
+                        "speech_stopped"->ui(id){detail="Yanıt hazırlanıyor…";phase=Voice627Phase.THINKING}
+                        "thinking"->{verifiedSuppress.set(false);ui(id){detail="Yanıt hazırlanıyor…";phase=Voice627Phase.THINKING}}
                         "audio"->{
                             if(verificationRequired&&verifiedSuppress.get())return
                             val item=e.optString("item_id");val part=e.optInt("content_index",-1);check(item.matches(realtime621Item)&&part in 0..9)
                             val pcm=android.util.Base64.decode(e.getString("delta"),android.util.Base64.NO_WRAP)
                             check(pcm.size in 2..200000&&pcm.size%2==0)
                             val device=synchronized(gate){audio};if(device==null||!device.enqueue(item,part,pcm)){stop(id,"Ses bağlantısı yavaşladı; oturum güvenli şekilde kapatıldı.");return}
-                            ui(id){detail="APEX konuşuyor"}
+                            ui(id){detail="APEX konuşuyor";phase=Voice627Phase.SPEAKING}
                         }
                         "task_accepted"->{
                             val taskId=e.optString("id");val receipt=e.optString("receipt")
@@ -166,7 +187,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
                             ui(id){taskAccepted(OwnerIngressReply("command","Aldım, başlıyorum",taskId,status,receipt=receipt));if(e.optBoolean("ack"))speakLocal(id,"Aldım, başlıyorum")}
                         }
                         "local_speech"->{val text=e.optString("text");check(text.length in 1..240);ui(id){speakLocal(id,text)}}
-                        "response_done"->ui(id){if(pendingSpeech==null)detail="Konuşabilirsin; başladığında APEX susar"}
+                        "response_done"->ui(id){if(pendingSpeech==null){detail="Konuşabilirsin";phase=Voice627Phase.LISTENING}}
                         "closed"->stop(id,when(e.optString("reason")){
                             "session_limit"->"Sesli oturumun süre/kullanım sınırı doldu."
                             "disabled"->"Gemini ücretsiz erişimi etkin değil."
@@ -206,32 +227,18 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     LaunchedEffect(controller.handover){if(controller.handover){controller.destroy();onUseFree(true)}}
     fun end(){controller.destroy();onClose()}
     DisposableEffect(controller,activity){val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP)controller.end("Uygulama arka plana geçti; sesli oturum kapatıldı.")};activity.lifecycle.addObserver(observer);onDispose{activity.lifecycle.removeObserver(observer);controller.destroy()}}
-    Dialog(onDismissRequest={end()},properties=DialogProperties(usePlatformDefaultWidth=false)){
-        Column(Modifier.fillMaxSize().background(Color(0xFF101114)).statusBarsPadding().navigationBarsPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Spacer(Modifier.width(48.dp));Text("Gemini Live",color=Color.White,fontSize=21.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.Center)
-                IconButton(onClick={end()}){Icon(Icons.Default.Close,"Sesli oturumu kapat",tint=Color.White)}
-            }
-            Spacer(Modifier.weight(.6f))
-            Box(Modifier.size(152.dp).background(if(controller.active)Color(0xFF276EF1)else Color(0xFF293547),CircleShape),contentAlignment=Alignment.Center){Icon(Icons.Default.GraphicEq,"Canlı sesli sohbet",tint=Color.White,modifier=Modifier.size(68.dp))}
-            Spacer(Modifier.height(24.dp))
-            Text(if(!checked)"Erişim kontrol ediliyor…"else if(status==null)"Gemini Live henüz etkin değil"else controller.detail,color=Color.White,fontSize=21.sp,textAlign=TextAlign.Center)
-            if(controller.effectText.isNotBlank())Text(controller.effectText,color=Color(0xFFADB4C1),fontSize=12.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                OutlinedButton(enabled=!controller.active,onClick={selecting=true},modifier=Modifier.fillMaxWidth()){Text("Ses: "+(realtime621Voices.firstOrNull{it.first==voice}?.second?:voice),color=Color.White)}
-                if(!controller.active){
-                    Text("Konuşmanın tamamlanmasını sunucu algılar. Ses doğrulaması açıksa yalnızca tamamlanmış, sahibine ait doğrulanmış konuşma iletilir; bu nedenle yanıt ve söz kesme biraz gecikir. Mikrofon yalnız oturum boyunca dinler; ses Google Gemini'ye gönderilir. APEX ses kaydı saklamaz; Google ücretsiz planda içerikleri geliştirme ve inceleme için kullanabilir.",color=Color(0xFFADB4C1),fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
-                    Text("Yalnız doğrulanmış Google ücretsiz planı. Oturum en fazla "+(status?.seconds?:300)+" saniye. Ücretsiz kota veya oturum sınırında Android ücretsiz sesli moduna geçilir. Ücretli modele geçilmez. Emirler aynı görev yönlendiricisinden geçer; kabul edilen emir için cihazda varsa çevrimdışı Türkçe ses kullanılır.",color=Color(0xFF93E8BF),fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=8.dp))
-                    if(denied)Text("Mikrofon izni verilmedi.",color=Color(0xFFFF9999),fontSize=13.sp)
-                }
-            }
-            if(controller.active)Button(onClick={controller.end()},modifier=Modifier.fillMaxWidth()){Text("Oturumu bitir")}
-            else{
-                Button(enabled=status!=null&&checked,onClick={denied=false;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)controller.start(voice)else permission.launch(Manifest.permission.RECORD_AUDIO)},modifier=Modifier.fillMaxWidth()){Text("Ücretsiz Gemini Live başlat")}
-                TextButton(onClick={controller.destroy();onUseFree(false)},modifier=Modifier.fillMaxWidth()){Text("Ücretsiz Android sesli sohbet")}
-            }
-            TextButton(onClick={end()}){Text("Kapat",color=Color.White)}
-        }
+    val summary="Mikrofon yalnız oturum boyunca dinler. Ses Google Gemini'ye iletilir; ücretsiz planda içerikler geliştirme ve inceleme için kullanılabilir. Ücretli modele geçilmez."
+    val disclosure="Konuşmanın tamamlanmasını sunucu algılar. Ses doğrulaması açıksa yalnızca tamamlanmış, sahibine ait doğrulanmış konuşma iletilir; bu nedenle yanıt ve söz kesme biraz gecikir. Mikrofon yalnız oturum boyunca dinler; ses Google Gemini'ye gönderilir. APEX ses kaydı saklamaz; Google ücretsiz planda içerikleri geliştirme ve inceleme için kullanabilir. Yalnız doğrulanmış Google ücretsiz planı. Oturum en fazla "+(status?.seconds?:300)+" saniye. Ücretsiz kota veya oturum sınırında Android ücretsiz sesli moduna geçilir. Ücretli modele geçilmez. Emirler aynı görev yönlendiricisinden geçer; kabul edilen emir için cihazda varsa çevrimdışı Türkçe ses kullanılır. Mikrofonu kapatmak yeni ses girişini durdurur, gelen yanıt sesini kapatmaz."
+    Dialog(onDismissRequest={end()},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        Voice627Shell(mode="Gemini Live · Ücretsiz",phase=controller.phase,
+            status=if(!checked)"Erişim kontrol ediliyor…"else if(status==null)"Gemini Live henüz etkin değil"else if(controller.muted)"Mikrofon kapalı"else controller.detail,
+            active=controller.active,muted=controller.muted,onClose={end()},
+            onStart={denied=false;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)controller.start(voice)else permission.launch(Manifest.permission.RECORD_AUDIO)},
+            startLabel="Ücretsiz Gemini Live başlat",canStart=status!=null&&checked,
+            onMute=if(controller.ready){{controller.toggleMute()}}else null,
+            choice=realtime621Voices.firstOrNull{it.first==voice}?.second?:voice,onChoice={selecting=true},
+            secondaryLabel="Ücretsiz Android sesli sohbet",onSecondary={controller.destroy();onUseFree(false)},
+            effect=controller.effectText,consentSummary=summary,disclosure=disclosure,denied=denied)
     }
     if(selecting)AlertDialog(onDismissRequest={selecting=false},title={Text("Ses seç")},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){
         val allowed=status?.voices?:realtime621Voices.map{it.first}.toSet()

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -86,6 +88,12 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     val ownerApi=remember(testPackage) { OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST) }
     val ownerEnabled=ownerApi!=null
     var ownerSession by remember { mutableStateOf<OwnerTestSession?>(null) }
+    var ownerInitialConfig by remember { mutableStateOf<JSONObject?>(null) }
+    // Test-only neutral gate: the guest/sign-in UI is never composed while a saved account is being verified.
+    var startupChecking by remember { mutableStateOf(testPackage) }
+    var startupRetryable by remember { mutableStateOf(false) }
+    var startupName by remember { mutableStateOf<String?>(null) }
+    var startupAttempt by remember { mutableIntStateOf(0) }
     var ownerMarker by remember { mutableStateOf(OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(activity)) }
     var enrollDialog by remember { mutableStateOf(false) }
     var enrollCode by remember { mutableStateOf("") }
@@ -97,8 +105,8 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var reviewAvailable by remember { mutableStateOf(false) }
     var reviewDialog by remember { mutableStateOf(false) }
     var reviewCode by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+    LaunchedEffect(startupChecking,startupRetryable,ownerSession,session) {
+        if (!PlayAccountApi.reviewConfigured || (testPackage&&(startupChecking||startupRetryable||ownerSession!=null||session!=null))) return@LaunchedEffect
         try { reviewAvailable = PlayAccountApi.reviewAvailable() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { }
@@ -111,11 +119,14 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         ReviewVoiceScope.bind(value)
         session = value
     }
-    suspend fun acceptOwner(value:OwnerTestSession) {
-        val api=checkNotNull(ownerApi);api.models(value)
-        if(!withContext(Dispatchers.IO){OwnerSessionStore.save(activity,value)}){runCatching{api.logout(value)};throw IllegalStateException("Özel oturum kaydedilemedi.")}
+    suspend fun acceptOwner(value:OwnerTestSession,validatedConfig:JSONObject?=null,alreadyStored:Boolean=false) {
+        val api=checkNotNull(ownerApi)
+        val data=validatedConfig?:api.configuration(value)
+        data.getJSONArray("providers")
+        check(value.active())
+        if(!alreadyStored&&!withContext(Dispatchers.IO){OwnerSessionStore.save(activity,value)}){runCatching{api.logout(value)};throw IllegalStateException("Özel oturum kaydedilemedi.")}
         withContext(Dispatchers.IO){PlaySessionStore.clear(activity)}
-        ReviewVoiceScope.clear();session=null;ownerSession=value
+        ReviewVoiceScope.clear();session=null;ownerInitialConfig=data;ownerSession=value
     }
     suspend fun unifiedGoogleLogin() {
         if(!ownerEnabled){accept(PlayAccountApi.signIn(activity));return}
@@ -131,12 +142,49 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
             OwnerLoginRoute.OWNER_UNAVAILABLE -> throw OwnerGatewayUnavailable()
         }
     }
-    LaunchedEffect(Unit) {
-        if (!PlayAccountApi.reviewConfigured) return@LaunchedEffect
+    LaunchedEffect(startupAttempt) {
+        if (!PlayAccountApi.reviewConfigured&&!ownerEnabled) {startupChecking=false;busy=false;return@LaunchedEffect}
+        if(testPackage){startupChecking=true;startupRetryable=false;startupName=null;busy=true}
         try {
             if(ownerEnabled){
-                val savedOwner=withContext(Dispatchers.IO){OwnerSessionStore.load(activity)}
-                if(savedOwner!=null){try{acceptOwner(savedOwner);return@LaunchedEffect}catch(e:CancellationException){throw e}catch(_:Exception){withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};error="Kişisel APEX oturumu doğrulanamadı. Google ile tekrar giriş yap.";return@LaunchedEffect}}
+                val local=withContext(Dispatchers.IO){OwnerSessionStore.restore(activity)}
+                if(local.status==OwnerRestoreStatus.VALID){
+                    val savedOwner=checkNotNull(local.session)
+                    startupName=savedOwner.displayName
+                    val api=checkNotNull(ownerApi)
+                    // One automatic retry, never a long generic task timeout.
+                    for(attempt in 0..1){
+                        if(!savedOwner.active())break
+                        try{
+                            val config=api.startupConfiguration(savedOwner)
+                            acceptOwner(savedOwner,config,alreadyStored=true)
+                            startupName=null;error=null;return@LaunchedEffect
+                        }catch(e:CancellationException){throw e}catch(e:Exception){
+                            if(ownerRestoreRejected(e)){
+                                withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity)}
+                                OwnerTaskNotifications.suspendChecks(activity)
+                                startupName=null;error="Kişisel APEX oturumu artık geçerli değil. Google ile yeniden giriş yap."
+                                return@LaunchedEffect
+                            }
+                            if(attempt==0&&savedOwner.active())kotlinx.coroutines.delay(800)
+                        }
+                    }
+                    if(!savedOwner.active()){
+                        withContext(Dispatchers.IO){OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity)}
+                        startupName=null;error="Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."
+                    }else{
+                        // No auth failure: never delete a valid local credential because the server is waking up/offline.
+                        startupRetryable=true
+                        error=null
+                    }
+                    return@LaunchedEffect
+                }
+                if(local.status in setOf(OwnerRestoreStatus.EXPIRED,OwnerRestoreStatus.UNREADABLE)){
+                    withContext(Dispatchers.IO){PlaySessionStore.clear(activity)}
+                    if(local.status==OwnerRestoreStatus.UNREADABLE)OwnerTaskNotifications.suspendChecks(activity)
+                    error=if(local.status==OwnerRestoreStatus.EXPIRED)"Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."else"Kişisel oturum güvenli biçimde açılamadı. Google ile yeniden giriş yap."
+                    return@LaunchedEffect
+                }
                 // One-time Test-only migration: old member token lacks owner routing evidence.
                 val migrated=withContext(Dispatchers.IO){val p=activity.getSharedPreferences("apex_owner_login_migration",android.content.Context.MODE_PRIVATE);val done=p.getString("marker",null)=="owner-routing-v1";if(!done){PlaySessionStore.clear(activity);p.edit().putString("marker","owner-routing-v1").commit()};done}
                 if(!migrated){error="Yeni Test hesap sistemi hazır. Google ile yeniden giriş yap.";return@LaunchedEffect}
@@ -146,13 +194,58 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                     .edit().remove("device_token").remove("device_id").commit()
                 PlaySessionStore.load(activity)
             }
-            if (saved != null) accept(PlayAccountApi.resume(saved))
+            if (saved != null) {
+                if(testPackage)startupName=saved.displayName
+                accept(PlayAccountApi.resume(saved))
+                startupName=null;error=null
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: PlayHttpError) {
-            if (e.status == 401 || e.status == 403) withContext(Dispatchers.IO) { PlaySessionStore.clear(activity) }
+            if (e.status == 401 || e.status == 403) {
+                withContext(Dispatchers.IO) { PlaySessionStore.clear(activity) }
+                startupName=null;error="Oturum artık geçerli değil. Google ile yeniden giriş yap."
+            }else if(testPackage){startupRetryable=true;error=null}
             else error = "Oturum doğrulanamadı. Bağlantını kontrol et."
-        } catch (_: Exception) { error = "Oturum doğrulanamadı. Tekrar giriş yap." }
-        finally { busy = false }
+        } catch (_: Exception) {
+            if(testPackage){startupRetryable=true;error=null}
+            else error = "Oturum doğrulanamadı. Tekrar giriş yap."
+        }
+        finally { busy = false;startupChecking=false }
+    }
+    // A local token's expiry is not a fresh authenticated account. Remove private workspace
+    // immediately and require verified login, while opaque completion receipts remain usable.
+    LaunchedEffect(ownerSession?.token) {
+        val old=ownerSession?:return@LaunchedEffect
+        val delay=(old.expiresAt-System.currentTimeMillis()).coerceAtLeast(0)
+        kotlinx.coroutines.delay(delay)
+        if(ownerSession?.token==old.token)scope.launch{
+            if(ownerSession?.token!=old.token)return@launch
+            busy=true;startupChecking=true;ownerSession=null;ownerInitialConfig=null
+            try{
+                withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)}
+                ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+                error="Kişisel APEX oturumunun süresi doldu. Google ile yeniden giriş yap."
+            }finally{startupChecking=false;busy=false}
+        }
+    }
+    fun discardStartupAccount(){
+        if(startupChecking||busy)return
+        busy=true;startupChecking=true
+        scope.launch{
+            var previousOwner:OwnerTestSession?=null
+            var previousMember:PlaySession?=null
+            try{
+                withContext(Dispatchers.IO){
+                    previousOwner=OwnerSessionStore.load(activity);previousMember=PlaySessionStore.load(activity)
+                    OwnerSessionStore.clear(activity);PlaySessionStore.clear(activity)
+                }
+                OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear()
+                runCatching{PlayAccountApi.clearGoogleState(activity)}
+            }finally{startupName=null;startupRetryable=false;startupChecking=false;busy=false;error=null}
+            // Local isolation is immediate. Revoke the old session best-effort without delaying another login.
+            previousOwner?.let{old->scope.launch{runCatching{ownerApi?.logout(old)}}}
+            previousMember?.let{old->scope.launch{runCatching{PlayAccountApi.revoke(old)}}}
+        }
     }
 
     fun finishSession(revoke: Boolean, deleted: Boolean, pending: Boolean = false) {
@@ -197,13 +290,18 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     fun closeSession(revoke: Boolean) = finishSession(revoke, deleted = false)
     fun closeDeletedAccount(pending: Boolean) = finishSession(revoke = false, deleted = true, pending = pending)
 
-    fun closeOwnerSession(){val old=ownerSession?:return;ownerSession=null;busy=true;error=null;OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
-        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};ownerApi?.logout(old)}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
+    fun closeOwnerSession(revoke:Boolean=true){val old=ownerSession?:return;ownerSession=null;ownerInitialConfig=null;busy=true;error=if(revoke)null else "Kişisel oturum artık geçerli değil. Google ile yeniden giriş yap.";OwnerTaskNotifications.suspendChecks(activity);ReviewVoiceScope.clear();activity.stopService(Intent(activity,WakeService::class.java));ScreenShare.stop(activity)
+        scope.launch{try{withContext(Dispatchers.IO){OwnerSessionStore.clear(activity)};if(revoke)ownerApi?.logout(old)}catch(e:CancellationException){throw e}catch(_:Exception){error="Bu cihazdan çıkış yapıldı; sunucu oturumunu sonlandırma doğrulanamadı."}finally{runCatching{PlayAccountApi.clearGoogleState(activity)};busy=false}}
     }
     MaterialTheme(colorScheme = darkColorScheme(background = ApexCanvas, surface = CardColor, onSurface = TextMain, primary = AccentBlue)) {
         val currentOwner=ownerSession
         val current = session
-        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){PlayMemberHome(activity,null,{closeOwnerSession()},{},owner=OwnerWorkspace(ownerApi,currentOwner))}
+        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.token){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig))}
+        else if(testPackage&&(startupChecking||startupRetryable)){
+            OwnerStartupGate(startupChecking,startupName,
+                onRetry={if(!busy&&!startupChecking){startupChecking=true;startupAttempt++}},
+                onSwitch={discardStartupAccount()})
+        }
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
             if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
@@ -272,7 +370,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                         Spacer(Modifier.height(22.dp))
                         Text(if (busy) "Oturum kontrol ediliyor…" else "Nasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(12.dp))
-                        Text("Başlamak için menüden giriş yap.", color = TextMuted, fontSize = 15.sp)
+                        if(!busy)Text("Başlamak için menüden giriş yap.", color = TextMuted, fontSize = 15.sp)
                         if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp)) }
                         if (googleHelp) TextButton(onClick = {
@@ -451,7 +549,7 @@ private data class MemberChat(val id: String = UUID.randomUUID().toString(), val
     val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
 }
 
-private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession)
+private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null)
 private data class OwnerPendingIngress(val chatId:String,val request:OwnerIngressRequest,val approvalText:String="")
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
@@ -481,6 +579,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var voiceAutoStart by remember(sessionKey){mutableStateOf(false)}
     var realtimeOpen by remember(sessionKey){mutableStateOf(false)}
     var autoDictation by remember(sessionKey){mutableStateOf(false)}
+    var ownerVoiceEnrollment by remember(sessionKey){mutableStateOf(false)}
+    var ownerVoiceFilterVersion by remember(sessionKey){mutableIntStateOf(0)}
+    val ownerVoiceProtected=remember(sessionKey,ownerVoiceFilterVersion){owner!=null&&OwnerVoiceProfileStore623.required(activity,owner.session)}
     var chatId by remember(sessionKey) { mutableStateOf(chats.first().id) }
     var input by remember(sessionKey) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -578,9 +679,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
         chatId = empty.id; input = ""; notice = null; closeDrawer()
     }
-    suspend fun refresh() {
+    suspend fun refresh(initialConfig:JSONObject?=null) {
         if(owner!=null){
-            val data=owner.api.configuration(owner.session);val rows=data.getJSONArray("providers");val media=data.optJSONArray("creative");ownerMediaReady=media!=null&&(0 until media.length()).any{media.getJSONObject(it).let{r->r.optString("id")=="image"&&r.optBoolean("ready")}}
+            val data=initialConfig?:owner.api.configuration(owner.session);val rows=data.getJSONArray("providers");val media=data.optJSONArray("creative");ownerMediaReady=media!=null&&(0 until media.length()).any{media.getJSONObject(it).let{r->r.optString("id")=="image"&&r.optBoolean("ready")}}
             val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1","muse_ember" to "Muse Ember 1.1")
             val mapped=(0 until rows.length()).map{rows.getJSONObject(it)}.associateBy{it.optString("id")}
             providers=labels.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
@@ -601,7 +702,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: PlayHttpError) { if (e.status == 401) onSessionEnd(false) else notice = if (e.status == 429) "Kullanım sınırına ulaştın. Biraz sonra tekrar dene." else error }
-            catch(e:OwnerHttpError){notice=ownerMultiFailureText(e)}
+            catch(e:OwnerHttpError){if(owner!=null&&ownerWorkspaceAuthRejected(e))onSessionEnd(false)else notice=ownerMultiFailureText(e)}
             catch (e: Exception) { notice = if(owner!=null)ownerFailureText(e)else error }
             finally { busy = false }
         }
@@ -651,7 +752,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 if(!sessionActive())break
                 val rows=page.tasks;ownerTaskRows=rows;ownerTaskNextCursor=page.nextCursor;ownerTaskError=null
                 withContext(Dispatchers.IO){OwnerTaskNotifications.observe(activity,rows,o.session)}
-            }catch(e:CancellationException){throw e}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
+            }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(ownerWorkspaceAuthRejected(e)){onSessionEnd(false);break}else ownerTaskError=ownerMultiFailureText(e)}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
             finally{ownerTasksLoading=false}
             kotlinx.coroutines.delay(if(ownerTaskScreen)5000 else 12000)
         }
@@ -674,7 +775,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if (chat.id == currentId && input.trim() == submitted) input = ""
         }
     }
-    LaunchedEffect(sessionKey) { request("Sağlayıcılar alınamadı.") { refresh() } }
+    LaunchedEffect(sessionKey) { request("Sağlayıcılar alınamadı.") { refresh(owner?.initialConfig) } }
     ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
         ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {
             Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
@@ -783,7 +884,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    Surface(onClick={toggleTemporary()},color=if(temporary)AccentBlue else Color.Transparent,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,CardBorder),modifier=Modifier.height(36.dp).width(44.dp)){Box(contentAlignment=Alignment.Center){Icon(if(temporary)Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,if(temporary)"Gizli oturumu kapat"else "Gizli oturum",tint=if(temporary)Color.White else TextMain,modifier=Modifier.size(22.dp))}}
+                    Surface(onClick={toggleTemporary()},enabled=!busy,color=if(temporary)AccentBlue else Color.Transparent,
+                        shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,if(temporary)AccentBlue else CardBorder),
+                        modifier=Modifier.height(36.dp).width(44.dp).semantics{
+                            contentDescription=if(temporary)"Gizli sohbeti kapat"else "Gizli sohbet"
+                            stateDescription=if(temporary)"Açık"else "Kapalı"
+                            selected=temporary
+                        }){Box(contentAlignment=Alignment.Center){ApexPrivateChatGlyph(Color.White,Modifier.size(24.dp))}}
                     Spacer(Modifier.width(8.dp))
                 }
             }
@@ -793,9 +900,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
     pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
     if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true };if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){additions=false;ownerCreative=true};PlayDrawerIconRow(Icons.Default.Tune,"Kimi ile görev yürüt"){additions=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."};PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){additions=false;ownerSocial=true}} } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
-    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Android ses tanıma konuşmanı yazıya çevirir. Sessizlikten sonra boş olmayan sonuç otomatik gönderilir. Ücretli isteklerde mevcut onay gerekir. Android hizmeti ağ bağlantısı kullanabilir."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null)autoDictation=true else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
-    if(autoDictation&&owner!=null)Dictation621Dialog(activity,{autoDictation=false}){spoken->
-        if(sessionActive()&&spoken.isNotBlank()&&!busy){val hadDraft=input.isNotBlank();input=(input+if(hadDraft)" "+spoken else spoken).take(4000);if(!hadDraft)ownerDictationSubmission=input else notice="Dikte eklendi; önceki taslak korunuyor."}
+    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Ses filtresi açıksa yalnız kayıtlı ses çevrimdışı olarak doğrulanır ve yazıya çevrilir. Diğer durumda Android ses tanıma kullanılır. Sessizlikten sonra boş olmayan sonuç otomatik gönderilir. Ücretli isteklerde mevcut onay gerekir. Android hizmeti ağ bağlantısı kullanabilir."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null)autoDictation=true else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
+    if(autoDictation&&owner!=null){
+        val submit:(String)->Unit={spoken->
+            if(sessionActive()&&spoken.isNotBlank()&&!busy){val hadDraft=input.isNotBlank();input=(input+if(hadDraft)" "+spoken else spoken).take(4000);if(!hadDraft)ownerDictationSubmission=input else notice="Dikte eklendi; önceki taslak korunuyor."}
+        }
+        if(ownerVoiceProtected)OwnerVerifiedDictation623Dialog(activity,owner.session,{autoDictation=false},submit)
+        else Dictation621Dialog(activity,{autoDictation=false},submit)
     }
     reportTarget?.let { selected ->
         AlertDialog(
@@ -814,14 +925,17 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",BuildConfig.VERSION_CODE.toString(),{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()})
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",BuildConfig.VERSION_CODE.toString(),{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null)
+    if(ownerVoiceEnrollment&&owner!=null)OwnerVoiceEnrollment623Dialog(activity,owner.session,{ownerVoiceEnrollment=false},{ownerVoiceFilterVersion++})
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
     if(temporaryInfo)AlertDialog(onDismissRequest={temporaryInfo=false},title={Text("Gizli oturum")},text={Text("Bu geçici sohbet normal geçmişe eklenmez. Önceki sohbet metinleri kullanılmaz, kapatıldığında bu cihazdaki geçici konuşma silinir. Model sağlayıcısı ve sunucu kendi veri işleme ve saklama kurallarını uygulayabilir; tamamen anonim değildir. Kimi görevleri ve medya üretimi geçici oturumda kapalıdır.")},confirmButton={TextButton(onClick={temporaryInfo=false}){Text("Anladım")}})
     if(realtimeOpen&&owner!=null&&!temporary)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{automatically->realtimeOpen=false;voiceAutoStart=automatically;voiceOpen=true}){reply->
         if(sessionActive()){taskAccepted(reply);ownerTaskRefresh++}
     }
-    if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false;voiceAutoStart=false},autoStart=voiceAutoStart,showFreeLabel=owner!=null){turns->
+    if(voiceOpen&&ownerVoiceProtected&&owner!=null)OwnerVerifiedVoice623Dialog(activity,owner.session,voiceAutoStart,{voiceOpen=false;voiceAutoStart=false}){turns->
+        check(sessionActive());val spoken=turns.lastOrNull{it.role=="user"}?.text.orEmpty();check(spoken.isNotBlank());val routed=owner.api.ingress(owner.session,OwnerIngressRequest(spoken,"realtime","auto",turns.dropLast(1).map{OwnerIngressTurn(it.role,it.text)},temporary,freeOnly=true));if(routed.kind=="command"){taskAccepted(routed);ownerTaskRefresh++};routed.text
+    }else if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false;voiceAutoStart=false},autoStart=voiceAutoStart,showFreeLabel=owner!=null){turns->
         check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")
         if(owner!=null){
             val spoken=turns.lastOrNull{it.role=="user"}?.text.orEmpty().take(4000)

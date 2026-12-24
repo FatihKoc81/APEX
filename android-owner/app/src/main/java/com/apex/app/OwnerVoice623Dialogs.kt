@@ -1,0 +1,178 @@
+package com.apex.app
+import android.Manifest
+import android.content.pm.PackageManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.*
+
+private val phrases623=listOf("Hey APEX, bugün sana yeni bir görev vereceğim.","Benim konuştuğumu dikkatle dinle ve sözüm bitince cevap ver.","Yalnızca benim sesimle çalışmanı istiyorum.","Bugün güzel bir gün, birlikte işlerimizi tamamlayacağız.")
+private fun rejection623(d:Speaker623Decision)=when(d){
+    Speaker623Decision.TOO_SHORT->"Ses çok kısa. Birkaç kelimeyle tekrar konuş."
+    Speaker623Decision.REPLAY->"Tekrarlanan ses kaydı algılandı. Canlı olarak tekrar söyle."
+    Speaker623Decision.UNAVAILABLE->"Ses profili doğrulanamadı. Ayarlardan yeniden kaydet."
+    else->"Ses sahibi doğrulanamadı veya ortam karışık. Sessizce tekrar konuş."
+}
+@Composable internal fun OwnerVoiceEnrollment623Dialog(activity:ComponentActivity,session:OwnerTestSession,onClose:()->Unit,onChanged:()->Unit){
+    val scope=rememberCoroutineScope()
+    var enrolled by remember(session.token){mutableStateOf(OwnerVoiceProfileStore623.required(activity,session))}
+    fun hasUsableProfile()=OwnerVoiceProfileStore623.load(activity,session)?.let{it.zero();true}?:false
+    var usable by remember(session.token){mutableStateOf(hasUsableProfile())}
+    var replacing by remember{mutableStateOf(false)}
+    var removeConfirm by remember{mutableStateOf(false)}
+    var index by remember{mutableIntStateOf(0)}
+    var detail by remember{mutableStateOf("Hazır")}
+    var job by remember{mutableStateOf<Job?>(null)}
+    var capture by remember{mutableStateOf<VoiceCapture623?>(null)}
+    val vectors=remember{mutableListOf<FloatArray>()};val hashes=remember{mutableListOf<ByteArray>()}
+    var valid by remember{mutableStateOf(true)}
+    val latestClose by rememberUpdatedState(onClose);val latestChanged by rememberUpdatedState(onChanged)
+    fun wipe(){vectors.forEach{it.fill(0f)};hashes.forEach{it.fill(0)};vectors.clear();hashes.clear()}
+    fun cancel(){valid=false;capture?.close();job?.cancel();wipe();latestClose()}
+    fun start(){
+        if(!valid||job!=null||!session.active()||index !in phrases623.indices||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        val rec=VoiceCapture623(activity);capture=rec;detail="Dinliyorum…"
+        job=scope.launch{
+            try{
+                val result=withContext(Dispatchers.IO){
+                    val pcm=rec.capture()?:return@withContext null
+                    try{
+                        if(pcm.size/2<40000||!quality623(pcm))return@withContext null
+                        Speaker623Engine(activity).use{engine->engine.embedding(pcm) to speaker623Digest(pcm)}
+                    }finally{pcm.fill(0)}
+                }
+                if(!valid){result?.first?.fill(0f);result?.second?.fill(0);return@launch}
+                if(result==null){detail="Ses kısa veya ortam gürültülü. Cümleyi tekrar söyle.";return@launch}
+                val (vector,hash)=result
+                if(vectors.any{speaker623Cos(it,vector)<.48}||hashes.any{java.security.MessageDigest.isEqual(it,hash)}){
+                    vector.fill(0f);hash.fill(0);detail="Ses önceki kayıtlarla uyuşmadı. Tekrar konuş.";return@launch
+                }
+                vectors.add(vector);hashes.add(hash);index++;detail=if(index==phrases623.size)"Dört örnek hazır. Etkinleştirmek için kaydet."else"Örnek alındı."
+            }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Cihazda ses doğrulama modeli başlatılamadı."}
+            finally{rec.close();capture=null;job=null}
+        }
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
+    fun askMic(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{valid=false;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();wipe()}}
+    AlertDialog(onDismissRequest={cancel()},title={Text("Yalnızca benim sesim")},text={
+        Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(11.dp)){
+            Text("Bu telefonda ses sahibini doğrulama. İsteğe bağlıdır; başka cihazlarda yeniden kayıt gerekir.")
+            Text("Ham mikrofon kayıtları bellekte işlenir ve silinir. Yalnızca sayısal ses profili Android Keystore ile şifrelenir. Buluta biyometrik profil gönderilmez.")
+            Text("Bu özellik başka konuşanları ve TV sesini azaltmaya çalışır; gürültü, benzer ses, taklit ve karışan konuşmalarda kusursuz değildir. Yaklaşık 1,6 saniyeden kısa, 10 saniyeden uzun veya belirsiz cümleleri tekrar ister. Gizli oturumda ve ücretsiz yedekte de geçerlidir.")
+            if(enrolled&&!replacing){
+                Text(if(usable)"Ses doğrulaması açık."else"Ses doğrulaması zorunlu; kayıtlı profil açılamadı. Yeniden kaydet veya filtreyi açıkça kapat.")
+                OutlinedButton(onClick={replacing=true;index=0;detail="Hazır";wipe()},modifier=Modifier.fillMaxWidth()){Text("Sesimi yeniden kaydet")}
+                TextButton(onClick={removeConfirm=true}){Text("Ses profilini sil ve filtreyi kapat")}
+            }else if(index<phrases623.size){
+                Text("Örnek ${index+1} / ${phrases623.size}",style=MaterialTheme.typography.titleMedium)
+                Text(phrases623[index])
+                Text(detail)
+                Button(enabled=job==null,onClick={askMic()},modifier=Modifier.fillMaxWidth()){Text("Cümleyi kaydet")}
+            }else{
+                Text(detail)
+                Button(enabled=job==null,onClick={
+                    val profile=createOwnerVoiceProfile623(vectors,hashes)
+                    if(profile==null){detail="Ses örnekleri tutarlı değil. Yeniden kaydet.";index=0;wipe()}
+                    else{val ok=OwnerVoiceProfileStore623.save(activity,session,profile);profile.zero();if(ok){enrolled=true;usable=true;replacing=false;wipe();latestChanged()}else{enrolled=OwnerVoiceProfileStore623.required(activity,session);usable=hasUsableProfile();detail="Profil şifrelenemedi. Ses doğrulaması güvenli biçimde engellendi; yeniden dene.";latestChanged()}}
+                },modifier=Modifier.fillMaxWidth()){Text("Ses doğrulamasını etkinleştir")}
+            }
+        }
+    },confirmButton={TextButton(onClick={cancel()}){Text("Kapat")}})
+    if(removeConfirm)AlertDialog(onDismissRequest={removeConfirm=false},title={Text("Ses profilini sil?")},text={Text("Şifreli profil silinir; mikrofon yeniden normal çalışır.")},confirmButton={TextButton(onClick={removeConfirm=false;if(OwnerVoiceProfileStore623.remove(activity,session)){enrolled=false;usable=false;replacing=false;index=0;wipe();latestChanged()}else detail="Profil silinemedi; filtre açık kalır."}){Text("Sil")}},dismissButton={TextButton(onClick={removeConfirm=false}){Text("Vazgeç")}})
+}
+private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerTestSession,capture:VoiceCapture623):Pair<String?,String?> = withContext(Dispatchers.IO){
+    val profile=OwnerVoiceProfileStore623.load(activity,session)?:return@withContext null to "Ses profilini açamadım. Ayarlardan yeniden kaydet."
+    val pcm=try{capture.capture()}catch(e:CancellationException){profile.zero();capture.close();throw e}catch(_:Throwable){profile.zero();capture.close();return@withContext null to "Mikrofon başlatılamadı. Mesaj gönderilmedi."}
+    if(pcm==null){profile.zero();capture.close();return@withContext null to "Konuşma algılanmadı; mesaj gönderilmedi."}
+    try{
+        val result=Speaker623Engine(activity).use{e->OwnerSpeakerVerifier623(profile,e).use{v->v.verify(pcm)}}
+        if(result!=Speaker623Decision.ACCEPT)return@withContext null to rejection623(result)
+        if(!session.active())return@withContext null to "Oturum sona erdi."
+        val text=TurkishOffline623.transcribe(activity,pcm)
+        if(text.isBlank())null to "Konuşma çözümlenemedi; mesaj gönderilmedi." else text to null
+    }catch(_:Throwable){null to "Çevrimdışı doğrulama veya Türkçe ses tanıma kullanılamıyor. Mesaj gönderilmedi."}
+    finally{pcm.fill(0);profile.zero();capture.close()}
+}
+@Composable internal fun OwnerVerifiedDictation623Dialog(activity:ComponentActivity,session:OwnerTestSession,onClose:()->Unit,onSubmit:(String)->Unit){
+    val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Yalnızca kayıtlı ses dinlenir.")};var job by remember{mutableStateOf<Job?>(null)}
+    var capture by remember{mutableStateOf<VoiceCapture623?>(null)};var closed by remember{mutableStateOf(false)}
+    val latestClose by rememberUpdatedState(onClose);val latestSubmit by rememberUpdatedState(onSubmit)
+    fun cancel(){closed=true;capture?.close();job?.cancel();latestClose()}
+    fun start(){
+        if(closed||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        val rec=VoiceCapture623(activity);capture=rec;detail="Dinliyorum. Sözün bittikten sonra yalnızca doğrulanmış ses çözümlenir…"
+        job=scope.launch{
+            try{val (text,error)=verifiedTurkish623(activity,session,rec);if(closed)return@launch
+                if(text!=null&&session.active()){closed=true;latestClose();latestSubmit(text)}
+                else detail=error?:"Ses doğrulanamadı."
+            }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Ses doğrulama tamamlanamadı. Mesaj gönderilmedi."}
+            finally{rec.close();capture=null;job=null}
+        }
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
+    fun ask(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    LaunchedEffect(Unit){ask()}
+    DisposableEffect(session.token){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);capture?.close();job?.cancel()}}
+    AlertDialog(onDismissRequest={cancel()},title={Text("Kayıtlı sesle dikte")},text={Text(detail)},confirmButton={TextButton(enabled=job==null&&!closed,onClick={ask()}){Text("Tekrar konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Vazgeç")}})
+}
+@Composable internal fun OwnerVerifiedVoice623Dialog(activity:ComponentActivity,session:OwnerTestSession,autoStart:Boolean,onClose:()->Unit,reply:suspend(List<Voice619Turn>)->String){
+    val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Sadece kayıtlı ses dinlenir.")}
+    var heard by remember{mutableStateOf("")};var answer by remember{mutableStateOf("")}
+    var job by remember{mutableStateOf<Job?>(null)};var capture by remember{mutableStateOf<VoiceCapture623?>(null)};var closed by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)}
+    var tts by remember{mutableStateOf<TextToSpeech?>(null)};var ttsReady by remember{mutableStateOf(false)}
+    val latestClose by rememberUpdatedState(onClose);val latestReply by rememberUpdatedState(reply);val main=remember{Handler(Looper.getMainLooper())}
+    val turns=remember{mutableListOf<Voice619Turn>()}
+    fun cancel(){closed=true;capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear();latestClose()}
+    fun start(){
+        if(closed||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        runCatching{tts?.stop()};speaking=false
+        val rec=VoiceCapture623(activity);capture=rec;detail="Kayıtlı ses dinleniyor…"
+        job=scope.launch{
+            try{
+                val (text,error)=verifiedTurkish623(activity,session,rec)
+                if(closed)return@launch
+                if(text==null){detail=error?:"Tekrar konuş.";return@launch}
+                if(!session.active())return@launch;heard=text;detail="Yanıt hazırlanıyor…"
+                turns.add(Voice619Turn("user",text));while(turns.size>9)turns.removeAt(0)
+                answer=latestReply(turns.toList());if(closed)return@launch
+                if(answer.isNotBlank())turns.add(Voice619Turn("assistant",answer))
+                detail=if(ttsReady&&answer.isNotBlank())"APEX konuşuyor"else"Yanıt hazır; çevrimdışı Türkçe ses yoksa metni oku."
+                if(ttsReady&&answer.isNotBlank()){speaking=true;runCatching{tts?.speak(answer.take(2400),TextToSpeech.QUEUE_FLUSH,android.os.Bundle(),"owner_voice_623")}.onFailure{speaking=false}}
+            }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Ücretsiz yanıt alınamadı."}
+            finally{rec.close();capture=null;job=null}
+        }
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
+    fun ask(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    LaunchedEffect(Unit){
+        runCatching{tts=TextToSpeech(activity.applicationContext){status->main.post{
+            if(closed){tts?.shutdown();return@post}
+            if(status==TextToSpeech.SUCCESS){val voice=tts?.voices?.firstOrNull{it.locale.language=="tr"&&!it.isNetworkConnectionRequired}
+                if(voice!=null&&tts?.setVoice(voice)==TextToSpeech.SUCCESS){ttsReady=true;tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                    override fun onStart(id:String?){};override fun onDone(id:String?){main.post{if(!closed){speaking=false;detail="Tekrar konuşabilirsin.";ask()}}}
+                    @Deprecated("Android callback") override fun onError(id:String?){main.post{speaking=false;detail="Ses okunamadı."}}
+                })}
+            }
+        }}}
+        if(autoStart)ask()
+    }
+    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
+    AlertDialog(onDismissRequest={cancel()},title={Text("Ücretsiz, kayıtlı sesli iletişim")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text(detail);if(heard.isNotBlank())Text(heard);if(answer.isNotBlank())Text(answer)
+        Text("Çevrimdışı ses doğrulama ve Türkçe dikte kullanılır; doğrulanmış metin ücretsiz APEX yönlendiricisine gider. Başka sesler gönderilmez. Kısa/karışık cümlelerde tekrar gerekebilir.")
+    }},confirmButton={TextButton(enabled=job==null,onClick={ask()}){Text(if(speaking)"Yanıtı kes ve konuş"else"Konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Bitir")}})
+}

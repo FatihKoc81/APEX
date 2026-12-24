@@ -61,6 +61,24 @@ class Speaker623InstrumentedTest {
             relay.close();val count=sent.get();Thread.sleep(500);assertEquals(count,sent.get())
         }finally{relay.close()}
     }
+    @Test fun mutedVerifiedRelayDiscardsOldTurnAndNeverResendsAfterResume(){
+        val p=profile();val accepted=AtomicInteger();val sent=AtomicInteger();val failures=AtomicInteger()
+        val relay=OwnerVerifiedRelay623(OwnerSpeakerVerifier623(p,Speaker623Engine(c)),{sent.incrementAndGet();true},{accepted.incrementAndGet()},{},{failures.incrementAndGet()})
+        fun feed(pcm:ByteArray){var i=0;while(i<pcm.size){val end=minOf(i+640,pcm.size);assertTrue(relay.feed(pcm.copyOfRange(i,end)));i=end};repeat(60){assertTrue(relay.feed(ByteArray(640)))}}
+        fun awaitCount(value:Int){repeat(300){if(accepted.get()<value)Thread.sleep(100)};assertEquals(value,accepted.get())}
+        val first=data("owner2");val during=data("other");val after=data("owner")
+        try{
+            feed(first);awaitCount(1)
+            repeat(100){if(sent.get()==0)Thread.sleep(10)}
+            assertTrue(sent.get()>0)
+            relay.setCapturePaused(true);val before=sent.get()
+            feed(during);Thread.sleep(500);assertEquals(before,sent.get())
+            relay.setCapturePaused(false);Thread.sleep(500);assertEquals("Old turn must not resume",before,sent.get())
+            // A new distinct owner utterance still traverses the full speaker verifier.
+            feed(after);awaitCount(2);repeat(100){if(sent.get()==before)Thread.sleep(10)}
+            assertTrue(sent.get()>before);assertEquals(0,failures.get())
+        }finally{relay.close();listOf(first,during,after).forEach{it.fill(0)}}
+    }
     @Test fun actualTurkishSameAndDifferentSpeaker(){
         val p=profile("tr_");val a=data("tr_owner");val b=data("tr_other")
         try{OwnerSpeakerVerifier623(p,Speaker623Engine(c)).use{v->assertEquals(Speaker623Decision.ACCEPT,v.verify(a));assertNotEquals(Speaker623Decision.ACCEPT,v.verify(b))}}finally{a.fill(0);b.fill(0)}

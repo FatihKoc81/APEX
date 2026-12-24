@@ -1068,3 +1068,7 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   25 Aralık 00:25 (sahip: "Gravity dosyayı indir seçeneği olmasın. Direkt indirsin download klasörüne. Sürekli böyle olsun."): biten işin dosyası
   bir kez, uygulama kapalıyken de, doğrudan Download klasörüne işin adıyla kaydedilir (`OwnerAgFiles.kt`); başka işin ya da eski dosya
   kaydedilmez. Durum tek söz: Çalışıyor, Bitti, Yarım kaldı, Olmadı, Durduruldu.
+- 2026-12-25 01:28 (sahip: "Apex sunucuyu da güncelle."): APEX Test 631 ve canlı sunucu. DERBİ emri APEX'in iş başı 250.000 token sınırında 7 dakikada
+  yarım kalmıştı. Artık tur başına 1.000.000 token; sınıra takılan iş aynı çalışma alanında en çok 3 tur kendiliğinden sürer, günlük 10'dan bir
+  hak sayılır. Ekranda "Devam ediyor, 2. tur"; yine yarım kalırsa tek dokunuşla "Kaldığı yerden devam". Ajan sonuc.zip'i erken hazırlar, ilk cümlede
+  Bitti/Yarım kaldı/Olmadı yazar. Sahte Google yanıtlarıyla denendi.

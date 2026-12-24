@@ -138,7 +138,11 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     fun stop(job: OwnerAgJob) = act { upsert(api.agCancel(session, job.id)) }
     fun improve(job: OwnerAgJob) { following = job; order = ""; jobId = null; detail = false; jobsTab = false; error = null }
     /** One tap for a job that is still unfinished after its own rounds; the owner agreed to Google's terms when sending it. */
-    fun goOn(job: OwnerAgJob) { following = job; order = OWNER_AG_GO_ON; repoText = ""; if (missing() == null) send() else { error = missing(); following = null; order = "" } }
+    fun goOn(job: OwnerAgJob) {
+        improve(job); order = OWNER_AG_GO_ON
+        // Without the ticked box (or another free try today) the ready order waits on the order page, which says what is missing.
+        if (missing() == null) send()
+    }
     fun download(job: OwnerAgJob) = act {
         OwnerAgFiles.again(context, api, session, job)
     }

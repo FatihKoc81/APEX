@@ -248,16 +248,20 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  let reservation=await reserve();if(reservation.denied&&cost>0&&switchFree())reservation=await reserve();
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
  const reservedCost=cost;let actualCost=reservedCost;
+ const adapterOptions={automatic:automatic||b.freeOnly===true};
+ const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
  try{
-   let result;try{result=await adapter.call(provider,ctx,1024);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
+   let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
    catch(err){
      // Failed paid calls may still be billable; retain known usage or conservative reserved cost.
      actualCost=Number.isSafeInteger(err?.cost)?Math.max(0,err.cost):reservedCost;
-     if(provider===preferred&&switchFree()){result=await adapter.call(provider,ctx,1024);if(Number.isSafeInteger(result?.cost)&&result.cost>0)actualCost+=result.cost;}
-     else throw err;
+     if(provider===preferred&&switchFree()){
+       try{result=await adapter.call(provider,ctx,1024,adapterOptions);if(Number.isSafeInteger(result?.cost)&&result.cost>0)actualCost+=result.cost;}
+       catch(second){if(Number.isSafeInteger(second?.cost)&&second.cost>0)actualCost+=second.cost;throw second;}
+     }else throw err;
    }
-   return {status:200,body:{kind:'chat',text:result.text,provider,...(fallback?{fallback:true}:{})}};
- }catch{return {status:502,body:{error:'provider_or_tool_failed'}};}
+   return {status:200,body:{kind:'chat',text:result.text,provider:result.provider==='openrouter_free'?'openrouter_free':provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{})}};
+ }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';return {status:errorStatus[code]??502,body:{error:code}};}
  finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
 
  }

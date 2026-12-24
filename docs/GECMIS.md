@@ -1063,3 +1063,5 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   butonlar olsun"): kayan pencere yerine sohbetin üstünde tam ekran (`OwnerAntigravityScreen.kt`), altta sabit "Yeni emir" / "İşlerim" ve sabit
   düğmeler, iş başına tek durum (Çalışıyor, Bitti, Hata, Durduruldu), açılmamış sonuçta "Yeni", ayrı "Ayrıntı" sayfası, kendiliğinden yenileme.
   İzin zaten verilmişse biten iş bildirilir (`OwnerAgWatch.kt`). Bu ekran oturumu hiçbir hatada kapatmaz; geri hep bir adım geri gider.
+  "Antigravity'yi kapatınca APEX kapanıyor": 629 öykünücüde on bir ayrı yolla kapatıldı, çökme yok; pencereyi kapatan geri hareketinin ardından
+  gelen ikinci geri uygulamadan çıkarıyordu. Artık sohbette çıkış iki geri ister.

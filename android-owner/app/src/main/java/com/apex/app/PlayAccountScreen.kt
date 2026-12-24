@@ -759,7 +759,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             kotlinx.coroutines.delay(wait);wait=minOf(wait*2,60000)
         }
     }
-    // Back closes the open menu first; dialogs close themselves; otherwise Android leaves the app.
+    // One back gesture too many after closing a screen must not throw the owner out of APEX: leaving takes two.
+    var leaving by remember{mutableStateOf(false)}
+    BackHandler(enabled=!leaving){
+        leaving=true;android.widget.Toast.makeText(activity,"Çıkmak için bir daha geri git.",android.widget.Toast.LENGTH_SHORT).show()
+        scope.launch{kotlinx.coroutines.delay(2500);leaving=false}
+    }
+    // Back closes the open menu first; dialogs and screens close themselves.
     BackHandler(enabled=drawer.isOpen){closeDrawer()}
     ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
         ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.fillMaxWidth(.8f)) {

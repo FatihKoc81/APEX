@@ -34,7 +34,7 @@ test('exact request: official agent, fixed model and cap, rules before the order
  let f=fixture();for(let r of [{...request(),provider:'auto'},{...request(),acknowledgeGoogleStorage:false},{...request(),agent_config:{model:'paid'}},{...request(),environment:'env_other'},{...request(),prompt:'API_KEY = AAAAAAAA'},{...request(),prompt:'x'.repeat(6001)}])assert.equal((await f.agent.start(r)).status,400);assert.equal(f.calls.length,0);
  const v=await f.agent.start(request());assert.equal(v.status,201);assert.equal(v.body.state,'in_progress');assert.equal(f.calls.length,1);
  const call=f.calls[0];assert.equal(call.url,'https://generativelanguage.googleapis.com/v1beta/interactions');assert.equal(call.headers['x-goog-api-key'],fakeKey);
- assert.deepEqual(Object.keys(call.body).sort(),['agent','agent_config','background','environment','input']);assert.equal(call.body.agent,ANTIGRAVITY_AGENT);assert.deepEqual(call.body.agent_config,{type:'antigravity',model:ANTIGRAVITY_MODEL,max_total_tokens:250000});assert.equal(call.body.environment,'remote');assert.equal(call.body.background,true);assert(call.body.input.startsWith('APEX kuralları')&&call.body.input.endsWith('Emir:\n'+prompt));
+ assert.deepEqual(Object.keys(call.body).sort(),['agent','agent_config','background','environment','input']);assert.equal(call.body.agent,ANTIGRAVITY_AGENT);assert.deepEqual(call.body.agent_config,{type:'antigravity',model:ANTIGRAVITY_MODEL,max_total_tokens:1000000});assert.equal(call.body.environment,'remote');assert.equal(call.body.background,true);assert(call.body.input.startsWith('APEX kuralları')&&call.body.input.endsWith('Emir:\n'+prompt));
  assert(!JSON.stringify(v.body).includes('v1_mock')&&!JSON.stringify(v.body).includes(ENV_ID));assert(!f.database.raw().includes(prompt));assert(!f.database.raw().includes(fakeKey));f.agent.stopMonitor();
 });
 test('ordinary coding words such as buy, publish or deploy do not block an order',async()=>{
@@ -82,6 +82,24 @@ test('asynchronous quota failure, incomplete and unconfirmed cancellation do not
   let f=fixture({fetcher:async(u,o)=>Response.json(o.method==='POST'?{id:'v1_mock_123456789',status:'in_progress'}:{id:'v1_mock_123456789',...v})});let a=await f.agent.start(request());let r=await f.agent.detail(a.body.id);assert.equal(r.body.state,v.status);assert.equal(r.body.error,v.status==='failed'?'antigravity_quota':'antigravity_budget_incomplete');assert.equal(r.body.continuable,false);f.agent.stopMonitor();
  }
  const f=fixture({fetcher:async(u,o)=>u.endsWith('/cancel')?new Response(null,{status:503}):Response.json({id:'v1_mock_123456789',status:'in_progress'})});let a=await f.agent.start(request());let r=await f.agent.cancel(a.body.id);assert.equal(r.body.state,'in_progress');assert(r.body.cancelRequested);assert.equal(r.body.error,'antigravity_cancel_unconfirmed');f.agent.stopMonitor();
+});
+test('a round that hits its token budget goes on by itself in the same sandbox, three rounds at most, as one job and one daily order',async()=>{
+ const run=async(ends,more={})=>{let n=0;const f=fixture({fetcher:async(u,o)=>{
+   if(o.method==='POST'&&!u.endsWith('/cancel')){if(more.fail&&n===1)return new Response(null,{status:more.fail});n++;return Response.json({id:'v1_round_0000000'+n,status:'in_progress',agent:ANTIGRAVITY_AGENT,environment_id:ENV_ID});}
+   if(u.endsWith('/cancel'))return new Response('',{status:200});
+   const k=Number(u.at(-1));return Response.json({id:'v1_round_0000000'+k,status:ends[k-1],environment_id:ENV_ID,usage:{total_tokens:100*k},steps:ends[k-1]==='completed'?[{type:'model_output',content:[{type:'text',text:'Bitti.'}]}]:[]});}});
+  const a=await f.agent.start(request());const views=[a.body];for(let i=0;i<5;i++){f.advance(16000);views.push((await f.agent.detail(a.body.id)).body);}f.agent.stopMonitor();return {f,views,posts:f.calls.filter(c=>c.method==='POST')};};
+ let r=await run(['incomplete','completed']);assert.deepEqual(r.views.map(v=>v.state+v.round).slice(0,3),['in_progress1','in_progress2','completed2']);
+ assert.equal(r.views.at(-1).result,'Bitti.');assert.equal(r.views.at(-1).totalTokens,300);assert.equal(r.posts.length,2);
+ assert.equal(r.posts[1].body.previous_interaction_id,'v1_round_00000001');assert.equal(r.posts[1].body.environment,ENV_ID);assert(r.posts[1].body.input.includes('kaldığın yerden devam et'));assert.equal((await r.f.agent.status()).remainingToday,9);
+ r=await run(['incomplete','incomplete','incomplete']);assert.equal(r.posts.length,3);assert.equal(r.views.at(-1).state,'incomplete');assert.equal(r.views.at(-1).round,3);assert.equal(r.views.at(-1).continuable,true);assert.equal(r.views.at(-1).error,'antigravity_budget_incomplete');
+ r=await run(['incomplete'],{fail:429});assert.equal(r.posts.length,2);assert.equal(r.views.at(-1).state,'incomplete');assert.equal(r.views.at(-1).error,'antigravity_quota');
+ r=await run(['incomplete'],{fail:503});assert.equal(r.posts.length,2);assert.equal(r.views.at(-1).state,'incomplete');
+});
+test('a stopped job is never continued by itself',async()=>{
+ let n=0;const f=fixture({fetcher:async(u,o)=>{if(o.method==='POST'&&!u.endsWith('/cancel')){n++;return Response.json({id:'v1_stop_00000001',status:'in_progress',environment_id:ENV_ID});}
+  if(u.endsWith('/cancel'))return new Response('',{status:200});return Response.json({id:'v1_stop_00000001',status:'incomplete',environment_id:ENV_ID});}});
+ const a=await f.agent.start(request()),c=await f.agent.cancel(a.body.id);assert.equal(c.body.state,'incomplete');assert.equal(n,1);f.agent.stopMonitor();
 });
 test('result zip: fixed path, key only to the API host, zip check, size limit, clear absence',async()=>{
  const zip=Buffer.concat([Buffer.from('PK\x03\x04'),Buffer.alloc(40)]);let mode='redirect';

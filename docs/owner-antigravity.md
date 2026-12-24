@@ -19,7 +19,9 @@ Sırayla: `APEX_ANTIGRAVITY_API_KEY` (ayrı, faturasız proje) → Gemini Live i
 Sunucu bir anahtarın faturasız olduğunu kendisi kanıtlayamaz; güvence faturalandırması kapalı projedir.
 
 ## Sınırlar
-Aynı anda 1 iş, günde 10 iş, iş başına 250.000 token hedefi (Google adım arasında denetler, biraz aşabilir), 30 dakika, dosya 20 MB.
+Aynı anda 1 iş, günde 10 iş, tur başına 1.000.000 token hedefi (Google adım arasında denetler, biraz aşabilir) ve 30 dakika, dosya 20 MB.
+Tur sınırına takılan iş aynı çalışma alanında kendiliğinden sürer, en çok 3 tur; bu günlük 10'dan bir hak sayılır, Google'ın kendi ücretsiz
+kotasından her tur ayrı düşer. Durdurulan ya da cevabı kaybolan iş kendiliğinden sürdürülmez.
 429/402'de ücretli yola geçilmez, kendiliğinden tekrar gönderilmez. Kayıtlar 24 saat tutulur (Google ücretsiz katmanda 1 gün);
 emrin ilk 80 karakteri başlık olarak şifreli saklanır, tamamı saklanmaz. Ücretsiz katmanda Google içeriği inceleyebilir.
 

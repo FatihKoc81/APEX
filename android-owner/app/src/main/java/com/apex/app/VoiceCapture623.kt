@@ -72,7 +72,7 @@ internal class VoiceCapture623(private val context:Context,private val onLevel:(
                 val n=r.read(samples,0,samples.size,AudioRecord.READ_BLOCKING);if(n<=0){if(stopped.get())return null;error("mic")}
                 if(!hardwareGain)gain.process(samples,n)
                 val now=android.os.SystemClock.elapsedRealtime()
-                if(onLevel!=null&&now-lastLevel>=80){lastLevel=now;var q=0.0;repeat(n){q+=samples[it].toDouble()*samples[it]};val rms=sqrt(q/n);runCatching{onLevel.invoke((ln(1.0+rms)/9.0).toFloat().coerceIn(0f,1f))}}
+                if(onLevel!=null&&now-lastLevel>=80){lastLevel=now;var q=0.0;repeat(n){q+=samples[it].toDouble()*samples[it]};val rms=sqrt(q/n);runCatching{onLevel?.invoke((ln(1.0+rms)/9.0).toFloat().coerceIn(0f,1f))}}
                 val pcm=ByteArray(n*2);repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
                 val out=try{collector.feed(pcm)}finally{pcm.fill(0)}
                 if(out!=null)return if(stopped.get()){out.fill(0);null}else out

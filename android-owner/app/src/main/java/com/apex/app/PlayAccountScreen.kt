@@ -448,6 +448,17 @@ internal fun PlayDrawerIconRow(icon: ImageVector, title: String, enabled: Boolea
     }
 }
 
+/** Owner wake is not enabled in background; display a visual status without implying a live toggle. */
+@Composable
+private fun PlayOwnerWakeRow(onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).semantics { stateDescription = "Arka planda uyandırma kapalı" }.padding(horizontal=24.dp, vertical=10.dp), verticalAlignment=Alignment.CenterVertically) {
+        Icon(Icons.Default.RecordVoiceOver, null, tint=TextMain, modifier=Modifier.size(25.dp))
+        Spacer(Modifier.width(18.dp))
+        Text("Hey APEX", color=TextMain, fontSize=18.sp, modifier=Modifier.weight(1f))
+        Switch(checked=false, onCheckedChange=null, enabled=false)
+    }
+}
+
 @Composable
 private fun PlayMenuButton(onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Menüyü aç" }) {
@@ -824,13 +835,14 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
-                        if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){PlayDrawerIconRow(Icons.Default.RecordVoiceOver,"Hey APEX: kapalı"){closeDrawer();ownerWakeInfo=true}}
                         if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
+                        if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+                        if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){PlayOwnerWakeRow{closeDrawer();ownerWakeInfo=true}}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
-                        item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+                        if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
                         item("privacy") { PlayDrawerIconRow(Icons.Outlined.Lock, "Veri kontrolleri") { openSettings(true) } }
-                        item("updates"){PlayDrawerIconRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
+                        if(owner==null)item("updates"){PlayDrawerIconRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
                         item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
                     }
                     if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }

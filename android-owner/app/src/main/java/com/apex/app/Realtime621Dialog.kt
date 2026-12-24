@@ -105,6 +105,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     fun destroy()=stop(null,"Kapalı",true)
     fun start(voice:String){
         if(closed.get()||active||!session.active()||activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        if(verificationRequired){val p=OwnerVoiceProfileStore623.load(activity,session);if(p==null){detail="Kayıtlı ses profili açılamadı; yeniden kaydet.";return};p.zero()}
         val id=synchronized(gate){if(socket!=null)return;sequence++;currentVoice=voice;sequence}
         handover=false;active=true;detail="Gemini Live bağlantısı kuruluyor…";effectText=""
         val listener=object:WebSocketListener(){

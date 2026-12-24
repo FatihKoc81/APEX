@@ -70,7 +70,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
         Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(11.dp)){
             Text("Bu telefonda ses sahibini doğrulama. İsteğe bağlıdır; başka cihazlarda yeniden kayıt gerekir.")
             Text("Ham mikrofon kayıtları bellekte işlenir ve silinir. Yalnızca sayısal ses profili Android Keystore ile şifrelenir. Buluta biyometrik profil gönderilmez.")
-            Text("Bu özellik başka konuşanları ve TV sesini azaltmaya çalışır; gürültü, benzer ses, taklit ve karışan konuşmalarda kusursuz değildir. Kısa veya belirsiz cümleleri tekrar ister. Gizli oturumda ve ücretsiz yedekte de geçerlidir.")
+            Text("Bu özellik başka konuşanları ve TV sesini azaltmaya çalışır; gürültü, benzer ses, taklit ve karışan konuşmalarda kusursuz değildir. Yaklaşık 1,6 saniyeden kısa, 10 saniyeden uzun veya belirsiz cümleleri tekrar ister. Gizli oturumda ve ücretsiz yedekte de geçerlidir.")
             if(enrolled&&!replacing){
                 Text("Ses doğrulaması açık.")
                 OutlinedButton(onClick={replacing=true;index=0;detail="Hazır";wipe()},modifier=Modifier.fillMaxWidth()){Text("Sesimi yeniden kaydet")}

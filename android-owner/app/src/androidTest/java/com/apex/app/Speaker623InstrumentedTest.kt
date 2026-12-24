@@ -45,7 +45,7 @@ class Speaker623InstrumentedTest {
                 assertEquals(Speaker623Decision.REPLAY,v.verify(data("enroll0")))
                 assertEquals(Speaker623Decision.TOO_SHORT,v.verify(ByteArray(3200)))
             }
-            assertTrue(OwnerVoiceProfileStore623.remove(c,s));assertFalse(OwnerVoiceProfileStore623.required(c,s));assertNull(OwnerVoiceProfileStore623.load(c,s))
+            assertTrue(f.delete());assertTrue("Missing profile stays fail-closed",OwnerVoiceProfileStore623.required(c,s));assertNull(OwnerVoiceProfileStore623.load(c,s));assertTrue(OwnerVoiceProfileStore623.remove(c,s));assertFalse(OwnerVoiceProfileStore623.required(c,s));assertNull(OwnerVoiceProfileStore623.load(c,s))
         }finally{profile.zero();listOf(owner,other,mixed,sequence).forEach{it.fill(0)};OwnerVoiceProfileStore623.remove(c,s)}
     }
     @Test fun relayNeverSendsUnverifiedAudioOrInterruptsOtherSpeaker(){

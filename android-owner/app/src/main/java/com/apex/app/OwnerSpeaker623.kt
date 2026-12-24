@@ -108,10 +108,12 @@ internal fun quality623(pcm:ByteArray):Boolean {
 internal object OwnerVoiceProfileStore623 {
     private const val ALIAS="apex.owner.voice.profile.v1"
     private const val FILE="owner-voice-profile-v1.enc"
+    private const val REQUIRED="owner-voice-filter-v1.enabled"
     private fun file(c:Context)=File(c.noBackupFilesDir,FILE)
+    private fun enabled(c:Context)=File(c.noBackupFilesDir,REQUIRED)
     private fun marker(c:Context):String?=OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(c)
     private fun allowed(c:Context,s:OwnerTestSession)=c.packageName=="com.fatihkoc.apexassistant.test"&&s.active()&&marker(c)!=null
-    @Synchronized fun required(c:Context,s:OwnerTestSession):Boolean = c.packageName=="com.fatihkoc.apexassistant.test"&&s.active()&&file(c).exists()
+    @Synchronized fun required(c:Context,s:OwnerTestSession):Boolean = c.packageName=="com.fatihkoc.apexassistant.test"&&s.active()&&(file(c).exists()||enabled(c).exists())
     private fun key(create:Boolean):SecretKey?{
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(ALIAS,null)as? SecretKey)?.let{return it}
@@ -131,7 +133,7 @@ internal object OwnerVoiceProfileStore623 {
             val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));cipher.updateAAD(aad(c));require(cipher.iv.size==12)
             val encoded=cipher.iv+cipher.doFinal(raw)
             val atomic=AtomicFile(file(c));val out=atomic.startWrite()
-            try{out.write(encoded);atomic.finishWrite(out);true}catch(e:Throwable){atomic.failWrite(out);false}
+            try{out.write(encoded);atomic.finishWrite(out);runCatching{enabled(c).createNewFile()};true}catch(e:Throwable){atomic.failWrite(out);false}
             finally{encoded.fill(0)}
         }catch(_:Throwable){false}finally{raw.fill(0)}
     }
@@ -150,6 +152,6 @@ internal object OwnerVoiceProfileStore623 {
     }
     @Synchronized fun remove(c:Context,s:OwnerTestSession):Boolean{
         if(!allowed(c,s))return false
-        return runCatching{AtomicFile(file(c)).delete();KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(ALIAS)};!file(c).exists()}.getOrDefault(false)
+        return runCatching{AtomicFile(file(c)).delete();check(!file(c).exists());if(enabled(c).exists())check(enabled(c).delete());KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(ALIAS)};!file(c).exists()&&!enabled(c).exists()}.getOrDefault(false)
     }
 }

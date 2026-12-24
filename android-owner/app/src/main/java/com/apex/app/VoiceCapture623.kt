@@ -93,6 +93,7 @@ internal class OwnerVerifiedRelay623(private val verifier:OwnerSpeakerVerifier62
             busy.set(true);pending=turn
             val ticket=captureEpoch.get()
             fun current()=!closed.get()&&!capturePaused&&captureEpoch.get()==ticket
+            fun sendCurrent(part:ByteArray)=synchronized(this@OwnerVerifiedRelay623){if(current())send(part)else true}
             try{worker.execute{
                 try{
                     val result=verifier.verify(turn)
@@ -104,10 +105,10 @@ internal class OwnerVerifiedRelay623(private val verifier:OwnerSpeakerVerifier62
                     var i=0
                     while(i<turn.size&&current()){
                         val part=turn.copyOfRange(i,minOf(i+640,turn.size))
-                        try{if(!send(part)){if(current())onError();return@execute}}finally{part.fill(0)}
+                        try{if(!sendCurrent(part)){if(current())onError();return@execute}}finally{part.fill(0)}
                         i+=640;Thread.sleep(20)
                     }
-                    if(current())repeat(60){if(!current())return@execute;val z=ByteArray(640);if(!send(z)){if(current())onError();return@execute};Thread.sleep(20)}
+                    if(current())repeat(60){if(!current())return@execute;val z=ByteArray(640);if(!sendCurrent(z)){if(current())onError();return@execute};Thread.sleep(20)}
                 }catch(_:InterruptedException){}catch(_:Throwable){if(current())onError()}finally{turn.fill(0);pending=null;busy.set(false)}
             }}catch(_:RejectedExecutionException){turn.fill(0);busy.set(false);return false}
         }

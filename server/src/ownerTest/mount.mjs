@@ -17,6 +17,7 @@ import {createResidentAdapter} from './resident-adapter.mjs';
 import {hkdfSync} from 'node:crypto';
 import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
 import {mountSocialStudio} from './social/mount.mjs';
+import {createOwnerAntigravity,mountOwnerAntigravity} from './antigravity.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env,multiDeps={}){
  if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
@@ -76,6 +77,9 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
   const revoked=await fetch('https://apex-play-api.onrender.com/play/auth/logout',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});return revoked.ok;
  },verifyGoogle:async (idToken,audience)=>{const ticket=await google.verifyIdToken({idToken,audience});const payload=ticket.getPayload();if(!payload)throw Error('owner_test_identity_missing');return payload;}});
  const r=express.Router(),parser=express.json({limit:'16kb'});let multiEngine=null;
+ // Always expose sanitized disabled status to the verified personal owner, never public/member.
+ const antigravity=createOwnerAntigravity({storage:createEncryptedMultiStore({db,key,ownerSub}),env});
+ mountOwnerAntigravity({router:r,parser,ownerStore:store,agent:antigravity});antigravity.startMonitor();
  if(env.APEX_OWNER_MULTI_ENABLED==='true'&&multiDeps.repoAdapter){
    const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
    engine.start();

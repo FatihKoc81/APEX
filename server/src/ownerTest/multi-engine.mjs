@@ -1,5 +1,6 @@
 // Owner-scoped durable orchestration extension. Existing hierarchy/worker/provider/Git adapters remain intact.
 import {randomBytes,createHash,createCipheriv,createDecipheriv,hkdfSync,createHmac} from 'node:crypto';
+import {turkishDialogue} from './chat-dialogue.mjs';
 const uid=()=>randomBytes(24).toString('base64url'), sha=v=>createHash('sha256').update(v).digest('hex');
 const MAX_TASKS=12, MAX_STEPS=8, MAX_ATTEMPTS=6, LEASE_MS=180000, MAX_PROMPT=4000, MAX_RESULT=1800;
 const PROVIDERS=['kimi','openai','amazon_ergo','deepseek_v41','muse_ember'];
@@ -27,6 +28,7 @@ export function classifyMessage(text,history=[],legacy){
  const t=normalize(str(text,MAX_PROMPT)).replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
  const actionable=command.test(t)||politeCommand.test(t);
+ if(!actionable&&!unsafe.test(t)&&turkishDialogue(text,history)!==null)return {kind:'chat'};
  // Short followups refer only to the latest user turn, not an unrelated older command.
  if(followup.test(t)){
    const prior=[...history].reverse().find(x=>x.role==='user');
@@ -235,7 +237,10 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
  const explicit=PROVIDERS.includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?'muse_ember':'openai';
- const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'};
+ // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
+ const local=!explicit?turkishDialogue(text,history):null;
+ if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};
+ const ctx={role:'chat',prompt:text,history};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null;
  // Automatic fallback is strictly free and known-price. Explicitly selected providers never change.
  const freeFallback=()=>automatic&&preferred!=='muse_ember'&&quote('muse_ember')===0?'muse_ember':null;
@@ -249,7 +254,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
  const reservedCost=cost;let actualCost=reservedCost;
  const adapterOptions={automatic:!explicit};
- const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
+ const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
  try{
    let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
    catch(err){
@@ -261,7 +266,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      }else throw err;
    }
    return {status:200,body:{kind:'chat',text:result.text,provider:result.provider==='openrouter_free'?'openrouter_free':provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{})}};
- }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';return {status:errorStatus[code]??502,body:{error:code}};}
+ }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';if(code==='provider_response_quality')return {status:200,body:{kind:'chat',provider:'apex_local',text:'Yanıtı düzgün oluşturamadım. Tekrar dener misin?'}};return {status:errorStatus[code]??502,body:{error:code}};}
  finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
 
  }

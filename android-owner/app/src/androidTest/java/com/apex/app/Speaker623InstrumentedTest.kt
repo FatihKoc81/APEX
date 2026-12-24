@@ -14,8 +14,8 @@ class Speaker623InstrumentedTest {
     private val inst=InstrumentationRegistry.getInstrumentation()
     private val c=inst.targetContext
     private fun data(name:String)=inst.context.assets.open("speaker623/"+name+".pcm").use{it.readBytes()}
-    private fun profile():OwnerVoiceProfile623{
-        val pcm=(0..3).map{data("enroll"+it)}
+    private fun profile(prefix:String=""):OwnerVoiceProfile623{
+        val pcm=(0..3).map{data(prefix+"enroll"+it)}
         try{
             Speaker623Engine(c).use{e->
                 val vectors=pcm.map{e.embedding(it)}
@@ -60,6 +60,10 @@ class Speaker623InstrumentedTest {
             assertEquals(1,accepted.get());Thread.sleep(600);assertTrue(sent.get()>0)
             relay.close();val count=sent.get();Thread.sleep(500);assertEquals(count,sent.get())
         }finally{relay.close()}
+    }
+    @Test fun actualTurkishSameAndDifferentSpeaker(){
+        val p=profile("tr_");val a=data("tr_owner");val b=data("tr_other")
+        try{OwnerSpeakerVerifier623(p,Speaker623Engine(c)).use{v->assertEquals(Speaker623Decision.ACCEPT,v.verify(a));assertNotEquals(Speaker623Decision.ACCEPT,v.verify(b))}}finally{a.fill(0);b.fill(0)}
     }
     @Test fun collectorOneSecondSilenceAndNoShortOrOverlongTurn(){
         val f=ByteArray(640){i->if(i%2==0)80.toByte()else 3.toByte()}

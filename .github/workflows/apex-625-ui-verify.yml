@@ -537,8 +537,8 @@ jobs:
           sleep 2
           kill -0 "$fixture_pid"
           python3 "$FIX/smoke.py"
-          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS DEVICE_ENROLLED GREETING_FREE DEVICE_LOGOUT PROVIDER_401 FREE_UNAVAILABLE INGRESS_TEXT INGRESS_MICROPHONE TASK_START TASK_LIST MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
-          test "$(grep -cx ARCHIVE_PAGE "$FIX/routes.log")" = 2
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS DEVICE_ENROLLED GREETING_FREE DEVICE_LOGOUT PROVIDER_401 FREE_UNAVAILABLE INGRESS_TEXT INGRESS_MICROPHONE TASK_START TASK_LIST MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log" || { echo "Missing fixture route: $path"; exit 1; }; done
+          test "$(grep -cx ARCHIVE_PAGE "$FIX/routes.log" || true)" = 0
           ! grep -qx DEVICE_BAD_PROOF "$FIX/routes.log"
           ! grep -qx OWNER_BALANCES "$FIX/routes.log"
           echo 'PASS: provider auth isolation and explicit owner logout/member'

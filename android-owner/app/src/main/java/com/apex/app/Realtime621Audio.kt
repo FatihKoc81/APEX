@@ -124,7 +124,7 @@ internal class Realtime621Audio(
                         repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
                         if(!send(pcm)){if(!stopped.get())onProblem();break}
                     }
-                }catch(_:Exception){if(!stopped.get())onProblem()}
+                }catch(_:Exception){if(!stopped.get())onProblem()}finally{samples.fill(0)}
             },"apex-realtime-capture").also{it.start()}
             player=Thread({
                 try{

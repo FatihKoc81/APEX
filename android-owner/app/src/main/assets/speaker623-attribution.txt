@@ -14,4 +14,4 @@ Pinned official model SHA-256 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08
 Apache 2.0 license text bundled separately.
 Speaker verification is a probabilistic filter, not authentication or anti-spoofing.
 No recorded audio or speaker profile is downloaded, synced or included in the APK.
-Only test-only speech samples from open LibriSpeech and FLEURS datasets used in CI; not packaged in production APK.
+Only test-only speech samples from open LibriSpeech and Wikimedia Commons spoken articles (CC BY-SA 3.0) used in CI; not packaged in production APK.

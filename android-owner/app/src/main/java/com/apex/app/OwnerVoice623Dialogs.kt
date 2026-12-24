@@ -127,13 +127,14 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
     DisposableEffect(session.token){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);capture?.close();job?.cancel()}}
     AlertDialog(onDismissRequest={cancel()},title={Text("Kayıtlı sesle dikte")},text={Text(detail)},confirmButton={TextButton(enabled=job==null&&!closed,onClick={ask()}){Text("Tekrar konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Vazgeç")}})
 }
-@Composable internal fun OwnerVerifiedVoice623Dialog(activity:ComponentActivity,session:OwnerTestSession,autoStart:Boolean,onClose:()->Unit,reply:suspend(String)->String){
+@Composable internal fun OwnerVerifiedVoice623Dialog(activity:ComponentActivity,session:OwnerTestSession,autoStart:Boolean,onClose:()->Unit,reply:suspend(List<Voice619Turn>)->String){
     val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Sadece kayıtlı ses dinlenir.")}
     var heard by remember{mutableStateOf("")};var answer by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var capture by remember{mutableStateOf<VoiceCapture623?>(null)};var closed by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)}
     var tts by remember{mutableStateOf<TextToSpeech?>(null)};var ttsReady by remember{mutableStateOf(false)}
     val latestClose by rememberUpdatedState(onClose);val latestReply by rememberUpdatedState(reply);val main=remember{Handler(Looper.getMainLooper())}
-    fun cancel(){closed=true;capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};latestClose()}
+    val turns=remember{mutableListOf<Voice619Turn>()}
+    fun cancel(){closed=true;capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear();latestClose()}
     fun start(){
         if(closed||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
         runCatching{tts?.stop()};speaking=false
@@ -144,7 +145,9 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
                 if(closed)return@launch
                 if(text==null){detail=error?:"Tekrar konuş.";return@launch}
                 if(!session.active())return@launch;heard=text;detail="Yanıt hazırlanıyor…"
-                answer=latestReply(text);if(closed)return@launch
+                turns.add(Voice619Turn("user",text));while(turns.size>9)turns.removeAt(0)
+                answer=latestReply(turns.toList());if(closed)return@launch
+                if(answer.isNotBlank())turns.add(Voice619Turn("assistant",answer))
                 detail=if(ttsReady&&answer.isNotBlank())"APEX konuşuyor"else"Yanıt hazır; çevrimdışı Türkçe ses yoksa metni oku."
                 if(ttsReady&&answer.isNotBlank()){speaking=true;runCatching{tts?.speak(answer.take(2400),TextToSpeech.QUEUE_FLUSH,android.os.Bundle(),"owner_voice_623")}.onFailure{speaking=false}}
             }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Ücretsiz yanıt alınamadı."}
@@ -165,7 +168,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
         }}}
         if(autoStart)ask()
     }
-    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()}}}
+    DisposableEffect(session.token){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
     AlertDialog(onDismissRequest={cancel()},title={Text("Ücretsiz, kayıtlı sesli iletişim")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text(detail);if(heard.isNotBlank())Text(heard);if(answer.isNotBlank())Text(answer)
         Text("Çevrimdışı ses doğrulama ve Türkçe dikte kullanılır; doğrulanmış metin ücretsiz APEX yönlendiricisine gider. Başka sesler gönderilmez. Kısa/karışık cümlelerde tekrar gerekebilir.")

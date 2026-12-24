@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f88d01af39de153d671241e6f763423a2ca35c35
+          ref: 1b034dfd8ccf269c665b0394df6b793065d9388a
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f88d01af39de153d671241e6f763423a2ca35c35
+          test "$(git rev-parse HEAD)" = 1b034dfd8ccf269c665b0394df6b793065d9388a
           python3 - <<'PYTHON'
           import os, re
           from pathlib import Path
@@ -77,7 +77,7 @@ jobs:
         id: commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f88d01af39de153d671241e6f763423a2ca35c35
+          test "$(git rev-parse HEAD)" = 1b034dfd8ccf269c665b0394df6b793065d9388a
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f88d01af39de153d671241e6f763423a2ca35c35
+          ref: 1b034dfd8ccf269c665b0394df6b793065d9388a
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -157,21 +157,32 @@ jobs:
           aa=array.array('h');aa.frombytes(owner[4][1]);bb=array.array('h');bb.frombytes(other[0][1]);n=min(len(aa),len(bb))
           mixed=array.array('h',[int(max(-32767,min(32767,.28*aa[i]+.72*bb[i]))) for i in range(n)])
           (out/'mixed.pcm').write_bytes(mixed.tobytes());(out/'sequence.pcm').write_bytes(aa[:32000].tobytes()+bb[:32000].tobytes())
-          # Google's CC BY 4.0 FLEURS Turkish evaluation data; test fixture only,
-          # never in production app assets. Select a published real sentence.
-          url='https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config=tr_tr&split=test'
-          try:
-              req=urllib.request.Request(url,headers={'User-Agent':'APEX-offline-verification-fixture/1'})
-              with urllib.request.urlopen(req,timeout=45)as f:doc=json.load(f)
-              row=next(v['row'] for v in doc['rows'] if v['row'].get('audio'))
-              a=row['audio'];src=a[0]['src'] if isinstance(a,list)else a['src']
-              assert src.startswith('https://')
-              target=root/'turkish.wav'
-              with urllib.request.urlopen(src,timeout=45)as r,target.open('wb')as w:w.write(r.read(4000000))
-              tr=pcm(target);assert 32000<len(tr)<960000
-          except Exception:
-              raise RuntimeError('Licensed Turkish evaluation sample unavailable; fixture cannot certify offline Turkish ASR')
-          (out/'turkish.pcm').write_bytes(tr)
+          # Genuine Turkish speech from two separately credited Spoken Wikipedia
+          # volunteers (CC BY-SA 3.0). Cropped only in disposable test assets.
+          import hashlib
+          sources=[
+              ('https://upload.wikimedia.org/wikipedia/commons/4/4c/Tr-Ha%C3%A7kar-article.ogg','Noumenon','5796d96c5a3c62bceeee4231fa8680614cd06871'),
+              ('https://upload.wikimedia.org/wikipedia/commons/0/0d/Tr-Koronavir%C3%BCs-article.ogg','Gogolplex',None)
+          ]
+          def article(url,author,sha):
+              target=root/(author+'.ogg')
+              req=urllib.request.Request(url,headers={'User-Agent':'APEX-OfflineVerification/1.0 (open test fixture)'})
+              with urllib.request.urlopen(req,timeout=60)as r,target.open('wb')as w:w.write(r.read(12000000))
+              data=target.read_bytes();assert 1000000<len(data)<12000000
+              if sha:assert hashlib.sha1(data).hexdigest()==sha
+              print('CC BY-SA 3.0 spoken Wikipedia fixture:',author,url,hashlib.sha256(data).hexdigest())
+              raw=pcm(target);clips=[]
+              for i in range(16000*2*6,len(raw)-16000*2*5,16000*2*6):
+                  row=trim(raw[i:i+16000*2*6])
+                  if row:clips.append(row)
+                  if len(clips)>=6:break
+              assert len(clips)>=5
+              return clips
+          tr=article(*sources[0]);different=article(*sources[1])
+          for i in range(4):(out/('tr_enroll'+str(i)+'.pcm')).write_bytes(tr[i])
+          (out/'tr_owner.pcm').write_bytes(tr[4]);(out/'tr_other.pcm').write_bytes(different[0])
+          (out/'turkish.pcm').write_bytes(tr[4])
+          (out/'ATTRIBUTION.txt').write_text('LibriSpeech CC BY 4.0, https://openslr.org/31/; Noumenon and Gogolplex, Spoken Turkish Wikipedia CC BY-SA 3.0, cropped/resampled fixtures, original links in CI log. Test only.')
           PYTHON
       - name: Fetch exact pinned runtime and licensed offline models
         run: |
@@ -207,7 +218,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 300
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
-          script: adb install -r android-owner/app/build/outputs/apk/debug/app-debug.apk && adb install -r android-owner/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && adb shell svc wifi disable && adb shell svc data disable && adb shell am instrument -w -e class com.apex.app.Speaker623InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/speaker623-result.log && grep -F 'OK (4 tests)' /tmp/speaker623-result.log
+          script: adb install -r android-owner/app/build/outputs/apk/debug/app-debug.apk && adb install -r android-owner/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && adb shell svc wifi disable && adb shell svc data disable && adb shell am instrument -w -e class com.apex.app.Speaker623InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/speaker623-result.log && grep -F 'OK (5 tests)' /tmp/speaker623-result.log
       - name: Remove disposable speech fixtures
         if: always()
         run: rm -rf "$RUNNER_TEMP/speaker623" android-owner/app/src/androidTest/assets/speaker623

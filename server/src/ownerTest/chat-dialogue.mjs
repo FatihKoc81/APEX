@@ -23,7 +23,9 @@ export function turkishDialogue(text,history=[]){
  if(/^iyi günler$/u.test(t))return 'İyi günler!';
  if(/^(?:teşekkürler|teşekkür ederim|sağ ol|saol)$/u.test(t))return 'Rica ederim.';
  if(/^(?:görüşürüz|hoşça kal)$/u.test(t))return 'Görüşürüz, kendine iyi bak.';
- const last=Array.isArray(history)?[...history].reverse().find(x=>x?.role==='assistant'):null;
+ const prior=Array.isArray(history)?[...history].reverse():[];
+ const last=prior.find(x=>x?.role==='assistant'),lastUser=prior.find(x=>x?.role==='user');
+ if(/^sen(?: nas[ıi]ls[ıi]n)?$/u.test(t)&&last&&lastUser&&/^(?:iyiyim|çok iyiyim|iyi|iyidir|çok şükür)$/u.test(phrase(lastUser.content))&&/iyi olmana sevindim/u.test(norm(last.content)))return 'İyiyim, teşekkür ederim.';
  if(last&&howAsked.test(norm(last.content))){
   if(/^(?:iyiyim|çok iyiyim|iyi|iyidir)(?:[, ]+sen(?: nas[ıi]ls[ıi]n)?)$/u.test(t))return 'Ben de iyiyim, teşekkür ederim.';
   if(/^(?:iyiyim|çok iyiyim|iyi|iyidir|çok şükür)$/u.test(t))return 'İyi olmana sevindim.';

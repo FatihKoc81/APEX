@@ -1,0 +1,50 @@
+package com.apex.app
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Owner, 2026-12-25: "Ben ona çek dediğim zaman ekran görüntüsü alacak... sonra ekranın neresinden... yardımcı olacak bana sesli olarak." */
+class WakeOrderTest {
+    private fun capture(text: String, question: String = "") {
+        val o = wakeOrder(text); assertEquals(text, ScreenGuideCommand.CAPTURE, o.command); assertEquals(text, question, o.question)
+    }
+    @Test fun cekInAllTheWaysItIsSaidAndWritten() {
+        for (t in listOf("çek", "Çek.", "ÇEK!", "Check", "check.", "cek", "çek çek", "Hey Apex çek", "Şimdi çek", "ekranı çek", "ekranın resmini çek", "ekran görüntüsünü çek",
+            "ekran görüntüsü al", "çeker misin", "ekranı çeker misin?", "çek bakalım")) capture(t)
+        capture("Çek, ekranın neresine basıyorduk?", "ekranın neresine basıyorduk?")
+        capture("check nereye basacağım", "nereye basacağım")
+    }
+    @Test fun otherSentencesAreNotPictures() {
+        for (t in listOf("Buradaki çek yazısı ne anlama geliyor?", "Kredi kartından para çek", "Ekranın neresinden yapıyorduk?", "bugün hava nasıl")) {
+            assertEquals(t, ScreenGuideCommand.QUESTION, wakeOrder(t).command); assertEquals(t, wakeOrder(t).question)
+        }
+        assertEquals(ScreenGuideCommand.STOP, wakeOrder("dur").command); assertEquals(ScreenGuideCommand.STOP, wakeOrder("İptal.").command)
+    }
+    @Test fun laterScreenQuestionsUseTheLastPicture() {
+        for (t in listOf("Ekranın neresinden ne yapıyorduk?", "Şurasına nasıl basıyorduk?", "Nereye basayım", "O düğme hangisi")) assertTrue(t, asksAboutScreen(t))
+        for (t in listOf("Bugün hava nasıl?", "Bana bir fıkra anlat")) assertFalse(t, asksAboutScreen(t))
+    }
+    @Test fun oneShortWordIsKeptOnlyWhenAsked() {
+        fun frame(loud: Boolean) = ByteArray(640).also { b -> if (loud) for (i in 0 until 320) { val v = if (i % 2 == 0) 5000 else -5000; b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+        fun run(c: UtteranceCollector623): ByteArray? {
+            repeat(10) { assertNull(c.feed(frame(false))) }; repeat(15) { assertNull(c.feed(frame(true))) }
+            var out: ByteArray? = null; repeat(60) { if (out == null) out = c.feed(frame(false)) }; return out
+        }
+        assertEquals(0, run(UtteranceCollector623())!!.size)
+        assertEquals(15 * 640, run(UtteranceCollector623(brief = true))!!.size)
+    }
+    /** The bug: an Android speech error closed the talk without a word. No listening outcome may end it silently again. */
+    @Test fun everyListeningFailureIsSpoken() {
+        val guide = File("src/main/java/com/apex/app/WakeScreenGuide.kt").readText()
+        val owner = guide.substringAfter("private fun ownerConversation").substringBefore("private fun ownerHear")
+        assertTrue(owner.contains("say(session, heard.say)")); assertTrue(owner.contains("Seni duyamadım, tekrar söyle.")); assertTrue(owner.contains("screenFailureText"))
+        assertFalse(owner.contains("listen(session)?"))
+    }
+    @Test fun screenPermissionStaysOutOfThePlayApp() {
+        assertFalse(File("src/main/AndroidManifest.xml").readText().contains("ACCESSIBILITY"))
+        assertTrue(File("src/ownerScreen/AndroidManifest.xml").readText().contains("ScreenEyeService"))
+        val config = File("src/main/res/xml/apex_ekran.xml").readText()
+        assertTrue(config.contains("""canRetrieveWindowContent="false"""")); assertFalse(config.contains("canPerformGestures")); assertFalse(config.contains("canRequestFilterKeyEvents"))
+    }
+}

@@ -21,7 +21,7 @@ import org.vosk.Recognizer
 /** Bounded in-memory utterance collector, never uploads or writes audio. Silence
  * frames at both ends are discarded, and a continuous (>10s) utterance is rejected.
  * This is speech activity selection, not speaker identification. */
-internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES){
+internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES,private val brief:Boolean=false){
     private val buf=ByteArray(maxSamples*2)
     private var pos=0;private var lastActive=0;private var activeFrames=0;private var silentMs=0
     private var started=false;private var floor=8.0;private var overlong=false
@@ -44,12 +44,13 @@ internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_
         return finish()
     }
     fun finish():ByteArray {
-        val result=if(!overlong&&activeFrames>=1000&&lastActive/2>=SPEAKER_623_MIN_SAMPLES)buf.copyOfRange(0,lastActive)else ByteArray(0)
+        val result=if(!overlong&&activeFrames>=(if(brief)120 else 1000)&&lastActive/2>=(if(brief)1920 else SPEAKER_623_MIN_SAMPLES))buf.copyOfRange(0,lastActive)else ByteArray(0)
         clear();return result
     }
     fun clear(){buf.fill(0);pos=0;lastActive=0;activeFrames=0;silentMs=0;started=false;overlong=false;waiting=true;floor=8.0}
 }
-internal class VoiceCapture623(private val context:Context,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
+/** [brief] also hands over a single short word such as "çek"; the caller decides what it may be used for. */
+internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
     private val stopped=AtomicBoolean(false)
     private val finishRequested=AtomicBoolean(false)
     fun finish(){finishRequested.set(true)}
@@ -59,7 +60,7 @@ internal class VoiceCapture623(private val context:Context,private val onLevel:(
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
         val minimum=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);check(minimum>0)
         val r=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(minimum*2,6400))
-        record=r;val effects=mutableListOf<AudioEffect>();val collector=UtteranceCollector623();val samples=ShortArray(320);val gain=Realtime621Gain()
+        record=r;val effects=mutableListOf<AudioEffect>();val collector=UtteranceCollector623(brief=brief);val samples=ShortArray(320);val gain=Realtime621Gain()
         var hardwareGain=false
         fun fx(make:()->AudioEffect?):Boolean=runCatching{val e=make()?:return@runCatching false;effects+=e;e.setEnabled(true)==AudioEffect.SUCCESS&&e.enabled}.getOrDefault(false)
         try {
@@ -147,6 +148,18 @@ internal object TurkishOffline623 {
             WakeModelArchive.unpack(c.assets.open(ARCHIVE),stage,FOLDER,required,200_000_000,{true}){}
             check(File(stage,".verified").createNewFile());target.deleteRecursively();check(stage.renameTo(target));return target
         }finally{stage.deleteRecursively()}
+    }
+    private const val COMMANDS="[\"çek\", \"ekranı çek\", \"dur\", \"iptal\", \"vazgeç\", \"[unk]\"]"
+    /** One short utterance against the fixed command words only; null when it is none of them. */
+    fun command(c:Context,pcm:ByteArray):String?{
+        if(pcm.isEmpty())return null
+        val model=Model(modelDir(c).absolutePath)
+        val rec=Recognizer(model,16000f,COMMANDS)
+        try{
+            // The recognizer needs a little silence around a single syllable.
+            val quiet=ByteArray(9600);rec.acceptWaveForm(quiet,quiet.size);rec.acceptWaveForm(pcm,pcm.size);rec.acceptWaveForm(quiet,quiet.size)
+            return JSONObject(rec.finalResult).optString("text").replace("[unk]","").trim().takeIf{it.isNotBlank()}
+        }finally{rec.close();model.close()}
     }
     fun transcribe(c:Context,pcm:ByteArray):String{
         // Exact verified buffer only, offline; no second microphone/recognition service.

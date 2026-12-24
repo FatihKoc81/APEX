@@ -60,13 +60,16 @@ class WakeService : Service() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(screenEvents, filter)
-        guide = WakeScreenGuide(this, { reviewMode }) { ready() && !voiceActive }
+        // A hand or face near the sensor must not cut off a talk that has already begun; it only blocks waking up.
+        guide = WakeScreenGuide(this, { reviewMode }) { (if (reviewMode) ready() else awake()) && !voiceActive }
     }
 
     private fun allowed() = if (reviewMode) reviewToken != null && ReviewVoiceScope.wakeSession()?.token == reviewToken
         else OwnerWakeScope.current() != null && OwnerWakeScope.wanted(this)
 
-    private fun ready() = running && canUseHeyApex(
+    private fun awake() = usable(covered = false)
+    private fun ready() = usable(covered)
+    private fun usable(covered: Boolean) = running && canUseHeyApex(
         enabled = allowed(),
         screenOn = !screenOff && getSystemService(PowerManager::class.java).isInteractive,
         locked = getSystemService(KeyguardManager::class.java).let { it.isKeyguardLocked || it.isDeviceLocked },
@@ -110,7 +113,7 @@ class WakeService : Service() {
                 val l = object : SensorEventListener {
                     override fun onSensorChanged(e: SensorEvent) {
                         covered = e.values[0] < minOf(sensor.maximumRange, 3f)
-                        if (covered) guide?.cancel()
+                        if (covered && reviewMode) guide?.cancel()
                     }
                     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
                 }

@@ -1072,3 +1072,9 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   yarım kalmıştı. Artık tur başına 1.000.000 token; sınıra takılan iş aynı çalışma alanında en çok 3 tur kendiliğinden sürer, günlük 10'dan bir
   hak sayılır. Ekranda "Devam ediyor, 2. tur"; yine yarım kalırsa tek dokunuşla "Kaldığı yerden devam". Ajan sonuc.zip'i erken hazırlar, ilk cümlede
   Bitti/Yarım kaldı/Olmadı yazar. Sahte Google yanıtlarıyla denendi.
+- 2026-12-25 gece (sahip: "Hey Apex dedim. Bir kere dinliyorum dedi. O kadar, başka cevap yok... ona çek dediğim zaman ekran görüntüsü alacak... ekranın
+  neresinden ne yapıyorduk... yardımcı olacak bana sesli olarak."): APEX Test 632. Suskunluğun yeri: `WakeScreenGuide.listen` her ses tanıma hatasında
+  boş dönüyor, konuşma sözsüz bitiyordu; ayrıca Türkçe paketi olmasa da önce telefonun cihaz içi tanıyıcısı seçiliyordu. Artık önce normal tanıyıcı, o
+  çalışmazsa uygulamadaki Türkçe Vosk modeli dinler ve her sonuç sesle söylenir. Ses profili açıkken tek hecelik "çek" yalnız sabit komut sözlüğüyle kabul edilir.
+  "Çek": `ScreenEyeService` (erişilebilirlik izni, yalnız ekran resmi; Play derlemesinde bildirilmez, `src/ownerScreen`) resmi alır, soru resimle
+  `POST /owner-test/screen` ucuna gider (`screen-guide.mjs`, ücretsiz Gemini, günde 80, resim saklanmaz). Sunucu güncellenmeden bu uç yoktur; uygulama bunu söyler.

@@ -84,6 +84,8 @@ internal object OwnerWakeScope {
     fun wanted(c: Context) = prefs(c).getBoolean("on", false)
     fun want(c: Context, on: Boolean) = prefs(c).edit().putBoolean("on", on).apply()
     fun informed(c: Context) = prefs(c).getBoolean("informed", false)
+    fun screenAsked(c: Context) = prefs(c).getBoolean("screen_asked", false)
+    fun setScreenAsked(c: Context) = prefs(c).edit().putBoolean("screen_asked", true).apply()
     fun setInformed(c: Context) = prefs(c).edit().putBoolean("informed", true).apply()
 }
 
@@ -101,6 +103,8 @@ internal fun OwnerWakeKeeper(activity: ComponentActivity, api: OwnerTestApi, ses
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
+    val askScreen by ScreenEye.askRequested.collectAsState()
+    LaunchedEffect(askScreen) { if (askScreen) { ScreenEye.askRequested.value = false; ScreenEye.ask(activity) } }
     // A voice screen or dictation needs the microphone; "Hey APEX" waits until it closes.
     DisposableEffect(microphoneBusy) {
         WakeService.voiceActive = microphoneBusy
@@ -119,6 +123,7 @@ internal fun OwnerWakeRow(activity: ComponentActivity) {
         if (!microphoneAllowed(activity)) { OwnerWakeScope.want(activity, false); toast("Hey APEX için mikrofon izni gerekli."); return }
         OwnerWakeScope.want(activity, true); tapped = true
         if (!WakeService.startOwner(activity)) { OwnerWakeScope.want(activity, false); toast("Hey APEX açılamadı. Tekrar dokunup dene.") }
+        else if (ScreenEye.available(activity) && ScreenEye.service == null && !OwnerWakeScope.screenAsked(activity)) { OwnerWakeScope.setScreenAsked(activity); ScreenEye.ask(activity) }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
     fun ask() {
@@ -132,7 +137,7 @@ internal fun OwnerWakeRow(activity: ComponentActivity) {
             activity.stopService(Intent(activity, WakeService::class.java))
         } else if (OwnerWakeScope.informed(activity)) ask()
         else AlertDialog.Builder(activity).setTitle("Hey APEX")
-            .setMessage("Açıkken mikrofon, ekran açık ve kilitsizken yalnız “Hey APEX” sözünü telefonun içinde dinler. Uyandırınca sorunu Android konuşma tanıma yazıya çevirir ve kişisel APEX'in ücretsiz modeli sesli yanıtlar. Bildirimden veya bu satırdan kapatabilirsin.")
+            .setMessage("Açıkken mikrofon, ekran açık ve kilitsizken yalnız “Hey APEX” sözünü telefonun içinde dinler. Uyandırınca sorunu Android konuşma tanıma yazıya çevirir ve kişisel APEX'in ücretsiz modeli sesli yanıtlar. “Çek” dersen ekranının resmini alıp nereye basacağını söyler; bunun için ayrıca bir izin ister. Bildirimden veya bu satırdan kapatabilirsin.")
             .setNegativeButton("Vazgeç", null)
             .setPositiveButton("Aç") { _, _ -> OwnerWakeScope.setInformed(activity); ask() }.show()
     }

@@ -131,6 +131,9 @@ val prepareSpeaker623 = tasks.register("prepareSpeaker623") {
 android {
     sourceSets.getByName("main").assets.srcDir(wakeAssets)
     sourceSets.getByName("main").assets.srcDir(speaker623Assets)
+    // The "çek" screenshot permission belongs to APEX Test only; the Play app must not declare it.
+    if (System.getenv("APEX_PLAY_BUILD") != "true")
+        listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/ownerScreen/AndroidManifest.xml") }
     namespace = "com.apex.app"
     compileSdk = 36
     defaultConfig {
@@ -146,7 +149,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.
-        versionCode = ownerVersionCode ?: 631 // Unsigned validation only.
+        versionCode = ownerVersionCode ?: 632 // Unsigned validation only.
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

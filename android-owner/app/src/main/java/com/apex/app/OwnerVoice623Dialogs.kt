@@ -94,12 +94,17 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     },confirmButton={TextButton(onClick={cancel()}){Text("Kapat")}})
     if(removeConfirm)AlertDialog(onDismissRequest={removeConfirm=false},title={Text("Ses profilini sil?")},text={Text("Şifreli profil silinir; mikrofon yeniden normal çalışır.")},confirmButton={TextButton(onClick={removeConfirm=false;if(OwnerVoiceProfileStore623.remove(activity,session)){enrolled=false;usable=false;replacing=false;index=0;wipe();latestChanged()}else detail="Profil silinemedi; filtre açık kalır."}){Text("Sil")}},dismissButton={TextButton(onClick={removeConfirm=false}){Text("Vazgeç")}})
 }
-internal suspend fun verifiedTurkish623(activity:android.content.Context,session:OwnerTestSession,capture:VoiceCapture623,onCaptured:()->Unit={}):Pair<String?,String?> = withContext(Dispatchers.IO){
+internal suspend fun verifiedTurkish623(activity:android.content.Context,session:OwnerTestSession,capture:VoiceCapture623,shortWords:((ByteArray)->String?)?=null,onCaptured:()->Unit={}):Pair<String?,String?> = withContext(Dispatchers.IO){
     val profile=OwnerVoiceProfileStore623.load(activity,session)?:return@withContext null to "Ses profilini açamadım. Ayarlardan yeniden kaydet."
     val pcm=try{capture.capture()}catch(e:CancellationException){profile.zero();capture.close();throw e}catch(_:Throwable){profile.zero();capture.close();return@withContext null to "Mikrofon başlatılamadı. Mesaj gönderilmedi."}
     if(pcm==null){profile.zero();capture.close();return@withContext null to "Konuşma algılanmadı; mesaj gönderilmedi."}
     try{
         onCaptured()
+        // Too short to verify whose voice it is: only the fixed command words are accepted, never a question.
+        if(shortWords!=null&&pcm.size/2<SPEAKER_623_MIN_SAMPLES){
+            val word=shortWords(pcm)
+            return@withContext if(word!=null)word to null else null to rejection623(Speaker623Decision.TOO_SHORT)
+        }
         val result=Speaker623Engine(activity).use{e->OwnerSpeakerVerifier623(profile,e).use{v->v.verify(pcm)}}
         if(result!=Speaker623Decision.ACCEPT)return@withContext null to rejection623(result)
         if(!session.usable())return@withContext null to "Oturum sona erdi."

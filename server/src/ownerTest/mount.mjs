@@ -18,6 +18,7 @@ import {hkdfSync} from 'node:crypto';
 import {createOwnerSocialPreviewCache} from './social-preview-cache.mjs';
 import {mountSocialStudio} from './social/mount.mjs';
 import {createOwnerAntigravity,verifiedFreeGeminiKey,mountOwnerAntigravity} from './antigravity.mjs';
+import {createScreenGuide,mountScreenGuide} from './screen-guide.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env,multiDeps={}){
  if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
@@ -80,6 +81,7 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  // Always expose sanitized disabled status to the verified personal owner, never public/member.
  const antigravity=createOwnerAntigravity({storage:createEncryptedMultiStore({db,key,ownerSub}),env});
  mountOwnerAntigravity({router:r,parser,ownerStore:store,agent:antigravity});antigravity.startMonitor();
+ mountScreenGuide({router:r,parser:express.json({limit:'1mb'}),ownerStore:store,guide:createScreenGuide({freeGeminiKey:()=>verifiedFreeGeminiKey(env)})});
  if(env.APEX_OWNER_MULTI_ENABLED==='true'&&multiDeps.repoAdapter){
    const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs,freeGeminiKey:()=>verifiedFreeGeminiKey(env)}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
    engine.start();

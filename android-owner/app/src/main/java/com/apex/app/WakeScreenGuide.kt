@@ -11,8 +11,12 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.Request
@@ -61,6 +65,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
 
     fun close() {
         cancel()
+        lastShot = null
         main.post { tts?.shutdown(); tts = null; voiceReady = false; engineReady = false }
     }
 
@@ -129,35 +134,167 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         }
     }
 
-    /** The owner's voice question goes to the same free route as the app's voice screen. */
+    /** Outcome of one listening turn. Every branch is answered out loud: "Hey APEX" never just goes quiet on the owner. */
+    private sealed interface Heard {
+        class Words(val text: String) : Heard
+        class Unclear(val say: String) : Heard
+        data object Silence : Heard
+        data object Ended : Heard
+    }
+    private class Shot(val image: String, val at: Long)
+    /** The last picture lives only in memory, for a few minutes, so "şimdi nereye?" still works after the next "Hey APEX". */
+    @Volatile private var lastShot: Shot? = null
+    /** Android's recognizer failed for a reason that will not pass by itself (no Turkish pack, no permission). */
+    @Volatile private var systemSpeechBroken = false
+
+    /** The owner's voice question goes to the same free route as the app's voice screen; after "çek" the picture goes along. */
     private fun ownerConversation(session: Int) {
         val grant = OwnerWakeScope.current()
         if (grant == null) { say(session, "Önce APEX’i açıp giriş yapman gerekiyor."); return }
+        // The server may be asleep; wake it while the owner is still speaking.
+        Thread({ runCatching { runBlocking { grant.api.realtimeStatus(grant.session) } } }, "apex-wake-warm").apply { isDaemon = true; start() }
         if (!say(session, "Dinliyorum.")) return
         val turns = mutableListOf<OwnerIngressTurn>()
-        repeat(6) {
+        var picture: Shot? = null
+        var misses = 0
+        var answered = false
+        var useOwnEars = systemSpeechBroken
+        repeat(16) {
             if (!allowed(session)) return
-            // With a saved voice profile only the owner's own voice is understood here, too.
-            val spoken = if (OwnerVoiceProfileStore623.required(context, grant.session)) {
-                val rec = VoiceCapture623(context)
-                capture = rec
-                val checked = try { waiting(session) { verifiedTurkish623(context, grant.session, rec) } } finally { capture = null; rec.close() }
-                if (checked == null) return
-                if (checked.first == null) { if (turns.isEmpty()) say(session, checked.second ?: "Seni duyamadım."); return }
-                checked.first
-            } else listen(session)
-            val question = spoken?.trim()?.take(1200).orEmpty()
-            if (question.isBlank() || screenGuideCommand(question) == ScreenGuideCommand.STOP) return
-            val reply = waiting(session) {
-                grant.api.ingress(grant.session, OwnerIngressRequest(question, "realtime", "auto", turns.takeLast(8), freeOnly = true))
+            val heard = ownerHear(session, grant, useOwnEars) { useOwnEars = true }
+            if (!allowed(session)) return
+            val words = when (heard) {
+                is Heard.Words -> heard.text
+                is Heard.Ended -> return
+                is Heard.Unclear -> {
+                    if (++misses >= 3) { say(session, "Seni anlayamadım. Hazır olunca yeniden Hey APEX de."); return }
+                    if (!say(session, heard.say)) return
+                    return@repeat
+                }
+                is Heard.Silence -> {
+                    misses++
+                    // After an answer, silence simply means the talk is over. While a picture waits, look around a little longer.
+                    if (answered && misses >= (if (picture != null) 2 else 1)) return
+                    if (misses >= 3) { say(session, "Seni duyamadım. Hazır olunca yeniden Hey APEX de."); return }
+                    if (!answered && picture == null && !say(session, "Seni duyamadım, tekrar söyle.")) return
+                    return@repeat
+                }
             }
+            misses = 0
+            val order = wakeOrder(words.trim().take(1200))
+            if (order.command == ScreenGuideCommand.STOP) { say(session, "Tamam."); return }
+            var question = order.question
+            if (order.command == ScreenGuideCommand.CAPTURE) {
+                turns.clear()
+                when (val shot = if (ScreenEye.available(context)) ScreenEye.shoot() else ScreenShot.NotAllowed) {
+                    is ScreenShot.Taken -> { picture = Shot(shot.jpegBase64, SystemClock.elapsedRealtime()); lastShot = picture }
+                    ScreenShot.NotAllowed -> {
+                        val where = if (ScreenEye.askFromVoice(context)) "Açılan pencereden" else "Bildirime dokun,"
+                        say(session, "Ekranını görmem için bir kez izin vermen gerekiyor. $where izni aç, sonra yeniden Hey APEX de."); return
+                    }
+                    ScreenShot.Protected -> { picture = null; if (!say(session, "Bu ekran korumalı, resmini alamadım. Başka bir ekranda çek de.")) return; return@repeat }
+                    ScreenShot.Failed -> { picture = null; if (!say(session, "Ekranın resmini alamadım. Tekrar çek de.")) return; return@repeat }
+                }
+                if (question.isBlank()) { if (!say(session, "Çektim. Ne yapmak istiyorsun?")) return; return@repeat }
+            }
+            if (question.isBlank()) return@repeat
+            if (picture == null && asksAboutScreen(question))
+                picture = lastShot?.takeIf { SystemClock.elapsedRealtime() - it.at < SHOT_KEPT_MS }
+            val seen = picture
+            val request = OwnerIngressRequest(question, "realtime", "auto", turns.takeLast(8), freeOnly = true)
+            val result = asking(session) {
+                if (seen != null) OwnerIngressReply("chat", grant.api.screenGuide(grant.session, seen.image, question, turns.takeLast(6)))
+                else grant.api.ingress(grant.session, request)
+            } ?: return
             if (!allowed(session)) return
-            if (reply == null) { if (!say(session, "Şu anda yanıt alamadım.")) return; return@repeat }
+            val reply = result.getOrNull()
+            if (reply == null) {
+                val why = result.exceptionOrNull()
+                val message = if (seen != null) screenFailureText(why) else "Cevap alamadım. " + ownerMultiFailureText(why ?: Exception())
+                if (!say(session, message)) return
+                return@repeat
+            }
             if (reply.kind == "command") OwnerTaskNotifications.recordReceipt(context, reply)
             turns.add(OwnerIngressTurn("user", question))
             turns.add(OwnerIngressTurn("assistant", reply.text.take(1200)))
+            answered = true
             if (!say(session, reply.text.take(1200))) return
         }
+    }
+
+    /** One turn of listening. Android's recognizer first; if it cannot work here, the Turkish model inside the app takes over. */
+    private fun ownerHear(session: Int, grant: OwnerWakeScope.Grant, ownEars: Boolean, onSystemFailed: () -> Unit): Heard {
+        // With a saved voice profile only the owner's own voice is understood here, too.
+        if (OwnerVoiceProfileStore623.required(context, grant.session)) return recording { rec ->
+            val checked = waiting(session) { verifiedTurkish623(context, grant.session, rec, shortWords = { TurkishOffline623.command(context, it) }) }
+            when {
+                checked == null -> if (allowed(session)) Heard.Unclear("Mikrofonu açamadım, tekrar söyle.") else Heard.Ended
+                checked.first != null -> Heard.Words(checked.first.orEmpty())
+                checked.second.orEmpty().startsWith("Konuşma algılanmadı") -> Heard.Silence
+                else -> Heard.Unclear(checked.second.orEmpty().replace(" Mesaj gönderilmedi.", "").replace("; mesaj gönderilmedi", ""))
+            }
+        }
+        if (!ownEars) {
+            val turn = systemListen(session)
+            if (!allowed(session)) return Heard.Ended
+            turn.text?.trim()?.takeIf { it.isNotEmpty() }?.let { return Heard.Words(it) }
+            if (turn.error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return Heard.Silence
+            if (turn.error == SpeechRecognizer.ERROR_NO_MATCH || turn.error == null) {
+                if (turn.spoke) onSystemFailed() // Next try with the app's own model instead of failing the same way again.
+                return if (turn.spoke) Heard.Unclear("Anlayamadım, tekrar söyle.") else Heard.Silence
+            }
+            android.util.Log.w("ApexWakeService", "System speech recognizer error ${turn.error}; using the bundled Turkish model")
+            if (turn.error in LASTING_SPEECH_ERRORS) systemSpeechBroken = true
+            onSystemFailed()
+            // It usually fails at once, before the owner has said anything; otherwise ask for the words again.
+            if (turn.spoke || turn.tookMs > 1500) return Heard.Unclear("Tekrar söyler misin?")
+        }
+        return recording { rec ->
+            val pcm = try { rec.capture() } catch (_: Exception) { return@recording if (allowed(session)) Heard.Unclear("Mikrofonu açamadım, tekrar söyle.") else Heard.Ended }
+            if (!allowed(session)) { pcm?.fill(0); return@recording Heard.Ended }
+            if (pcm == null) return@recording Heard.Silence
+            try {
+                val text = runCatching {
+                    (if (pcm.size / 2 < SPEAKER_623_MIN_SAMPLES) TurkishOffline623.command(context, pcm) else null)
+                        ?: if (pcm.isEmpty()) "" else TurkishOffline623.transcribe(context, pcm)
+                }.getOrDefault("")
+                if (text.isBlank()) Heard.Unclear("Anlayamadım, tekrar söyle.") else Heard.Words(text)
+            } finally { pcm.fill(0) }
+        }
+    }
+
+    private fun recording(step: (VoiceCapture623) -> Heard): Heard {
+        val rec = VoiceCapture623(context, brief = true)
+        capture = rec
+        return try { step(rec) } finally { capture = null; rec.close() }
+    }
+
+    /** Runs the question; says "bakıyorum" when the answer takes a while; retries once when the connection drops. Null = cancelled. */
+    private fun <T> asking(session: Int, step: suspend () -> T): Result<T>? {
+        var out: Result<T>? = null
+        waiting(session) {
+            coroutineScope {
+                val notice = launch { delay(4500); speakOver(session, "Bir saniye, bakıyorum.") }
+                try {
+                    out = runCatching { step() }
+                    val first = out?.exceptionOrNull()
+                    if (first is CancellationException) throw first
+                    if (first is java.io.IOException && first !is OwnerHttpError) { delay(1500); out = runCatching { step() } }
+                } finally { notice.cancel() }
+                Unit
+            }
+        }
+        return out?.takeIf { allowed(session) && it.exceptionOrNull() !is CancellationException }
+    }
+
+    private fun screenFailureText(e: Throwable?) = when {
+        e is OwnerHttpError && e.status == 404 -> "Resmi aldım ama ekranı yorumlamam için APEX sunucusunun güncellenmesi gerekiyor."
+        e is OwnerHttpError && e.status == 429 -> "Ücretsiz görüntü sınırı doldu. Biraz sonra tekrar dene."
+        else -> "Ekran için cevap alamadım. " + ownerMultiFailureText(e ?: Exception())
+    }
+
+    private fun speakOver(session: Int, text: String) {
+        main.post { if (allowed(session)) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hey-apex-notice") }
     }
 
     /** Runs one suspending step on this worker thread; cancel() ends it at once. */
@@ -169,6 +306,56 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
             job.await()
         }
     } catch (_: InterruptedException) { Thread.currentThread().interrupt(); null } catch (_: Exception) { null } finally { work = null }
+
+    private class SystemTurn(val text: String?, val error: Int?, val spoke: Boolean, val tookMs: Long)
+
+    private fun systemListen(session: Int): SystemTurn {
+        val began = SystemClock.elapsedRealtime()
+        val done = CountDownLatch(1)
+        var text: String? = null
+        var partial: String? = null
+        var error: Int? = null
+        var spoke = false
+        main.post {
+            if (!allowed(session)) { done.countDown(); return@post }
+            val listener = object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() { spoke = true }
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(code: Int) { error = code; done.countDown() }
+                override fun onResults(results: Bundle?) {
+                    text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    done.countDown()
+                }
+                override fun onPartialResults(results: Bundle?) {
+                    results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { partial = it; spoke = true }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            }
+            runCatching {
+                // The phone's normal recognizer knows Turkish online. The on-device one is only used when nothing else exists:
+                // without a downloaded Turkish pack it fails at once, which used to end "Hey APEX" without a word.
+                val recognizer = if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context)
+                else if (android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                else throw IllegalStateException("no recognizer")
+                speech = recognizer
+                recognizer.setRecognitionListener(listener)
+                recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName))
+            }.onFailure { error = SpeechRecognizer.ERROR_CLIENT; done.countDown() }
+        }
+        val finished = await(session, done, 18_000)
+        val released = CountDownLatch(1)
+        main.post { speech?.cancel(); speech?.destroy(); speech = null; released.countDown() }
+        await(session, released, 1200)
+        val took = SystemClock.elapsedRealtime() - began
+        return SystemTurn(text?.takeIf { it.isNotBlank() } ?: partial, if (finished) error else SpeechRecognizer.ERROR_CLIENT, spoke, took)
+    }
 
     private val reviewHttp = okhttp3.OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
@@ -308,5 +495,11 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
             }
         } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         return false
+    }
+
+    private companion object {
+        const val SHOT_KEPT_MS = 10 * 60_000L
+        /** Permission, language not supported, language pack missing: the same call would fail again. */
+        val LASTING_SPEECH_ERRORS = setOf(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, 12, 13)
     }
 }

@@ -59,7 +59,6 @@ jobs:
               }
 
           """+s[b:];p.write_text(s)
-          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerSessionStore.kt');s=p.read_text();needle='        val status=if(session?.deviceId';assert s.count(needle)==1;s=s.replace(needle,'        if(java.io.File(context.filesDir,"fixture-expire").exists())session?.expiresAt=System.currentTimeMillis()-1\n'+needle);old='.putString("v1",Base64.encodeToString(c.iv+c.doFinal(raw),Base64.NO_WRAP)).commit()';assert s.count(old)==1;s=s.replace(old,old+'.also{if(it)java.io.File(context.filesDir,"fixture-expire").delete()}');p.write_text(s)
           PYTHON
       - name: Fetch exact pinned runtime and licensed offline models
         run: |
@@ -420,12 +419,17 @@ jobs:
                   labels=[n.attrib.get(k,'') for n in tree().iter('node') for k in ('text','content-desc')]
                   assert not any(x in labels for x in ['Giriş yap','Menüyü aç','Model seç','Görevler','Başlamak için menüden giriş yap.']),labels
               def cold_expire():
+                  import datetime
                   adb('shell','am','force-stop',PKG);adb('root');adb('wait-for-device')
-                  path='/data/user/0/'+PKG+'/files/fixture-expire'
-                  adb('shell','touch',path);adb('shell','chmod','666',path);adb('shell','restorecon',path)
+                  adb('shell','settings','put','global','auto_time','0')
+                  now=int(adb('shell','date','+%s').strip());target=now+1865
+                  fmt=datetime.datetime.fromtimestamp(target,datetime.timezone.utc).strftime('%Y%m%d.%H%M%S')
+                  try:adb('shell','date','-u','-s',fmt)
+                  except RuntimeError:adb('shell','date','-u','-s','@'+str(target))
+                  actual=int(adb('shell','date','+%s').strip());assert actual>=now+1800,(now,actual)
                   adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
               assert count('DEVICE_ENROLLED')==1 and count('OWNER_LOGIN')==1
-              mode('offline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access while offline',45);assert_neutral();assert count('RENEW_OFFLINE')>=2
+              mode('offline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access while offline',45);assert_neutral();assert count('RENEW_OFFLINE')>=2, (fix/'routes.log').read_text()
               mode('normal');click(r'^Yeniden denetle$','retry same device grant');see(r'^Model seç$','renewed owner workspace',40);assert count('OWNER_LOGIN')==1;assert count('DEVICE_SIGNATURE_RENEW')>=1;done('expired access cold launch, offline retained, real Android Keystore signed renewal without Google')
               start=count('DEVICE_SIGNATURE_RENEW');mode('lost');cold_expire();see(r'^Model seç$','recovered lost renewal response',60);assert count('OWNER_LOGIN')==1;assert count('RENEW_LOST_RESPONSE')==1;assert count('DEVICE_SIGNATURE_RENEW')>=start+2;done('renewal response loss recovered using fresh signed nonce')
               mode('offline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access before sign out',45);mode('normal');click(r'^Hesabı değiştir$','explicit account switch after expiry');see(r'^Menüyü aç$','guest after switch',40);await_pred('signed expired logout',lambda:count('DEVICE_SIGNATURE_LOGOUT')>=1 and count('DEVICE_REVOKED')>=1,50);done('signed family logout after expired access')
@@ -436,6 +440,11 @@ jobs:
           if __name__=='__main__':
            try:main()
            except Exception:
+            try:
+             from pathlib import Path
+             trace=Path(os.environ['RUNNER_TEMP'])/'apex-fixture/routes.log'
+             if trace.exists():print('Synthetic route labels only:',trace.read_text()[-3000:],flush=True)
+            except Exception:pass
             try:print('Synthetic failure UI labels: '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1800],flush=True)
             except Exception:pass
             try:shot('623-failure-screen.png')

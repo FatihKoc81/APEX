@@ -67,3 +67,16 @@ test('encrypted archive preserves history, cursor, replay, failed retry, APK and
  assert.equal((await engine.detail(ids[1])).status,'completed');
  }finally{engine.close();}
 });
+
+test('device receipt guard denies revoked/expired family even when separate revocation storage is unavailable',async()=>{
+ const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,10),ownerSub:'receipt-device-fixture'}),adapter={repo:()=>undefined,configured:()=>true,estimate:()=>100};
+ let alive=true;const family='devf_'+'a'.repeat(64);const engine=createOwnerMultiEngine({storage,adapter,receiptSecret:Buffer.alloc(32,6),receiptAllowed:async id=>!id.startsWith('devf_')||alive});
+ try{
+  const d=await engine.ingress(order('device_receipt'),family),l=await engine.ingress(order('legacy_receipt'),'b'.repeat(64));
+  assert.deepEqual(await engine.notification(d.body.id,d.body.receipt),{status:'pending'});
+  alive=false; // Family revocation committed, simulate independent receipt revocation transaction not committing.
+  assert.equal(await storage.revoked(family,Date.now()),false);
+  assert.equal(await engine.notification(d.body.id,d.body.receipt),null);
+  assert.deepEqual(await engine.notification(l.body.id,l.body.receipt),{status:'pending'});
+ }finally{engine.close();}
+});

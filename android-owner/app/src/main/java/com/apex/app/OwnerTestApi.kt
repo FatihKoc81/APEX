@@ -228,7 +228,13 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
     suspend fun task(session:OwnerTestSession,id:String)=call("GET",ownerTestTaskPath(id),session)
     suspend fun cancelTask(session:OwnerTestSession,id:String){call("POST",ownerTestTaskPath(id,true),session,JSONObject())}
     suspend fun logout(session:OwnerTestSession){try{
-        if(session.deviceId!=null&&session.deviceAlias!=null)deviceCall("/owner-test/device/logout",proof(session,"logout"))
-        else if(session.active())call("POST","/owner-test/logout",session,JSONObject())
+        renewalMutex.withLock{
+            if(session.deviceId!=null&&session.deviceAlias!=null){
+                for(attempt in 0..1){
+                    try{deviceCall("/owner-test/device/logout",proof(session,"logout"));break}
+                    catch(e:OwnerHttpError){if(e.status!=401||attempt==1)throw e}
+                }
+            }else if(session.active())call("POST","/owner-test/logout",session,JSONObject())
+        }
     }finally{session.deviceAlias?.let{OwnerDeviceProof.clear(it)};http.dispatcher.cancelAll()}}
 }

@@ -19,7 +19,7 @@ test('device key rotates access after 30m, rejects replay/mismatch, revokes only
  // A lost response is recovered with a fresh signed nonce, no replay. Device key is never stored in private form.
  const fresh=await a.deviceChallenge(one.deviceId);const lost=await a.renewDevice(one.deviceId,fresh,d.sign('renew',one.deviceId,fresh));assert(lost);const next=await factory().deviceChallenge(one.deviceId);assert.notEqual(next,fresh);const recovered=await factory().renewDevice(one.deviceId,next,d.sign('renew',one.deviceId,next));assert(recovered);assert.equal(await factory().sessionIdentity(recovered.token),family);
  const secondNonce=await a.deviceChallenge(two.deviceId),secondRenew=await a.renewDevice(two.deviceId,secondNonce,other.sign('renew',two.deviceId,secondNonce));assert(secondRenew);
- now+=1800001;assert.equal(await a.auth(recovered.token),false);const logoutNonce=await a.deviceChallenge(one.deviceId);assert.equal(await a.revokeDevice(one.deviceId,logoutNonce,d.sign('logout',one.deviceId,logoutNonce)),family);assert.equal(await a.deviceChallenge(one.deviceId),null);assert.equal(await a.renewDevice(one.deviceId,logoutNonce,d.sign('renew',one.deviceId,logoutNonce)),null);assert(await a.deviceChallenge(two.deviceId));
+ now+=1800001;assert.equal(await a.auth(recovered.token),false);const logoutNonce=await a.deviceChallenge(one.deviceId);assert.equal(await a.revokeDevice(one.deviceId,logoutNonce,d.sign('logout',one.deviceId,logoutNonce)),family);assert.equal(await a.deviceChallenge(one.deviceId),null);assert.equal(await a.familyReceiptAllowed(family),false);assert.equal(await a.familyReceiptAllowed('a'.repeat(64)),true);assert.equal(await a.renewDevice(one.deviceId,logoutNonce,d.sign('renew',one.deviceId,logoutNonce)),null);assert(await a.deviceChallenge(two.deviceId));
  now+=31*86400000;assert.equal(await a.deviceChallenge(two.deviceId),null);
 });
 test('verified Google owner alone may register device key; legacy bearer unchanged',async()=>{
@@ -30,4 +30,12 @@ test('verified Google owner alone may register device key; legacy bearer unchang
  const challenge=await service.handle({method:'POST',path:'/owner-test/device/challenge',body:{deviceId:ok.body.deviceId}});assert.equal(challenge.status,200);
  const deniedRenew=await service.handle({method:'POST',path:'/owner-test/device/renew',body:{deviceId:ok.body.deviceId,nonce:challenge.body.nonce,signature:'invalid'}});assert.equal(deniedRenew.status,401);
  const renewed=await service.handle({method:'POST',path:'/owner-test/device/renew',body:{deviceId:ok.body.deviceId,nonce:challenge.body.nonce,signature:key.sign('renew',ok.body.deviceId,challenge.body.nonce)}});assert.equal(renewed.status,200);
+});
+
+test('renew/logout sharing one nonce cannot both win; fresh signed logout revokes every rotated access',async()=>{
+ const db=memory(),a=createOwnerStore({...cfg,db}),d=makeDevice();const one=await a.consume(await a.issue('race'),true,d.publicKey),f=await a.sessionIdentity(one.token);
+ const nonce=await a.deviceChallenge(one.deviceId);const [renew,logout]=await Promise.all([a.renewDevice(one.deviceId,nonce,d.sign('renew',one.deviceId,nonce)),a.revokeDevice(one.deviceId,nonce,d.sign('logout',one.deviceId,nonce))]);
+ assert.equal([renew,logout].filter(Boolean).length,1);
+ if(renew){const n=await a.deviceChallenge(one.deviceId);assert.equal(await a.revokeDevice(one.deviceId,n,d.sign('logout',one.deviceId,n)),f);assert.equal(await a.auth(renew.token),false);}
+ assert.equal(await a.auth(one.token),false);assert.equal(await a.familyReceiptAllowed(f),false);
 });

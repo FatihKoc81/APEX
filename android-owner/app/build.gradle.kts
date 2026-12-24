@@ -83,8 +83,54 @@ val prepareWakeAsset = tasks.register("prepareWakeAsset") {
     }
 }
 
+
+// Offline owner voice verification dependencies. Exact official release artifacts,
+// never downloaded or initialized by the phone while it is listening.
+val speaker623Dir = layout.buildDirectory.dir("speaker623")
+val speaker623Aar = speaker623Dir.map { it.file("sherpa-onnx-2.0.4.aar") }
+val speaker623Assets = speaker623Dir.map { it.dir("assets") }
+val prepareSpeaker623 = tasks.register("prepareSpeaker623") {
+    val entries = listOf(
+        Triple("sherpa-onnx-2.0.4.aar", "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar", "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"),
+        Triple("assets/wespeaker_en_voxceleb_resnet34_LM.onnx", "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx", "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
+        Triple("assets/vosk-model-small-tr-0.3.zip", "https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip", "8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5")
+    )
+    inputs.property("pinnedSpeaker623Artifacts", entries.joinToString(";"))
+    outputs.files(entries.map { speaker623Dir.map { d -> d.file(it.first) } })
+    doLast {
+        val limits = listOf(58117176L, 26530589L, 45_000_000L)
+        val localNames = listOf("APEX_SPEAKER_AAR", "APEX_SPEAKER_MODEL", "APEX_TURKISH_ASR_MODEL")
+        entries.forEachIndexed { i, (name,url,expected) ->
+            val dest = speaker623Dir.get().file(name).asFile
+            dest.parentFile.mkdirs()
+            val tmp = File(dest.parentFile, dest.name+".part")
+            try {
+                val local = System.getenv(localNames[i])?.takeIf { it.isNotBlank() }?.let { file(it) }
+                check(local != null || !gradle.startParameter.isOffline) { "Set "+localNames[i]+" to the pinned offline asset" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                val source = local?.inputStream() ?: URI(url).toURL().openConnection().apply {
+                    connectTimeout=20_000;readTimeout=45_000
+                }.getInputStream()
+                var length=0L
+                val deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(4)
+                source.use { stream -> tmp.outputStream().use { out ->
+                    val buffer=ByteArray(32768)
+                    while(true) {
+                        check(System.nanoTime()<=deadline)
+                        val n=stream.read(buffer);if(n<0)break
+                        length+=n;check(length<=limits[i]);digest.update(buffer,0,n);out.write(buffer,0,n)
+                    }
+                }}
+                check(digest.digest().joinToString(""){"%02x".format(it)}==expected){"Pinned offline voice artifact failed SHA-256: "+name}
+                Files.move(tmp.toPath(),dest.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
+            } finally { tmp.delete() }
+        }
+    }
+}
+
 android {
     sourceSets.getByName("main").assets.srcDir(wakeAssets)
+    sourceSets.getByName("main").assets.srcDir(speaker623Assets)
     namespace = "com.apex.app"
     compileSdk = 36
     defaultConfig {
@@ -93,6 +139,7 @@ android {
         applicationId = "com.fatihkoc.apexassistant.test"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.
         versionCode = ownerVersionCode ?: 609 // Unsigned validation only.
         versionName = "0.2.1"
@@ -114,10 +161,13 @@ android {
     // youtubedl-android runs libpython.so etc. as executables, so they must be extracted to disk.
     packaging { jniLibs { useLegacyPackaging = true } }
 }
-tasks.named("preBuild").configure { dependsOn(prepareWakeAsset) }
+tasks.named("preBuild").configure { dependsOn(prepareWakeAsset,prepareSpeaker623) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    implementation(files(speaker623Aar).builtBy(prepareSpeaker623))
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.credentials:credentials:1.5.0")

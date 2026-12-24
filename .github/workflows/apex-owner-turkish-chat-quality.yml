@@ -1,0 +1,27 @@
+name: Verify APEX owner Turkish chat quality (no paid calls)
+on:
+  push:
+    branches: [verify/apex-owner-turkish-chat-quality]
+    paths: ['.github/workflows/apex-owner-turkish-chat-quality.yml']
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 73f8d13e64e1e751ca2b207081355c02cbce85b4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: node --test src/ownerTest/*.test.mjs
+      - run: test "$(git rev-parse HEAD)" = 73f8d13e64e1e751ca2b207081355c02cbce85b4

@@ -232,7 +232,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             if(session.deviceId!=null&&session.deviceAlias!=null){
                 for(attempt in 0..1){
                     try{deviceCall("/owner-test/device/logout",proof(session,"logout"));break}
-                    catch(e:OwnerHttpError){if(e.status!=401||attempt==1)throw e}
+                    catch(e:OwnerHttpError){if(e.status !in setOf(401,409)||attempt==1)throw e}
                 }
             }else if(session.active())call("POST","/owner-test/logout",session,JSONObject())
         }

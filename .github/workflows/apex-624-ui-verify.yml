@@ -1,0 +1,662 @@
+name: APEX Test624 integrated startup and owner regressions
+on:
+  push:
+    branches: [verify/apex-owner-integrated-624]
+    paths: ['.github/workflows/apex-624-ui-verify.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 44
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7071a438337f075a8bf13db4cc509b0c3499a0d1
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Disposable openly licensed Turkish speech for explicit UI enrollment fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+          tmp="$RUNNER_TEMP/speaker623-ui"; mkdir -p "$tmp" android-owner/app/src/main/assets/speaker623-fixture
+          export FIXTURE_ROOT="$tmp"
+          python3 - <<'PYTHON'
+          import os,sys,pathlib,subprocess,array,math,urllib.request
+          root=pathlib.Path(os.environ['FIXTURE_ROOT']);out=pathlib.Path('android-owner/app/src/main/assets/speaker623-fixture')
+          def pcm(p):
+              return subprocess.check_output(['ffmpeg','-nostdin','-v','error','-i',str(p),'-ar','16000','-ac','1','-f','s16le','-'])
+          def trim(b):
+              if len(b)<96000 or len(b)>288000:return None
+              x=array.array('h');x.frombytes(b);assert sys.byteorder=='little'
+              levels=[]
+              for i in range(0,len(x)-319,320):levels.append(math.sqrt(sum(v*v for v in x[i:i+320])/320))
+              active=[i for i,r in enumerate(levels)if r>=65]
+              if not active:return None
+              a=max(0,active[0]-2)*320;z=min(len(x),(active[-1]+3)*320)
+              if z-a<44000 or z-a>126000 or len(active)<100:return None
+              if any(not any(q>=65 for q in levels[i:i+45]) for i in range(active[0],max(active[0],active[-1]-44))):return None
+              return x[a:z].tobytes()
+          import hashlib
+          sources=[
+              ('https://upload.wikimedia.org/wikipedia/commons/4/4c/Tr-Ha%C3%A7kar-article.ogg','Noumenon','5796d96c5a3c62bceeee4231fa8680614cd06871'),
+              ('https://upload.wikimedia.org/wikipedia/commons/0/0d/Tr-Koronavir%C3%BCs-article.ogg','Gogolplex',None)
+          ]
+          def article(url,author,sha):
+              target=root/(author+'.ogg')
+              req=urllib.request.Request(url,headers={'User-Agent':'APEX-OfflineVerification/1.0 (open test fixture)'})
+              with urllib.request.urlopen(req,timeout=60)as r,target.open('wb')as w:w.write(r.read(12000000))
+              data=target.read_bytes();assert 1000000<len(data)<12000000
+              if sha:assert hashlib.sha1(data).hexdigest()==sha
+              print('CC BY-SA 3.0 spoken Wikipedia fixture:',author,url,hashlib.sha256(data).hexdigest())
+              raw=pcm(target);clips=[]
+              for i in range(16000*2*6,len(raw)-16000*2*5,16000*2*6):
+                  row=trim(raw[i:i+16000*2*6])
+                  if row:clips.append(row)
+                  if len(clips)>=6:break
+              assert len(clips)>=5
+              return clips
+          tr=article(*sources[0]);different=article(*sources[1])
+          for i in range(4):(out/('tr_enroll'+str(i)+'.pcm')).write_bytes(tr[i])
+          (out/'tr_owner.pcm').write_bytes(tr[4]);(out/'tr_other.pcm').write_bytes(different[0])
+          (out/'turkish.pcm').write_bytes(tr[4])
+          (out/'ATTRIBUTION.txt').write_text('Noumenon and Gogolplex, Spoken Turkish Wikipedia CC BY-SA 3.0, cropped/resampled fixtures, original links in CI log. Test only.')
+          PYTHON
+      - name: Inject disposable native enrollment fixture only
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('android-owner/app/build.gradle.kts');s=p.read_text();old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")';assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))
+          p=Path('android-owner/app/src/main/AndroidManifest.xml');s=p.read_text();s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');p.write_text(s)
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text();s=s.replace('const val ORIGIN = ""','const val ORIGIN = "https://apex-fixture.test"').replace('const val HOST = ""','const val HOST = "apex-fixture.test"').replace('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "2c15984ae2e03e4138246337233ef31ae79f2a25a26a461ea7a0fa5ffdd67ec4"');p.write_text(s)
+          p=Path('android-owner/app/src/main/java/com/apex/app/PlayGoogleAuth.kt');s=p.read_text();needle='    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {';a=s.index(needle);b=s.index('    suspend fun signIn(activity: Activity)',a);s=s[:a]+needle+"""
+                  val fixturePrefs=activity.getSharedPreferences("fixture_only_identity", android.content.Context.MODE_PRIVATE)
+                  val count=fixturePrefs.getInt("count",0);fixturePrefs.edit().putInt("count",count+1).commit()
+                  val sub=if(count<5)"synthetic-owner"else "synthetic-member"
+                  val payload=JSONObject().put("sub",sub).put("nonce",nonce).put("name",if(count<5)"Fixture Owner"else "Fixture Member").toString()
+                  return "fixture."+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(Charsets.UTF_8))+".synthetic"
+              }
+
+          """+s[b:];p.write_text(s)
+          p=Path('android-owner/app/src/main/java/com/apex/app/Realtime621Dictation.kt');s=p.read_text();needle='        try{\n            val local=Build.VERSION.SDK_INT>=31';assert s.count(needle)==1;p.write_text(s.replace(needle,'        if(activity.packageName=="com.fatihkoc.apexassistant.test"){\n            started=true;turn.beginSpeech();turn.partial("microphone fixture");check(!turn.rms(5f,100L));check(!turn.rms(-1f,200L));check(turn.rms(-1f,1200L));finalResult("microphone fixture");return\n        }\n'+needle))
+          p=Path('android-owner/app/src/main/java/com/apex/app/Realtime621Audio.kt');s=p.read_text();anchor='        flush()\n        if(expected==null)';assert s.count(anchor)==1;p.write_text(s.replace(anchor,'        flush();android.util.Log.i("APEX_GEMINI_FIXTURE","GEMINI_FLUSH")\n        if(expected==null)'))
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerVoice623Dialogs.kt');s=p.read_text();old='val pcm=rec.capture()?:return@withContext null';assert s.count(old)==1;s=s.replace(old,'val pcm=activity.assets.open("speaker623-fixture/tr_enroll"+index+".pcm").use{it.readBytes()}')
+          old='val pcm=try{capture.capture()}';assert s.count(old)==1;s=s.replace(old,'val fixturePrefs=activity.getSharedPreferences("speaker623_fixture_only",android.content.Context.MODE_PRIVATE);val fixtureTurn=fixturePrefs.getInt("turn",0);fixturePrefs.edit().putInt("turn",fixtureTurn+1).commit();val pcm=try{activity.assets.open(if(fixtureTurn==0)"speaker623-fixture/tr_other.pcm"else "speaker623-fixture/tr_owner.pcm").use{it.readBytes()}}')
+          p.write_text(s)
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerSessionStore.kt');s=p.read_text();needle='        val status=if(session?.deviceId';assert s.count(needle)==1;s=s.replace(needle,'        if(java.io.File(context.filesDir,"fixture-expire").exists()){session?.expiresAt=System.currentTimeMillis()-1;android.util.Log.i("APEX_624_FIXTURE","EXPIRE_MARKER_SEEN")}\n'+needle);old='.putString("v1",Base64.encodeToString(c.iv+c.doFinal(raw),Base64.NO_WRAP)).commit()';assert s.count(old)==1;s=s.replace(old,old+'.also{if(it)java.io.File(context.filesDir,"fixture-expire").delete()}');p.write_text(s)
+          p=Path('android-owner/app/src/main/java/com/apex/app/FixtureExpiryReceiver.kt');p.write_text('''package com.apex.app
+          class FixtureExpiryReceiver:android.content.BroadcastReceiver(){
+              override fun onReceive(context:android.content.Context,intent:android.content.Intent){
+                  if(intent.action=="com.apex.fixture.EXPIRE"){java.io.File(context.filesDir,"fixture-expire").writeText("fixture");setResultCode(1)}
+              }
+          }
+          ''')
+          p=Path('android-owner/app/src/main/AndroidManifest.xml');s=p.read_text();assert s.count('</application>')==1;p.write_text(s.replace('</application>','<receiver android:name=".FixtureExpiryReceiver" android:exported="true"/></application>'))
+          PYTHON
+      - name: Fetch exact pinned runtime and licensed offline models
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"; mkdir -p "$p"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
+          echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
+          echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
+          echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Fetch pinned wake model and build separate unsigned fixture candidate
+        working-directory: android-owner
+        shell: bash
+        env:
+          APEX_OWNER_TEST_VERSION_CODE: '624'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-fixture.test
+          APEX_PLAY_GOOGLE_CLIENT_ID: 1234567890-fixture.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          test -f "$APEX_WAKE_MODEL_ARCHIVE"
+          gradle --no-daemon :app:testReleaseUnitTest :app:bundleRelease
+      - name: Verify x86_64 native binaries and create disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=android-owner/app/build/outputs/bundle/release/app-release.aab
+          python3 - <<'PYTHON'
+          import zipfile
+          with zipfile.ZipFile('android-owner/app/build/outputs/bundle/release/app-release.aab') as z:
+              names=set(z.namelist())
+              assert 'base/lib/x86_64/libvosk.so' in names
+              assert 'base/lib/x86_64/libjnidispatch.so' in names
+              arm={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/arm64-v8a/') and n.endswith('.so')}
+              x64={n.rsplit('/',1)[-1] for n in names if n.startswith('base/lib/x86_64/') and n.endswith('.so')}
+              assert arm <= x64, (arm-x64)
+              print('PASS fixture x86_64 all native libraries, including Vosk and JNA')
+          PYTHON
+          curl --fail --location --silent --show-error -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          echo '2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae  bundletool.jar' | sha256sum --check --strict
+          keytool -genkeypair -keystore runner-test.jks -alias runner-test -storepass runner-test-only -keypass runner-test-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Disposable-Android-Emulator
+          java -jar bundletool.jar build-apks --bundle="$AAB" --output=candidate.apks --mode=universal --ks=runner-test.jks --ks-key-alias=runner-test --ks-pass=pass:runner-test-only --key-pass=pass:runner-test-only
+          unzip -p candidate.apks universal.apk > candidate.apk
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write sealed synthetic native enrollment fixture
+        shell: bash
+        run: |
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          cat > "$FIX/proxy.py" <<'PROXY'
+          import http.server,json,socketserver,ssl,sys,threading,secrets,base64,pathlib,hashlib,os,struct,time,subprocess,tempfile,re
+          HOST='apex-fixture.test'; CERT,KEY,TRACE,IMAGE,AUDIO=sys.argv[1:6]; ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(CERT,KEY)
+          lock=threading.Lock();nonces=set();owner_tokens=set();member_tokens=set();tasks={};enrolled=True;marker=hashlib.sha256(b'apex-owner-routing-v1:synthetic-owner').hexdigest();code=os.environ['APEX_FIXTURE_CODE']
+          grants={};access_family={};access_exp={};grant_lock=threading.Lock();device_nonces={}
+          def unurl(s):return base64.urlsafe_b64decode(s+'='*((4-len(s)%4)%4))
+          def active(t):
+           return t in owner_tokens and access_exp.get(t,0)>time.time() and (access_family.get(t) is None or (access_family.get(t) in grants and grants[access_family[t]]['expires']>time.time()))
+          def revoke_family(dev):
+           grants.pop(dev,None);device_nonces.pop(dev,None)
+           for t,f in list(access_family.items()):
+            if f==dev:owner_tokens.discard(t);access_family.pop(t,None);access_exp.pop(t,None)
+          def issue(dev,ttl=1800):
+           t='apxownertest1.'+secrets.token_urlsafe(32);owner_tokens.add(t);access_family[t]=dev;access_exp[t]=time.time()+ttl;return {'token':t,'expiresIn':ttl,'deviceId':dev,'deviceExpiresIn':max(1,int(grants[dev]['expires']-time.time()))}
+          def valid_signature(dev,nonce,sig,action):
+           try:
+            g=grants.get(dev);assert g and g['expires']>time.time() and isinstance(sig,str) and re.fullmatch('[A-Za-z0-9_-]{70,120}',sig)
+            payload=('apex-owner-device-v1\n'+action+'\n'+dev+'\n'+nonce).encode()
+            with tempfile.TemporaryDirectory() as tmp:
+             p=pathlib.Path(tmp);(p/'pub.der').write_bytes(unurl(g['key']));(p/'sig.der').write_bytes(unurl(sig));(p/'body').write_bytes(payload)
+             subprocess.run(['openssl','pkey','-pubin','-inform','DER','-in',str(p/'pub.der'),'-pubout','-out',str(p/'pub.pem')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+             subprocess.run(['openssl','dgst','-sha256','-verify',str(p/'pub.pem'),'-signature',str(p/'sig.der'),str(p/'body')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            return True
+           except Exception:return False
+          image=base64.b64encode(pathlib.Path(IMAGE).read_bytes()).decode();audio=base64.b64encode(pathlib.Path(AUDIO).read_bytes()).decode()
+          def trace(kind):
+           with lock:
+            with open(TRACE,'a')as f:f.write(kind+'\n')
+          def claims():return {'account':{'role':'member','review':False,'displayName':'Fixture member'},'capabilities':{'legacyOwner':False,'byokText':False,'groqText':True,'reviewVision':True}}
+          fixture_settings={'taskBudgetUsd':0,'dailyBudgetUsd':0,'maxTasks':2,'maxAgents':3,'dailySpentUsd':0}
+          request_tasks={};receipts={};receipt_family={}
+          def fixture_task(i,prompt):
+           return {'id':i,'prompt':prompt,'status':'running','priority':5,'progress':20,'spentUsd':0,'reservedUsd':0,'budgetUsd':0,'estimatedSpend':False,'steps':[{'id':'plan','role':'plan','provider':'kimi','status':'completed','attempts':1,'dependsOn':[]},{'id':'review','role':'review','provider':'muse_ember','status':'running','attempts':1,'dependsOn':['plan']}],'created':'2026-12-24T00:00:00Z','updated':'2026-12-24T00:00:00Z','apks':[]}
+          archive_ids=['multi_'+'A'*32,'multi_'+'B'*32]
+          archived={i:{**fixture_task(i,'archived task '+str(k+1)),'status':'completed','progress':100,'result':'Archived fixture '+str(k+1)} for k,i in enumerate(archive_ids)}
+          def startup_mode():
+           p=pathlib.Path(TRACE).parent/'startup-mode'
+           return p.read_text().strip() if p.exists() else 'normal'
+          class API(http.server.BaseHTTPRequestHandler):
+           protocol_version='HTTP/1.1'
+           def log_message(self,*args):pass
+           def reply(self,code,data):
+            raw=json.dumps(data).encode();self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers();self.wfile.write(raw);self.close_connection=True
+           def token(self):return (self.headers.get('Authorization')or'').removeprefix('Bearer ')
+           def read(self):
+            size=int(self.headers.get('Content-Length','0'));assert size<20000;return json.loads(self.rfile.read(size)or b'{}')
+           def exchange(self,data,owner):
+            try:
+             token=data['idToken'];p=token.split('.')[1];j=json.loads(base64.urlsafe_b64decode(p+'='*((4-len(p)%4)%4)));sub=j['sub'];n=j['nonce'];assert n in nonces;nonces.remove(n);assert (sub=='synthetic-owner')==owner
+            except Exception:return self.reply(403,{'error':'fixture_auth_denied'})
+            if owner:
+             if startup_mode()=='legacy':
+              t='apxownertest1.'+secrets.token_urlsafe(32);owner_tokens.add(t);access_exp[t]=time.time()+1800;trace('OWNER_LOGIN');trace('LEGACY_LOGIN');return self.reply(200,{'token':t,'expiresIn':1800})
+             key=dkey=data.get('deviceKey');assert isinstance(key,str) and re.fullmatch('[A-Za-z0-9_-]{80,180}',key)
+             dev='dev_'+secrets.token_urlsafe(32);grants[dev]={'key':key,'expires':time.time()+2592000}
+             trace('OWNER_LOGIN');trace('DEVICE_ENROLLED');return self.reply(200,issue(dev,1800))
+            t='apxplay1.'+secrets.token_urlsafe(32);member_tokens.add(t);trace('MEMBER_LOGIN');return self.reply(200,{'token':t,'expiresIn':900,**claims()})
+           def do_PUT(self):
+            if self.token() noactive(t) or self.path!='/owner-test/task-settings':return self.reply(401,{'error':'fixture_unauthorized'})
+            d=self.read();assert 1<=d['maxTasks']<=4 and 1<=d['maxAgents']<=6 and 0<=d['taskBudgetUsd']<=d['dailyBudgetUsd']
+            fixture_settings.update(d);trace('SETTINGS_SAVE');return self.reply(200,fixture_settings)
+           def websocket(self):
+            assert self.headers.get('X-Apex-Voice')=='Zephyr' and self.headers.get('X-Apex-Realtime-Consent')=='yes'
+            self.connection.settimeout(20)
+            accept=base64.b64encode(hashlib.sha1((self.headers['Sec-WebSocket-Key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            self.send_response(101);self.send_header('Upgrade','websocket');self.send_header('Connection','Upgrade');self.send_header('Sec-WebSocket-Accept',accept);self.end_headers()
+            def recv():
+             h=self.rfile.read(2)
+             if len(h)!=2:return 8,b''
+             op=h[0]&15;n=h[1]&127
+             if n==126:n=struct.unpack('!H',self.rfile.read(2))[0]
+             elif n==127:n=struct.unpack('!Q',self.rfile.read(8))[0]
+             assert n<300000 and h[1]&128
+             mask=self.rfile.read(4);payload=self.rfile.read(n)
+             return op,bytes(x^mask[i%4] for i,x in enumerate(payload))
+            def send(d):
+             payload=json.dumps(d).encode();n=len(payload);h=bytes([129,n])if n<126 else bytes([129,126])+struct.pack('!H',n) if n<65536 else bytes([129,127])+struct.pack('!Q',n)
+             self.wfile.write(h+payload);self.wfile.flush()
+            trace('GEMINI_CONNECT_ZEPHYR');send({'type':'ready','voice':'Zephyr','seconds':300})
+            while True:
+             op,payload=recv()
+             if op==2:assert len(payload)>0 and len(payload)%2==0;trace('REALTIME_PCM');break
+             if op==8:raise RuntimeError('closed before audio')
+            send({'type':'speech_stopped'});send({'type':'thinking'});send({'type':'audio','item_id':'fixture_item','content_index':0,'delta':base64.b64encode(bytes(48000)).decode()});time.sleep(2)
+            send({'type':'speech_started'});time.sleep(1);send({'type':'response_done'});time.sleep(.5)
+            i='multi_'+secrets.token_hex(16);tasks[i]=fixture_task(i,'gemini voice fixture task');receipts[i]=secrets.token_urlsafe(32);receipt_family[i]=access_family[self.token()];trace('GEMINI_TASK_ACCEPTED');send({'type':'task_accepted','id':i,'receipt':receipts[i],'status':'running','ack':True});time.sleep(8)
+            send({'type':'closed','reason':'session_limit'})
+            while True:
+             op,payload=recv()
+             if op==8 or (op==1 and json.loads(payload).get('type')=='stop'):trace('REALTIME_STOP');break
+            self.close_connection=True
+           def do_GET(self):
+            t=self.token()
+            if self.path=='/play/auth/options':return self.reply(200,{'reviewAccess':False})
+            if self.path=='/owner-test/realtime/status'and active(t):return self.reply(200,{'enabled':True,'freeVerified':True,'provider':'gemini','model':'gemini-live-1','voices':['Kore','Zephyr'],'maxSeconds':300,'maxResponses':32,'dailySessions':6,'commandsEnabled':True})
+            if self.path=='/owner-test/realtime/socket'and active(t):return self.websocket()
+            if self.path=='/owner-test/balances'and active(t):trace('OWNER_BALANCES');return self.reply(200,{'balances':[{'id':'muse_ember','credit':{'kind':'key_limit','amount':'1.25','currency':'USD'}}]})
+            if self.path=='/owner-test/models'and active(t):
+             trace('OWNER_MODELS');mode=startup_mode()
+             if mode=='delay':trace('RESTORE_DELAY');time.sleep(9)
+             if mode=='transient':trace('RESTORE_503');return self.reply(503,{'error':'fixture_gateway_waking'})
+             if mode=='offline':
+              trace('RESTORE_OFFLINE');self.close_connection=True
+              try:self.connection.shutdown(2)
+              except OSError:pass
+              return
+             if mode=='revoked':trace('RESTORE_REVOKED');revoke_family(access_family[t]);return self.reply(401,{'error':'owner_auth_required'})
+             return self.reply(200,{'providers':[{'id':id,'configured':True,'model':'fixture-'+id,'free':id=='muse_ember'}for id in ['kimi','amazon_ergo','openai','deepseek_v41','muse_ember']],'creative':[{'id':'image','ready':True}]})
+            if self.path=='/owner-test/tasks' and active(t):trace('TASK_LIST');return self.reply(200,{'tasks':list(tasks.values()),'nextCursor':archive_ids[0]})
+            if self.path.startswith('/owner-test/tasks?cursor=') and active(t):
+             cursor=self.path.split('=',1)[1];assert cursor in archive_ids;idx=archive_ids.index(cursor);trace('ARCHIVE_PAGE');return self.reply(200,{'tasks':[archived[cursor]],'nextCursor':archive_ids[idx+1] if idx+1<len(archive_ids) else None})
+            if self.path=='/owner-test/task-settings' and active(t):trace('SETTINGS_GET');return self.reply(200,fixture_settings)
+            if self.path.startswith('/owner-test/tasks/')and active(t):
+             id=self.path.rsplit('/',1)[-1];trace('TASK_POLL');return self.reply(200,tasks.get(id,archived.get(id,{'status':'failed'})))
+            if self.path=='/play/auth/me'and t in member_tokens:return self.reply(200,claims())
+            if self.path=='/play/providers'and t in member_tokens:trace('MEMBER_MODELS');return self.reply(200,{'providers':[{'id':'groq','label':'Fixture Groq','defaultModel':'fixture-groq','configured':True}]})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+           def do_POST(self):
+            global enrolled
+            try:d=self.read()
+            except Exception:return self.reply(400,{'error':'fixture_bad_input'})
+            t=self.token()
+            if self.path=='/owner-test/device/challenge':
+             dev=d.get('deviceId')
+             if dev not in grants or grants[dev]['expires']<=time.time():trace('DEVICE_REVOKED');return self.reply(401,{'error':'owner_auth_required'})
+             mode=startup_mode()
+             if mode=='renewoffline':
+              trace('RENEW_OFFLINE');self.close_connection=True
+              try:self.connection.shutdown(2)
+              except OSError:pass
+              return
+             if mode in ('renew503','shortexpiry'):trace('RENEW_503');return self.reply(503,{'error':'owner_auth_unavailable'})
+             old=device_nonces.get(dev)
+             if not old or old[1]<=time.time():old=(secrets.token_urlsafe(32),time.time()+60);device_nonces[dev]=old
+             trace('DEVICE_CHALLENGE');return self.reply(200,{'nonce':old[0]})
+            if self.path in ['/owner-test/device/renew','/owner-test/device/logout']:
+             dev=d.get('deviceId');nonce=d.get('nonce');action=self.path.rsplit('/',1)[1];row=device_nonces.get(dev)
+             if dev not in grants:trace('DEVICE_REVOKED');return self.reply(401,{'error':'owner_auth_required'})
+             if not row or row[0]!=nonce or row[1]<=time.time():trace('DEVICE_STALE_NONCE');return self.reply(409,{'error':'owner_renewal_retry'})
+             if not valid_signature(dev,nonce,d.get('signature'),action):trace('DEVICE_BAD_PROOF');return self.reply(401,{'error':'owner_auth_required'})
+             device_nonces.pop(dev,None)
+             if action=='logout':revoke_family(dev);trace('DEVICE_LOGOUT');trace('OWNER_LOGOUT');return self.reply(200,{'ok':True})
+             trace('DEVICE_RENEW');result=issue(dev,1800)
+             if startup_mode()=='renewlost':
+              trace('RENEW_RESPONSE_LOST');pathlib.Path(TRACE).parent.joinpath('startup-mode').write_text('normal');self.close_connection=True
+              try:self.connection.shutdown(2)
+              except OSError:pass
+              return
+             return self.reply(200,result)
+            if self.path=='/owner-test/enroll/challenge':
+             if enrolled or d.get('challenge')!=code:return self.reply(403,{'error':'fixture_enroll_denied'})
+             n=secrets.token_urlsafe(32);nonces.add(n);trace('ENROLL_CHALLENGE');return self.reply(200,{'nonce':n})
+            if self.path=='/owner-test/enroll/native-verify':
+             try:
+              t0=d['idToken'].split('.')[1];j=json.loads(base64.urlsafe_b64decode(t0+'='*((4-len(t0)%4)%4)));assert j['sub']=='synthetic-owner' and j['nonce']==d['nonce'] and d['nonce'] in nonces and not enrolled;nonces.remove(d['nonce']);enrolled=True
+             except Exception:return self.reply(403,{'error':'fixture_enroll_denied'})
+             token='apxownertest1.'+secrets.token_urlsafe(32);owner_tokens.add(token);trace('NATIVE_ENROLL');return self.reply(200,{'ok':True,'routingMarker':marker,'token':token,'expiresIn':900})
+            if self.path in ['/owner-test/challenge','/play/auth/challenge']:
+             if self.path=='/owner-test/challenge'and not enrolled:return self.reply(503,{'error':'fixture_enrollment_required'})
+             n=secrets.token_urlsafe(32);nonces.add(n);trace('CHALLENGE');return self.reply(200,{'nonce':n,**({'routingMarker':marker}if self.path=='/owner-test/challenge'else{})})
+            if self.path=='/owner-test/login':return self.exchange(d,True)
+            if self.path=='/play/auth/google':return self.exchange(d,False)
+            if self.path=='/owner-test/task-notification':
+             i=d['id'];r=d['receipt'];trace('RECEIPT_POLL')
+             if receipts.get(i)!=r or receipt_family.get(i) not in grants:return self.reply(403,{'error':'fixture_denied'})
+             status=tasks[i]['status']
+             return self.reply(200,{'status':status if status in ['completed','failed','cancelled'] else 'pending'})
+            if self.path=='/owner-test/ingress' and active(t):
+             assert d.get('source') in ['text','microphone','realtime'] and len(d['requestId'])==36
+             trace('INGRESS_'+d['source'].upper());prompt=d['text']
+             if prompt.lower()=='naber':assert d.get('provider')=='auto' and not d.get('approvePaid');trace('GREETING_FREE');return self.reply(200,{'kind':'chat','provider':'muse_ember','text':'İyiyim, sen nasılsın?','fallback':True})
+             if prompt=='provider auth fixture':trace('PROVIDER_401');return self.reply(401,{'error':'provider_auth'})
+             if prompt.startswith('coordinate task'):
+              if d.get('temporary'):return self.reply(200,{'kind':'clarify','text':'Private fixture command refused'})
+              i=request_tasks.get(d['requestId'])
+              if not i:i='multi_'+secrets.token_hex(16);request_tasks[d['requestId']]=i;tasks[i]=fixture_task(i,prompt);tasks[i]['status']='failed' if prompt.endswith('three') else 'running';receipts[i]=secrets.token_urlsafe(32);receipt_family[i]=access_family[t]
+              trace('TASK_START');return self.reply(200,{'kind':'command','id':i,'status':tasks[i]['status'],'text':'Aldım, başlıyorum','receipt':receipts[i]})
+             if prompt=='Selam' and not d.get('approvePaid'):trace('PAID_GATE');return self.reply(200,{'kind':'approval','action':'paid_chat','requestId':d['requestId'],'text':'Fixture paid chat approval'})
+             if prompt=='Selam':assert d.get('approvePaid') is True;trace('PAID_CONFIRM')
+             return self.reply(200,{'kind':'chat','provider':'muse_ember' if prompt!='Selam' else 'openai','text':'Fixture owner reply' if prompt!='Selam' else 'Fixture paid reply'})
+            if self.path.endswith('/control') and self.path.startswith('/owner-test/tasks/') and active(t):
+             i=self.path.split('/')[-2];a=d['action'];task=tasks[i]
+             if a=='pause':task['status']='paused'
+             elif a=='resume':task['status']='running'
+             elif a=='priority':task['priority']=d['priority']
+             elif a=='retry':task['status']='completed';task['progress']=100;task['result']='Fixture task passed';task['steps'][1]['status']='completed';receipts[i]=secrets.token_urlsafe(32);receipt_family[i]=access_family[t];task['receipt']=receipts[i]
+             trace('CONTROL_'+a.upper());return self.reply(200,task)
+            if self.path=='/owner-test/chat'and active(t):
+             assert d.get('provider')=='muse_ember' or d.get('approvePaid')is True;trace('OWNER_CHAT');
+             if d.get('prompt')=='Selam':assert d.get('automatic')is True and d.get('approvePaid')is False;trace('AUTO_FREE');return self.reply(200,{'text':'Fixture auto reply','model':'fixture-free','fallback':True})
+             if d.get('prompt')=='private fixture':trace('TEMP_CHAT');return self.reply(200,{'text':'Fixture temporary reply'})
+             return self.reply(200,{'text':'Fixture owner reply'})
+            if self.path=='/owner-test/tasks'and active(t) and d.get('approvePaid')is True:
+             id='task_'+secrets.token_urlsafe(32);tasks[id]={'id':id,'status':'completed','steps':[{'provider':'muse_ember','text':'Fixture specialist output'}],'result':'Fixture Kimi synthesis'};trace('TASK_START');return self.reply(202,{'id':id,'status':'running'})
+            if self.path=='/owner-test/media'and active(t) and d.get('approvePaid')is True:
+             kind=d.get('kind');assert kind=='image';trace('MEDIA_IMAGE');return self.reply(200,{'mime':'image/jpeg','data':image})
+            if self.path=='/owner-test/logout'and active(t):revoke_family(access_family[t]);trace('OWNER_LOGOUT');return self.reply(200,{'ok':True})
+            if self.path=='/play/auth/logout'and t in member_tokens:member_tokens.remove(t);trace('MEMBER_LOGOUT');return self.reply(200,{'ok':True})
+            return self.reply(401,{'error':'fixture_unauthorized'})
+          class Proxy(socketserver.StreamRequestHandler):
+           def handle(self):
+            self.request.settimeout(10);line=self.rfile.readline(4096).decode('ascii','replace').strip()
+            for _ in range(100):
+             if self.rfile.readline(4096)in(b'\r\n',b'\n',b''):break
+            if line not in ('CONNECT '+HOST+':443 HTTP/1.1','CONNECT '+HOST+':443 HTTP/1.0'):
+             self.wfile.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');return
+            self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n');self.wfile.flush()
+            try:
+             with ctx.wrap_socket(self.request,server_side=True)as wrapped:API(wrapped,self.client_address,self.server)
+            except (OSError,ssl.SSLError):pass
+          class Server(socketserver.ThreadingTCPServer):allow_reuse_address=True;daemon_threads=True
+          with Server(('127.0.0.1',18443),Proxy)as server:server.serve_forever()
+          PROXY
+          cat > "$FIX/smoke.py" <<'SMOKE'
+          import os, re, subprocess, time, xml.etree.ElementTree as ET
+          PKG='com.fatihkoc.apexassistant.test'
+          
+          def adb(*args, stdin=None):
+              p=subprocess.run(['adb', *args],input=stdin,text=True,capture_output=True,timeout=40)
+              if p.returncode: raise RuntimeError('ADB command failed (output omitted)')
+              return p.stdout
+          
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/apex-ui.xml')
+              try: return ET.fromstring(adb('shell','cat','/sdcard/apex-ui.xml'))
+              finally: adb('shell','rm','-f','/sdcard/apex-ui.xml')
+          
+          def node(pattern):
+              return next((n for n in tree().iter('node') if n.attrib.get('enabled')=='true' and any(re.search(pattern,n.attrib.get(k,''),re.I) for k in ('text','content-desc'))),None)
+          
+          def await_pred(label, fn, timeout=40):
+              t=time.monotonic()+timeout
+              while time.monotonic()<t:
+                  try:
+                      x=fn()
+                      if x is not None and x is not False: return x
+                  except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired): pass
+                  time.sleep(.8)
+              raise RuntimeError('Timed out: '+label)
+          
+          def click(pat, label, timeout=40):
+              n=await_pred(label, lambda:node(pat),timeout)
+              x1,y1,x2,y2=map(int,re.findall(r'\d+', n.attrib['bounds']))
+              adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+          
+          def see(pat,label,timeout=40): await_pred(label,lambda:node(pat),timeout)
+          
+          def hide_ime():
+              if 'mInputShown=true' in adb('shell','dumpsys','input_method'):
+                  adb('shell','input','keyevent','KEYCODE_BACK')
+          
+          def secret_input(value):
+              if not re.fullmatch(r'[A-Za-z0-9_-]{43,96}',value): raise RuntimeError('Reviewer credential missing or malformed')
+              adb('shell','-T',stdin="input text '"+value+"'\n")
+          
+          def service(name, foreground=False):
+              val=adb('shell','dumpsys','activity','services',PKG+'/com.apex.app'+name)
+              return 'ServiceRecord{' in val and name in val and (not foreground or 'isForeground=true' in val)
+          
+          def projection(): return PKG in adb('shell','dumpsys','media_projection')
+          
+          def done(label): print('PASS: '+label,flush=True)
+          def shot(name):
+              from pathlib import Path
+              folder=Path(os.environ['RUNNER_TEMP'])/'apex-ui-shots';folder.mkdir(exist_ok=True)
+              p=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=30)
+              if p.returncode==0 and p.stdout.startswith(b'\x89PNG'): (folder/name).write_bytes(p.stdout)
+          
+          def scroll_to(pat,label):
+              def visible():return any(re.search(pat,n.attrib.get(k,''),re.I) for n in tree().iter('node') for k in ('text','content-desc'))
+              for k in range(16):
+                  if visible():return
+                  t=tree();areas=[]
+                  for n in t.iter('node'):
+                      if n.attrib.get('scrollable')=='true':
+                          a,b,c,d=map(int,re.findall(r'\d+',n.attrib.get('bounds','[0,0][0,0]')))
+                          if c>a and d>b:areas.append(((c-a)*(d-b),a,b,c,d))
+                  if areas:
+                      _,a,b,c,d=max(areas);x=(a+c)//2;y1=int(b+(d-b)*.86);y2=int(b+(d-b)*.20)
+                  else:
+                      size=adb('shell','wm','size');m=list(re.finditer(r'(\d+)x(\d+)',size))[-1];width,height=int(m.group(1)),int(m.group(2));x=width//2;y1=int(height*.72);y2=int(height*.32)
+                  adb('shell','input','swipe',str(x),str(y1),str(x),str(y2),'550');time.sleep(.7)
+                  if visible():return
+              if visible():return
+              print('Synthetic UI labels at missing scroll target '+label+': '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1000],flush=True)
+              raise RuntimeError('Scroll target not visible: '+label)
+          def archive_count():
+              from pathlib import Path
+              p=Path(os.environ['RUNNER_TEMP'])/'apex-fixture/routes.log'
+              return p.read_text().splitlines().count('ARCHIVE_PAGE') if p.exists() else 0
+          def see(pat,label,timeout=40):await_pred(label,lambda:next((n for n in tree().iter('node')if any(re.search(pat,n.attrib.get(k,''),re.I)for k in ('text','content-desc'))),None),timeout)
+          def enter(text):
+              n=await_pred('editable text',lambda:next((n for n in tree().iter('node')if n.attrib.get('class')=='android.widget.EditText' and n.attrib.get('enabled')=='true'),None));a,b,c,d=map(int,re.findall(r'\d+',n.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));adb('shell','input','text',text.replace(' ','%s'));hide_ime()
+          def main():
+              if adb('shell','getprop','ro.kernel.qemu').strip()!='1':raise RuntimeError('Refusing non-emulator')
+              adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','pm','clear',PKG)
+              # Check launch after boot. Android launcher can briefly steal focus.
+              for attempt in range(3):
+                  launched=adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+                  print('Fixture activity launch',attempt+1,'Status: ok' in launched,flush=True)
+                  try:
+                      see(r'^Menüyü aç$','guest visible',25);break
+                  except RuntimeError:
+                      if attempt==2:
+                          crash=adb('logcat','-d','-b','crash','-t','30')
+                          print('Fixture app crash buffer:',crash[-2000:],flush=True)
+                          raise
+                      time.sleep(8)
+              from pathlib import Path
+              fix=Path(os.environ['RUNNER_TEMP'])/'apex-fixture'
+              def mode(value):(fix/'startup-mode').write_text(value)
+              def count(label):
+                  p=fix/'routes.log';return p.read_text().splitlines().count(label) if p.exists() else 0
+              def relaunch():
+                  adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+              def assert_neutral():
+                  labels=[n.attrib.get(k,'') for n in tree().iter('node') for k in ('text','content-desc')]
+                  assert not any(x in labels for x in ['Giriş yap','Menüyü aç','Model seç','Görevler','Başlamak için menüden giriş yap.']),labels
+              def cold_expire():
+                  adb('shell','am','force-stop',PKG)
+                  result=adb('shell','am','broadcast','-a','com.apex.fixture.EXPIRE','-f','0x20','-n',PKG+'/com.apex.app.FixtureExpiryReceiver')
+                  assert 'result=1' in result,result
+                  adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
+              # Simulate prior 623 bearer-only session and one-time migration to device grant.
+              mode('legacy');click(r'^Menüyü aç$','guest menu');assert not any('Kişisel hesabı kur'==n.attrib.get('text','') for n in tree().iter('node'));click(r'^Giriş yap$','legacy simulated Google login');see(r'^Model seç$','legacy owner workspace',90);assert count('LEGACY_LOGIN')==1;assert count('DEVICE_ENROLLED')==0
+              mode('normal');cold_expire();see(r'^Menüyü aç$','legacy expired owner requires verified Google login',30);see(r'süresi doldu','legacy expiry explanation');assert not node(r'^Model seç$');assert count('DEVICE_RENEW')==0;assert 'EXPIRE_MARKER_SEEN' in adb('logcat','-d','-s','APEX_624_FIXTURE:I','*:S');done('legacy 623 cached bearer cannot mint device grant')
+              click(r'^Menüyü aç$','guest after legacy expiry');click(r'^Giriş yap$','one-time verified owner enrollment');see(r'^Model seç$','owner private workspace',90);assert count('DEVICE_ENROLLED')==1;done('verified Google login enrolls device key')
+              # New monochrome vector and semantic state, actual UI screenshots.
+              see(r'^Gizli sohbet$','private chat inactive icon')
+              shot('623-private-inactive.png')
+              click(r'^Gizli sohbet$','open private chat');see(r'^Gizli oturum$','temporary privacy notice');click(r'^Anladım$','acknowledge privacy notice')
+              see(r'^Gizli sohbeti kapat$','private chat active icon');shot('623-private-active.png')
+              click(r'^Gizli sohbeti kapat$','close private chat');see(r'^Gizli sohbet$','private chat inactive again');done('original private-chat glyph, active and inactive semantics')
+              # Ensure startup model validation is not duplicated after mounting the home.
+              assert count('OWNER_MODELS')==2
+              start=count('OWNER_MODELS');old_logins=count('OWNER_LOGIN');mode('delay')
+              relaunch();see(r'^Oturum doğrulanıyor…$','neutral delayed account validation',7);see(r'^Fixture Owner$','cached encrypted owner label',4);assert_neutral();shot('623-delayed-restore.png')
+              see(r'^Model seç$','delayed owner validation succeeds',30)
+              time.sleep(2);assert count('OWNER_MODELS')==start+1;assert count('OWNER_LOGIN')==old_logins;assert count('RESTORE_DELAY')==1
+              mode('normal');done('nine-second server delay: no sign-in flash, private workspace only after validation, one model request')
+              # Transient gateway error retains encrypted session and automatically retries once.
+              start=count('OWNER_MODELS');mode('transient');relaunch();see(r'^Hesaba bağlanılamadı$','temporary startup error',40);assert_neutral();see(r'^Yeniden denetle$','manual retry available');shot('623-retryable-startup.png')
+              assert count('RESTORE_503')==2;assert count('OWNER_MODELS')==start+2;assert count('OWNER_LOGIN')==old_logins
+              mode('normal');click(r'^Yeniden denetle$','retry retained encrypted credential');see(r'^Model seç$','same owner restored',30);assert count('OWNER_LOGIN')==old_logins;done('503 retry retains account and does not re-authenticate')
+              # Simulate transport disconnect: no HTTP response, not an invalid credential.
+              mode('offline');relaunch();see(r'^Hesaba bağlanılamadı$','offline transport state',45);assert_neutral();assert count('RESTORE_OFFLINE')>=2
+              mode('normal');click(r'^Yeniden denetle$','retry after offline');see(r'^Model seç$','restored account after transport failure',30);assert count('OWNER_LOGIN')==old_logins;done('offline connection reset retains account')
+              # Explicit 401 is different from network loss; private workspace must not mount.
+              mode('revoked');relaunch();see(r'^Menüyü aç$','verified signed-out UI',30);see(r'oturumu artık geçerli değil','revocation reason')
+              assert not node(r'^Model seç$');assert count('RESTORE_REVOKED')==1;shot('623-revoked.png');done('401 revocation requires verified Google sign-in')
+              # Disposable emulator forces only encrypted saved access expiry; real Keystore grant remains.
+              mode('normal');click(r'^Menüyü aç$','guest after revoked');click(r'^Giriş yap$','verified owner again');see(r'^Model seç$','second owner workspace',30)
+              new_logins=count('OWNER_LOGIN');base_renew=count('DEVICE_RENEW');before=count('OWNER_MODELS')
+              mode('renewoffline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access offline neutral state',45);assert_neutral();see(r'^Yeniden denetle$','renewable proof retained retry');assert count('OWNER_LOGIN')==new_logins;assert count('OWNER_MODELS')==before;assert count('RENEW_OFFLINE')>=1
+              mode('renewlost');click(r'^Yeniden denetle$','recover expired access with signed device proof');see(r'^Model seç$','same device owner restored after lost renewal response',90)
+              assert count('OWNER_LOGIN')==new_logins;assert count('DEVICE_RENEW')>=base_renew+2;assert count('RENEW_RESPONSE_LOST')==1;assert count('DEVICE_BAD_PROOF')==0;done('expired access + process death + offline renewal + lost rotated response: signed Keystore proof restored same Google owner, no login')
+              logout_before=count('DEVICE_LOGOUT');click(r'^Menüyü aç$','renewed owner drawer');click(r'^Ayarlar$','renewed settings');click(r'^Hesap değiştir$','switch renewed owner');click(r'^Hesap değiştir$','confirm signed logout')
+              see(r'^Menüyü aç$','guest after rotated-family logout',30);await_pred('signed rotated family revoked',lambda:count('DEVICE_LOGOUT')==logout_before+1,30);done('signed logout after refresh revokes same device family')
+              click(r'^Menüyü aç$','guest after signed logout');click(r'^Giriş yap$','third owner login');see(r'^Model seç$','third owner workspace',30)
+              mode('renewoffline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access offline before explicit logout',45);assert_neutral()
+              logout_before=count('DEVICE_LOGOUT');mode('normal');click(r'^Hesabı değiştir$','explicit device account switch from expired access');see(r'^Menüyü aç$','guest after expired device logout',30);await_pred('signed expired family revoked',lambda:count('DEVICE_LOGOUT')==logout_before+1,30);done('signed device logout works even when access token expired')
+              click(r'^Menüyü aç$','guest after expired device logout');click(r'^Giriş yap$','verified owner fourth login');see(r'^Model seç$','owner workspace again',30)
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner settings');enter('ses');see(r'^Yalnızca benim sesim$','owner voice settings');click(r'^Yalnızca benim sesim$','open owner voice profile');see(r'^Yalnızca benim sesim$','voice profile dialog');click(r'^Kapat$','cancel voice setup without recording');done('owner voice enrollment settings visible, cancellation no recording')
+              before_tasks=count('TASK_START');before_paid=count('PAID_GATE');enter('Naber');click(r'^Gönder$','auto Turkish greeting');see(r'İyiyim, sen nasılsın','free greeting reply',90);assert count('GREETING_FREE')==1;assert count('TASK_START')==before_tasks;assert count('PAID_GATE')==before_paid;done('Naber automatic ordinary free chat without task or paid consent')
+              click(r'^Model seç$','owner model picker');click(r'^Muse Ember 1.1$','free model');enter('provider auth fixture');click(r'^Gönder$','synthetic provider error')
+              see(r'Model sağlayıcısı bağlantıyı reddetti','provider-auth error shown',40);see(r'^Model seç$','owner workspace retained',10);assert count('PROVIDER_401')==1;done('provider 401 does not sign owner out')
+              click(r'^Model seç$','owner model picker');click(r'^Muse Ember 1.1$','Muse choose');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','owner ingress response',90);done('explicit model text shared ingress')
+              click(r'^Model seç$','explicit paid model picker');click(r'^OpenAI / ChatGPT$','explicit OpenAI');enter('Selam');click(r'^Gönder$','automatic text');see(r'^Ücretli model kullanımı$','paid consent');click(r'^Bu isteği onayla$','exact paid chat consent');see(r'Fixture paid reply','paid fixture text',90);done('explicit paid chat approval remains scoped')
+              click(r'^Model seç$','automatic model picker');click(r'^Otomatik$','automatic');enter('coordinate task one');click(r'^Gönder$','first command');click(r'^Allow$|^İzin ver$','grant first task notification permission',60);see(r'Aldım, başlıyorum','first task acknowledged',90)
+              enter('coordinate task two');click(r'^Gönder$','second command');see(r'Aldım, başlıyorum','second command acknowledged',90);done('second command accepted while first running')
+              adb('shell','pm','grant',PKG,'android.permission.RECORD_AUDIO')
+              click(r'^Dikte et$','owner microphone');click(r'^Devam$','dictation consent');see(r'microphone fixture','recognized transcript auto sent',90);done('native dictation silence callback automatically submits microphone source')
+              enter('coordinate task three');click(r'^Gönder$','third failed command');see(r'Aldım, başlıyorum','third accepted',90)
+              click(r'^Menüyü aç$','owner drawer');click(r'^Görevler$','task dashboard');see(r'coordinate task one','first live task',90);see(r'coordinate task two','second live task',90);shot('622-task-list.png')
+              click(r'^coordinate task one$','first task detail');see(r'^Çalışıyor$','first running');click(r'^Durdur$','pause');see(r'^Duraklatıldı$','paused',90);click(r'^Devam et$','resume');see(r'^Çalışıyor$','resumed',90)
+              click(r'^Artır$','priority raise');see(r'^Öncelik: 6$','priority updated');shot('622-task-detail.png');done('pause resume priority and honest state')
+              click(r'^Görev ayarları$','settings');see(r'^Eşzamanlı görev sayısı$','parallel tasks');see(r'^Eşzamanlı ajan sayısı$','parallel agents');shot('622-budget-settings.png');click(r'^Kaydet$','save settings');see(r'^Görev ayrıntıları$','settings closed',90);done('budget and concurrency settings saved')
+              click(r'^Görevlere dön$','task list');see(r'^Bildirimleri kapat$','notifications enabled from initial task permission');click(r'^coordinate task three$','failed task');see(r'^Başarısız$','third failed');click(r'^Yeniden dene$','retry failed task');see(r'^Tamamlandı$','retry completion',90);await_pred('completion notification',lambda:'APEX · Görevler' in adb('shell','dumpsys','notification','--noredact'),90);done('retry completed and private notification delivered')
+              click(r'^Görevlere dön$','task list after retry');click(r'^Kapat$','close dashboard')
+              click(r'^Sesli sohbet$','Gemini voice');see(r'^Gemini Live$','Gemini Live dialog')
+              click(r'^Ses: Kore$','voice select');click(r'^Zephyr$','select Zephyr')
+              click(r'^Ücretsiz Gemini Live başlat$','free Gemini microphone');see(r'^Aldım, başlıyorum$','voice server accepted command',120);see(r'^Ücretsiz Android sesli iletişim$','free fallback',120)
+              assert 'GEMINI_FLUSH' in adb('logcat','-d','-s','APEX_GEMINI_FIXTURE:I','*:S')
+              click(r'^Sesli oturumu kapat$','stop free fallback');click(r'^Menüyü aç$','voice task menu');click(r'^Görevler$','voice task dashboard');see(r'^gemini voice fixture task$','Gemini command in common task list',90);done('Gemini WebSocket native PCM, barge-in, command receipt and task polling, free fallback')
+              assert archive_count()==0
+              click(r'^Eski görevler$','visible manual archive header',90)
+              scroll_to(r'^archived task 1$','old task');click(r'^archived task 1$','open history detail');scroll_to(r'^Archived fixture 1$','old task result');see(r'^Archived fixture 1$','old task result')
+              click(r'^Görevlere dön$','history list');click(r'^Daha fazla$','visible load more old tasks',90)
+              scroll_to(r'^archived task 2$','second archive task');see(r'^archived task 2$','second history task');assert archive_count()==2;done('manual archive pages and retained direct history result');click(r'^Kapat$','close voice task dashboard')
+              adb('shell','am','force-stop',PKG);adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Model seç$','encrypted owner session restored',90)
+              click(r'^Menüyü aç$','owner drawer after restart');click(r'^Görevler$','live tasks after restart');see(r'coordinate task one','restored task one');see(r'coordinate task two','restored task two');done('server task list across process restart')
+              click(r'^Kapat$','close live tasks');
+              assert count('INGRESS_MICROPHONE')==1
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','voice settings after regressions');enter('ses');click(r'^Yalnızca benim sesim$','start explicit profile enrollment')
+              adb('shell','pm','grant',PKG,'android.permission.RECORD_AUDIO')
+              for n in range(1,5):
+                  see(r'^Örnek '+str(n)+r' / 4$','enrollment sample '+str(n),90);scroll_to(r'^Cümleyi kaydet$','record sample button');click(r'^Cümleyi kaydet$','record sample '+str(n))
+              see(r'Dört örnek hazır','all four independent voice samples processed',120);scroll_to(r'^Ses doğrulamasını etkinleştir$','explicit enable');click(r'^Ses doğrulamasını etkinleştir$','explicit consent enable');see(r'^Ses doğrulaması açık.$','encrypted profile enabled',90);click(r'^Kapat$','close enabled profile dialog')
+              before=count('INGRESS_MICROPHONE')
+              click(r'^Dikte et$','protected owner microphone');click(r'^Devam$','dictation consent');see(r'^Kayıtlı sesle dikte$','verified dictation path')
+              see(r'Ses sahibi doğrulanamadı|Ses çok kısa|ortam karışık','different speaker rejected',120);assert count('INGRESS_MICROPHONE')==before
+              click(r'^Tekrar konuş$','retry independent enrolled speaker');await_pred('accepted protected transcript sent once',lambda:count('INGRESS_MICROPHONE')==before+1,120);see(r'Fixture owner reply','accepted owner transcript returned',120);time.sleep(2);assert count('INGRESS_MICROPHONE')==before+1
+              # No recording remains active after the protected dictation dialog closes.
+              assert not node(r'^Kayıtlı sesle dikte$');adb('shell','input','keyevent','KEYCODE_HOME');time.sleep(2);assert count('INGRESS_MICROPHONE')==before+1;relaunch();see(r'^Model seç$','owner restore with encrypted voice profile',90)
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','verify local profile persisted');enter('ses');click(r'^Yalnızca benim sesim$','profile after restart');see(r'^Ses doğrulaması açık.$','profile retained');click(r'^Kapat$','close profile');done('real offline Turkish profile explicit enable, different speaker rejected before ingress, enrolled speaker transcribed, no background send')
+              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm switch');see(r'^Menüyü aç$','signed-out guest',90);see(r'Nasıl yardımcı olabilirim','guest',90);assert not node(r'^Model seç$')
+              click(r'^Menüyü aç$','guest menu');click(r'^Giriş yap$','member login');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member model list');see(r'Fixture Groq','member-only model');assert not node(r'Kimi K3.1 Pro');click(r'^Kapat$','close member picker');click(r'^Menüyü aç$','member drawer');click(r'^Ayarlar$','member settings');enter('ses');assert not node(r'^Yalnızca benim sesim$');done('explicit owner logout and different member isolated, private voice profile unavailable')
+              print('SCOPE: integrated Test624 offline profile and startup UI, synthetic identity and TLS, no live paid calls.',flush=True)
+          if __name__=='__main__':
+           try:main()
+           except Exception:
+            try:print('Synthetic failure UI labels: '+str([n.attrib.get('text')or n.attrib.get('content-desc') for n in tree().iter('node') if n.attrib.get('text')or n.attrib.get('content-desc')])[:1800],flush=True)
+            except Exception:pass
+            try:shot('624-failure-screen.png')
+            except Exception:pass
+            raise
+           finally:
+            try:adb('shell','am','force-stop',PKG);adb('shell','pm','clear',PKG)
+            except Exception:pass
+          SMOKE
+          echo /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooor7k+IP//Z | base64 -d > "$FIX/fixture.jpg"
+          echo SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/+xDEAAAEdBNVVJCAMKYJrzcaIAIAAa05QAABWTo9UFAIBgkB8HwfB8oCAIBhEHwf1Ag7E4f4g3AEk/bAYDgcDgAAAAAAKIkqmRRkCOkCSBaj94UB8BMb8CKUL6gaEvwkDSoKABgwAP/7EsQCg8VYHSAd4AAomwPjQa9oTMwJALxABIYA4Hhn7vamYwOWYcQRJgwAfmBCBgYFIExgXgPFmrSVh5gghmT5xLRhfiimq9Sian4ophhAzHPemfSmaPGbjmJCuJTgm76qMNDjDh0x0//7EMQDg8UEHxgN+yJArYRigb9sSIM+gzCvG+NQzhw06xtDCeBtNcwCBm6odX5rBsmloc/X9CRBiYiZscG7xpiXDtHBX1wb/A7hiahPnCMhniMZmfmZPBiwsweMU+Af+r6KMKETDxwx//sSxAMDxQAfGA37IkCrBCKBv2xIo7M9hjCmHJNNvms0uBvzCXBwNJEBBG8mdvhrhM1ng3+v6EfzFA4zk1N6hDE1HHOFbiE4IxyTE6CaOFZTO0czA+MvfTFRddEvqA5+z7owsQMMHzGT//sQxAODxQAfGA37IkCnBCKBr2xIwziJMJ8dI0pOtDSFHIMIwHUzVAMKcKB3cmwCzadDn6foSQMuNN0wP7/MTobA4f9gjhKG0MT8JU4ZiM6SDL0Eyx+MSGF1yjME/3eqMMLMOWMgzNX/+xLEBAPE0B8aDXsiQI+D44GvaE32MIAZ8z4dIzPEGVMHEGYwkQwI2iTnqA0zNZ4z+n7Gbg4IZcecB0YWYdJqMPNmnyHWYWgJBxV5lz5jjRjYIBBw5XI1MKKMMZMe0NN7MHkaYzrtWjP/+xDECIPEpB8aDXsiYJAD44GvaE2VGcMGgGsAqBwpujHNOCpWbTpr9TQAcHMwMOC3MLYNw1LXNDUMDeMLkEU4iwyh4xp0xUICBH/qBiowAcwJIwyszeowXhdTMLvlMvQW0wUQXAoiNP/7EsQNA8SYHxwNeyJghIOjwZ9kTRGsCcLQQ83toz+pq4YAaYp7UGE+FiaTC+po+hamFABsfMZnsmMsYfINBjAZMKKMEZMW2M9/MGcbIzQtwDMrGqMFYHEQtDxpvgHU+DqWhTpr9DHQwf/7EMQUA8SkHxoNeyJgjwPjga9oTWZoQcVaYXgYBqpsvGpgGEYXoHpxFRlDxizphogMCP/ULDBAswMYMINzG4AwXhuTML3tMvQbEwTQchh0mSAXp1tBFTQZ5VbwcIM2FOIoML8LE1Yl//sSxBkDxIgfGg37ImiPA+OBr2hN7TVBC1ML4Dg46kyZ8xB4wscGhYYrkQCGAhMwKwyG8wRxhDJ0xYMmMXwwOAYywwUGA7I4kQ51vrJr9azRIeZwEcdGYYAUBq5q6GqcFMYYIGpxFBkk//sQxB8DxIQfHA17ImCOg+OBr2hNBhz5gIwUCQ3UqgwAR3AKBGYGoHZg2hwmGKqyYtwL5gVgAgIBdBOpWW6WdFBAIIH+AwGA4GAoAAAAAHtF90XALqLf9z/K1yxbvIrgQHB0/A4KAzD/+xLEJIAEVB0oFeAAKQ4TrXcxMAo/C+ge+MZ/hygAwwtHEf/+SxFyJjMEE//QdA0L6dWZnXSL/GERlEBhJhO9GZ2af5/n+h6NRoBEr4UFAoKCgov//qpMQU1FMy4xMDCqqqqqqqqqqqr/+xDEGwPEZCs8HYGACAAANIAAAASqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg== | base64 -d > "$FIX/fixture.mp3"
+          cat > "$FIX/run.sh" <<'FIXTURE_RUN'
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          mkdir -p "$FIX"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX Disposable Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$FIX/ca.key" -out "$FIX/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=apex-fixture.test' -keyout "$FIX/leaf.key" -out "$FIX/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:apex-fixture.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$FIX/leaf.ext"
+          openssl x509 -req -in "$FIX/leaf.csr" -CA "$FIX/ca.crt" -CAkey "$FIX/ca.key" -CAcreateserial -days 1 -extfile "$FIX/leaf.ext" -out "$FIX/leaf.crt" >/dev/null 2>&1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb root
+          timeout 90 adb wait-for-device
+          adb disable-verity
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb root
+          timeout 90 adb wait-for-device
+          adb remount
+          HASH=$(openssl x509 -subject_hash_old -in "$FIX/ca.crt" -noout | head -n1)
+          [[ "$HASH" =~ ^[a-f0-9]{8}$ ]]
+          adb push "$FIX/ca.crt" "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell chmod 0644 "/system/etc/security/cacerts/$HASH.0"
+          adb shell chown root:root "/system/etc/security/cacerts/$HASH.0"
+          adb reboot
+          timeout 90 adb wait-for-device
+          for _ in $(seq 1 90); do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 5; done
+          adb shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb reverse tcp:18443 tcp:18443
+          adb shell settings put global http_proxy 127.0.0.1:18443
+          adb install candidate.apk
+          sleep 15
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+
+          set +x
+          set -euo pipefail
+          FIX="$RUNNER_TEMP/apex-fixture"
+          export APEX_FIXTURE_CODE="$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+          export APEX_REVIEW_CODE="$APEX_FIXTURE_CODE"
+          python3 "$FIX/proxy.py" "$FIX/leaf.crt" "$FIX/leaf.key" "$FIX/routes.log" "$FIX/fixture.jpg" "$FIX/fixture.mp3" > "$FIX/fixture.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture_pid"
+          python3 "$FIX/smoke.py"
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS LEGACY_LOGIN DEVICE_ENROLLED DEVICE_CHALLENGE DEVICE_RENEW RENEW_OFFLINE RENEW_RESPONSE_LOST GREETING_FREE DEVICE_LOGOUT RESTORE_DELAY RESTORE_503 RESTORE_OFFLINE RESTORE_REVOKED PROVIDER_401 INGRESS_TEXT INGRESS_MICROPHONE CONTROL_RETRY PAID_GATE PAID_CONFIRM TASK_START TASK_LIST TASK_POLL CONTROL_PAUSE CONTROL_RESUME CONTROL_PRIORITY SETTINGS_GET SETTINGS_SAVE GEMINI_CONNECT_ZEPHYR REALTIME_PCM GEMINI_TASK_ACCEPTED REALTIME_STOP ARCHIVE_PAGE OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          test "$(grep -cx ARCHIVE_PAGE "$FIX/routes.log")" = 2
+          ! grep -qx DEVICE_BAD_PROOF "$FIX/routes.log"
+          ! grep -qx OWNER_BALANCES "$FIX/routes.log"
+          echo 'PASS: provider auth isolation and explicit owner logout/member'
+          FIXTURE_RUN
+          bash -n "$FIX/run.sh"
+          python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'
+      - name: Run disposable Android API 33 emulator fixture UI smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -writable-system
+          script: bash "$RUNNER_TEMP/apex-fixture/run.sh"
+      - name: Preserve synthetic preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-624-original-shell-ui-fixture-corrected
+          path: ${{ runner.temp }}/apex-ui-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove all disposable fixture files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apex-fixture" runner-test.jks candidate.apk candidate.apks

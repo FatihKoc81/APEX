@@ -41,13 +41,18 @@ internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_
         if(!overlong){bytes.copyInto(buf,pos);pos+=bytes.size}
         if(speech){activeFrames+=ms;lastActive=pos;silentMs=0}else silentMs+=ms
         if(silentMs<1000)return null
+        return finish()
+    }
+    fun finish():ByteArray {
         val result=if(!overlong&&activeFrames>=1000&&lastActive/2>=SPEAKER_623_MIN_SAMPLES)buf.copyOfRange(0,lastActive)else ByteArray(0)
         clear();return result
     }
     fun clear(){buf.fill(0);pos=0;lastActive=0;activeFrames=0;silentMs=0;started=false;overlong=false;waiting=true;floor=8.0}
 }
-internal class VoiceCapture623(private val context:Context):AutoCloseable{
+internal class VoiceCapture623(private val context:Context,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
     private val stopped=AtomicBoolean(false)
+    private val finishRequested=AtomicBoolean(false)
+    fun finish(){finishRequested.set(true)}
     @Volatile private var record:AudioRecord?=null
     @SuppressLint("MissingPermission")
     fun capture():ByteArray? {
@@ -62,13 +67,16 @@ internal class VoiceCapture623(private val context:Context):AutoCloseable{
             fx{if(NoiseSuppressor.isAvailable())NoiseSuppressor.create(r.audioSessionId)else null}
             hardwareGain=fx{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(r.audioSessionId)else null}
             r.startRecording();check(r.recordingState==AudioRecord.RECORDSTATE_RECORDING)
-            val began=android.os.SystemClock.elapsedRealtime()
+            val began=android.os.SystemClock.elapsedRealtime();var lastLevel=began
             while(!stopped.get()&&android.os.SystemClock.elapsedRealtime()-began<22000){
                 val n=r.read(samples,0,samples.size,AudioRecord.READ_BLOCKING);if(n<=0){if(stopped.get())return null;error("mic")}
                 if(!hardwareGain)gain.process(samples,n)
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(onLevel!=null&&now-lastLevel>=80){lastLevel=now;var q=0.0;repeat(n){q+=samples[it].toDouble()*samples[it]};val rms=sqrt(q/n);runCatching{onLevel.invoke((ln(1.0+rms)/9.0).toFloat().coerceIn(0f,1f))}}
                 val pcm=ByteArray(n*2);repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
                 val out=try{collector.feed(pcm)}finally{pcm.fill(0)}
                 if(out!=null)return if(stopped.get()){out.fill(0);null}else out
+                if(finishRequested.get()){val done=collector.finish();return if(stopped.get()){done.fill(0);null}else done}
                 if(collector.waiting&&android.os.SystemClock.elapsedRealtime()-began>=8000)return null
             }
             return null

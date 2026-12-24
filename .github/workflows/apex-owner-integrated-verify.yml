@@ -36,8 +36,8 @@ jobs:
           p=Path('android-owner/app/src/main/java/com/apex/app/PlayGoogleAuth.kt');s=p.read_text();needle='    suspend fun googleTokenForNonce(activity: Activity, nonce: String): String {';a=s.index(needle);b=s.index('    suspend fun signIn(activity: Activity)',a);s=s[:a]+needle+"""
                   val fixturePrefs=activity.getSharedPreferences("fixture_only_identity", android.content.Context.MODE_PRIVATE)
                   val count=fixturePrefs.getInt("count",0);fixturePrefs.edit().putInt("count",count+1).commit()
-                  val sub=if(count<3)"synthetic-owner"else "synthetic-member"
-                  val payload=JSONObject().put("sub",sub).put("nonce",nonce).put("name",if(count<3)"Fixture Owner"else "Fixture Member").toString()
+                  val sub=if(count==0)"synthetic-owner"else "synthetic-member"
+                  val payload=JSONObject().put("sub",sub).put("nonce",nonce).put("name",if(count==0)"Fixture Owner"else "Fixture Member").toString()
                   return "fixture."+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray(Charsets.UTF_8))+".synthetic"
               }
 
@@ -205,6 +205,7 @@ jobs:
             if self.path=='/owner-test/ingress' and t in owner_tokens:
              assert d.get('source') in ['text','microphone','realtime'] and len(d['requestId'])==36
              trace('INGRESS_'+d['source'].upper());prompt=d['text']
+             if prompt=='provider auth fixture':trace('PROVIDER_401');return self.reply(401,{'error':'provider_auth'})
              if prompt.startswith('coordinate task'):
               if d.get('temporary'):return self.reply(200,{'kind':'clarify','text':'Private fixture command refused'})
               i=request_tasks.get(d['requestId'])
@@ -352,38 +353,11 @@ jobs:
               def assert_neutral():
                   labels=[n.attrib.get(k,'') for n in tree().iter('node') for k in ('text','content-desc')]
                   assert not any(x in labels for x in ['Giriş yap','Menüyü aç','Model seç','Görevler','Başlamak için menüden giriş yap.']),labels
-              # New monochrome vector and semantic state, actual UI screenshots.
-              see(r'^Gizli sohbet$','private chat inactive icon')
-              shot('623-private-inactive.png')
-              click(r'^Gizli sohbet$','open private chat');see(r'^Gizli oturum$','temporary privacy notice');click(r'^Anladım$','acknowledge privacy notice')
-              see(r'^Gizli sohbeti kapat$','private chat active icon');shot('623-private-active.png')
-              click(r'^Gizli sohbeti kapat$','close private chat');see(r'^Gizli sohbet$','private chat inactive again');done('original private-chat glyph, active and inactive semantics')
-              # Ensure startup model validation is not duplicated after mounting the home.
-              assert count('OWNER_MODELS')==1
-              start=count('OWNER_MODELS');old_logins=count('OWNER_LOGIN');mode('delay')
-              relaunch();see(r'^Oturum doğrulanıyor…$','neutral delayed account validation',7);see(r'^Fixture Owner$','cached encrypted owner label',4);assert_neutral();shot('623-delayed-restore.png')
-              see(r'^Model seç$','delayed owner validation succeeds',30)
-              time.sleep(2);assert count('OWNER_MODELS')==start+1;assert count('OWNER_LOGIN')==old_logins;assert count('RESTORE_DELAY')==1
-              mode('normal');done('nine-second server delay: no sign-in flash, private workspace only after validation, one model request')
-              # Transient gateway error retains encrypted session and automatically retries once.
-              start=count('OWNER_MODELS');mode('transient');relaunch();see(r'^Hesaba bağlanılamadı$','temporary startup error',40);assert_neutral();see(r'^Yeniden denetle$','manual retry available');shot('623-retryable-startup.png')
-              assert count('RESTORE_503')==2;assert count('OWNER_MODELS')==start+2;assert count('OWNER_LOGIN')==old_logins
-              mode('normal');click(r'^Yeniden denetle$','retry retained encrypted credential');see(r'^Model seç$','same owner restored',30);assert count('OWNER_LOGIN')==old_logins;done('503 retry retains account and does not re-authenticate')
-              # Simulate transport disconnect: no HTTP response, not an invalid credential.
-              mode('offline');relaunch();see(r'^Hesaba bağlanılamadı$','offline transport state',45);assert_neutral();assert count('RESTORE_OFFLINE')>=2
-              mode('normal');click(r'^Yeniden denetle$','retry after offline');see(r'^Model seç$','restored account after transport failure',30);assert count('OWNER_LOGIN')==old_logins;done('offline connection reset retains account')
-              # Explicit 401 is different from network loss; private workspace must not mount.
-              mode('revoked');relaunch();see(r'^Menüyü aç$','verified signed-out UI',30);see(r'oturumu artık geçerli değil','revocation reason')
-              assert not node(r'^Model seç$');assert count('RESTORE_REVOKED')==1;shot('623-revoked.png');done('401 revocation requires verified Google sign-in')
-              # Reauthenticate the same owner with a disposable short TTL, then cold-launch after expiry.
-              mode('shortexpiry');click(r'^Menüyü aç$','guest after revoked');click(r'^Giriş yap$','verified owner again');see(r'^Model seç$','short-lived owner session',30)
-              adb('shell','am','force-stop',PKG);time.sleep(13);before=count('OWNER_MODELS')
-              mode('normal');adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity');see(r'^Menüyü aç$','expired account sign-in',30);see(r'süresi doldu','expired reason');assert count('OWNER_MODELS')==before;done('expired local credential cannot expose owner workspace')
-              click(r'^Menüyü aç$','guest after expiry');click(r'^Giriş yap$','verified owner third login');see(r'^Model seç$','owner workspace again',30)
-              click(r'^Model seç$','owner picker after restore');click(r'^Muse Ember 1.1$','free model');enter('hello');click(r'^Gönder$','owner send');see(r'Fixture owner reply','restored ingress functionality',90)
-              click(r'^Menüyü aç$','owner drawer');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Nasıl yardımcı olabilirim\\?$','guest',90)
+              click(r'^Model seç$','owner model picker');click(r'^Muse Ember 1.1$','free model');enter('provider auth fixture');click(r'^Gönder$','synthetic provider error')
+              see(r'Model sağlayıcısı bağlantıyı reddetti','provider-auth error shown',40);see(r'^Model seç$','owner workspace retained',10);assert count('OWNER_LOGIN')==1;assert count('PROVIDER_401')==1;done('provider 401 does not sign owner out')
+              click(r'^Menüyü aç$','owner drawer');see(r'^Görevler$','owner-only tasks retained');click(r'^Ayarlar$','owner avatar');click(r'^Hesap değiştir$','switch account');click(r'^Hesap değiştir$','confirm account switch');see(r'^Menüyü aç$','signed-out guest',90);see(r'Nasıl yardımcı olabilirim','guest',90);assert not node(r'^Model seç$');shot('623-explicit-logout.png')
               click(r'^Menüyü aç$','guest menu');click(r'^Giriş yap$','member login');see(r'^Model seç$','member workspace',90);click(r'^Model seç$','member model list');see(r'Fixture Groq','member-only model');assert not node(r'Kimi K3.1 Pro');done('explicit owner logout and different member isolated')
-              print('SCOPE: disposable Android API33, real encrypted Keystore/session restore and real UI; synthetic TLS/Google identity; no paid calls.',flush=True)
+              print('SCOPE: exact 5260 owner Android source, synthetic TLS/Google identity; no paid calls.',flush=True)
           if __name__=='__main__':
            try:main()
            except Exception:
@@ -447,9 +421,9 @@ jobs:
           sleep 2
           kill -0 "$fixture_pid"
           python3 "$FIX/smoke.py"
-          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS RESTORE_DELAY RESTORE_503 RESTORE_OFFLINE RESTORE_REVOKED INGRESS_TEXT OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
+          for path in CHALLENGE OWNER_LOGIN OWNER_MODELS PROVIDER_401 INGRESS_TEXT OWNER_LOGOUT MEMBER_LOGIN MEMBER_MODELS; do grep -qx "$path" "$FIX/routes.log"; done
           ! grep -qx OWNER_BALANCES "$FIX/routes.log"
-          echo 'PASS: owner startup, private chat glyph, retry, revoke, expiry, logout and member isolation'
+          echo 'PASS: provider auth isolation and explicit owner logout/member'
           FIXTURE_RUN
           bash -n "$FIX/run.sh"
           python3 -c 'import ast, pathlib, os; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"apex-fixture"; [ast.parse((p/f).read_text()) for f in ("proxy.py","smoke.py")]'

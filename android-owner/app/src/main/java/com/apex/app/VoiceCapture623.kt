@@ -118,7 +118,7 @@ internal class OwnerVerifiedRelay623(private val verifier:OwnerSpeakerVerifier62
 internal object TurkishOffline623 {
     private const val ARCHIVE="vosk-model-small-tr-0.3.zip"
     private const val FOLDER="vosk-model-small-tr-0.3"
-    private val required=setOf("am/final.mdl","conf/mfcc.conf","graph/HCLr.fst","graph/Gr.fst","ivector/final.ie")
+    private val required=setOf("final.mdl","mfcc.conf","HCLr.fst","Gr.fst","disambig_tid.int","word_boundary.int","ivector/final.ie","ivector/final.dubm","ivector/final.mat","ivector/global_cmvn.stats","ivector/online_cmvn.conf","ivector/splice.conf")
     @Synchronized private fun modelDir(c:Context):File{
         val target=File(c.noBackupFilesDir,"apex_tr_voice_model_623")
         if(File(target,".verified").isFile&&required.all{File(target,it).isFile})return target

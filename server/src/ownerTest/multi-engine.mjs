@@ -17,20 +17,31 @@ const secretRe=/(^|\/)(\.git|\.env(?:\.[^/]*)?|[^/]*\.(?:keystore|jks|pem|key|p1
 const restrictedPath=p=>typeof p!=='string'||p.length>200||p.startsWith('/')||p.includes('\\')||p.split('/').some(x=>!x||x==='..'||x==='.')||secretRe.test(p)||/^\.github\/workflows\//i.test(p);
 const unsafe=/(?:\b(?:sil|silin|silmek|silsin|silinmesini|delete|drop|rm -rf|satın al|ödeme yap|para gönder|kredi yükle|abonelik|yayınla|paylaş|mesaj gönder|e-?posta gönder|whatsapp gönder|postala|tweet at|deploy|production|play store|google play|yayına al)\b)/iu;
 const project=/(?:\b(?:apex|arena|reset[ -]?night|f[ -]?speed|f[ -]?tv|f[ -]?trade|nova|derbi|katip|github|depo|repo|android|apk|backend|sunucu|uygulama|kod|arayüz|buton|test|hata|dosya)\b)/iu;
-const command=/(?:\b(?:yap|yaz|düzelt|geliştir|uygula|kur|ekle|çıkar|kaldır|değiştir|güncelle|bitir|başla|tasarla|incele|araştır|bul|test et|kontrol et|hazırla|derle|oluştur|çalıştır|birleştir|sil|paylaş|gönder|yayınla)\b)/iu;
+// JavaScript \b is ASCII-only; Turkish suffixes can otherwise match fragments of a word.
+const command=/(?<![\p{L}\p{N}_])(?:yap|yaz|düzelt|geliştir|uygula|kur|ekle|çıkar|kaldır|değiştir|güncelle|bitir|başla|tasarla|incele|araştır|bul|test et|kontrol et|hazırla|derle|oluştur|çalıştır|birleştir|sil|paylaş|gönder|yayınla|yükle|indir|aç|göster)(?![\p{L}\p{N}_])/iu;
+const politeCommand=/(?<![\p{L}\p{N}_])(?:yapar|yapabilir|yazar|yazabilir|düzeltir|düzeltebilir|geliştirir|geliştirebilir|uygular|uygulayabilir|kurar|kurabilir|ekler|ekleyebilir|çıkarır|çıkarabilir|kaldırır|kaldırabilir|değiştirir|değiştirebilir|günceller|güncelleyebilir|bitirir|bitirebilir|tasarlar|tasarlayabilir|inceler|inceleyebilir|araştırır|araştırabilir|bulur|bulabilir|test eder|test edebilir|kontrol eder|kontrol edebilir|hazırlar|hazırlayabilir|derler|derleyebilir|oluşturur|oluşturabilir|çalıştırır|çalıştırabilir|birleştirir|birleştirebilir|siler|silebilir|paylaşır|paylaşabilir|gönderir|gönderebilir|yayınlar|yayınlayabilir|yükler|yükleyebilir|indirir|indirebilir|açar|açabilir|gösterir|gösterebilir)\s+m[ıiuü]s[ıiuü]n(?:[ıiuü]z)?(?![\p{L}\p{N}_])/iu;
+const greetingPrefix=/^(?:n['’]?aber|ne\s+haber|ne\s+var\s+ne\s+yok|n['’]?ap[ıi]yorsun|ne\s+yap[ıi]yorsun|nas[ıi]ls[ıi]n(?:[ıi]z)?|nas[ıi]l\s+gidiyor|selam(?:lar)?|merhaba(?:lar)?|günayd[ıi]n|iyi\s+(?:geceler|akşamlar|günler|sabahlar)|hoş\s+geldin|teşekkür(?:ler|\s+ederim)?|sağ\s*ol(?:un)?|saol|hey|alo|görüşürüz|hoş[çc]a\s+kal)(?![\p{L}\p{N}_])/iu;
+const casual=/^(?:iyiyim|çok iyiyim|iyi(?:dir)?|fena değil|idare eder|kötüyüm|yorgunum|mutluyum|üzgünüm|açım|susadım|harika|süper|mükemmel|güzel|aynen|evet|hayır|rica ederim|bir şey değil|olur öyle|çok şükür|neyse|görüşürüz|sonra görüşürüz)(?:[\s.!?,;:…\p{Extended_Pictographic}])*$/iu;
+const followup=/^(?:yap|devam et|başla|tamam|olur|uygula|düzelt|bitir)[.! ]*$/u;
 export function classifyMessage(text,history=[],legacy){
- const t=normalize(str(text,MAX_PROMPT));
+ const t=normalize(str(text,MAX_PROMPT)).replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
- if(/^(selam|merhaba|nasılsın|günaydın|iyi geceler|teşekkür|sağ ol|hey|alo)([.!? ]|$)/u.test(t)&&!project.test(t)&&!command.test(t))return {kind:'chat'};
- // Direct questions about a concept, status, or capability never silently run tools.
- if(/^(nedir|ne demek|nasıl çalışır|ne zaman|ne durumda|kaç|kim|neden|niçin|hangi|nerede|nasıl|sence|acaba)\b/u.test(t)&&!/(?:benim için|şu işi|bunu yap|kontrol et|düzelt|ekle)/u.test(t))return {kind:'chat'};
- if(/^(?:yap|devam et|başla|tamam|olur|uygula|düzelt|bitir)[.! ]*$/u.test(t)){
-   const prior=[...history].reverse().find(x=>x.role==='user'&&project.test(x.content)&&command.test(x.content));
-   if(prior)return {kind:'command',prompt:prior.content+'\\n'+text};return {kind:'clarify',text:'Hangi işi yapmamı istiyorsun?'};
+ const actionable=command.test(t)||politeCommand.test(t);
+ // Short followups refer only to the latest user turn, not an unrelated older command.
+ if(followup.test(t)){
+   const prior=[...history].reverse().find(x=>x.role==='user');
+   if(prior&&project.test(normalize(prior.content))&&(command.test(normalize(prior.content))||politeCommand.test(normalize(prior.content))))return {kind:'command',prompt:prior.content+'\\n'+text};
+   if(/^(?:tamam|olur)[.! ]*$/u.test(t)&&prior)return {kind:'chat'};
+   return {kind:'clarify',text:'Hangi işi yapmamı istiyorsun?'};
  }
- if(unsafe.test(t)||command.test(t)&&(project.test(t)||!t.endsWith('?'))||legacy?.(text)===true&&!t.endsWith('?'))return {kind:'command',prompt:text};
- if(t.endsWith('?')||/\b(mı|mi|mu|mü|misin|mısın|musun|müsün)\b/u.test(t))return {kind:'chat'};
- if(t.length>12&&!command.test(t))return {kind:'chat'};
+ // Greeting can mention a project, but cannot hide an action or dangerous request.
+ if(greetingPrefix.test(t)&&!actionable&&!unsafe.test(t))return {kind:'chat'};
+ if(casual.test(t)&&!actionable&&!unsafe.test(t))return {kind:'chat'};
+ // Questions about concepts/status are conversations, not tools, unless explicitly requesting work.
+ if(/^(?:nedir|ne demek|nasıl çalışır|ne zaman|ne durumda|kaç|kim|neden|niçin|hangi|nerede|nasıl|sence|acaba)(?![\p{L}\p{N}_])/u.test(t)&&!/(?:benim için|şu işi|bunu yap|kontrol et|düzelt|ekle)/u.test(t)&&!politeCommand.test(t))return {kind:'chat'};
+ if(unsafe.test(t)||politeCommand.test(t)||command.test(t)&&(project.test(t)||!t.endsWith('?'))||legacy?.(text)===true&&!t.endsWith('?'))return {kind:'command',prompt:text};
+ if(t.endsWith('?')||/(?<![\p{L}\p{N}_])(?:mı|mi|mu|mü|misin|mısın|musun|müsün)(?![\p{L}\p{N}_])/u.test(t))return {kind:'chat'};
+ if(t.length>12&&!actionable)return {kind:'chat'};
  return {kind:'clarify',text:'Bir işlem yapmamı mı, yoksa yanıt vermemi mi istiyorsun?'};
 }
 export function explicitModel(text,selected){
@@ -223,12 +234,31 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const provider=b.freeOnly===true?'muse_ember':PROVIDERS.includes(b.provider)?b.provider:'openai';if(!adapter.configured(provider))return {status:503,body:{error:'provider_not_configured'}};
- const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'},cost=adapter.estimate(provider,ctx,1024);if(cost===null)return {status:409,body:{error:'provider_price_unknown'}};
- if(cost>0&&b.approvePaid!==true)return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
- const reservation=await storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
+ const automatic=b.freeOnly!==true&&!PROVIDERS.includes(b.provider),preferred=b.freeOnly===true?'muse_ember':PROVIDERS.includes(b.provider)?b.provider:'openai';
+ const ctx={role:'chat',prompt:text,history,instruction:'Türkçe, kısa ve doğal sohbet yanıtı. Araç veya dış işlem yok.'};
+ const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null;
+ // Automatic fallback is strictly free and known-price. Explicitly selected providers never change.
+ const freeFallback=()=>automatic&&preferred!=='muse_ember'&&quote('muse_ember')===0?'muse_ember':null;
+ let provider=preferred,cost=quote(provider),fallback=false;
+ const switchFree=()=>{const p=freeFallback();if(!p)return false;provider=p;cost=0;fallback=true;return true;};
+ if(cost===null&&!switchFree())return {status:adapter.configured(preferred)?409:503,body:{error:adapter.configured(preferred)?'provider_price_unknown':'provider_not_configured'}};
+ if(cost>0&&b.approvePaid!==true&&!switchFree())return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
+ const reserve=()=>storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
+ let reservation=await reserve();if(reservation.denied&&cost>0&&switchFree())reservation=await reserve();
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
- let result;try{result=await adapter.call(provider,ctx,1024);return {status:200,body:{kind:'chat',text:result.text,provider}};}catch{return {status:502,body:{error:'provider_or_tool_failed'}};}finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):x.cost;x.state='done';return null;}).catch(()=>{});}
+ const reservedCost=cost;let actualCost=reservedCost;
+ try{
+   let result;try{result=await adapter.call(provider,ctx,1024);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
+   catch(err){
+     // Failed paid calls may still be billable; retain known usage or conservative reserved cost.
+     actualCost=Number.isSafeInteger(err?.cost)?Math.max(0,err.cost):reservedCost;
+     if(provider===preferred&&switchFree()){result=await adapter.call(provider,ctx,1024);if(Number.isSafeInteger(result?.cost)&&result.cost>0)actualCost+=result.cost;}
+     else throw err;
+   }
+   return {status:200,body:{kind:'chat',text:result.text,provider,...(fallback?{fallback:true}:{})}};
+ }catch{return {status:502,body:{error:'provider_or_tool_failed'}};}
+ finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
+
  }
  async function control(id,b){if(!/^multi_[A-Za-z0-9_-]{32}$/.test(id??''))return null;return storage.tx(async(s,io)=>{
  let t=s.tasks.find(x=>x.id===id);if(!t){const row=await io.getArchive(id);if(!row||row.active||row.task?.status!=='failed'||b.action!=='retry')return null;if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return null;t=row.task;row.active=true;io.putArchive(id,row);s.tasks.push(t);}if(b.action==='priority'&&Number.isInteger(b.priority)&&b.priority>=0&&b.priority<=9){t.priority=b.priority;}

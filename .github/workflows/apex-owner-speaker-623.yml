@@ -1,0 +1,211 @@
+name: APEX Test 623 offline owner speaker verification candidate
+on:
+  push:
+    branches: [candidate/apex-owner-speaker-623]
+    paths: ['.github/workflows/apex-owner-speaker-623.yml']
+permissions:
+  contents: read
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/candidate/apex-owner-speaker-623' && github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure approved owner origin; optional pinned marker until enrollment
+        env:
+          OWNER_ORIGIN: https://apex-oknl.onrender.com
+          OWNER_MARKER: 0c23302c6514dd7d026ee7acb627f2677ff3786881300145088f7d73b5613d65
+        run: |
+          set +x
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          origin=os.environ.get('OWNER_ORIGIN','').rstrip('/');marker=os.environ.get('OWNER_MARKER','')
+          assert origin=='https://apex-oknl.onrender.com', 'Approved owner origin missing or incorrect'
+          assert not marker or re.fullmatch('[0-9a-f]{64}',marker), 'Verified routing marker invalid'
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text()
+          for old,new in [('const val ORIGIN = ""','const val ORIGIN = "'+origin+'"'),('const val HOST = ""','const val HOST = "apex-oknl.onrender.com"'),('const val SUBJECT_MARKER = ""','const val SUBJECT_MARKER = "'+marker+'"')]:
+              assert s.count(old)==1;s=s.replace(old,new)
+          p.write_text(s)
+          p=Path('android-owner/app/src/main/AndroidManifest.xml');s=p.read_text();old='android:label="APEX"';assert s.count(old)==1;s=s.replace(old,'android:label="APEX Test"');assert 'android.permission.REQUEST_INSTALL_PACKAGES' not in s;s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');assert 'android.permission.REQUEST_INSTALL_PACKAGES' in s;p.write_text(s)
+          p=Path('android-owner/app/build.gradle.kts');assert p.read_text().count('applicationId = "com.fatihkoc.apexassistant.test"')==1
+          PYTHON
+      - name: Fetch pinned wake model
+        run: |
+          set -euo pipefail
+          model="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model"
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  $model" | sha256sum --check --strict
+          echo "APEX_WAKE_MODEL_ARCHIVE=$model" >> "$GITHUB_ENV"
+      - name: Build exact Test package and source tests
+        working-directory: android-owner
+        env:
+          APEX_OWNER_TEST_VERSION_CODE: '623'
+          APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+          APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          "$SDK/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/APEX-Test-623-unsigned.apk"
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='623'" "$RUNNER_TEMP/badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-623-unsigned.sha256"
+      - name: Record pinned source (no branch writes)
+        id: commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-623-unsigned
+          path: |
+            ${{ runner.temp }}/APEX-Test-623-unsigned.apk
+            ${{ runner.temp }}/APEX-Test-623-unsigned.sha256
+            android-owner/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  device-speaker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 17b25e434bfbf8491e6bf8d783161b3251e57a36
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Disposable x86 fixture owner marker and open speech data
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('android-owner/app/build.gradle.kts');s=p.read_text();old='abiFilters += listOf("arm64-v8a", "armeabi-v7a")';assert s.count(old)==1;p.write_text(s.replace(old,'abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")'))
+          p=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt');s=p.read_text();old='const val SUBJECT_MARKER = ""';assert s.count(old)==1;p.write_text(s.replace(old,'const val SUBJECT_MARKER = "'+'a'*64+'"'))
+          PYTHON
+          tmp="$RUNNER_TEMP/speaker623";mkdir -p "$tmp" android-owner/app/src/androidTest/assets/speaker623
+          curl --fail --location --retry 2 --max-time 180 --silent --show-error https://www.openslr.org/resources/31/dev-clean-2.tar.gz -o "$tmp/dev-clean-2.tar.gz"
+          curl --fail --location --retry 2 --max-time 30 --silent --show-error https://www.openslr.org/resources/31/md5sum.txt -o "$tmp/md5sum.txt"
+          (cd "$tmp" && grep 'dev-clean-2.tar.gz' md5sum.txt | md5sum --check --strict)
+          tar -xzf "$tmp/dev-clean-2.tar.gz" -C "$tmp" --no-same-owner
+          export FIXTURE_ROOT="$tmp"
+          python3 - <<'PYTHON'
+          import os,sys,pathlib,subprocess,array,math,json,urllib.request
+          root=pathlib.Path(os.environ['FIXTURE_ROOT']);out=pathlib.Path('android-owner/app/src/androidTest/assets/speaker623')
+          groups={}
+          for p in sorted(root.rglob('*.flac')):
+              groups.setdefault(p.stem.split('-')[0],[]).append(p)
+          def pcm(p):
+              return subprocess.check_output(['ffmpeg','-nostdin','-v','error','-i',str(p),'-ar','16000','-ac','1','-f','s16le','-'])
+          def trim(b):
+              if len(b)<96000 or len(b)>288000:return None
+              x=array.array('h');x.frombytes(b);assert sys.byteorder=='little'
+              levels=[]
+              for i in range(0,len(x)-319,320):levels.append(math.sqrt(sum(v*v for v in x[i:i+320])/320))
+              active=[i for i,r in enumerate(levels)if r>=65]
+              if not active:return None
+              a=max(0,active[0]-2)*320;z=min(len(x),(active[-1]+3)*320)
+              if z-a<44000 or z-a>126000 or len(active)<100:return None
+              if any(not any(q>=65 for q in levels[i:i+45]) for i in range(active[0],max(active[0],active[-1]-44))):return None
+              return x[a:z].tobytes()
+          rows=[]
+          for key,paths in groups.items():
+              arr=[]
+              for path in paths:
+                  raw=trim(pcm(path))
+                  if raw:arr.append((path.name,raw))
+                  if len(arr)>=6:break
+              if len(arr)>=6:rows.append((key,arr))
+              if len(rows)>=2:break
+          assert len(rows)==2, 'Not enough independent open speech examples'
+          owner=rows[0][1];other=rows[1][1];print('LibriSpeech CC BY 4.0 independent speakers, files:',[p for p,_ in owner],[p for p,_ in other])
+          for name,row in zip(['enroll0','enroll1','enroll2','enroll3','owner','owner2'],owner):(out/(name+'.pcm')).write_bytes(row[1])
+          (out/'other.pcm').write_bytes(other[0][1])
+          aa=array.array('h');aa.frombytes(owner[4][1]);bb=array.array('h');bb.frombytes(other[0][1]);n=min(len(aa),len(bb))
+          mixed=array.array('h',[int(max(-32767,min(32767,.28*aa[i]+.72*bb[i]))) for i in range(n)])
+          (out/'mixed.pcm').write_bytes(mixed.tobytes());(out/'sequence.pcm').write_bytes(aa[:32000].tobytes()+bb[:32000].tobytes())
+          # Google's CC BY 4.0 FLEURS Turkish evaluation data; test fixture only,
+          # never in production app assets. Select a published real sentence.
+          url='https://datasets-server.huggingface.co/first-rows?dataset=google%2Ffleurs&config=tr_tr&split=test'
+          try:
+              req=urllib.request.Request(url,headers={'User-Agent':'APEX-offline-verification-fixture/1'})
+              with urllib.request.urlopen(req,timeout=45)as f:doc=json.load(f)
+              row=next(v['row'] for v in doc['rows'] if v['row'].get('audio'))
+              a=row['audio'];src=a[0]['src'] if isinstance(a,list)else a['src']
+              assert src.startswith('https://')
+              target=root/'turkish.wav'
+              with urllib.request.urlopen(src,timeout=45)as r,target.open('wb')as w:w.write(r.read(4000000))
+              tr=pcm(target);assert 32000<len(tr)<960000
+          except Exception:
+              raise RuntimeError('Licensed Turkish evaluation sample unavailable; fixture cannot certify offline Turkish ASR')
+          (out/'turkish.pcm').write_bytes(tr)
+          PYTHON
+      - name: Fetch exact pinned runtime and licensed offline models
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
+          printf '%s  %s\n' 1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
+          echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
+          echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
+          echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Build actual x86_64 APK and instrumentation test with native library
+        working-directory: android-owner
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'lib/x86_64/libsherpa-onnx-jni.so'
+      - name: Enable runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run actual offline Android speaker instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: adb install -r android-owner/app/build/outputs/apk/debug/app-debug.apk && adb install -r android-owner/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && adb shell svc wifi disable && adb shell svc data disable && adb shell am instrument -w -e class com.apex.app.Speaker623InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/speaker623-result.log && grep -F 'OK (4 tests)' /tmp/speaker623-result.log
+      - name: Remove disposable speech fixtures
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/speaker623" android-owner/app/src/androidTest/assets/speaker623

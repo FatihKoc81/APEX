@@ -423,10 +423,13 @@ jobs:
                   adb('shell','am','force-stop',PKG);adb('root');adb('wait-for-device')
                   adb('shell','settings','put','global','auto_time','0')
                   now=int(adb('shell','date','+%s').strip());target=now+1865
-                  fmt=datetime.datetime.fromtimestamp(target,datetime.timezone.utc).strftime('%Y%m%d.%H%M%S')
-                  try:adb('shell','date','-u','-s',fmt)
-                  except RuntimeError:adb('shell','date','-u','-s','@'+str(target))
-                  actual=int(adb('shell','date','+%s').strip());assert actual>=now+1800,(now,actual)
+                  fmt=datetime.datetime.fromtimestamp(target,datetime.timezone.utc).strftime('%m%d%H%M%Y.%S')
+                  try:adb('shell','date','-u','-s','@'+str(target))
+                  except RuntimeError:pass
+                  actual=int(adb('shell','date','+%s').strip())
+                  if abs(actual-target)>60:
+                      adb('shell','date','-u','-s',fmt);actual=int(adb('shell','date','+%s').strip())
+                  assert abs(actual-target)<=60,(now,target,actual)
                   adb('shell','am','start','-W','-n',PKG+'/com.apex.app.MainActivity')
               assert count('DEVICE_ENROLLED')==1 and count('OWNER_LOGIN')==1
               mode('offline');cold_expire();see(r'^Hesaba bağlanılamadı$','expired access while offline',45);assert_neutral();assert count('RENEW_OFFLINE')>=2, (fix/'routes.log').read_text()

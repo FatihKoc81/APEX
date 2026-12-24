@@ -75,16 +75,16 @@ internal fun OwnerTasksDialog(
     onTaskUpdated:(OwnerTaskView)->Unit
 ){
     val scope=rememberCoroutineScope()
-    var selectedId by remember(session.token){mutableStateOf<String?>(null)}
-    var detail by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
-    var localError by remember(session.token){mutableStateOf<String?>(null)}
-    var controlBusy by remember(session.token){mutableStateOf(false)}
-    var archiveRows by remember(session.token){mutableStateOf(emptyList<OwnerTaskView>())}
-    var archiveStarted by remember(session.token){mutableStateOf(false)}
-    var archiveNext by remember(session.token){mutableStateOf<String?>(null)}
-    var archiveBusy by remember(session.token){mutableStateOf(false)}
-    var archiveError by remember(session.token){mutableStateOf<String?>(null)}
-    var detailRefresh by remember(session.token){mutableIntStateOf(0)}
+    var selectedId by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var detail by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
+    var localError by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var controlBusy by remember(session.identityKey){mutableStateOf(false)}
+    var archiveRows by remember(session.identityKey){mutableStateOf(emptyList<OwnerTaskView>())}
+    var archiveStarted by remember(session.identityKey){mutableStateOf(false)}
+    var archiveNext by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var archiveBusy by remember(session.identityKey){mutableStateOf(false)}
+    var archiveError by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var detailRefresh by remember(session.identityKey){mutableIntStateOf(0)}
     val archiveCursor=if(archiveStarted)archiveNext else initialNextCursor
     fun updateTask(value:OwnerTaskView){
         archiveRows=archiveRows.map{if(it.id==value.id)value else it}
@@ -105,9 +105,9 @@ internal fun OwnerTasksDialog(
             finally{archiveBusy=false}
         }
     }
-    var approvalDialog by remember(session.token){mutableStateOf<OwnerTaskView?>(null)}
-    var settingsDialog by remember(session.token){mutableStateOf(false)}
-    var notify by remember(session.token){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
+    var approvalDialog by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
+    var settingsDialog by remember(session.identityKey){mutableStateOf(false)}
+    var notify by remember(session.identityKey){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
     val askNotifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         if(granted){OwnerTaskNotifications.enable(activity);notify=true;onRefresh()}
         else localError="Bildirim izni verilmedi."
@@ -317,7 +317,7 @@ internal fun OwnerTasksDialog(
 @Composable
 private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onSaved:()->Unit){
     val scope=rememberCoroutineScope()
-    var loaded by remember(session.token){mutableStateOf<OwnerTaskSettings?>(null)}
+    var loaded by remember(session.identityKey){mutableStateOf<OwnerTaskSettings?>(null)}
     var taskBudget by remember{mutableStateOf("")}
     var dayBudget by remember{mutableStateOf("")}
     var maxTasks by remember{mutableStateOf(1)}
@@ -325,7 +325,7 @@ private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,on
     var busy by remember{mutableStateOf(true)}
     var error by remember{mutableStateOf<String?>(null)}
     fun load(value:OwnerTaskSettings){loaded=value;taskBudget=value.taskBudgetUsd.toString();dayBudget=value.dailyBudgetUsd.toString();maxTasks=value.maxTasks;maxAgents=value.maxAgents}
-    LaunchedEffect(session.token){try{load(api.multiSettings(session))}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerMultiFailureText(e)}finally{busy=false}}
+    LaunchedEffect(session.identityKey){try{load(api.multiSettings(session))}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerMultiFailureText(e)}finally{busy=false}}
     val tb=taskBudget.replace(',','.').toDoubleOrNull()
     val db=dayBudget.replace(',','.').toDoubleOrNull()
     val candidate=if(tb!=null&&db!=null)OwnerTaskSettings(tb,db,maxTasks,maxAgents).takeIf{it.valid()}else null

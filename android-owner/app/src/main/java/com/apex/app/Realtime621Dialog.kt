@@ -190,14 +190,14 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
 }
 @Composable internal fun Realtime621Dialog(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onUseFree:(Boolean)->Unit,onCommandAccepted:(OwnerIngressReply)->Unit){
     val latestAccepted by rememberUpdatedState(onCommandAccepted)
-    val controller=remember(activity,session.token){Realtime621Controller(activity,api,session){latestAccepted(it)}}
-    var status by remember(session.token){mutableStateOf<Realtime621Status?>(null)}
+    val controller=remember(activity,session.identityKey){Realtime621Controller(activity,api,session){latestAccepted(it)}}
+    var status by remember(session.identityKey){mutableStateOf<Realtime621Status?>(null)}
     var checked by remember{mutableStateOf(false)}
     var voice by remember{mutableStateOf("Kore")}
     var selecting by remember{mutableStateOf(false)}
     var denied by remember{mutableStateOf(false)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok&&status!=null)controller.start(voice)else denied=true}
-    LaunchedEffect(session.token){
+    LaunchedEffect(session.identityKey){
         val response=runCatching{api.realtimeStatus(session)}.getOrNull()
         status=response?.let{parseStatus621(it)}
         status?.let{if(voice !in it.voices)voice=it.voices.first()}

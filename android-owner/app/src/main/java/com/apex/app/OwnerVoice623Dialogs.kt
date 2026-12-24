@@ -43,7 +43,7 @@ private fun rejection623(d:Speaker623Decision)=when(d){
     fun wipe(){vectors.forEach{it.fill(0f)};hashes.forEach{it.fill(0)};vectors.clear();hashes.clear()}
     fun cancel(){valid=false;capture?.close();job?.cancel();wipe();latestClose()}
     fun start(){
-        if(!valid||job!=null||!session.active()||index !in phrases623.indices||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        if(!valid||job!=null||!session.usable()||index !in phrases623.indices||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
         val rec=VoiceCapture623(activity);capture=rec;detail="Dinliyorum…"
         job=scope.launch{
             try{
@@ -102,7 +102,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
         onCaptured()
         val result=Speaker623Engine(activity).use{e->OwnerSpeakerVerifier623(profile,e).use{v->v.verify(pcm)}}
         if(result!=Speaker623Decision.ACCEPT)return@withContext null to rejection623(result)
-        if(!session.active())return@withContext null to "Oturum sona erdi."
+        if(!session.usable())return@withContext null to "Oturum sona erdi."
         val text=TurkishOffline623.transcribe(activity,pcm)
         if(text.isBlank())null to "Konuşma çözümlenemedi; mesaj gönderilmedi." else text to null
     }catch(_:Throwable){null to "Çevrimdışı doğrulama veya Türkçe ses tanıma kullanılamıyor. Mesaj gönderilmedi."}
@@ -117,7 +117,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
     fun finish(){if(closed||processing||capture==null)return;processing=true;level=0f;detail="Kayıtlı ses doğrulanıyor…";capture?.finish()}
     fun start(){
         if(closed||job!=null)return
-        if(!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){failed=true;detail="Oturumu kontrol edip yeniden dene.";return}
+        if(!session.usable()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){failed=true;detail="Oturumu kontrol edip yeniden dene.";return}
         failed=false;processing=false;level=0f
         val rec=VoiceCapture623(activity){value->activity.runOnUiThread{if(!closed&&!processing&&capture!=null)level=value}}
         capture=rec;detail="Dinliyorum…"
@@ -125,7 +125,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
             try{
                 val (text,error)=verifiedTurkish623(activity,session,rec){activity.runOnUiThread{if(!closed&&capture===rec){processing=true;level=0f;detail="Kayıtlı ses doğrulanıyor…"}}}
                 if(closed)return@launch
-                if(text!=null&&session.active()){closed=true;latestClose();latestSubmit(text)}
+                if(text!=null&&session.usable()){closed=true;latestClose();latestSubmit(text)}
                 else{failed=true;detail=error?:"Ses doğrulanamadı."}
             }catch(e:CancellationException){throw e}catch(_:Throwable){failed=true;detail="Ses doğrulama tamamlanamadı. Mesaj gönderilmedi."}
             finally{rec.close();capture=null;job=null;processing=false;level=0f}
@@ -152,7 +152,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
         capture?.close();job?.cancel();runCatching{tts?.stop()};speaking=false
     }
     fun start(){
-        if(closed||muted||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        if(closed||muted||job!=null||!session.usable()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
         started=true;runCatching{tts?.stop()};speaking=false
         val rec=VoiceCapture623(activity);capture=rec;detail="Kayıtlı ses dinleniyor…";phase=Voice627Phase.LISTENING
         job=scope.launch{
@@ -160,7 +160,7 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
                 val (text,error)=verifiedTurkish623(activity,session,rec)
                 if(closed||muted)return@launch
                 if(text==null){muted=true;phase=Voice627Phase.PAUSED;detail=error?:"Tekrar konuş.";return@launch}
-                if(!session.active())return@launch;heard=text;detail="Yanıt hazırlanıyor…";phase=Voice627Phase.THINKING
+                if(!session.usable())return@launch;heard=text;detail="Yanıt hazırlanıyor…";phase=Voice627Phase.THINKING
                 val current=(turns+Voice619Turn("user",text)).takeLast(9)
                 val result=latestReply(current)
                 if(closed||muted)return@launch

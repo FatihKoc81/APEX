@@ -141,7 +141,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // +200 (2026-11-28): a locally built APK (versionCode 400) was installed while GitHub Actions was blocked; CI builds stay newer.
-        versionCode = ownerVersionCode ?: 629 // Unsigned validation only.
+        versionCode = ownerVersionCode ?: 630 // Unsigned validation only.
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -165,6 +165,7 @@ tasks.named("preBuild").configure { dependsOn(prepareWakeAsset,prepareSpeaker623
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation(files(speaker623Aar).builtBy(prepareSpeaker623))
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

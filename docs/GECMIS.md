@@ -1049,3 +1049,11 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   "Hangi renk ortaya çıkar" gibi sorular artık görev sayılmaz. Antigravity: son iş en üstte, düz ve kısa metin, "Dosyayı indir" sonucun
   üstünde, sohbet ekranında durum satırı; sunucu günlüğüne yalnız durum/hata/token yazılır. Çekmecede Veri kontrolleri'nin yerinde
   Antigravity var; Veri kontrolleri FK → Ayarlar'da. Sahte yanıtlı testler; telefonda denenmedi.
+- 2026-12-24 gece (sahip: "Ayrıca açılışta bekletmesin, her seferinde çıplak haliyle görmek istemiyorum Apexi" ve "Bu çirkin eski görüntüsünü her
+  yerden sil, bi daha asla görünmesin."): APEX Test 630. Kayıtlı oturum varsa uygulama telefondaki son sohbetle hemen açılır, sunucu arkada
+  sorulur ve oturum arkada yenilenir; yalnız kesin ret (401/403) ya da süre bitimi giriş sayfasını gösterir. "Oturum doğrulanıyor" kapısı ve boş
+  çekmeceli giriş ekranı yok, tek düğmeli giriş sayfası var. Sohbetler ve model listesi telefonda Keystore ile şifreli kalır
+  (`OwnerWorkspaceStore.kt`, en çok 40 sohbet, yedeklenmez; çıkışta silinir). Geri tuşu önce menüyü kapatır; döndürme ekranı sıfırlamaz.
+  Eski ana ekran (`ApexHome`) ve yalnız ondan açılan dublaj/video/şiir/ses/beceri ekranları `android-owner`'dan silindi (hiçbiri Test'te
+  açılamıyordu; kişisel APK `android/` içinde duruyor). Tek tema `ApexTheme.kt`; `ApexLookTest` eski metin, ikinci çekmece veya mor renk
+  gelirse testi düşürür. Sahibin ekran görüntüsündeki mor menü APEX Test'ten değil, ayrı "APEX" (com.fatihkoc.apexassistant, Play adayı) uygulamasından.

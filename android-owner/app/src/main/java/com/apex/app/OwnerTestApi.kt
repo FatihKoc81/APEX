@@ -30,6 +30,8 @@ internal fun ownerTestOrigin(packageName: String, raw: String, pinnedHost: Strin
 internal data class OwnerTestSession(@Volatile var token:String,@Volatile var expiresAt:Long,val displayName:String?=null,val deviceId:String?=null,val deviceExpiresAt:Long=0,val deviceAlias:String?=null) {
     fun active(now: Long = System.currentTimeMillis()) = token.matches(Regex("apxownertest1\\.[A-Za-z0-9_-]{43}")) && expiresAt > now
     fun renewable(now:Long=System.currentTimeMillis())=deviceId?.matches(Regex("dev_[A-Za-z0-9_-]{43}"))==true&&OwnerDeviceProof.validAlias(deviceAlias)&&deviceExpiresAt>now
+    /** The stored grant still belongs to the owner; a server call renews the short access token first. */
+    fun usable(now:Long=System.currentTimeMillis())=active(now)||renewable(now)
     val identityKey:String get()=deviceId?:token
 }
 internal fun ownerTestTaskPath(id: String, cancel: Boolean = false): String {

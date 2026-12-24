@@ -1,0 +1,88 @@
+package com.apex.app
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal const val SAVED_CHATS = 40
+internal const val SAVED_TURNS = 100
+private const val SAVED_TEXT = 12_000
+
+/** What the app shows at once on start: the chats, the open chat and the last known model list. */
+internal data class OwnerWorkspaceSnapshot(val chats: List<MemberChat> = emptyList(), val chatId: String? = null, val config: JSONObject? = null)
+
+internal fun encodeOwnerChats(chats: List<MemberChat>, chatId: String?): JSONObject {
+    val used = chats.filter { it.turns.isNotEmpty() }; val last = used.takeLast(SAVED_CHATS)
+    val open = used.firstOrNull { it.id == chatId }
+    val kept = if (open == null || open in last) last else listOf(open) + last.drop(1)
+    return JSONObject().put("chatId", chatId ?: JSONObject.NULL).put("chats", JSONArray(kept.map { c ->
+        JSONObject().put("id", c.id).put("turns", JSONArray(c.turns.takeLast(SAVED_TURNS).map { JSONObject().put("role", it.role).put("text", it.text.take(SAVED_TEXT)) }))
+    }))
+}
+
+internal fun decodeOwnerChats(json: JSONObject): Pair<List<MemberChat>, String?> {
+    val rows = json.getJSONArray("chats")
+    val chats = (0 until minOf(rows.length(), SAVED_CHATS)).map { rows.getJSONObject(it) }.mapNotNull { c ->
+        val turns = c.getJSONArray("turns")
+        val list = (0 until minOf(turns.length(), SAVED_TURNS)).map { turns.getJSONObject(it) }
+            .filter { it.optString("role") in setOf("user", "assistant") }.map { MemberTurn(it.getString("role"), it.getString("text")) }
+        c.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9-]{8,64}")) && list.isNotEmpty() }?.let { MemberChat(it, list) }
+    }.distinctBy { it.id }
+    return chats to json.optString("chatId").takeIf { id -> chats.any { it.id == id } }
+}
+
+/** Only the fields the home screen draws: no balance, key or account detail is kept from the server answer. */
+internal fun ownerConfigForCache(config: JSONObject): JSONObject {
+    fun pick(name: String, keys: List<String>) = JSONArray().also { out ->
+        config.optJSONArray(name)?.let { rows -> for (i in 0 until minOf(rows.length(), 40)) { val r = rows.optJSONObject(i) ?: continue
+            out.put(JSONObject().also { o -> keys.forEach { k -> if (r.has(k)) o.put(k, r.get(k)) } }) } }
+    }
+    return JSONObject().put("providers", pick("providers", listOf("id", "configured", "model", "free"))).put("creative", pick("creative", listOf("id", "ready")))
+}
+
+/** Encrypted with a device-bound key and outside backups; removed when the owner signs out. */
+internal object OwnerWorkspaceStore {
+    private const val ALIAS = "apex.owner.workspace.v1"
+    private const val MODE = "AES/GCM/NoPadding"
+    private fun file(context: Context, name: String) = File(context.noBackupFilesDir, "owner-$name.bin")
+    private fun key(create: Boolean): SecretKey? {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        if (!create) return null
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        }.generateKey()
+    }
+    private fun write(context: Context, name: String, json: JSONObject) {
+        val cipher = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, checkNotNull(key(true))) }
+        require(cipher.iv.size == 12)
+        val target = file(context, name); val part = File(target.path + ".part")
+        part.writeBytes(cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)))
+        check(part.renameTo(target))
+    }
+    private fun read(context: Context, name: String): JSONObject? = runCatching {
+        val bytes = file(context, name).takeIf { it.isFile && it.length() in 29..40_000_000 }?.readBytes() ?: return null
+        val cipher = Cipher.getInstance(MODE).apply { init(Cipher.DECRYPT_MODE, checkNotNull(key(false)), GCMParameterSpec(128, bytes, 0, 12)) }
+        JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+    }.getOrNull()
+
+    @Synchronized fun load(context: Context): OwnerWorkspaceSnapshot {
+        val (chats, id) = read(context, "chats")?.let { runCatching { decodeOwnerChats(it) }.getOrNull() } ?: (emptyList<MemberChat>() to null)
+        return OwnerWorkspaceSnapshot(chats, id, read(context, "config")?.takeIf { it.optJSONArray("providers") != null })
+    }
+    @Synchronized fun saveChats(context: Context, chats: List<MemberChat>, chatId: String?) { runCatching { write(context, "chats", encodeOwnerChats(chats, chatId)) } }
+    @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }
+    @Synchronized fun clear(context: Context) {
+        listOf("chats", "config").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
+    }
+}

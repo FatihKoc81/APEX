@@ -60,30 +60,3 @@ internal fun ApexPrivateChatGlyph(tint:Color,modifier:Modifier=Modifier){
         drawPath(bridge,tint,style=Stroke(1.35f*scale,cap=StrokeCap.Round))
     }
 }
-
-/** Auth-neutral screen. Only an already encrypted, locally stored display label is rendered. */
-@Composable
-internal fun OwnerStartupGate(checking:Boolean,cachedName:String?,onRetry:()->Unit,onSwitch:()->Unit){
-    val name=cachedName?.filterNot{Character.isISOControl(it)}?.trim()?.take(60)?.takeIf{it.isNotBlank()}
-    Box(Modifier.fillMaxSize().background(ApexCanvas).statusBarsPadding().navigationBarsPadding()){
-        Column(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal=30.dp),
-            horizontalAlignment=Alignment.CenterHorizontally){
-            Image(painterResource(R.drawable.apex_mark),contentDescription="APEX",modifier=Modifier.size(88.dp).clip(RoundedCornerShape(20.dp)))
-            Spacer(Modifier.height(20.dp))
-            if(name!=null){Text(name,color=TextMain,fontSize=21.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center);Spacer(Modifier.height(8.dp))}
-            Text(if(checking)"Oturum doğrulanıyor…"else"Hesaba bağlanılamadı",
-                color=TextMain,fontWeight=FontWeight.SemiBold,fontSize=19.sp,textAlign=TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
-            if(checking){
-                CircularProgressIndicator(Modifier.size(28.dp),strokeWidth=2.dp,color=AccentBlue)
-                Spacer(Modifier.height(12.dp))
-                Text("Güvenli bağlantı kuruluyor.",color=TextMuted,fontSize=14.sp,textAlign=TextAlign.Center)
-            }else{
-                Text("Kayıtlı hesabın silinmedi. İnternet bağlantını kontrol edip yeniden dene.",color=TextMuted,fontSize=14.sp,textAlign=TextAlign.Center)
-                Spacer(Modifier.height(18.dp))
-                Button(onClick=onRetry,modifier=Modifier.fillMaxWidth()){Text("Yeniden denetle")}
-                TextButton(onClick=onSwitch){Text("Hesabı değiştir",color=TextMuted)}
-            }
-        }
-    }
-}

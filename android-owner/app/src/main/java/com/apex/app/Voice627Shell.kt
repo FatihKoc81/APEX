@@ -54,7 +54,7 @@ private val VoiceMuted=Color(0xFFADB4C2)
     drawCircle(Brush.radialGradient(listOf(
         if(dark)Color(0xFF404C69)else Color(0xFF70D8F6),
         if(dark)Color(0xFF27365C)else Color(0xFF3267E0),
-        if(dark)Color(0xFF131B2C)else Color(0xFF4731A5),
+        if(dark)Color(0xFF131B2C)else Color(0xFF1C3F8F),
         Color(0xFF101727)),center=c+Offset(drift,-r*.32f),radius=r*1.45f),r,c)
     drawCircle(Color(0xFF95C8FF).copy(alpha=if(dark).18f else .45f),r,c,style=androidx.compose.ui.graphics.drawscope.Stroke(1.25.dp.toPx()))
     val bars=9

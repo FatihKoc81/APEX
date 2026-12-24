@@ -112,8 +112,8 @@ internal object OwnerVoiceProfileStore623 {
     private fun file(c:Context)=File(c.noBackupFilesDir,FILE)
     private fun enabled(c:Context)=File(c.noBackupFilesDir,REQUIRED)
     private fun marker(c:Context):String?=OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(c)
-    private fun allowed(c:Context,s:OwnerTestSession)=c.packageName=="com.fatihkoc.apexassistant.test"&&s.active()&&marker(c)!=null
-    @Synchronized fun required(c:Context,s:OwnerTestSession):Boolean = c.packageName=="com.fatihkoc.apexassistant.test"&&s.active()&&(file(c).exists()||enabled(c).exists())
+    private fun allowed(c:Context,s:OwnerTestSession)=c.packageName=="com.fatihkoc.apexassistant.test"&&s.usable()&&marker(c)!=null
+    @Synchronized fun required(c:Context,s:OwnerTestSession):Boolean = c.packageName=="com.fatihkoc.apexassistant.test"&&s.usable()&&(file(c).exists()||enabled(c).exists())
     private fun key(create:Boolean):SecretKey?{
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(ALIAS,null)as? SecretKey)?.let{return it}

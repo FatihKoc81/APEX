@@ -34,15 +34,3 @@ object VoiceStylePref {
     fun label(value: String = current) = OPTIONS.firstOrNull { it.first == value }?.second ?: "Kendi sesim"
 }
 
-@Composable
-internal fun VoiceStyleRow(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var selected by remember { mutableStateOf(VoiceStylePref.current) }
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        VoiceStylePref.OPTIONS.forEach { (key, label) ->
-            FramedButton(label, Modifier.weight(1f).height(44.dp), selected = selected == key) {
-                VoiceStylePref.set(context, key); selected = key
-            }
-        }
-    }
-}

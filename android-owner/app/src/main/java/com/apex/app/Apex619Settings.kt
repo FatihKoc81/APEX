@@ -35,7 +35,6 @@ private val S619Card=Color(0xFF222222)
 private val S619Line=Color(0xFF353535)
 private val S619Text=Color(0xFFF6F6F6)
 private val S619Muted=Color(0xFFAAAAAA)
-private val S619Green=Color(0xFF57D29A)
 private data class S619Row(val title:String,val detail:String,val icon:ImageVector,val click:()->Unit)
 @Composable internal fun Apex619Settings(displayName:String?,accountSubtitle:String,versionLabel:String,onClose:()->Unit,onSwitchAccount:()->Unit,onCustomize:()->Unit,onModels:()->Unit,onPrivacy:()->Unit,onSecurity:()->Unit,onUpdates:()->Unit,onVoice:()->Unit,onVoiceProfile:(()->Unit)?=null){
  val context=LocalContext.current;var query by remember{mutableStateOf("")};var info by remember{mutableStateOf<Pair<String,String>?>(null)};var switchConfirm by remember{mutableStateOf(false)}

@@ -92,12 +92,12 @@ internal fun OwnerTasksDialog(
     }
     fun loadArchive(){
         val cursor=archiveCursor?:return
-        if(archiveBusy||controlBusy||!session.active())return
+        if(archiveBusy||controlBusy||!session.usable())return
         archiveBusy=true;archiveError=null
         scope.launch{
             try{
                 val page=api.multiTaskPage(session,cursor)
-                if(!session.active())return@launch
+                if(!session.usable())return@launch
                 archiveRows=mergeOwnerArchivedTasks(archiveRows,page.tasks)
                 archiveStarted=true;archiveNext=page.nextCursor?.takeIf{it!=cursor}
                 if(page.nextCursor==cursor)archiveError="Arşiv sayfası ilerlemedi. Görevlerin silinmedi."
@@ -118,7 +118,7 @@ internal fun OwnerTasksDialog(
         else {OwnerTaskNotifications.enable(activity);notify=true;onRefresh()}
     }
     fun control(task:OwnerTaskView,action:String,approvalId:String?=null,budget:Double?=null,priority:Int?=null){
-        if(controlBusy||!session.active())return
+        if(controlBusy||!session.usable())return
         controlBusy=true;localError=null
         scope.launch{
             try{
@@ -143,7 +143,7 @@ internal fun OwnerTasksDialog(
         if(controlBusy)return@LaunchedEffect
         val row=currentSelected?:archiveRows.firstOrNull{it.id==selected}
         if(row!=null)detail=row
-        if(session.active())try{
+        if(session.usable())try{
             val value=api.multiTask(session,selected);detail=value;localError=null
             if(currentSelected==null)archiveRows=archiveRows.map{if(it.id==selected)value else it}
         }catch(e:CancellationException){throw e}catch(e:Exception){localError=ownerMultiFailureText(e)}

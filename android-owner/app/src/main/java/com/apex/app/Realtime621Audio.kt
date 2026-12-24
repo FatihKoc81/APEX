@@ -52,6 +52,9 @@ internal class Realtime621Audio(
     private val manager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val app=context.applicationContext
     private val stopped=AtomicBoolean(false)
+    private val captureLock=java.lang.Object()
+    private var captureMuted=false
+    private var captureEpoch=0L
     private val lock=Any()
     private val queue=LinkedBlockingQueue<Segment>(900) // < 0.9 MB PCM, never unbounded.
     private data class Segment(val epoch:Long,val bytes:ByteArray)
@@ -116,13 +119,26 @@ internal class Realtime621Audio(
                 val samples=ShortArray(320)
                 try{
                     while(!stopped.get()){
+                        val ticket=synchronized(captureLock){
+                            while(captureMuted&&!stopped.get())captureLock.wait()
+                            captureEpoch
+                        }
+                        if(stopped.get())break
                         val n=rec.read(samples,0,samples.size,AudioRecord.READ_BLOCKING)
-                        if(n<0){if(!stopped.get())onProblem();break}
-                        if(n==0)continue
-                        if(useSoftwareGain)gain.process(samples,n)
-                        val pcm=ByteArray(n*2)
-                        repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
-                        if(!send(pcm)){if(!stopped.get())onProblem();break}
+                        // AudioRecord.stop() can unblock an in-flight read. Discard that old
+                        // epoch even if the user quickly resumed; never send after mute returns.
+                        val failed=synchronized(captureLock){
+                            if(stopped.get()||captureMuted||ticket!=captureEpoch){samples.fill(0);false}
+                            else if(n<0)true
+                            else if(n==0)false
+                            else{
+                                if(useSoftwareGain)gain.process(samples,n)
+                                val pcm=ByteArray(n*2)
+                                repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
+                                try{!send(pcm)}finally{pcm.fill(0)}
+                            }
+                        }
+                        if(failed){if(!stopped.get())onProblem();break}
                     }
                 }catch(_:Exception){if(!stopped.get())onProblem()}finally{samples.fill(0)}
             },"apex-realtime-capture").also{it.start()}
@@ -150,6 +166,29 @@ internal class Realtime621Audio(
             },"apex-realtime-playback").also{it.start()}
         }catch(e:Exception){close();throw e}
     }
+    // Suspend the actual hardware microphone without closing the speaker or WebSocket.
+    // Mute/unmute epochs invalidate any blocked AudioRecord read. If either transition
+    // fails, the controller closes the whole session rather than implying privacy.
+    @SuppressLint("MissingPermission")
+    @Synchronized fun setCaptureMuted(value:Boolean):Boolean{
+        if(stopped.get())return false
+        val rec=record?:return false
+        return synchronized(captureLock){
+            if(captureMuted==value)return@synchronized true
+            captureEpoch++
+            try{
+                if(value){
+                    captureMuted=true;rec.stop()
+                    check(rec.recordingState!=AudioRecord.RECORDSTATE_RECORDING)
+                }else{
+                    check(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+                    rec.startRecording();check(rec.recordingState==AudioRecord.RECORDSTATE_RECORDING)
+                    captureMuted=false
+                }
+                captureLock.notifyAll();true
+            }catch(_:Exception){captureMuted=true;captureLock.notifyAll();false}
+        }
+    }
     private fun head()=track?.playbackHeadPosition?.toLong()?.and(0xffffffffL)?:0L
     private fun flush(){
         epoch++;queue.clear()
@@ -176,7 +215,7 @@ internal class Realtime621Audio(
     }
     @Synchronized override fun close(){
         if(!stopped.compareAndSet(false,true))return
-        runCatching{record?.stop()};reader?.interrupt();player?.interrupt()
+        synchronized(captureLock){captureMuted=true;captureEpoch++;runCatching{record?.stop()};captureLock.notifyAll()};reader?.interrupt();player?.interrupt()
         synchronized(lock){flush();runCatching{track?.stop()};runCatching{track?.release()};track=null}
         effects.forEach{runCatching{it.release()}};effects.clear()
         runCatching{record?.release()};record=null

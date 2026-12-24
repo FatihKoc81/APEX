@@ -684,6 +684,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     } else selectReadyProvider(providers, chosen)
     var ownerTaskMode by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskScreen by remember(sessionKey){mutableStateOf(false)}
+    var ownerAntigravityOpen by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskRows by remember(sessionKey){mutableStateOf(emptyList<OwnerTaskView>())}
     var ownerTaskNextCursor by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerTasksLoading by remember(sessionKey){mutableStateOf(false)}
@@ -836,6 +837,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
                         if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
+                        if(owner!=null)item("antigravity"){PlayDrawerIconRow(Icons.Default.Tune,"Google Antigravity"){closeDrawer();if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAntigravityOpen=true}}
                         if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){PlayOwnerWakeRow{closeDrawer();ownerWakeInfo=true}}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
@@ -1000,6 +1002,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
 
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
+    if(owner!=null&&ownerAntigravityOpen&&!temporary)OwnerAntigravityDialog(owner.api,owner.session,{ownerAntigravityOpen=false},{ownerAntigravityOpen=false;onSessionEnd(false)})
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Apex619ModelCard("Otomatik","APEX uygun modeli seçer",chosen=="auto",active!=null) {
@@ -1012,6 +1015,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     else { chooseModel = false; configure = true }
                 }
             }
+            if(owner!=null)TextButton(onClick={chooseModel=false;if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAntigravityOpen=true},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }
         }
     }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })

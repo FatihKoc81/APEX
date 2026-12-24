@@ -133,46 +133,64 @@ private suspend fun verifiedTurkish623(activity:ComponentActivity,session:OwnerT
     val scope=rememberCoroutineScope();var detail by remember{mutableStateOf("Sadece kayıtlı ses dinlenir.")}
     var heard by remember{mutableStateOf("")};var answer by remember{mutableStateOf("")}
     var job by remember{mutableStateOf<Job?>(null)};var capture by remember{mutableStateOf<VoiceCapture623?>(null)};var closed by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)}
+    var started by remember{mutableStateOf(false)};var muted by remember{mutableStateOf(false)}
+    var resumeWhenIdle by remember{mutableStateOf(false)};var phase by remember{mutableStateOf(Voice627Phase.READY)}
     var tts by remember{mutableStateOf<TextToSpeech?>(null)};var ttsReady by remember{mutableStateOf(false)}
     val latestClose by rememberUpdatedState(onClose);val latestReply by rememberUpdatedState(reply);val main=remember{Handler(Looper.getMainLooper())}
     val turns=remember{mutableListOf<Voice619Turn>()}
-    fun cancel(){closed=true;capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear();latestClose()}
+    fun cancel(){if(closed)return;closed=true;resumeWhenIdle=false;capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear();latestClose()}
+    fun paused(message:String){
+        started=true;muted=true;resumeWhenIdle=false;phase=Voice627Phase.PAUSED;detail=message
+        capture?.close();job?.cancel();runCatching{tts?.stop()};speaking=false
+    }
     fun start(){
-        if(closed||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
-        runCatching{tts?.stop()};speaking=false
-        val rec=VoiceCapture623(activity);capture=rec;detail="Kayıtlı ses dinleniyor…"
+        if(closed||muted||job!=null||!session.active()||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))return
+        started=true;runCatching{tts?.stop()};speaking=false
+        val rec=VoiceCapture623(activity);capture=rec;detail="Kayıtlı ses dinleniyor…";phase=Voice627Phase.LISTENING
         job=scope.launch{
             try{
                 val (text,error)=verifiedTurkish623(activity,session,rec)
-                if(closed)return@launch
-                if(text==null){detail=error?:"Tekrar konuş.";return@launch}
-                if(!session.active())return@launch;heard=text;detail="Yanıt hazırlanıyor…"
-                turns.add(Voice619Turn("user",text));while(turns.size>9)turns.removeAt(0)
-                answer=latestReply(turns.toList());if(closed)return@launch
+                if(closed||muted)return@launch
+                if(text==null){muted=true;phase=Voice627Phase.PAUSED;detail=error?:"Tekrar konuş.";return@launch}
+                if(!session.active())return@launch;heard=text;detail="Yanıt hazırlanıyor…";phase=Voice627Phase.THINKING
+                val current=(turns+Voice619Turn("user",text)).takeLast(9)
+                val result=latestReply(current)
+                if(closed||muted)return@launch
+                answer=result;turns.clear();turns.addAll(current)
                 if(answer.isNotBlank())turns.add(Voice619Turn("assistant",answer))
-                detail=if(ttsReady&&answer.isNotBlank())"APEX konuşuyor"else"Yanıt hazır; çevrimdışı Türkçe ses yoksa metni oku."
-                if(ttsReady&&answer.isNotBlank()){speaking=true;runCatching{tts?.speak(answer.take(2400),TextToSpeech.QUEUE_FLUSH,android.os.Bundle(),"owner_voice_623")}.onFailure{speaking=false}}
-            }catch(e:CancellationException){throw e}catch(_:Throwable){detail="Ücretsiz yanıt alınamadı."}
-            finally{rec.close();capture=null;job=null}
+                if(ttsReady&&answer.isNotBlank()){
+                    speaking=true;phase=Voice627Phase.SPEAKING;detail="APEX konuşuyor"
+                    val rc=runCatching{tts?.speak(answer.take(2400),TextToSpeech.QUEUE_FLUSH,android.os.Bundle(),"owner_voice_623")}.getOrNull()
+                    if(rc!=TextToSpeech.SUCCESS){speaking=false;muted=true;phase=Voice627Phase.PAUSED;detail="Yanıt hazır; metni okuyabilirsin."}
+                }else{muted=true;phase=Voice627Phase.PAUSED;detail="Yanıt hazır; çevrimdışı Türkçe ses yoksa metni oku."}
+            }catch(e:CancellationException){throw e}catch(_:Throwable){if(!closed&&!muted){muted=true;phase=Voice627Phase.PAUSED;detail="Ücretsiz yanıt alınamadı."}}
+            finally{rec.close();if(capture===rec){capture=null;job=null}}
         }
     }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else detail="Mikrofon izni verilmedi."}
-    fun ask(){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok&&!muted&&!closed)start()else if(!closed)paused("Mikrofon izni verilmedi.")}
+    fun ask(){if(closed||muted)return;started=true;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    fun toggle(){if(muted){muted=false;resumeWhenIdle=true;phase=Voice627Phase.CONNECTING;detail="Dinlemeye hazırlanıyor…"}else paused("Mikrofon kapalı")}
+    fun interrupt(){runCatching{tts?.stop()};speaking=false;resumeWhenIdle=true}
+    LaunchedEffect(resumeWhenIdle,job){if(resumeWhenIdle&&job==null&&!closed&&!muted){resumeWhenIdle=false;ask()}}
     LaunchedEffect(Unit){
         runCatching{tts=TextToSpeech(activity.applicationContext){status->main.post{
             if(closed){tts?.shutdown();return@post}
             if(status==TextToSpeech.SUCCESS){val voice=tts?.voices?.firstOrNull{it.locale.language=="tr"&&!it.isNetworkConnectionRequired}
                 if(voice!=null&&tts?.setVoice(voice)==TextToSpeech.SUCCESS){ttsReady=true;tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-                    override fun onStart(id:String?){};override fun onDone(id:String?){main.post{if(!closed){speaking=false;detail="Tekrar konuşabilirsin.";ask()}}}
-                    @Deprecated("Android callback") override fun onError(id:String?){main.post{speaking=false;detail="Ses okunamadı."}}
+                    override fun onStart(id:String?){};override fun onDone(id:String?){main.post{if(!closed&&!muted&&speaking){speaking=false;detail="Tekrar konuşabilirsin.";resumeWhenIdle=true}}}
+                    @Deprecated("Android callback") override fun onError(id:String?){main.post{if(!closed&&!muted){speaking=false;muted=true;phase=Voice627Phase.PAUSED;detail="Ses okunamadı."}}}
                 })}
             }
         }}}
         if(autoStart)ask()
     }
-    DisposableEffect(session.identityKey){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
-    AlertDialog(onDismissRequest={cancel()},title={Text("Ücretsiz, kayıtlı sesli iletişim")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text(detail);if(heard.isNotBlank())Text(heard);if(answer.isNotBlank())Text(answer)
-        Text("Çevrimdışı ses doğrulama ve Türkçe dikte kullanılır; doğrulanmış metin ücretsiz APEX yönlendiricisine gider. Başka sesler gönderilmez. Kısa/karışık cümlelerde tekrar gerekebilir.")
-    }},confirmButton={TextButton(enabled=job==null,onClick={ask()}){Text(if(speaking)"Yanıtı kes ve konuş"else"Konuş")}},dismissButton={TextButton(onClick={cancel()}){Text("Bitir")}})
+    DisposableEffect(session.identityKey){val observer=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP)cancel()};activity.lifecycle.addObserver(observer);onDispose{closed=true;resumeWhenIdle=false;activity.lifecycle.removeObserver(observer);capture?.close();job?.cancel();runCatching{tts?.stop()};runCatching{tts?.shutdown()};turns.clear()}}
+    androidx.compose.ui.window.Dialog(onDismissRequest={cancel()},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        Voice627Shell(mode="Android · Kayıtlı ses · Ücretsiz",phase=phase,status=detail,active=started,muted=muted,
+            onClose={cancel()},onStart={ask()},startLabel="Başlat",
+            onMute=if(started){{toggle()}}else null,onInterrupt=if(speaking&&!muted){{interrupt()}}else null,
+            heard=heard,answer=answer,
+            consentSummary="Yalnız kayıtlı ses çevrimdışı doğrulanır; doğrulanmış metin ücretsiz APEX'e gönderilir.",
+            disclosure="Çevrimdışı ses doğrulama ve Türkçe dikte kullanılır; doğrulanmış metin ücretsiz APEX yönlendiricisine gider. Başka sesler gönderilmez. Kısa/karışık cümlelerde tekrar gerekebilir. Mikrofonu kapatmak bu modu duraklatır; ücretli modele geçilmez.")
+    }
 }

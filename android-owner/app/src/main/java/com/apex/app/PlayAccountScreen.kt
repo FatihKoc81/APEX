@@ -121,7 +121,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     }
     suspend fun acceptOwner(value:OwnerTestSession,validatedConfig:JSONObject?=null,alreadyStored:Boolean=false) {
         val api=checkNotNull(ownerApi)
-        val data=validatedConfig?:api.configuration(value)
+        val data=validatedConfig?:api.initialConfiguration(value)
         data.getJSONArray("providers")
         check(value.active())
         if(!alreadyStored&&!withContext(Dispatchers.IO){OwnerSessionStore.save(activity,value)}){runCatching{api.logout(value)};throw IllegalStateException("Özel oturum kaydedilemedi.")}

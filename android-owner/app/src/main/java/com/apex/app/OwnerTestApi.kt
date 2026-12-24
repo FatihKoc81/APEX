@@ -69,14 +69,14 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         return JSONObject().put("deviceId",id).put("nonce",nonce).put("signature",signature)
     }
     suspend fun ensureFresh(session:OwnerTestSession,minMs:Long=360000){
-        if(session.active()&&session.expiresAt-System.currentTimeMillis()>minMs)return
+        if(session.active()&&(session.expiresAt-System.currentTimeMillis()>minMs||session.deviceId!=null&&session.expiresAt>=session.deviceExpiresAt-1200))return
         if(!session.renewable()){
             if(session.active())return
             throw OwnerHttpError(401,"owner_auth_required")
         }
         val ctx=context?:throw OwnerHttpError(401,"owner_auth_required")
         renewalMutex.withLock{
-            if(session.active()&&session.expiresAt-System.currentTimeMillis()>minMs)return@withLock
+            if(session.active()&&(session.expiresAt-System.currentTimeMillis()>minMs||session.deviceId!=null&&session.expiresAt>=session.deviceExpiresAt-1200))return@withLock
             val saved=withContext(Dispatchers.IO){OwnerSessionStore.load(ctx)}
                 ?:throw OwnerHttpError(401,"owner_auth_required")
             if(saved.identityKey!=session.identityKey||saved.deviceAlias!=session.deviceAlias)throw OwnerHttpError(401,"owner_auth_required")
@@ -175,8 +175,9 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         }catch(e:Exception){key?.let{OwnerDeviceProof.clear(it.alias)};throw e}
     }
     suspend fun configuration(session:OwnerTestSession)=call("GET","/owner-test/models",session)
-    suspend fun startupConfiguration(session:OwnerTestSession):JSONObject=withContext(Dispatchers.IO){
-        ensureFresh(session,60000);check(session.active())
+    suspend fun startupConfiguration(session:OwnerTestSession):JSONObject {ensureFresh(session,60000);return initialConfiguration(session)}
+    suspend fun initialConfiguration(session:OwnerTestSession):JSONObject=withContext(Dispatchers.IO){
+        check(session.active())
         val url=checkNotNull(origin.resolve("/owner-test/models"))
         check(url.host==origin.host&&url.scheme=="https"&&url.port==origin.port)
         val req=Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()

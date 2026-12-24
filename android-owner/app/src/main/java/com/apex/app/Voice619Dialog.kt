@@ -121,7 +121,22 @@ private class Voice619Controller(private val activity:ComponentActivity,private 
  LaunchedEffect(autoStart){if(autoStart&&activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))controller.begin()}
  fun close(){controller.stop();onClose()}
  DisposableEffect(controller,activity){val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_PAUSE||event==Lifecycle.Event.ON_STOP)controller.pause("Uygulamaya dön ve devam et.")};activity.lifecycle.addObserver(observer);onDispose{activity.lifecycle.removeObserver(observer);controller.stop()}}
- val phase=controller.phase;val animated=rememberInfiniteTransition(label="voice619").animateFloat(0f,6.283f,infiniteRepeatable(tween(950),RepeatMode.Restart),label="wave").value
+ val phase=controller.phase
+ // The new full screen is scoped to owner Test. Member/reviewer retains its existing voice UI.
+ if(showFreeLabel){
+  val stage=when(phase){Voice619Phase.IDLE->Voice627Phase.READY;Voice619Phase.PREPARING->Voice627Phase.CONNECTING;Voice619Phase.LISTENING->Voice627Phase.LISTENING;Voice619Phase.TRANSCRIBING,Voice619Phase.THINKING->Voice627Phase.THINKING;Voice619Phase.SPEAKING->Voice627Phase.SPEAKING;Voice619Phase.PAUSED->Voice627Phase.PAUSED}
+  Dialog(onDismissRequest={close()},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+   Voice627Shell(mode="Android · Ücretsiz",phase=stage,status=controller.detail,active=phase!=Voice619Phase.IDLE,muted=phase==Voice619Phase.PAUSED,
+     onClose={close()},onStart={start()},startLabel="Başlat",
+     onMute=if(phase!=Voice619Phase.IDLE){{if(phase==Voice619Phase.PAUSED)start()else controller.pause("Mikrofon kapalı")}}else null,
+     onInterrupt=if(phase in setOf(Voice619Phase.THINKING,Voice619Phase.SPEAKING)){{controller.interrupt()}}else null,
+     heard=controller.heard,answer=controller.answer,level=controller.level,
+     consentSummary="Android ses tanıma ve Türkçe seslendirme kullanılır. Çözümlenen metin yalnız ücretsiz modele gönderilir; cihazın ses hizmeti ağ bağlantısı kullanabilir.",
+     disclosure="Mikrofon yalnız bu oturumda dinler. Android ses tanıma ve Türkçe seslendirme motoru kullanılır; cihazın ses hizmeti ağ bağlantısı kullanabilir. Çözümlenen metin hazır ücretsiz modele gönderilir. Sağlayıcının veri politikaları geçerlidir. Bu, Gemini Live bağlantısı değildir. Mikrofonu kapatmak bu modu duraklatır; ücretli modele geçilmez.")
+  }
+  return
+ }
+ val animated=rememberInfiniteTransition(label="voice619").animateFloat(0f,6.283f,infiniteRepeatable(tween(950),RepeatMode.Restart),label="wave").value
  val amplitude=when(phase){Voice619Phase.LISTENING->(.22f+controller.level*.78f).coerceIn(.22f,1f);Voice619Phase.SPEAKING->.85f;Voice619Phase.THINKING->.35f;else->.12f}
  Dialog(onDismissRequest={close()},properties=DialogProperties(usePlatformDefaultWidth=false)){Column(Modifier.fillMaxSize().background(Color(0xFF101114)).statusBarsPadding().navigationBarsPadding().padding(horizontal=24.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Spacer(Modifier.width(48.dp));Text(if(showFreeLabel)"Ücretsiz Android sesli iletişim"else "Sesli iletişim",color=Color.White,fontSize=21.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.Center);IconButton(onClick={close()}){Icon(Icons.Default.Close,"Sesli oturumu kapat",tint=Color.White)}}

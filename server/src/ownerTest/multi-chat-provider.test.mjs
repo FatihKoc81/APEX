@@ -6,7 +6,7 @@ const success=(model,text='Merhaba, seni duyuyorum.')=>({model,choices:[{message
 function fixture({catalog=[row(muse),row(router),row(actual)],answer=model=>model===muse?{status:404}:{status:200,data:success(actual)}}={}){
  const calls=[],logs=[];const adapter=createOwnerMultiAdapter({providerConfigs,diagnostic:v=>logs.push(v),fetchImpl:async(url,init)=>{
   if(init.method==='GET'){calls.push({kind:'catalog',url,auth:!!init.headers.Authorization});return new Response(JSON.stringify({data:catalog}),{status:200,headers:{'content-type':'application/json'}});}
-  const body=JSON.parse(init.body);calls.push({kind:'chat',url,model:body.model,provider:body.provider,tools:body.tools,plugins:body.plugins,models:body.models});const result=answer(body.model);return new Response(JSON.stringify(result.data??{error:{code:result.status}}),{status:result.status,headers:{'content-type':'application/json'}});
+  const body=JSON.parse(init.body);calls.push({kind:'chat',url,model:body.model,provider:body.provider,tools:body.tools,plugins:body.plugins,models:body.models,messages:body.messages});const result=answer(body.model,body);return new Response(JSON.stringify(result.data??{error:{code:result.status}}),{status:result.status,headers:{'content-type':'application/json'}});
  }});let rows={},q=Promise.resolve();const db={get:async p=>rows[p]??null,transaction:fn=>{const next=q.then(()=>fn({get:async p=>rows[p]??null,set:(p,v)=>{rows[p]=JSON.parse(JSON.stringify(v));}}));q=next.catch(()=>{});return next;}};
  const storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,25),ownerSub:'owner-chat-fixture'}),engine=createOwnerMultiEngine({storage,adapter});return {engine,calls,logs};
 }
@@ -29,3 +29,44 @@ test('explicit model must match its exact zero-price catalog identity; freeOnly 
  const forbiddenPaid=await ingress(f,'explicit_identity_03',{provider:'openai',freeOnly:true,approvePaid:true});assert.equal(forbiddenPaid.status,409);assert.equal(forbiddenPaid.body.error,'free_provider_unavailable');assert.ok(f.calls.filter(x=>x.kind==='chat').every(x=>x.model===muse));
  }finally{f.engine.close();}});
 test('configured Muse may return only canonical alias paired to its own verified catalog entry',async()=>{const canonical='meta/muse-ember-1.1-20261208:free';const f=fixture({catalog:[{...row(muse),canonical_slug:canonical},row(router),row(actual)],answer:()=>({status:200,data:success(canonical)})});try{const r=await ingress(f,'explicit_alias_01',{provider:'muse_ember'});assert.equal(r.status,200);assert.equal(r.body.provider,'muse_ember');assert.equal(r.body.model,canonical);assert.equal(f.calls.filter(x=>x.kind==='chat').length,1);}finally{f.engine.close();}});
+
+
+test('real free HTTP chat request sends system and actual conversation roles, never the old JSON task envelope',async()=>{
+ const f=fixture({answer:model=>({status:200,data:success(model,'Ankara, Türkiye’nin başkentidir.')})});try{
+  const history=[{role:'user',content:'Selamünaleyküm'},{role:'assistant',content:'Aleyküm selam.'},{role:'user',content:'Naber'},{role:'assistant',content:'İyiyim, sen nasılsın?'}];
+  const r=await ingress(f,'actual_chat_roles',{text:'Türkiye’nin başkenti neresi?',history});
+  assert.equal(r.body.text,'Ankara, Türkiye’nin başkentidir.');assert.equal(r.body.provider,'muse_ember');
+  const call=f.calls.find(x=>x.kind==='chat');assert.ok(call);assert.equal(call.messages[0].role,'system');
+  assert.match(call.messages[0].content,/doğal, akıcı, doğru Türkçe/u);assert.match(call.messages[0].content,/Naber\?" bir isim değil/u);
+  assert.doesNotMatch(call.messages[0].content,/Sen APEX ekibinin chat ajanısın/u);
+  assert.deepEqual(call.messages.slice(1),[...history,{role:'user',content:'Türkiye’nin başkenti neresi?'}]);assert.equal(call.tools,undefined);
+  assert.equal((await f.engine.settings()).dailySpentUsd,0);
+ }finally{f.engine.close();}
+});
+const broken='Selam Naber! Ben APEX ekibi için burada. Ne sorakınız ya da işi yapmanızı bekliyorum.';
+test('observed malformed Turkish answer is rejected before display; one verified-free fallback only',async()=>{
+ const f=fixture({answer:model=>({status:200,data:model===muse?success(muse,broken):success(actual,'İyiyim, teşekkür ederim. Seni duyuyorum.')})});try{
+  const r=await ingress(f,'turkish_quality_free');assert.equal(r.status,200);assert.equal(r.body.text,'İyiyim, teşekkür ederim. Seni duyuyorum.');assert.equal(r.body.provider,'openrouter_free');
+  assert.deepEqual(f.calls.filter(x=>x.kind==='chat').map(x=>x.model),[muse,router]);
+  assert.deepEqual(f.logs,[{provider:'muse_ember',route:'configured',code:'provider_response_quality',status:200}]);assert.ok(!JSON.stringify(f.logs).includes('sorakınız'));
+  for(const c of f.calls.filter(x=>x.kind==='chat'))assert.deepEqual(c.provider.max_price,{prompt:0,completion:0,request:0,image:0});
+  assert.equal((await f.engine.settings()).dailySpentUsd,0);
+ }finally{f.engine.close();}
+});
+test('repeated malformed reply never leaks to UI, explicit model does not substitute, no additional paid call',async()=>{
+ const f=fixture({answer:model=>({status:200,data:success(model===router?actual:muse,broken)})});try{
+  const automatic=await ingress(f,'quality_both_bad');assert.deepEqual(automatic,{status:200,body:{kind:'chat',provider:'apex_local',text:'Yanıtı düzgün oluşturamadım. Tekrar dener misin?'}});
+  assert.deepEqual(f.calls.filter(x=>x.kind==='chat').map(x=>x.model),[muse,router]);
+  const explicit=await ingress(f,'quality_explicit_bad',{text:'Naber',provider:'muse_ember'});assert.equal(explicit.body.text,automatic.body.text);assert.deepEqual(f.calls.filter(x=>x.kind==='chat').map(x=>x.model),[muse,router,muse]);
+  assert.equal((await f.engine.settings()).dailySpentUsd,0);
+ }finally{f.engine.close();}
+});
+test('correct discussion of a quoted misspelling is not hidden; secret checks keep rejecting credential-like input',async()=>{
+ const good='“Sorakınız” yazımı hatalıdır. Doğru kullanım “soracaksınız” olabilir.';
+ const f=fixture({answer:model=>({status:200,data:success(model,good)})});try{
+  const r=await ingress(f,'quoted_spelling',{text:'“Sorakınız” mı, doğru yazılışı nedir?'});assert.equal(r.body.text,good);
+  const before=f.calls.filter(x=>x.kind==='chat').length;
+  const denied=await ingress(f,'blocked_credentials',{text:'Bu anahtarın anlamı nedir? sk-'+ 'x'.repeat(24)});assert.equal(denied.status,400);assert.equal(denied.body.error,'input_too_large_or_secret');
+  assert.equal(f.calls.filter(x=>x.kind==='chat').length,before);
+ }finally{f.engine.close();}
+});

@@ -1,0 +1,14 @@
+name: Canlı uç kontrolü (girişsiz, yalnız durum kodu)
+on:
+  push:
+    branches: [claude/project-thread-ua6f41]
+    paths: ['.github/workflows/canli-uc-kontrol.yml']
+permissions: {}
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          for p in /health /auth/status /owner-test/antigravity/status /owner-test/antigravity/jobs /owner-test/models /owner-test/tasks /owner-test/realtime/status /owner-test/yok /skills /connectors /providers; do
+            echo "UC $p $(curl -s -m 30 -o b -w '%{http_code}' https://apex-oknl.onrender.com$p) $(head -c 90 b | tr '\n' ' ')"; done

@@ -22,6 +22,7 @@ internal fun ownerRestoreStatus(value:OwnerTestSession?,now:Long=System.currentT
 }
 internal fun ownerRestoreRejected(error:Throwable):Boolean =
     error is OwnerHttpError && error.status in setOf(401,403)
+internal fun ownerWorkspaceAuthRejected(error:OwnerHttpError)=error.code=="owner_auth_required"
 internal object OwnerSessionStore {
     private const val alias="apex.owner.test.session.v1"
     private const val prefs="apex_owner_test_session"

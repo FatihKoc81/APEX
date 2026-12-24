@@ -699,7 +699,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: PlayHttpError) { if (e.status == 401) onSessionEnd(false) else notice = if (e.status == 429) "Kullanım sınırına ulaştın. Biraz sonra tekrar dene." else error }
-            catch(e:OwnerHttpError){if(owner!=null&&(e.status==401||e.code=="owner_auth_required"))onSessionEnd(false)else notice=ownerMultiFailureText(e)}
+            catch(e:OwnerHttpError){if(owner!=null&&ownerWorkspaceAuthRejected(e))onSessionEnd(false)else notice=ownerMultiFailureText(e)}
             catch (e: Exception) { notice = if(owner!=null)ownerFailureText(e)else error }
             finally { busy = false }
         }
@@ -749,7 +749,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 if(!sessionActive())break
                 val rows=page.tasks;ownerTaskRows=rows;ownerTaskNextCursor=page.nextCursor;ownerTaskError=null
                 withContext(Dispatchers.IO){OwnerTaskNotifications.observe(activity,rows,o.session)}
-            }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(e.status==401||e.code=="owner_auth_required"){onSessionEnd(false);break}else ownerTaskError=ownerMultiFailureText(e)}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
+            }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(ownerWorkspaceAuthRejected(e)){onSessionEnd(false);break}else ownerTaskError=ownerMultiFailureText(e)}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
             finally{ownerTasksLoading=false}
             kotlinx.coroutines.delay(if(ownerTaskScreen)5000 else 12000)
         }

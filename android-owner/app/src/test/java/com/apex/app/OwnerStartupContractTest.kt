@@ -19,5 +19,7 @@ class OwnerStartupContractTest{
         assertFalse(ownerRestoreRejected(OwnerHttpError(503,"gateway_waking")))
         assertFalse(ownerRestoreRejected(IOException("offline")))
         assertFalse(ownerRestoreRejected(java.net.SocketTimeoutException("timeout")))
+        assertTrue(ownerWorkspaceAuthRejected(OwnerHttpError(401,"owner_auth_required")))
+        assertFalse(ownerWorkspaceAuthRejected(OwnerHttpError(401,"provider_auth")))
     }
 }

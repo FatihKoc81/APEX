@@ -92,8 +92,13 @@ test('Turkish colloquial greetings route to conversation without swallowing atta
 });
 test('shared real ingress handles Naber text, mic and native realtime without task or paid calls',async()=>{
  const f=fixture();try{
- for(const [i,source] of ['text','microphone','realtime'].entries()){const r=await f.engine.ingress({source,text:i===0?'Naber':i===1?"n’aber":'Selam',provider:'auto',requestId:'greeting_'+i,...(source==='realtime'?{classifyOnly:true}:{})});assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.kind,'chat');assert.equal(r.body.provider,'openai');}
- assert.deepEqual(f.calls,[['openai','chat'],['openai','chat']]);assert.equal((await f.engine.list()).tasks.length,0);
+ const salutation=await f.engine.ingress({text:'selamünaleyküm',source:'text',provider:'auto',requestId:'greeting_first'});
+ assert.deepEqual(salutation,{status:200,body:{kind:'chat',provider:'apex_local',text:'Aleyküm selam.'}});
+ const history=[{role:'user',content:'selamünaleyküm'},{role:'assistant',content:salutation.body.text}];
+ for(const [i,source] of ['text','microphone','realtime'].entries()){const r=await f.engine.ingress({source,text:i===0?'Naber':i===1?"n’aber":'Selam',provider:'auto',requestId:'greeting_'+i,history,...(source==='realtime'?{classifyOnly:true}:{})});assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.kind,'chat');assert.equal(r.body.provider,source==='realtime'?'openai':'apex_local');if(source!=='realtime')assert.equal(r.body.text,'İyiyim, sen nasılsın?');else assert.equal(r.body.text,'');}
+ const follow=await f.engine.ingress({text:'İyiyim, sen?',source:'text',provider:'auto',requestId:'greeting_follow',history:[...history,{role:'user',content:'Naber'},{role:'assistant',content:'İyiyim, sen nasılsın?'}]});assert.equal(follow.body.text,'Ben de iyiyim, teşekkür ederim.');
+ assert.deepEqual(f.calls,[]);assert.equal((await f.engine.list()).tasks.length,0);assert.equal((await f.engine.settings()).dailySpentUsd,0);
+ const explicit=await f.engine.ingress({text:'Naber',source:'text',provider:'muse_ember',requestId:'greeting_explicit_real'});assert.equal(explicit.body.provider,'muse_ember');assert.deepEqual(f.calls,[['muse_ember','chat']]);
  const command=await f.engine.ingress({text:'Naber, APEX kodunu düzelt',source:'text',provider:'auto',requestId:'greet_cmd_01'});assert.equal(command.body.kind,'command');assert.equal(command.status,202);
  const clarification=await f.engine.ingress({text:'Yap',source:'microphone',requestId:'greet_clarify'});assert.equal(clarification.body.kind,'clarify');
  }finally{f.engine.close();}
@@ -102,7 +107,7 @@ test('auto chat uses only verified free fallback on missing consent, quota failu
  const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,21),ownerSub:'greeting-fallback'}),calls=[];
  let failOpenAI=false,available=true;
  const adapter={repo:()=>undefined,configured:p=>p==='openai'?available:p==='muse_ember',estimate:p=>p==='openai'?5000:p==='muse_ember'?0:null,call:async(p,c)=>{calls.push(p);if(p==='openai'&&failOpenAI)throw {code:'provider_rate_limit',cost:3000};return {text:p==='openai'?'GPT':'Muse',cost:p==='openai'?3000:0};}};
- const engine=createOwnerMultiEngine({storage,adapter});const chat=(requestId,extra={})=>engine.ingress({text:'Naber',source:'text',provider:'auto',requestId,...extra});
+ const engine=createOwnerMultiEngine({storage,adapter});const chat=(requestId,extra={})=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider:'auto',requestId,...extra});
  try{
  const unapproved=await chat('greeting_free_1');assert.equal(unapproved.body.provider,'muse_ember');assert.equal(unapproved.body.fallback,true);assert.deepEqual(calls,['muse_ember']);
  const explicit=await chat('greeting_explicit',{provider:'openai'});assert.equal(explicit.body.kind,'approval');assert.equal(calls.length,1);
@@ -118,5 +123,5 @@ test('auto chat uses only verified free fallback on missing consent, quota failu
 test('freeOnly voice never spends even with paid consent or misconfigured provider quote',async()=>{
  const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,22),ownerSub:'strict-free-fixture'}),calls=[];
  const adapter={repo:()=>undefined,configured:()=>true,estimate:()=>1000,call:async p=>{calls.push(p);return {text:'unexpected',cost:1000}}};
- const engine=createOwnerMultiEngine({storage,adapter});try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});const r=await engine.ingress({text:'Naber',source:'realtime',provider:'auto',freeOnly:true,approvePaid:true,requestId:'free_voice_guard'});assert.equal(r.status,409);assert.equal(r.body.error,'free_provider_unavailable');assert.deepEqual(calls,[]);assert.equal((await engine.settings()).dailySpentUsd,0);}finally{engine.close();}
+ const engine=createOwnerMultiEngine({storage,adapter});try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});const r=await engine.ingress({text:'Fotosentez nedir?',source:'realtime',provider:'auto',freeOnly:true,approvePaid:true,requestId:'free_voice_guard'});assert.equal(r.status,409);assert.equal(r.body.error,'free_provider_unavailable');assert.deepEqual(calls,[]);assert.equal((await engine.settings()).dailySpentUsd,0);}finally{engine.close();}
 });

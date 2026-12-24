@@ -25,6 +25,10 @@ class WakeOrderTest {
         for (t in listOf("Ekranın neresinden ne yapıyorduk?", "Şurasına nasıl basıyorduk?", "Nereye basayım", "O düğme hangisi")) assertTrue(t, asksAboutScreen(t))
         for (t in listOf("Bugün hava nasıl?", "Bana bir fıkra anlat")) assertFalse(t, asksAboutScreen(t))
     }
+    @Test fun aGuessedCekWinsOnlyOverAnotherShortWord() {
+        assertEquals("çek", bestHeard(listOf("tek", "çek", "pek"))); assertEquals("tek", bestHeard(listOf("tek", "pek"))); assertNull(bestHeard(listOf("")))
+        assertEquals("bugün hava nasıl", bestHeard(listOf("bugün hava nasıl", "çek")))
+    }
     @Test fun oneShortWordIsKeptOnlyWhenAsked() {
         fun frame(loud: Boolean) = ByteArray(640).also { b -> if (loud) for (i in 0 until 320) { val v = if (i % 2 == 0) 5000 else -5000; b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
         fun run(c: UtteranceCollector623): ByteArray? {

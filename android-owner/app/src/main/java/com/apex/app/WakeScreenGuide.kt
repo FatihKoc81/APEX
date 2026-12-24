@@ -326,7 +326,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
                 override fun onEndOfSpeech() {}
                 override fun onError(code: Int) { error = code; done.countDown() }
                 override fun onResults(results: Bundle?) {
-                    text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    text = bestHeard(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty())
                     done.countDown()
                 }
                 override fun onPartialResults(results: Bundle?) {

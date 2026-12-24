@@ -93,6 +93,7 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
                 accept(api.agJobs(session)); wait = 5000L
                 if (error == RETRYING) error = null
                 for (job in jobs.filter { it.polled }) upsert(api.agDetail(session, job.id))
+                withContext(Dispatchers.IO) { OwnerTaskNotifications.postAntigravity(context, jobs, OwnerAgWatch.visible) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (open) error = ownerAgFailure(e)
                 delay(wait); wait = minOf(wait * 2, 60000L); continue

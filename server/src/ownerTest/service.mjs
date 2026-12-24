@@ -28,7 +28,7 @@ export function createOwnerTestService({store,clientId,ownerSub,ownerEmail,verif
       return yes({...(typeof scoped==='string'?{token:scoped}:scoped),expiresIn:1800,capabilities:['models','text','bounded_tasks']});
    }
    if(method==='POST'&&path==='/owner-test/device/challenge'){const nonce=await store.deviceChallenge(body.deviceId);return nonce?yes({nonce}):no(401,'owner_auth_required');}
-   if(method==='POST'&&path==='/owner-test/device/renew'){const v=await store.renewDevice(body.deviceId,body.nonce,body.signature);return v?.busy?no(429,'owner_renewal_limit'):v?yes(v):no(401,'owner_auth_required');}
+   if(method==='POST'&&path==='/owner-test/device/renew'){const v=await store.renewDevice(body.deviceId,body.nonce,body.signature);return v?.busy?no(429,'owner_renewal_limit'):v?.retry?no(409,'owner_renewal_retry'):v?yes(v):no(401,'owner_auth_required');}
    if(method==='POST'&&path==='/owner-test/device/logout'){const f=await store.revokeDevice(body.deviceId,body.nonce,body.signature);if(!f)return no(401,'owner_auth_required');if(revokeDeviceReceipts)await revokeDeviceReceipts(f);return yes({ok:true});}
    if(typeof token!=='string'||!tokenPattern.test(token)||!await store.auth(token))return no(401,'owner_auth_required');
    if(method==='POST'&&path==='/owner-test/logout'){await store.logout(token);return yes({ok:true});}

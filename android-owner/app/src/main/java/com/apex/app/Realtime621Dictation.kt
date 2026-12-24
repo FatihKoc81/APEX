@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 
 /** Final text can be submitted once, never automatically after denial/empty/error/cancel. */
 internal class Dictation621Turn {
@@ -50,17 +51,23 @@ internal class Dictation621Turn {
     var preview by remember{mutableStateOf("")}
     var recognizer by remember{mutableStateOf<SpeechRecognizer?>(null)}
     var started by remember{mutableStateOf(false)}
-    val turn=remember{Dictation621Turn()};val closeLatest by rememberUpdatedState(onClose);val submitLatest by rememberUpdatedState(onSubmit)
-    fun clean(){val r=recognizer;recognizer=null;started=false;runCatching{r?.cancel()};runCatching{r?.destroy()}}
-    fun cancel(){turn.cancel();clean();closeLatest()}
-    fun fail(message:String){turn.cancel();clean();detail=message;preview=""}
+    var processing by remember{mutableStateOf(false)}
+    var failed by remember{mutableStateOf(false)}
+    var closed by remember{mutableStateOf(false)}
+    var level by remember{mutableStateOf(0f)}
+    var turn by remember{mutableStateOf(Dictation621Turn())};val closeLatest by rememberUpdatedState(onClose);val submitLatest by rememberUpdatedState(onSubmit)
+    fun clean(){val r=recognizer;recognizer=null;started=false;processing=false;level=0f;runCatching{r?.cancel()};runCatching{r?.destroy()}}
+    fun cancel(){if(closed)return;closed=true;turn.cancel();clean();closeLatest()}
+    fun fail(message:String){if(closed)return;turn.cancel();clean();detail=message;preview="";failed=true}
     fun finalResult(text:String){
-        if(!started)return
+        if(!started||closed)return
         val final=turn.finish(text);clean()
-        if(final!=null){closeLatest();submitLatest(final)}else{detail="Konuşma algılanmadı; mesaj gönderilmedi.";preview=""}
+        if(final!=null){closed=true;closeLatest();submitLatest(final)}else{detail="Konuşma algılanmadı; mesaj gönderilmedi.";preview="";failed=true}
     }
+    fun finish(){if(!closed&&started&&!processing){processing=true;level=0f;detail="Sözlerin çözümleniyor…";runCatching{recognizer?.stopListening()}.onFailure{fail("Ses tanıma tamamlanamadı.")}}}
     fun start(){
-        if(started)return
+        if(started||closed)return
+        turn=Dictation621Turn();failed=false;preview="";detail="Mikrofon hazırlanıyor…"
         if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){fail("Mikrofon izni gerekli.");return}
         if(!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){fail("Uygulamaya dönüp yeniden dene.");return}
         try{
@@ -69,18 +76,18 @@ internal class Dictation621Turn {
             val r=if(local&&Build.VERSION.SDK_INT>=31)SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)else SpeechRecognizer.createSpeechRecognizer(activity)
             recognizer=r;started=true
             r.setRecognitionListener(object:RecognitionListener{
-                override fun onReadyForSpeech(params:Bundle?){if(started)detail="Dinliyorum…"}
-                override fun onBeginningOfSpeech(){if(started){turn.beginSpeech();detail="Dinliyorum…"}}
-                override fun onRmsChanged(rmsdB:Float){if(started&&turn.rms(rmsdB,SystemClock.elapsedRealtime())){detail="Gönderiliyor…";runCatching{r.stopListening()}.onFailure{fail("Ses tanıma tamamlanamadı.")}}}
+                override fun onReadyForSpeech(params:Bundle?){if(started&&recognizer===r)detail="Dinliyorum…"}
+                override fun onBeginningOfSpeech(){if(started&&recognizer===r){turn.beginSpeech();detail="Dinliyorum…"}}
+                override fun onRmsChanged(rmsdB:Float){if(started&&recognizer===r&&!processing){level=if(rmsdB.isFinite())((rmsdB+1f)/12f).coerceIn(0f,1f)else 0f;if(turn.rms(rmsdB,SystemClock.elapsedRealtime()))finish()}}
                 override fun onBufferReceived(buffer:ByteArray?){}
-                override fun onEndOfSpeech(){if(started)detail="Sözlerin çözümleniyor…"}
-                override fun onError(error:Int){if(started)fail("Ses tanıma tamamlanamadı; mesaj gönderilmedi.")}
+                override fun onEndOfSpeech(){if(started&&recognizer===r){processing=true;level=0f;detail="Sözlerin çözümleniyor…"}}
+                override fun onError(error:Int){if(started&&recognizer===r)fail("Ses tanıma tamamlanamadı; mesaj gönderilmedi.")}
                 override fun onResults(results:Bundle?){
-                    if(!started)return
+                    if(!started||recognizer!==r)return
                     val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     finalResult(text)
                 }
-                override fun onPartialResults(partialResults:Bundle?){if(started){val text=partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(text.isNotBlank()){turn.partial(text);preview=text.take(4000)}}}
+                override fun onPartialResults(partialResults:Bundle?){if(started&&recognizer===r){val text=partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(text.isNotBlank()){turn.partial(text);preview=text.take(4000)}}}
                 override fun onEvent(eventType:Int,params:Bundle?){}
             })
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
@@ -94,8 +101,11 @@ internal class Dictation621Turn {
             })
         }catch(_:Exception){fail("Android ses tanıma başlatılamadı.")}
     }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)start()else fail("Mikrofon izni verilmedi.")}
-    LaunchedEffect(Unit){if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
-    DisposableEffect(activity){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP&&started)cancel()};activity.lifecycle.addObserver(o);onDispose{activity.lifecycle.removeObserver(o);turn.cancel();clean()}}
-    AlertDialog(onDismissRequest={cancel()},title={Text("Dikte et")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){Text(detail);if(preview.isNotBlank())Text(preview);Text("Yaklaşık bir saniye sustuğunda tanıma sonlanır. Sonuç boşsa veya iptal edersen mesaj gönderilmez.",style=MaterialTheme.typography.bodySmall)}},confirmButton={TextButton(onClick={cancel()}){Text("Vazgeç")}})
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(!closed){if(ok)start()else fail("Mikrofon izni verilmedi.")}}
+    fun ask(){if(closed)return;failed=false;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)}
+    LaunchedEffect(Unit){ask()}
+    LaunchedEffect(started){if(started){delay(30000);if(started)fail("Ses tanıma zaman aşımına uğradı; mesaj gönderilmedi.")}}
+    LaunchedEffect(processing){if(processing){delay(10000);if(processing)fail("Ses çözümlenemedi; mesaj gönderilmedi.")}}
+    DisposableEffect(activity){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_STOP&&started)cancel()};activity.lifecycle.addObserver(o);onDispose{closed=true;activity.lifecycle.removeObserver(o);turn.cancel();clean()}}
+    Dictation627Panel(detail,preview,level,started&&!processing,processing,failed,false,{cancel()},{finish()},{ask()})
 }

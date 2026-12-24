@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1b034dfd8ccf269c665b0394df6b793065d9388a
+          ref: c28ef4018efe6c71c78492b69a80abc581f3784f
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1b034dfd8ccf269c665b0394df6b793065d9388a
+          test "$(git rev-parse HEAD)" = c28ef4018efe6c71c78492b69a80abc581f3784f
           python3 - <<'PYTHON'
           import os, re
           from pathlib import Path
@@ -71,13 +71,15 @@ jobs:
           "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='623'" "$RUNNER_TEMP/badging.txt"
           grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/badging.txt"
+          unzip -l "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" | grep -F "lib/arm64-v8a/libsherpa-onnx-jni.so"
+          unzip -l "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" | grep -F "lib/armeabi-v7a/libsherpa-onnx-jni.so"
           size=$(stat -c %s "$RUNNER_TEMP/APEX-Test-623-unsigned.apk"); echo "CONFIGURED_OWNER_APK_BYTES=$size"; test "$size" -le 180000000
           sha256sum "$RUNNER_TEMP/APEX-Test-623-unsigned.apk" > "$RUNNER_TEMP/APEX-Test-623-unsigned.sha256"
       - name: Record pinned source (no branch writes)
         id: commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1b034dfd8ccf269c665b0394df6b793065d9388a
+          test "$(git rev-parse HEAD)" = c28ef4018efe6c71c78492b69a80abc581f3784f
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -95,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1b034dfd8ccf269c665b0394df6b793065d9388a
+          ref: c28ef4018efe6c71c78492b69a80abc581f3784f
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -188,11 +190,11 @@ jobs:
         run: |
           set -euo pipefail
           p="$RUNNER_TEMP/speaker623"
-          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar -o "$p/sherpa.aar"
           curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
           curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
           curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
-          printf '%s  %s\n' 1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
           echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
           echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
           echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"

@@ -92,7 +92,7 @@ internal object OwnerTaskNotifications{
         if(!manager.areNotificationsEnabled())return
         if(Build.VERSION.SDK_INT>=26)manager.createNotificationChannel(NotificationChannel(CHANNEL,"Görev sonuçları",NotificationManager.IMPORTANCE_DEFAULT))
         val job=fresh.first();val name=if(job.repo!=null)ownerAgName(job) else "Antigravity işin"
-        val body=name+if(job.look==OwnerAgLook.DONE)" bitti. Sonuca bakmak için dokun." else " tamamlanamadı. Nedenini görmek için dokun."
+        val body=name+if(job.look==OwnerAgLook.DONE)(if(OwnerAgFiles.entries.value[job.id]?.kind==OwnerAgFiles.Kind.SAVED)" bitti, dosyası İndirilenler'de. Sonuca bakmak için dokun." else " bitti. Sonuca bakmak için dokun.") else if(job.look==OwnerAgLook.HALF)" yarım kaldı. Ayrıntı için dokun." else " olmadı. Nedenini görmek için dokun."
         val intent=Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(OwnerAgWatch.EXTRA_JOB,job.id)
         val pending=PendingIntent.getActivity(context,4102,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(context,CHANNEL)else Notification.Builder(context)

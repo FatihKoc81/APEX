@@ -145,7 +145,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         ensureFresh(session);check(session.active())
         val url=checkNotNull(origin.resolve(ownerAgJobPath(id)+"/file"));require(url.host==origin.host&&url.isHttps&&url.port==origin.port)
         val dir=java.io.File(context.filesDir,"apex-files/antigravity").apply{mkdirs()}
-        require(name.matches(Regex("[\\p{L}\\p{N}-]{1,60}\\.zip")))
+        require(name.matches(Regex("[\\p{L}\\p{N}-]{1,80}\\.zip")))
         val temp=java.io.File.createTempFile("download-",".partial",dir)
         try{
             http.newCall(Request.Builder().url(url).header("Authorization","Bearer "+session.token).get().build()).execute().use{response->

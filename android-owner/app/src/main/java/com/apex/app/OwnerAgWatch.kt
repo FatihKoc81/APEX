@@ -6,7 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.TimeUnit
 
-/** Tells the owner that an Antigravity job ended while APEX was not on the screen. Never asks for a permission. */
+/** Saves the file of a job that ended while APEX was away and announces it. Never asks for a permission. */
 internal object OwnerAgWatch {
     private const val WORK = "apex_antigravity_watch"
     const val EXTRA_JOB = "apex_antigravity_job"
@@ -15,7 +15,7 @@ internal object OwnerAgWatch {
     @Volatile var visible = false
     fun request(id: String?) { if (id != null && runCatching { ownerAgJobPath(id) }.isSuccess) requested.value = id }
     fun expect(context: Context) {
-        if (!OwnerTaskNotifications.allowQuietly(context)) return
+        OwnerTaskNotifications.allowQuietly(context)
         enqueue(context, ExistingWorkPolicy.REPLACE)
     }
     internal fun enqueue(context: Context, policy: ExistingWorkPolicy) {
@@ -28,15 +28,15 @@ internal object OwnerAgWatch {
 
 internal class OwnerAgWatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (!OwnerTaskNotifications.enabled(applicationContext)) return Result.success()
         val session = OwnerSessionStore.load(applicationContext) ?: return Result.success()
         val api = OwnerTestApi.create(applicationContext.packageName, OwnerTestBuild.ORIGIN, OwnerTestBuild.HOST, applicationContext) ?: return Result.success()
         val jobs = try { api.agJobs(session) } catch (e: CancellationException) { throw e }
             catch (e: OwnerHttpError) { if (e.status in setOf(401, 403, 404)) return Result.success() else null } catch (_: Exception) { null }
         // The server ends every job within half an hour, so this chain always ends as well.
         if (jobs == null) return if (runAttemptCount < 6) Result.retry() else Result.success()
+        try { OwnerAgFiles.saveFinished(applicationContext, api, session, jobs) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         OwnerTaskNotifications.postAntigravity(applicationContext, jobs, OwnerAgWatch.visible)
-        if (jobs.any { it.polled }) OwnerAgWatch.enqueue(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        if (jobs.any { it.polled } || OwnerAgFiles.due(jobs, OwnerAgFiles.entries.value).isNotEmpty()) OwnerAgWatch.enqueue(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         return Result.success()
     }
 }

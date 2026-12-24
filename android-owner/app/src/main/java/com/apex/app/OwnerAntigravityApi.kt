@@ -78,16 +78,17 @@ internal fun ownerAgPlain(raw:String):String{
 }
 internal val OwnerAgJob.open get()=state in AG_OPEN
 internal val OwnerAgJob.polled get()=state in AG_POLLED
-/** What the owner needs to know about a job: four states, nothing in between. */
-internal enum class OwnerAgLook(val label:String){RUNNING("Çalışıyor"),DONE("Bitti"),FAILED("Hata"),STOPPED("Durduruldu")}
+/** What the owner needs to know about a job, in plain words and nothing in between. */
+internal enum class OwnerAgLook(val label:String){RUNNING("Çalışıyor"),DONE("Bitti"),HALF("Yarım kaldı"),FAILED("Olmadı"),STOPPED("Durduruldu")}
 internal val OwnerAgJob.look get()=when(state){
     "starting","in_progress"->OwnerAgLook.RUNNING
     "completed"->OwnerAgLook.DONE
+    "incomplete"->OwnerAgLook.HALF
     "cancelled"->OwnerAgLook.STOPPED
     else->OwnerAgLook.FAILED
 }
 internal val OwnerAgJob.hasFile get()=state=="completed"||state=="incomplete"
-/** Why a job shows "Hata"; null for the other states. */
+/** Why a job shows "Olmadı"; null for the other states. */
 internal fun ownerAgReason(j:OwnerAgJob):String?=when{
     j.look!=OwnerAgLook.FAILED->null
     j.state=="unknown_start"->"Google'dan cevap gelmedi, işin başlayıp başlamadığı bilinmiyor. Kendiliğinden tekrar gönderilmedi."
@@ -102,10 +103,10 @@ internal fun ownerAgName(j:OwnerAgJob):String{
     if(first.length<=34)return first
     return first.take(34).let{it.substring(0,it.lastIndexOf(' ').takeIf{at->at>12}?:it.length)}.trimEnd(',','.',';',':',' ')+"…"
 }
-/** "DERBİ-25-12-0020.zip": the job's own name and sending time, so two results cannot be mixed up. */
+/** "DERBİ-antigravity-2026-12-25-0041.zip": the job's own name and sending time, so two results cannot be mixed up. */
 internal fun ownerAgFileName(j:OwnerAgJob):String{
-    val name=ownerAgName(j).replace(Regex("[^\\p{L}\\p{N}]+"),"-").trim('-').take(40).trimEnd('-').ifBlank{"antigravity"}
-    return name+(if(j.createdAt>0)"-"+SimpleDateFormat("dd-MM-HHmm",Locale.ROOT).format(Date(j.createdAt)) else "")+".zip"
+    val name=ownerAgName(j).replace(Regex("[^\\p{L}\\p{N}]+"),"-").trim('-').take(40).trimEnd('-').ifBlank{"iş"}
+    return name+"-antigravity"+(if(j.createdAt>0)"-"+SimpleDateFormat("yyyy-MM-dd-HHmm",Locale.ROOT).format(Date(j.createdAt)) else "")+".zip"
 }
 internal fun ownerAgWhen(at:Long,now:Long=System.currentTimeMillis()):String{
     if(at<=0)return ""

@@ -3,7 +3,6 @@ package com.apex.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -67,9 +66,6 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     var error by mutableStateOf<String?>(null)
     private var pending: Pair<List<String?>, String>? = null
 
-    /** Jobs the server found no file for; their button disappears instead of failing again. */
-    var noFile by mutableStateOf(emptySet<String>()); private set
-
     fun agree(value: Boolean) { consent = value; prefs.edit().putBoolean("consent", value).apply() }
     val seenIds get() = seen.orEmpty()
     fun unread(job: OwnerAgJob) = job.look != OwnerAgLook.RUNNING && job.id !in seenIds
@@ -82,7 +78,7 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
 
     private fun accept(rows: List<OwnerAgJob>) {
         // Results that ended before this version counted unread ones are not news.
-        if (seen == null) saveSeen(rows.filter { it.look != OwnerAgLook.RUNNING }.map { it.id }.toSet())
+        if (seen == null) { val last = prefs.getString("seen", null); saveSeen(rows.filter { it.look != OwnerAgLook.RUNNING && (it.id == last || it.id != rows.first().id) }.map { it.id }.toSet()) }
         jobs = rows; loaded = true
     }
     private fun upsert(job: OwnerAgJob) { jobs = if (jobs.any { it.id == job.id }) jobs.map { if (it.id == job.id) job else it } else (listOf(job) + jobs).take(10) }
@@ -96,12 +92,13 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
                 accept(api.agJobs(session)); wait = 5000L
                 if (error == RETRYING) error = null
                 for (job in jobs.filter { it.polled }) upsert(api.agDetail(session, job.id))
+                OwnerAgFiles.saveFinished(context, api, session, jobs)
                 withContext(Dispatchers.IO) { OwnerTaskNotifications.postAntigravity(context, jobs, OwnerAgWatch.visible) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (open) error = ownerAgFailure(e)
                 delay(wait); wait = minOf(wait * 2, 60000L); continue
             }
-            if (!open && jobs.none { it.polled }) return
+            if (!open && jobs.none { it.polled } && OwnerAgFiles.due(jobs, OwnerAgFiles.entries.value).isEmpty()) return
             delay(if (jobs.any { it.polled }) 10000L else 30000L)
         }
     }
@@ -141,17 +138,15 @@ internal class OwnerAgDesk(private val context: Context, private val api: OwnerT
     fun stop(job: OwnerAgJob) = act { upsert(api.agCancel(session, job.id)) }
     fun improve(job: OwnerAgJob) { following = job; order = ""; jobId = null; detail = false; jobsTab = false; error = null }
     fun download(job: OwnerAgJob) = act {
-        val file = try { api.downloadAntigravityZip(context, session, job.id, ownerAgFileName(job)) }
-            catch (e: OwnerHttpError) { if (e.code == "antigravity_no_file") noFile = noFile + job.id; throw e }
-        val saved = withContext(Dispatchers.IO) { saveToDownloads(context, file) }
-        if (saved != null) Toast.makeText(context, "İndirilenler/APEX: " + file.name, Toast.LENGTH_LONG).show() else error = "Dosya telefona kaydedilemedi."
+        OwnerAgFiles.again(context, api, session, job)
     }
     private companion object { const val RETRYING = "Bağlantı kurulamadı. Yeniden deniyorum." }
 }
 
 private val AgGreen = Color(0xFF4CC38A)
 private val AgRed = Color(0xFFFF7A70)
-private fun lookColor(look: OwnerAgLook) = when (look) { OwnerAgLook.RUNNING -> AccentBlue; OwnerAgLook.DONE -> AgGreen; OwnerAgLook.FAILED -> AgRed; OwnerAgLook.STOPPED -> TextMuted }
+private val AgAmber = Color(0xFFF2B84B)
+private fun lookColor(look: OwnerAgLook) = when (look) { OwnerAgLook.RUNNING -> AccentBlue; OwnerAgLook.DONE -> AgGreen; OwnerAgLook.HALF -> AgAmber; OwnerAgLook.FAILED -> AgRed; OwnerAgLook.STOPPED -> TextMuted }
 
 @Composable
 private fun AgIcon(icon: ImageVector, label: String, onClick: () -> Unit) = IconButton(onClick = onClick) { Icon(icon, label, tint = TextMain) }
@@ -191,12 +186,12 @@ private fun AgBottom(error: String?, content: @Composable ColumnScope.() -> Unit
 }
 
 @Composable
-private fun AgStatusMark(look: OwnerAgLook) {
+private fun AgStatusMark(look: OwnerAgLook, size: Int = 14) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (look == OwnerAgLook.RUNNING) CircularProgressIndicator(Modifier.size(13.dp), color = AccentBlue, strokeWidth = 2.dp)
         else Box(Modifier.size(10.dp).background(lookColor(look), CircleShape))
         Spacer(Modifier.width(7.dp))
-        Text(look.label, color = if (look == OwnerAgLook.RUNNING) Color(0xFF7FA5FF) else lookColor(look), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(look.label, color = if (look == OwnerAgLook.RUNNING) Color(0xFF7FA5FF) else lookColor(look), fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -316,31 +311,52 @@ private fun ColumnScope.AgJob(job: OwnerAgJob, desk: OwnerAgDesk) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     if (job.look == OwnerAgLook.RUNNING) LaunchedEffect(job.id) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val plain = remember(job.result) { ownerAgPlain(job.result) }
+    val files by OwnerAgFiles.entries.collectAsState()
+    val file = files[job.id]
+    val context = LocalContext.current
     AgHeader(ownerAgName(job), null, desk::back)
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AgStatusMark(job.look)
+            AgStatusMark(job.look, 22)
             Text("Gönderildi: " + ownerAgWhen(job.createdAt), color = TextMuted, fontSize = 14.sp)
             if (job.look == OwnerAgLook.RUNNING) Text("Geçen süre: " + ownerAgElapsed(job.createdAt, now), color = TextMain, fontSize = 17.sp)
+        }
+        val summary = when (job.look) {
+            OwnerAgLook.RUNNING -> if (job.cancelRequested) "Durduruluyor. Google onaylayınca burada görünür." else "Google'ın bilgisayarında çalışıyor. Bu ekranı kapatabilirsin, iş sürer."
+            OwnerAgLook.DONE -> ownerAgSummary(plain).ifBlank { "İş bitti." }
+            OwnerAgLook.HALF -> (ownerAgSummary(plain) + " Antigravity iş başı sınırına ulaştı, iş tamamlanmadı.").trim()
+            OwnerAgLook.FAILED -> ownerAgReason(job).orEmpty()
+            OwnerAgLook.STOPPED -> "Bu işi durdurdun."
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (job.look == OwnerAgLook.DONE || job.look == OwnerAgLook.HALF) "Ne yapıldı" else "Durum", color = TextMuted, fontSize = 13.sp)
+            Text(summary, color = TextMain, fontSize = 17.sp, lineHeight = 24.sp)
+        }
+        if (job.hasFile) Column(Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(16.dp))
+            .then(if (file?.kind == OwnerAgFiles.Kind.SAVED) Modifier.clickable { OwnerAgFiles.open(context, file) } else Modifier).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(when (file?.kind) {
+                null -> "Dosya kaydediliyor"
+                OwnerAgFiles.Kind.SAVED -> "İndirilenler'e kaydedildi"
+                OwnerAgFiles.Kind.NONE, OwnerAgFiles.Kind.FOREIGN -> if (job.look == OwnerAgLook.HALF) "Dosya yok, iş yarım kaldı" else "Bu işin dosyası yok"
+                OwnerAgFiles.Kind.FAILED -> "Dosya kaydedilemedi"
+                OwnerAgFiles.Kind.OLD -> "Eski sürümde biten iş"
+            }, color = if (file?.kind == OwnerAgFiles.Kind.SAVED) AgGreen else if (file?.kind == OwnerAgFiles.Kind.FAILED) AgRed else TextMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            when (file?.kind) {
+                OwnerAgFiles.Kind.SAVED -> Text(file.name, color = TextMain, fontSize = 15.sp)
+                OwnerAgFiles.Kind.OLD -> Text("Dosyası kendiliğinden inmez; istersen aşağıdan al.", color = TextMuted, fontSize = 14.sp)
+                null -> {}
+                OwnerAgFiles.Kind.NONE -> {}
+                else -> if (file.reason.isNotBlank()) Text(file.reason, color = TextMuted, fontSize = 14.sp)
+            }
         }
         if (job.title.isNotBlank()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Emrin", color = TextMuted, fontSize = 13.sp)
             Text(job.title + if (job.title.length >= 80) "…" else "", color = TextMain, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        val summary = when (job.look) {
-            OwnerAgLook.RUNNING -> if (job.cancelRequested) "Durduruluyor. Google onaylayınca burada görünür." else "Google'ın bilgisayarında çalışıyor. Bu ekranı kapatabilirsin, iş sürer."
-            OwnerAgLook.DONE -> ownerAgSummary(plain).ifBlank { "İş bitti. Dosya varsa aşağıdan indirebilirsin." }
-            OwnerAgLook.FAILED -> ownerAgReason(job).orEmpty()
-            OwnerAgLook.STOPPED -> "Bu işi durdurdun."
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (job.look == OwnerAgLook.DONE) "Ne yapıldı" else "Durum", color = TextMuted, fontSize = 13.sp)
-            Text(summary, color = TextMain, fontSize = 17.sp, lineHeight = 24.sp)
-        }
     }
     AgBottom(desk.error) {
         if (plain.isNotBlank()) TextButton(onClick = { desk.detail = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ayrıntı", color = Color(0xFF7FA5FF), fontSize = 16.sp) }
-        if (job.hasFile && job.id !in desk.noFile) AgPrimary(if (job.state == "completed") "Dosyayı indir" else "Varsa dosyasını indir", true, desk.busy) { desk.download(job) }
+        if (job.hasFile && file?.kind in setOf(OwnerAgFiles.Kind.FAILED, OwnerAgFiles.Kind.OLD)) AgPrimary("Tekrar indir", true, desk.busy) { desk.download(job) }
         if (job.continuable) {
             AgSecondary("Düzeltme iste", !desk.busy) { desk.improve(job) }
             Text("Aynı işin üstüne yeni isteğini yazarsın; baştan başlamaz.", color = TextMuted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

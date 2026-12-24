@@ -46,7 +46,7 @@ class ApexLookTest {
     /** Owner, 2026-12-24: "kayan ekran değil de ekranın belli yerlerinde butonlar olsun". */
     @Test fun antigravityIsItsOwnScreenAndNeverEndsTheSession() {
         val screen = sources.single { it.name == "OwnerAntigravityScreen.kt" }.readText()
-        assertFalse(screen.contains("AlertDialog")); assertFalse(screen.contains("onSessionEnd")); assertFalse(screen.contains("Yenile\"")); assertTrue(screen.contains("BackHandler { desk.back() }"))
+        assertFalse(screen.contains("AlertDialog")); assertFalse(screen.contains("Dosyayı indir")); assertFalse(screen.contains("onSessionEnd")); assertFalse(screen.contains("Yenile\"")); assertTrue(screen.contains("BackHandler { desk.back() }"))
     }
     @Test fun chatsSurviveRestartBoundedAndWithoutForeignFields() {
         val open = MemberChat("chat-open-0001", listOf(MemberTurn("user", "Merhaba"), MemberTurn("assistant", "Selam", "report-id")))

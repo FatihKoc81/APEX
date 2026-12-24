@@ -48,13 +48,14 @@ class OwnerAntigravityContractTest {
         assertNull(ownerAgStrip(listOf(done),setOf(done.id)))
         assertNull(ownerAgStrip(emptyList(),emptySet()))
     }
-    @Test fun everyServerStateIsOneOfFourClearStates(){
+    @Test fun everyServerStateIsOneClearWord(){
         assertEquals(OwnerAgLook.RUNNING,job("starting").look);assertEquals(OwnerAgLook.RUNNING,job("in_progress").look)
         assertEquals(OwnerAgLook.DONE,job("completed").look);assertEquals(OwnerAgLook.STOPPED,job("cancelled").look)
-        for(state in listOf("failed","incomplete","unknown_start","requires_action","requires_continuation")){
+        for(state in listOf("failed","unknown_start","requires_action","requires_continuation")){
             assertEquals(OwnerAgLook.FAILED,job(state).look);assertTrue(ownerAgReason(job(state))!!.isNotBlank())
         }
         assertNull(ownerAgReason(job("completed")))
+        assertEquals(listOf("Çalışıyor","Bitti","Yarım kaldı","Olmadı","Durduruldu"),listOf("in_progress","completed","incomplete","failed","cancelled").map{job(it).look.label})
         assertEquals("Google'ın ücretsiz kotası doldu. Ücretli kullanıma geçilmedi.",ownerAgReason(job("failed",error="antigravity_quota")))
     }
     @Test fun jobNameComesFromTheRepositoryOrTheOrder(){
@@ -65,9 +66,24 @@ class OwnerAntigravityContractTest {
     }
     @Test fun downloadedFileCarriesTheJobsOwnName(){
         val at=java.util.Calendar.getInstance().apply{set(2026,11,25,0,20,0)}.timeInMillis
-        assertEquals("DERBİ-25-12-0020.zip",ownerAgFileName(job("completed",repo="FatihKoc81/DERBI").copy(createdAt=at)))
-        assertEquals("Tek-dosyalık-telefonda-parmakla-25-12-0020.zip",ownerAgFileName(job("completed",title="Tek dosyalık, telefonda parmakla oynanan basit bir oyun").copy(createdAt=at)))
-        assertEquals("Antigravity-işi.zip",ownerAgFileName(job("completed",title="../..").copy(title="")))
+        assertEquals("DERBİ-antigravity-2026-12-25-0020.zip",ownerAgFileName(job("completed",repo="FatihKoc81/DERBI").copy(createdAt=at)))
+        assertEquals("Tek-dosyalık-telefonda-parmakla-antigravity-2026-12-25-0020.zip",ownerAgFileName(job("completed",title="Tek dosyalık, telefonda parmakla oynanan basit bir oyun").copy(createdAt=at)))
+        assertEquals("Antigravity-işi-antigravity.zip",ownerAgFileName(job("completed",title="../..").copy(title="")))
+    }
+    @Test fun everyJobsOwnFileIsSavedOnceAndNoOtherJobsFile(){
+        fun e(k:OwnerAgFiles.Kind,sha:String="",tries:Int=0)=OwnerAgFiles.Entry(k,"a.zip","content://x",sha,"",tries)
+        val fresh=job("completed",'n');val cut=job("incomplete",'c');val saved=job("completed",'s');val old=job("completed",'o');val failed=job("completed",'f');val gaveUp=job("completed",'g')
+        val known=mapOf(saved.id to e(OwnerAgFiles.Kind.SAVED,"aa"),old.id to e(OwnerAgFiles.Kind.OLD),failed.id to e(OwnerAgFiles.Kind.FAILED,tries=2),gaveUp.id to e(OwnerAgFiles.Kind.FAILED,tries=8))
+        assertEquals(listOf(fresh,cut,failed),OwnerAgFiles.due(listOf(fresh,cut,saved,old,failed,gaveUp,job("in_progress",'r'),job("failed",'x'),job("cancelled",'y')),known))
+        assertEquals(known,OwnerAgFiles.decode(OwnerAgFiles.encode(known)));assertTrue(OwnerAgFiles.decode("bozuk").isEmpty())
+        val at=1_766_610_000_000L;val j=fresh.copy(createdAt=at)
+        assertNull(OwnerAgFiles.notOwn(at+60_000,"bb",j,known));assertNull(OwnerAgFiles.notOwn(null,"bb",j,known))
+        assertNotNull(OwnerAgFiles.notOwn(at+60_000,"aa",j,known)) // the penalty game must never be saved as another job's result
+        assertNotNull(OwnerAgFiles.notOwn(at-3_600_000,"bb",j,known))
+        assertNull(OwnerAgFiles.notOwn(at+60_000,"aa",saved.copy(createdAt=at),known))
+        val zip=java.io.File.createTempFile("ag",".zip");val stamp=java.time.LocalDateTime.of(2026,12,24,19,42,0)
+        java.util.zip.ZipOutputStream(zip.outputStream()).use{z->z.putNextEntry(java.util.zip.ZipEntry("index.html").apply{timeLocal=stamp});z.write(1);z.closeEntry()}
+        assertEquals(stamp.toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),OwnerAgFiles.newestEntry(zip));zip.delete()
     }
     @Test fun summaryIsShortProseAndTimesAreReadable(){
         val plain=ownerAgPlain("Penaltı oyunu hazırlandı ve tarayıcıda açılarak denendi.\n\n### Ne Yapıldı?\n"+"* **Kaleci:** sağa sola gider, her atışta biraz daha hızlanır ve topu tutabilir.\n".repeat(20))

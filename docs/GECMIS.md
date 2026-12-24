@@ -1065,3 +1065,6 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   İzin zaten verilmişse biten iş bildirilir (`OwnerAgWatch.kt`). Bu ekran oturumu hiçbir hatada kapatmaz; geri hep bir adım geri gider.
   "Antigravity'yi kapatınca APEX kapanıyor": 629 öykünücüde on bir ayrı yolla kapatıldı, çökme yok; pencereyi kapatan geri hareketinin ardından
   gelen ikinci geri uygulamadan çıkarıyordu. Artık sohbette çıkış iki geri ister.
+  25 Aralık 00:25 (sahip: "Gravity dosyayı indir seçeneği olmasın. Direkt indirsin download klasörüne. Sürekli böyle olsun."): biten işin dosyası
+  bir kez, uygulama kapalıyken de, doğrudan Download klasörüne işin adıyla kaydedilir (`OwnerAgFiles.kt`); başka işin ya da eski dosya
+  kaydedilmez. Durum tek söz: Çalışıyor, Bitti, Yarım kaldı, Olmadı, Durduruldu.

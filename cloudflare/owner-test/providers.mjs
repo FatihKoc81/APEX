@@ -13,5 +13,5 @@ export function isolatedProviders(e){return [
 // explicitly selected optional read-only analyzer rather than the coding worker.
 const specialistRoles=['writer','test_writer','test','research','review','security','analysis'];
 export function neganModelRegistry(e,adapter,fixtureProviders){
- return (fixtureProviders??isolatedProviders(e)).filter(p=>adapter.configured(p.id)).map(p=>({id:p.id,roles:p.id==='kimi'?['manager','final']:specialistRoles})).concat(adapter.configured('codex')?[{id:'codex',roles:['analysis']}]:[]);
+ const standard=(fixtureProviders??isolatedProviders(e)).filter(p=>adapter.configured(p.id)).map(p=>({id:p.id,roles:p.id==='kimi'?['manager','final']:specialistRoles})).concat(adapter.configured('codex')?[{id:'codex',roles:['analysis']}]:[]);return [...(adapter.configured('antigravity')?[{id:'antigravity',roles:['analysis','research']}]:[]),...standard];
 }

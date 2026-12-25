@@ -1,4 +1,4 @@
-name: APEX Negan scoped GitHub writer and catalog UI validation only
+name: APEX Negan Antigravity specialist validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

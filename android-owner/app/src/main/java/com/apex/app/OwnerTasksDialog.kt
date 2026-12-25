@@ -50,7 +50,7 @@ internal fun ownerTaskStateTitle(status:String)=when(status){
     else->status.take(60).ifBlank{"Bilinmiyor"}
 }
 private fun ownerTaskProviderTitle(id:String)=when(id){
-    "kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
+    "antigravity"->"Google Antigravity · Free";"kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
     "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1"
     else->id.ifBlank{"Henüz atanmadı"}
 }

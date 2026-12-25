@@ -1,0 +1,140 @@
+package com.apex.app
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import android.graphics.Bitmap
+import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Exercises actual public member composable in offline instrumentation; fake responses exist ONLY here. */
+@RunWith(AndroidJUnit4::class)
+class PlayModern639InstrumentedTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val context = inst.targetContext
+    private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
+        if(node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
+    private fun all() = nodes(inst.uiAutomation.rootInActiveWindow)
+    private fun match(n: AccessibilityNodeInfo, label: String) =
+        n.text?.toString()?.contains(label) == true || n.contentDescription?.toString()?.contains(label) == true
+    private fun find(label: String, timeout: Long = 18000): AccessibilityNodeInfo? {
+        val end = SystemClock.elapsedRealtime() + timeout
+        do {
+            all().firstOrNull { match(it,label) }?.let { return it }
+            SystemClock.sleep(200)
+        } while(SystemClock.elapsedRealtime() < end)
+        return null
+    }
+    private fun click(label: String) {
+        var n = checkNotNull(find(label)) { "UI not found: " + label }
+        repeat(8) {
+            if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            n=n.parent ?: error("Not clickable: "+label)
+        }
+        error("Not clickable: "+label)
+    }
+    private fun text(value: String) {
+        val end = SystemClock.elapsedRealtime() + 10000
+        var n:AccessibilityNodeInfo?=null
+        do { n=all().firstOrNull{it.isEditable}; if(n!=null)break; SystemClock.sleep(200) } while(SystemClock.elapsedRealtime()<end)
+        assertTrue(checkNotNull(n).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)
+        }))
+    }
+    private fun screenshot(name:String) {
+        SystemClock.sleep(350)
+        val image=checkNotNull(inst.uiAutomation.takeScreenshot())
+        val folder=checkNotNull(context.getExternalFilesDir("play639-screens"))
+        File(folder,name+".png").outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+        image.recycle()
+    }
+    @Test fun actualPublicWorkspaceMirrorsModernMenusAndShowsSentMessageBeforeReply() {
+        assertEquals("com.fatihkoc.apexassistant",context.packageName)
+        assertEquals(639,BuildConfig.VERSION_CODE)
+        assertEquals("https://apex-play-api.onrender.com",BuildConfig.PLAY_ACCOUNT_API_ORIGIN)
+        assertEquals("",OwnerTestBuild.ORIGIN)
+        assertEquals("",OwnerTestBuild.HOST)
+        assertEquals("",OwnerTestBuild.SUBJECT_MARKER)
+        assertNull(OwnerTestApi.create(context.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,context))
+        PlaySessionStore.clear(context)
+        val session=PlaySession("apxplay1."+"A".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Fatih Koç")
+        val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val release=CompletableDeferred<Unit>()
+        try {
+            // Existing encrypted Play member session format remains readable; no real account data.
+            assertTrue(PlaySessionStore.save(context,session))
+            val restored=checkNotNull(PlaySessionStore.load(context))
+            assertEquals(PlayAccess.MEMBER,restored.access)
+            assertEquals(session.displayName,restored.displayName)
+            assertEquals(session.token,restored.token)
+            inst.runOnMainSync {
+                activity.setContent {
+                    ApexTheme {
+                        PlayMemberHome(activity,restored,{ error("Unexpected logout") },{ error("Unexpected deletion") },
+                            memberProviders={
+                                // The exact production list filters out non-public provider ids.
+                                JSONArray().put(JSONObject().put("id","groq").put("label","Groq").put("configured",true).put("defaultModel","openai/gpt-oss-20b"))
+                                    .put(JSONObject().put("id","owner-only-fixture").put("label","OWNER_ONLY_FIXTURE").put("configured",true).put("defaultModel","private"))
+                            }, memberChat={ _,provider,messages ->
+                                assertEquals("groq",provider)
+                                assertEquals("Merhaba APEX",messages.getJSONObject(messages.length()-1).getString("content"))
+                                release.await()
+                                PlayChatReply("Merhaba! Bu yerel test yanıtıdır.",null)
+                            }
+                        )
+                    }
+                }
+            }
+            assertNotNull(find("Menüyü aç"))
+            assertNotNull(find("Otomatik"))
+            assertNotNull(find("Gizli sohbet"))
+            screenshot("01-modern-chat")
+            click("Model seç")
+            assertNotNull(find("Model seç"))
+            assertNotNull(find("Otomatik"))
+            assertNotNull(find("Groq"))
+            assertNull(find("OWNER_ONLY_FIXTURE",700))
+            screenshot("02-model-picker")
+            click("Kapat")
+            click("Menüyü aç")
+            assertNotNull(find("Özelleştir"))
+            assertNotNull(find("Yapay zekâ sağlayıcıları"))
+            assertNotNull(find("Hesap ve güvenlik"))
+            assertNull(find("GitHub çalışma alanı",700))
+            assertNull(find("Kimi yönetici",700))
+            assertNull(find("Google Antigravity",700))
+            screenshot("03-drawer-profile")
+            click("Ayarlar")
+            assertNotNull(find("Ayarlar"))
+            assertNotNull(find("Fatih Koç"))
+            screenshot("04-modern-settings")
+            text("Güncellemeleri denetle"); assertNotNull(find("639"))
+            text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
+            text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
+            text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))
+            click("Geri")
+            assertNotNull(find("Mesaj"))
+            text("Merhaba APEX")
+            click("Gönder")
+            assertNotNull(find("Merhaba APEX"))
+            assertNull(find("Merhaba! Bu yerel test yanıtıdır.",700))
+            screenshot("05-message-visible-before-response")
+            release.complete(Unit)
+            assertNotNull(find("Merhaba! Bu yerel test yanıtıdır."))
+            screenshot("06-response")
+        } finally {
+            release.complete(Unit)
+            inst.runOnMainSync { activity.finish() }
+            PlaySessionStore.clear(context)
+        }
+    }
+}

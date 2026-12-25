@@ -758,7 +758,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
         val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
             history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
-            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch)
+            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerName=="Negan"&&providers.any{it.id==chosen&&it.configured})
         if(!req.valid()||((target?.name?.length?:0)+submitted.length>3960&&target!=null)){notice="İstek çok uzun veya depo seçimi geçersiz.";return}
         val item=OwnerDispatchEntry(chat.id,req)
         // Critical latency fix: visible bubble and empty editable composer, without network wait.

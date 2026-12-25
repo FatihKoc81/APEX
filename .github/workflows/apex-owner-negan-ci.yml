@@ -1,4 +1,4 @@
-name: APEX Negan registry and standing orders validation only
+name: APEX Negan OAuth and dynamic provider contracts validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

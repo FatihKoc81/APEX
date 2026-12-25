@@ -46,7 +46,7 @@ internal fun encodeOwnerDispatches(entries:List<OwnerDispatchEntry>):JSONArray=J
         .put("history",JSONArray(boundedOwnerHistory(r.history).map{JSONObject().put("role",it.role).put("content",it.content)}))
         .put("force",r.forceCommand).put("free",r.freeOnly).put("state",e.status).put("attempts",e.attempts)
         .put("approval",e.approvalText.take(12000)).put("error",e.error.take(1000))
-        .put("repository",r.repository).put("branch",r.sourceBranch)
+        .put("repository",r.repository).put("branch",r.sourceBranch).put("dynamicProviderVerified",r.dynamicProviderVerified)
 })
 internal fun decodeOwnerDispatches(rows:JSONArray?):List<OwnerDispatchEntry> = (0 until minOf(rows?.length()?:0,OWNER_OUTBOX_LIMIT)).mapNotNull{i->
     runCatching{
@@ -54,7 +54,7 @@ internal fun decodeOwnerDispatches(rows:JSONArray?):List<OwnerDispatchEntry> = (
         val r=OwnerIngressRequest(o.getString("text"),o.getString("source"),o.getString("provider"),
             boundedOwnerHistory((0 until minOf(h.length(),12)).map{j->h.getJSONObject(j).let{OwnerIngressTurn(it.getString("role"),it.getString("content"))}}),
             requestId=o.getString("id"),forceCommand=o.optBoolean("force"),freeOnly=o.optBoolean("free"),
-            repository=o.optString("repository").takeIf{it.isNotBlank()&&it!="null"},sourceBranch=o.optString("branch").takeIf{it.isNotBlank()&&it!="null"})
+            repository=o.optString("repository").takeIf{it.isNotBlank()&&it!="null"},sourceBranch=o.optString("branch").takeIf{it.isNotBlank()&&it!="null"},dynamicProviderVerified=o.optBoolean("dynamicProviderVerified"))
         val chat=o.getString("chat");val state=o.getString("state");require(chat.matches(Regex("[A-Za-z0-9-]{8,64}"))&&r.valid()&&state in setOf("queued","sending","retry","approval"))
         OwnerDispatchEntry(chat,r,state,o.optInt("attempts").coerceIn(0,OWNER_OUTBOX_ATTEMPTS),o.optString("approval").take(12000),o.optString("error").take(1000)).recover()
     }.getOrNull()

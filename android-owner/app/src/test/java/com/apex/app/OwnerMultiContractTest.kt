@@ -37,6 +37,8 @@ class OwnerMultiContractTest {
         assertFalse(a.sameSubmission(b.copy(temporary=true)))
         assertFalse(a.copy(text="").valid())
         assertFalse(a.copy(provider="unknown").valid())
+        assertTrue(a.copy(provider="new_configured",dynamicProviderVerified=true).valid())
+        assertFalse(a.copy(provider="../bad",dynamicProviderVerified=true).valid())
         assertFalse(a.copy(source="external").valid())
         assertTrue(a.copy(source="realtime",classifyOnly=true).valid())
     }

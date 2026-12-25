@@ -669,9 +669,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         if(owner!=null){
             val data=initialConfig?:owner.api.configuration(owner.session);val rows=data.getJSONArray("providers");val media=data.optJSONArray("creative");ownerMediaReady=media!=null&&(0 until media.length()).any{media.getJSONObject(it).let{r->r.optString("id")=="image"&&r.optBoolean("ready")}}
             val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1","muse_ember" to "Muse Ember 1.1")
-            val mapped=(0 until rows.length()).map{rows.getJSONObject(it)}.associateBy{it.optString("id")}
+            val mapped=(0 until minOf(rows.length(),24)).mapNotNull{rows.optJSONObject(it)}.associateBy{it.optString("id")}
             ownerManagerName=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
             ownerCodexReady=ownerManagerName=="Negan"&&mapped["codex"]?.optBoolean("configured")==true
+            if(ownerManagerName=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
             providers=labels.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
             return

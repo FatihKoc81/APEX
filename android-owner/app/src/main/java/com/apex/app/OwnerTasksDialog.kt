@@ -107,6 +107,7 @@ internal fun OwnerTasksDialog(
     }
     var approvalDialog by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
     var settingsDialog by remember(session.identityKey){mutableStateOf(false)}
+    var standingDialog by remember(session.identityKey){mutableStateOf(false)}
     var notify by remember(session.identityKey){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
     val askNotifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         if(granted){OwnerTaskNotifications.enable(activity);notify=true;onRefresh()}
@@ -161,6 +162,7 @@ internal fun OwnerTasksDialog(
                 IconButton(onClick={if(selectedId!=null)detailRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
                 IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
             }
+            if(selectedId==null)TextButton(onClick={standingDialog=true},enabled=!controlBusy){Text("Kalıcı emirler · Negan",color=TasksAccent)}
             if(loading||controlBusy||archiveBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
             (localError?:error)?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))}
             if(selectedId==null){
@@ -270,6 +272,7 @@ internal fun OwnerTasksDialog(
             }
         }
     }
+    if(standingDialog)OwnerStandingOrdersDialog(api,session,{standingDialog=false})
     if(settingsDialog)OwnerTaskSettingsDialog(api,session,{settingsDialog=false},onRefresh)
     approvalDialog?.let{task->
         val approval=task.approval

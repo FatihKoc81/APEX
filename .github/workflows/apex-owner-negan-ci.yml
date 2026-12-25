@@ -1,4 +1,4 @@
-name: APEX Negan provider onboarding validation only (no publication)
+name: APEX Negan registry and standing orders validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

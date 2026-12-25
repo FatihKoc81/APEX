@@ -575,6 +575,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerDispatches by remember(sessionKey){mutableStateOf(owner?.snapshot?.dispatches.orEmpty())}
     var ownerSending by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerRepositoryPicker by remember(sessionKey){mutableStateOf(false)}
+    var ownerExtensions by remember(sessionKey){mutableStateOf(false)}
     var ownerRepository by remember(sessionKey){mutableStateOf<OwnerRepositoryTarget?>(null)}
     if(owner!=null)LaunchedEffect(sessionKey,chats,chatId,ownerDispatches){
         kotlinx.coroutines.delay(150)
@@ -881,6 +882,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
                         if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+                        if(owner!=null&&!temporary)item("extensions"){PlayDrawerIconRow(Icons.Default.Extension,"Eklentiler"){closeDrawer();ownerExtensions=true}}
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){OwnerWakeRow(activity)}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
                         if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
@@ -1058,6 +1060,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         text={Text(pending.approvalText)},
         confirmButton={TextButton(enabled=ownerSending==null,onClick={dispatchOwner(pending,true)}){Text("Bu isteği onayla")}},
         dismissButton={TextButton(onClick={concludeLocal(pending,"Ücretli istek için onay verilmedi.")}){Text("Vazgeç")}})}
+    if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsDialog(owner.api,owner.session,{ownerExtensions=false},{ownerExtensions=false;ownerRepositoryPicker=true})
     if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
         ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
     }

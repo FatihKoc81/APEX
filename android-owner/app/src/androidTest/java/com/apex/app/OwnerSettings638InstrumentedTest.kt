@@ -1,7 +1,6 @@
 package com.apex.app
 
 import android.content.Intent
-import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,11 +28,22 @@ class OwnerSettings638InstrumentedTest {
         repeat(6){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("Not clickable: "+label)}
         error("Not clickable: "+label)
     }
-    private fun search(text:String){
-        val end=SystemClock.elapsedRealtime()+10000
-        var n:AccessibilityNodeInfo?=null
-        do{n=all().firstOrNull{it.isEditable};if(n!=null)break;SystemClock.sleep(200)}while(SystemClock.elapsedRealtime()<end)
-        assertTrue(checkNotNull(n).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)}))
+    private fun scrollTo(label:String):AccessibilityNodeInfo? {
+        repeat(10){
+            find(label,800)?.let{return it}
+            val list=all().firstOrNull{it.isScrollable&&it.actionList.any{action->action.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
+            if(list?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=true){
+                val dm=context.resources.displayMetrics
+                val start=SystemClock.uptimeMillis()
+                val x=dm.widthPixels*.53f;val y1=dm.heightPixels*.73f;val y2=dm.heightPixels*.32f
+                fun motion(action:Int,y:Float,offset:Long){val event=android.view.MotionEvent.obtain(start,start+offset,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}
+                motion(android.view.MotionEvent.ACTION_DOWN,y1,0)
+                for(i in 1..8){motion(android.view.MotionEvent.ACTION_MOVE,y1+(y2-y1)*i/8f,i*40L);SystemClock.sleep(40)}
+                motion(android.view.MotionEvent.ACTION_UP,y2,360)
+            }
+            SystemClock.sleep(450)
+        }
+        return find(label,1000)
     }
     @Test fun restoredOwnerWorkspaceMovesDrawerItemsAndOpensPairingWithoutLogout(){
         assertEquals("com.fatihkoc.apexassistant.test",context.packageName)
@@ -50,16 +60,26 @@ class OwnerSettings638InstrumentedTest {
             assertNull(find("GitHub çalışma alanı",750))
             assertNull(find("Görevler · Kimi yönetici",750))
             click("Ayarlar")
-            assertNotNull(find("Ayarlar"))
-            search("GitHub çalışma alanı");assertNotNull(find("Depolar ve dallar"))
-            search("Görevler");assertNotNull(find("Görevleri ve emirleri takip et"))
-            search("APEX Test cihazını eşleştir");assertNotNull(find("Negan Test · mevcut verileri silmeden eşleştir"))
+            assertNotNull("FK must open the settings page",find("Hesap değiştir"))
+            assertNotNull("Tasks row must move to bottom settings",scrollTo("Görevleri ve emirleri takip et"))
+            assertNotNull("GitHub row must move to bottom settings",scrollTo("Depolar ve dallar"))
+            assertNotNull("Independent pairing must be visible",scrollTo("APEX Test cihazını eşleştir"))
             click("APEX Test cihazını eşleştir")
             assertNotNull(find("Kurulum isteği oluştur"))
             assertNotNull(find("İstek parmak izini kopyala"))
             click("Vazgeç")
             assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
             assertEquals("Korunan sohbet",OwnerWorkspaceStore.load(context).chats.single().turns.single().text)
+            click("Menüyü aç")
+            assertNotNull(find("Eklentiler"));val nodes=all()
+            val customize=nodes.indexOfFirst{match(it,"Özelleştir")};val extensions=nodes.indexOfFirst{match(it,"Eklentiler")}
+            val wake=nodes.indexOfFirst{match(it,"Hey APEX")}
+            assertTrue(customize>=0&&extensions>customize&&(wake<0||extensions<wake))
+            click("Eklentiler")
+            assertNotNull(find("Katalog"));assertNotNull(find("GitHub"))
+            assertNotNull(scrollTo("Google Drive"))
+            assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
+
         }finally{inst.runOnMainSync{activity.finish()}}
     }
 }

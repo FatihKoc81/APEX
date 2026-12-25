@@ -266,7 +266,9 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
     private fun recording(step: (VoiceCapture623) -> Heard): Heard {
         val rec = VoiceCapture623(context, brief = true)
         capture = rec
-        return try { step(rec) } finally { capture = null; rec.close() }
+        val stuck = Runnable { rec.close() } // Listening itself ends after 22 seconds; this only frees a dead microphone line.
+        main.postDelayed(stuck, 40_000)
+        return try { step(rec) } finally { main.removeCallbacks(stuck); capture = null; rec.close() }
     }
 
     /** Runs the question; says "bakıyorum" when the answer takes a while; retries once when the connection drops. Null = cancelled. */

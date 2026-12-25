@@ -21,6 +21,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import org.vosk.Model
@@ -191,10 +192,17 @@ class WakeService : Service() {
                 if (!ready() || paused) continue
                 rec.startRecording()
                 publish("listening", "Hey APEX dinliyor. Durdurmak için Kapat’a dokun.")
+                var lastSound = SystemClock.elapsedRealtime()
                 while (ready() && !paused) {
-                    val n = rec.read(buf, 0, buf.size)
+                    val n = rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
                     if (!ready() || paused) break
-                    if (n <= 0) { if (!waitFor(50)) return; continue }
+                    if (n <= 0) {
+                        // A microphone line that stops delivering would leave "Hey APEX" deaf while it claims to listen: open a new one.
+                        if (SystemClock.elapsedRealtime() - lastSound > SILENT_LINE_MS) { android.util.Log.w("ApexWakeService", "Microphone delivers nothing; reopening"); break }
+                        if (!waitFor(40)) return
+                        continue
+                    }
+                    lastSound = SystemClock.elapsedRealtime()
                     boost(buf, n, 2.0f)
                     if (!recognizer.acceptWaveForm(buf, n)) continue
                     if (covered) continue
@@ -308,6 +316,7 @@ class WakeService : Service() {
         private val MODEL_LOCK = Any()
         private val REQUIRED_FILES = setOf("am/final.mdl", "conf/mfcc.conf", "graph/HCLr.fst", "graph/Gr.fst", "ivector/final.ie")
         private const val MIN_CONF = 0.7
+        private const val SILENT_LINE_MS = 5000L
         @Volatile var paused = false
         /** APEX voice mode holds the microphone (set by the UI). */
         @Volatile var voiceActive = false

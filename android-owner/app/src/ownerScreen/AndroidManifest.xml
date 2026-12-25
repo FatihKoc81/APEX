@@ -1,5 +1,7 @@
 <!-- Merged only into APEX Test (see build.gradle.kts); the Play build never declares an accessibility service. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Needed for the Test-only updater; Android still asks the user to allow this source. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application>
         <service android:name=".ScreenEyeService" android:exported="false" android:label="@string/ekran_ad" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

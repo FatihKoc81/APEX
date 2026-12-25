@@ -171,15 +171,15 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         return http.newWebSocket(request,listener)
     }
     val supportsIsolatedPairing:Boolean get()=origin.host=="apex-owner-test-isolated.fatihkoc7.workers.dev"&&context!=null
-    suspend fun pairOwner(code:String):OwnerTestSession {
-        require(supportsIsolatedPairing&&code.matches(Regex("[A-Za-z0-9_-]{43}")))
+    suspend fun pairOwner():OwnerTestSession {
+        require(supportsIsolatedPairing);val code=OwnerPairingStore.pendingCode()
         val app=checkNotNull(context);val alias=withContext(Dispatchers.IO){OwnerPairingStore.getOrCreate(app)}
         val publicKey=withContext(Dispatchers.IO){OwnerDeviceProof.publicKey(alias)}
         val begin=deviceCall("/owner-test/pair/begin",JSONObject().put("setupCode",code).put("publicKey",publicKey))
         val nonce=begin.getString("nonce");require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
         val signature=withContext(Dispatchers.IO){OwnerDeviceProof.pairSign(alias,"enroll",nonce)}
         require(deviceCall("/owner-test/pair/finish",JSONObject().put("nonce",nonce).put("signature",signature)).getBoolean("ok"))
-        return loginPairedOwner()
+        OwnerPairingStore.completed();return loginPairedOwner()
     }
     suspend fun loginPairedOwner():OwnerTestSession {
         require(supportsIsolatedPairing)

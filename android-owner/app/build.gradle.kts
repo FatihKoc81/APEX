@@ -11,6 +11,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val pairedOwnerTest = System.getenv("APEX_OWNER_PAIRED_TEST") == "true"
 val ownerVersionCode = System.getenv("APEX_OWNER_TEST_VERSION_CODE")?.toIntOrNull()
 require(ownerVersionCode == null || ownerVersionCode > 0) { "Set a positive owner Test version code." }
 val playAccountOrigin = (project.findProperty("APEX_PLAY_ACCOUNT_API_ORIGIN") as? String
@@ -24,7 +25,8 @@ require(playGoogleClientId.isEmpty() || Regex("^[0-9]+-[a-z0-9]+\\.apps\\.google
     "Use the Google Web application OAuth client ID (not a Google client secret)."
 }
 // Explicit owner Test candidates require verified OAuth configuration. Signing is a separate protected release step.
-require(ownerVersionCode == null || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set verified account origin and public OAuth client ID for owner Test." }
+require(!pairedOwnerTest || (System.getenv("APEX_PLAY_BUILD") != "true" && playAccountOrigin.isBlank() && playGoogleClientId.isBlank())) { "Independent paired Test must not contain Play account credentials." }
+require(ownerVersionCode == null || pairedOwnerTest || (playAccountOrigin.isNotBlank() && playGoogleClientId.isNotBlank())) { "Set verified account origin and public OAuth client ID for owner Test." }
 
 // Bundled at build time from the official Apache-licensed Vosk model (never fetched
 // when Hey APEX starts). Offline release builds set APEX_WAKE_MODEL_ARCHIVE.
@@ -155,6 +157,7 @@ android {
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        buildConfigField("Boolean", "PAIRED_OWNER_TEST", pairedOwnerTest.toString())
         buildConfigField("String", "PLAY_ACCOUNT_API_ORIGIN", "\"$playAccountOrigin\"")
         buildConfigField("String", "PLAY_GOOGLE_CLIENT_ID", "\"$playGoogleClientId\"")
         // Render önce, olmazsa Cloudflare yedek (ServerFallback.kt, owner 2026-12-20).

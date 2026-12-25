@@ -100,6 +100,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var ownerMarker by remember { mutableStateOf(OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(activity)) }
     var enrollDialog by remember { mutableStateOf(false) }
     var pairDialog by remember { mutableStateOf(false) }
+    var pairFingerprint by remember { mutableStateOf("") }
     var enrollCode by remember { mutableStateOf("") }
     fun rememberOwnerMarker(marker:String){val pinned=OwnerTestBuild.SUBJECT_MARKER;if(pinned.isNotBlank()&&pinned!=marker)throw OwnerGatewayUnavailable();val cached=ownerMarker;if(cached!=null&&cached!=marker)throw OwnerGatewayUnavailable();check(OwnerRoutingMarkerStore.save(activity,marker));ownerMarker=marker}
     fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
@@ -287,14 +288,16 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         else if(restoring)Box(Modifier.fillMaxSize().background(ApexCanvas))
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
-            if(pairDialog)AlertDialog(onDismissRequest={if(!busy){pairDialog=false;enrollCode=""}},title={Text("APEX Test cihazını eşleştir")},text={Column{
-                Text("Bu işlem bağımsız Test hesabına özeldir. Özel, tek kullanımlık kurulum kodunu gir. Anahtar telefonunun güvenli kasasında kalır.")
-                OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Tek kullanımlık kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
+            if(pairDialog)AlertDialog(onDismissRequest={if(!busy){pairDialog=false;pairFingerprint=""}},title={Text("APEX Test cihazını eşleştir")},text={Column{
+                Text("Cihazın oluşturduğu yalnızca istek parmak izini kopyala ve hesap sahibinin kurulum kanalına gönder. Özel tek kullanımlık kod ve anahtar bu telefondan çıkmaz. Sunucu hazır olduğunda eşleştir.")
+                if(pairFingerprint.isNotBlank())Text(pairFingerprint,fontSize=12.sp)
+                TextButton(enabled=!busy,onClick={scope.launch{try{pairFingerprint=withContext(Dispatchers.IO){OwnerPairingStore.prepare(activity)}}catch(_:Exception){error="Cihaz isteği oluşturulamadı."}}}){Text("Kurulum isteği oluştur")}
+                TextButton(enabled=!busy&&pairFingerprint.isNotBlank(),onClick={val cm=activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;cm.setPrimaryClip(android.content.ClipData.newPlainText("APEX Test istek parmak izi",pairFingerprint))}){Text("İstek parmak izini kopyala")}
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            }},confirmButton={TextButton(enabled=!busy&&enrollCode.matches(Regex("[A-Za-z0-9_-]{43}")),onClick={val code=enrollCode;enrollCode="";busy=true;error=null;scope.launch{
-                try{acceptOwner(checkNotNull(ownerApi).pairOwner(code));pairDialog=false}
-                catch(e:CancellationException){throw e}catch(_:Exception){error="Cihaz eşleşmesi doğrulanamadı. Eşleşmiş cihazla giriş yapmayı dene; gerekirse yeni kurulum kodu iste."}finally{busy=false}
-            }}){Text("Cihazı eşleştir")}},dismissButton={TextButton(enabled=!busy,onClick={pairDialog=false;enrollCode=""}){Text("Vazgeç")}})
+            }},confirmButton={TextButton(enabled=!busy&&pairFingerprint.isNotBlank(),onClick={busy=true;error=null;scope.launch{
+                try{acceptOwner(checkNotNull(ownerApi).pairOwner());pairDialog=false;pairFingerprint=""}
+                catch(e:CancellationException){throw e}catch(_:Exception){error="Cihaz eşleşmesi doğrulanamadı. Sunucunun hazır olduğunu kontrol et veya eşleşmiş cihazla giriş yap."}finally{busy=false}
+            }}){Text("Sunucu hazır, eşleştir")}},dismissButton={TextButton(enabled=!busy,onClick={pairDialog=false;pairFingerprint=""}){Text("Vazgeç")}})
             if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
                 Text("Tek kullanımlık kurulum kodunu gir. Ardından yalnız kendi Google hesabını seç. Şifre veya Google token paylaşılmaz.")
                 OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
@@ -349,7 +352,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                         else Text("Google ile giriş yap", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if(ownerApi?.supportsIsolatedPairing==true){
-                        TextButton(enabled=!busy,onClick={pairDialog=true;enrollCode="";error=null}){Text("APEX Test cihazını eşleştir")}
+                        TextButton(enabled=!busy,onClick={pairDialog=true;pairFingerprint="";error=null}){Text("APEX Test cihazını eşleştir")}
                         TextButton(enabled=!busy,onClick={busy=true;error=null;scope.launch{try{acceptOwner(checkNotNull(ownerApi).loginPairedOwner())}catch(e:CancellationException){throw e}catch(_:Exception){error="Eşleşmiş Test cihazı doğrulanamadı."}finally{busy=false}}}){Text("Eşleşmiş Test cihazıyla giriş yap")}
                     }
                     if(ownerApi?.supportsIsolatedPairing!=true&&ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())TextButton(enabled=!busy,onClick={enrollDialog=true;enrollCode="";error=null}){Text("Kişisel hesabı kur")}

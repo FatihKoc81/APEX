@@ -25,8 +25,8 @@ internal fun unverifiedGoogleDisplayName(token:String):String?=runCatching {
 // These are populated in the private Test build after trusted owner subject enrollment.
 // Production/Play builds stay blank; no owner host or marker shipped by default.
 internal object OwnerTestBuild {
-    const val ORIGIN = "https://apex-owner-test-isolated.fatihkoc7.workers.dev"
-    const val HOST = "apex-owner-test-isolated.fatihkoc7.workers.dev"
+    val ORIGIN = if(BuildConfig.PAIRED_OWNER_TEST) "https://apex-owner-test-isolated.fatihkoc7.workers.dev" else ""
+    val HOST = if(BuildConfig.PAIRED_OWNER_TEST) "apex-owner-test-isolated.fatihkoc7.workers.dev" else ""
     const val SUBJECT_MARKER = ""
 }
 

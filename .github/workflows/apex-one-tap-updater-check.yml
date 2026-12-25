@@ -64,6 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export APEX_WAKE_MODEL_ARCHIVE="$RUNNER_TEMP/vosk-model-small-en-us-0.15.zip"
           APEX_PLAY_BUILD=true gradle --no-daemon :app:processReleaseMainManifest
           manifest="$(find app/build/intermediates/merged_manifest/release -type f -name AndroidManifest.xml | head -n1)"
           test -n "$manifest"

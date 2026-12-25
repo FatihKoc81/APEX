@@ -53,7 +53,7 @@ class PlayModern639InstrumentedTest {
     private fun screenshot(name:String) {
         SystemClock.sleep(350)
         val image=checkNotNull(inst.uiAutomation.takeScreenshot())
-        val folder=checkNotNull(context.getExternalFilesDir("play639-screens"))
+        val folder=File(context.filesDir,"play639-screens").apply { mkdirs() }
         File(folder,name+".png").outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
         image.recycle()
     }

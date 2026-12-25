@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerMultiContractTest {
+    @Test fun managerNameIsOnlyShownFromVerifiedServerMetadata(){
+        val candidate=org.json.JSONObject().put("manager","Negan").put("providers",org.json.JSONArray()).put("creative",org.json.JSONArray())
+        assertEquals("Negan",ownerConfigForCache(candidate).optString("manager"))
+        assertFalse(ownerConfigForCache(candidate.put("manager","Unverified")).has("manager"))
+        val task=org.json.JSONObject().put("id","multi_"+"A".repeat(32)).put("status","queued").put("manager","Negan")
+        assertEquals("Negan",parseOwnerTaskView(task).manager)
+        assertNull(parseOwnerTaskView(task.put("manager","Unverified")).manager)
+    }
+
     @Test fun idleOwnerTaskPollingAvoidsNetworkWasteButActiveTasksStayResponsive(){
         assertEquals(5000L,ownerTaskPollDelay(true,true,false))
         assertEquals(12000L,ownerTaskPollDelay(false,true,false))

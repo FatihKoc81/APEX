@@ -50,7 +50,7 @@ internal fun ownerTaskStateTitle(status:String)=when(status){
     else->status.take(60).ifBlank{"Bilinmiyor"}
 }
 private fun ownerTaskProviderTitle(id:String)=when(id){
-    "kimi"->"Kimi";"openai"->"OpenAI";"amazon_ergo"->"Amazon Ergo"
+    "kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
     "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1"
     else->id.ifBlank{"Henüz atanmadı"}
 }
@@ -156,7 +156,7 @@ internal fun OwnerTasksDialog(
                 }
                 Column(Modifier.weight(1f)){
                     Text(if(selectedId==null)"Görevler"else"Görev ayrıntıları",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=21.sp)
-                    Text(if(selectedId==null)"Kimi ve uzman ekibi"else"Sunucudaki gerçek görev durumu",color=TasksMuted,fontSize=12.sp)
+                    Text(if(selectedId==null)"Yönetici ve uzman ekibi"else"Sunucudaki gerçek görev durumu",color=TasksMuted,fontSize=12.sp)
                 }
                 IconButton(onClick={if(selectedId!=null)detailRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
                 IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
@@ -207,6 +207,7 @@ internal fun OwnerTasksDialog(
                 else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     item("summary"){TaskBox{
                         Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                        task.manager?.let{Text("Yönetim: $it · gerçek uzman durumu aşağıda",color=TasksMuted,fontSize=12.sp)}
     task.repository?.let{Text(it+(task.sourceBranch?.let{" · "+it}?:""),color=TasksMuted,fontSize=12.sp)}
                         Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontWeight=FontWeight.Medium)
                         TaskProgress(task)

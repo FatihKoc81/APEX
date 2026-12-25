@@ -50,11 +50,11 @@ export function classifyMessage(text,history=[],legacy){
  if(t.length>12&&!actionable)return {kind:'chat'};
  return {kind:'clarify',text:'Bir işlem yapmamı mı, yoksa yanıt vermemi mi istiyorsun?'};
 }
-export function explicitModel(text,selected){
- if(PROVIDERS.includes(selected)&&selected!=='auto')return selected;
+export function explicitModel(text,selected,providers=PROVIDERS){
+ if(providers.includes(selected)&&selected!=='auto')return selected;
  const t=normalize(text);
  const names=[['codex',/\bcodex\b/u],['amazon_ergo',/\b(?:amazon|ergo)\b/u],['deepseek_v41',/\bdeepseek\b/u],['muse_ember',/\b(?:muse|ember)\b/u],['openai',/\b(?:openai|chatgpt|gpt)\b/u],['kimi',/\bkimi\b/u]];
- return names.find(([,r])=>r.test(t)&&/(?:ile|kullan|yapsın|yazsın|versin|görevlendir|seç)\b/u.test(t))?.[0];
+ return names.find(([id,r])=>providers.includes(id)&&r.test(t)&&/(?:ile|kullan|yapsın|yazsın|versin|görevlendir|seç)\b/u.test(t))?.[0];
 }
 function baseState(){return {settings:{taskBudgetUsd:0,dailyBudgetUsd:0,maxTasks:2,maxAgents:3},tasks:[],requests:{},daily:{},chats:{}};}
 export function createEncryptedMultiStore({db,key,ownerSub}){
@@ -97,7 +97,7 @@ function budgetDay(s,now){
 function budgetMonth(s,now){budgetDay(s,now);const m=month(now),rows=Object.entries(s.daily).filter(([d])=>d.startsWith(m+'-')).map(([,r])=>r);return {known:s.monthlyBudgetLedger.incompleteMonth!==m,spent:rows.reduce((n,r)=>n+r.spent,0),reserved:rows.reduce((n,r)=>n+r.reserved,0)};}
 function withinMonthly(s,now,cost,cap){if(cost===0)return true;const m=budgetMonth(s,now);return m.known&&m.spent+m.reserved+cost<=cap;}
 
-function planFor(raw,prompt,override,repo){
+function planFor(raw,prompt,override,repo,providers=PROVIDERS){
  if(raw?.mode&&!MODES.includes(raw.mode))throw Error('invalid_plan');
  const mode=raw?.mode??'pipeline';
  if(!Array.isArray(raw?.steps)||!raw.steps.length||raw.steps.length>MAX_STEPS)throw Error('invalid_plan');
@@ -108,7 +108,7 @@ function planFor(raw,prompt,override,repo){
    if(isWriter(x.role)){if(!repo||!files.length)throw Error('writer_requires_explicit_repo_and_file_scope');for(const p of files){if(writers.has(p)&&mode!=='competition')throw Error('overlapping_file_scope');writers.set(p,id);}}
    const dependsOn=Array.isArray(x.dependsOn)?[...new Set(x.dependsOn)]:[];
    if(dependsOn.some(v=>typeof v!=='string'||v===id))throw Error('invalid_dependency');
-   return {id,role:x.role,prompt:str(x.prompt,1600),dependsOn,files,preferred:PROVIDERS.includes(x.provider)&&x.provider!=='codex'?x.provider:undefined,override:x.role==='review'||x.role==='security'||override==='codex'?undefined:override,status:'queued',attempts:0};
+   return {id,role:x.role,prompt:str(x.prompt,1600),dependsOn,files,preferred:providers.includes(x.provider)&&x.provider!=='codex'?x.provider:undefined,override:x.role==='review'||x.role==='security'||override==='codex'?undefined:override,status:'queued',attempts:0};
  });
  for(const x of steps)if(x.dependsOn.some(id=>!ids.has(id)))throw Error('invalid_dependency');
  const walk=(id,seen)=>{if(seen.has(id))throw Error('cyclic_dependency');const next=new Set([...seen,id]);for(const dep of steps.find(x=>x.id===id).dependsOn)walk(dep,next);};steps.forEach(x=>walk(x.id,new Set()));
@@ -123,16 +123,20 @@ function view(t){
  const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
  return {id:t.id,prompt:t.prompt,manager:t.manager??null,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,repository:t.repo??null,sourceBranch:t.sourceRef?.sourceBranch??null,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),mode:t.mode};
 }
-export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,now=Date.now}){
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,now=Date.now}){
  const monthlyCap=typeof monthlyBudgetUsd==='number'&&Number.isFinite(monthlyBudgetUsd)&&monthlyBudgetUsd>=0&&monthlyBudgetUsd<=10?units(monthlyBudgetUsd):0;
  const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
  const routes={...LANES,manager:hierarchy?.CEO?.providers??LANES.manager,final:hierarchy?.CEO?.providers??LANES.final,writer:[...manager('yazilim'),...LANES.writer],test:[...manager('kalite'),...LANES.test],test_writer:[...manager('sistem'),...LANES.test_writer],research:[...manager('gemini'),...LANES.research],security:[...manager('guvenlik'),...LANES.security],analysis:[...manager('gpt'),...LANES.analysis]};
+ // Registry entries come from the authenticated host configuration, never a model's text.
+ const registry=()=>typeof modelRegistry==='function'?modelRegistry().filter(r=>r&&/^[a-z][a-z0-9_]{1,31}$/.test(r.id)&&Array.isArray(r.roles)&&r.roles.every(role=>Object.hasOwn(LANES,role))&&adapter.configured(r.id)).slice(0,24):null;
+ const registered=()=>registry()?.map(r=>r.id)??PROVIDERS;
+ const roleProviders=role=>registry()?.filter(r=>r.roles.includes(role)).map(r=>r.id)??routes[role];
  const instance=uid();let timer=null,ticking=false;const running=new Map();
  const reserve=(s,t,step,cost)=>{const d=budgetDay(s,now());if(cost<0||!Number.isSafeInteger(cost))return false;if(t.spent+t.reserved+cost>t.budget||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),cost,monthlyCap))return false;t.reserved+=cost;d.reserved+=cost;step.reservation=cost;step.reservationDay=day(now());return true;};
  const settle=(s,t,x,cost,estimated)=>{if(x.reservation===undefined)return;const d=s.daily[x.reservationDay]??(s.daily[x.reservationDay]={spent:0,reserved:0}),r=x.reservation;const realized=Number.isSafeInteger(cost)&&cost>=0?cost:r;t.reserved=Math.max(0,t.reserved-r);d.reserved=Math.max(0,d.reserved-r);t.spent+=realized;d.spent+=realized;if(estimated||cost===undefined||cost>r)t.estimated=true;delete x.reservation;delete x.reservationDay;};
  function requeueExpired(s){for(const [rid,x] of Object.entries(s.chats)){if(x.exp<=now()){if(x.state==='running'){const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=x.cost;}delete s.chats[rid];}}for(const t of s.tasks){for(const x of t.steps??[])if(x.status==='running'&&x.lease<=now()){settle(s,t,x,undefined,true);x.status='queued';x.error='restart_recovered';delete x.lease;delete x.worker;delete x.runId;}
  if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
- const candidates=(x,t)=>{if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')?['codex']:[];const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...routes[x.role]])].filter(p=>p!=='codex'&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
+ const candidates=(x,t)=>{if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')&&(!modelRegistry||roleProviders(x.role).includes('codex'))?['codex']:[];const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...roleProviders(x.role)])].filter(p=>p!=='codex'&&(!modelRegistry||roleProviders(x.role).includes(p))&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
  async function archiveOne(s,io){
   requeueExpired(s);
   const rows=s.tasks.filter(t=>FINAL.has(t.status)&&![t.planning,t.finalizing,...(t.steps??[])].some(x=>x?.status==='running')).sort((a,b)=>a.updated-b.updated||a.created-b.created);
@@ -149,7 +153,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
    if(t.steps?.length&&t.steps.every(x=>x.status==='completed')&&!t.finalizing)t.finalizing={id:'final',role:'final',dependsOn:[],status:'queued',attempts:0};};
  function jobs(t){if(t.planning&&t.planning.status!=='completed')return [t.planning];if(t.steps?.some(x=>x.status!=='completed'))return t.steps;if(t.finalizing)return [t.finalizing];return [];}
- function context(t,x){const prior=(t.steps??[]).filter(y=>x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,instruction:x.prompt,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof})),needRevision:x.needRevision===true,winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
+ function context(t,x){const prior=(t.steps??[]).filter(y=>x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,...(x.role==='manager'&&modelRegistry?{availableAgents:registry()}:{}),instruction:x.prompt,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof})),needRevision:x.needRevision===true,winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
  async function claim(){
    return storage.tx(s=>{
      requeueExpired(s);const eligible=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval'),busy=s.tasks.filter(t=>jobs(t).some(j=>j.status==='running'));const active=[...eligible.filter(t=>busy.includes(t)),...eligible.filter(t=>!busy.includes(t)).sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,Math.max(0,s.settings.maxTasks-busy.length))];
@@ -229,7 +233,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        if(code==='apk_not_verified'){t.status='failed';t.error='Kod ve CI doğrulandı, ancak bu commit için imzalı APK bağlantısı bulunamadı.';x.status='failed';return null;}
        x.failed??=[];x.failed.push(j.provider);x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';if(x.status==='failed'){t.status='failed';t.error='Altı deneme ve yöntem değişikliğinden sonra görev durdu: '+code;}return null;
      }
-     if(j.role==='manager'){try{const p=planFor(result.data,t.prompt,t.override,t.repo);if(t.repo&&/(?:apk|kod|arayüz|test yaz|geliştir|düzelt|uygula|ekle|güncelle)/iu.test(t.prompt)&&!p.steps.some(y=>isWriter(y.role)))throw Error('execution_plan_missing_writer');t.mode=p.mode;t.steps=p.steps;x.status='completed';x.text=str(result.text,MAX_RESULT);}catch{x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';x.error='invalid_plan';(x.failed??=[]).push(j.provider);if(x.status==='failed'){t.status='failed';t.error='Yönetici geçerli bağımlılık veya dosya kapsamı içeren plan oluşturamadı.';}}return null;}
+     if(j.role==='manager'){try{const p=planFor(result.data,t.prompt,t.override,t.repo,registered());if(t.repo&&/(?:apk|kod|arayüz|test yaz|geliştir|düzelt|uygula|ekle|güncelle)/iu.test(t.prompt)&&!p.steps.some(y=>isWriter(y.role)))throw Error('execution_plan_missing_writer');t.mode=p.mode;t.steps=p.steps;x.status='completed';x.text=str(result.text,MAX_RESULT);}catch{x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';x.error='invalid_plan';(x.failed??=[]).push(j.provider);if(x.status==='failed'){t.status='failed';t.error='Yönetici geçerli bağımlılık veya dosya kapsamı içeren plan oluşturamadı.';}}return null;}
      x.status='completed';x.text=str(result.text,MAX_RESULT);x.proof=result.proof;delete x.needRevision;
      if(j.role==='final'){t.status='completed';t.result=str(result.text,MAX_RESULT);t.apks=(result.proof?.apks??[]).filter(y=>y?.verified===true&&/^[a-f0-9]{64}$/i.test(y.sha256??'')&&(Number.isSafeInteger(y.artifactId)||typeof y.url==='string'&&/^https:\/\/github\.com\/FatihKoc81\//i.test(y.url))).slice(0,5);delete t.approval;}
      return null;
@@ -245,11 +249,12 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    try{const catalog=await repoAdapter.catalog();return {status:200,body:{kind:'chat',provider:'apex_local',text:catalog.length+' erişilebilir GitHub depon doğrulandı. Depo ve dalları GitHub çalışma alanından seçebilirsin. Hiçbir dala kod yazılmadı.'}};}
    catch{return {status:200,body:{kind:'clarify',text:'GitHub depo envanteri doğrulanamadı. Hesap yetkisi veya bağlantı gerekiyor.'}};}
  }
+ if(modelRegistry&&b.provider&&b.provider!=='auto'&&!registered().includes(b.provider))return {status:200,body:{kind:'clarify',text:'Seçtiğin modelin yetkili bağlantısı artık hazır değil. Otomatik veya bağlı modeli seç.'}};
  const decision=b.forceCommand===true?{kind:'command',prompt:text}:classifyMessage(text,history,legacyClassify);if(decision.kind==='clarify')return {status:200,body:decision};
  if(decision.kind==='command'){
    if(b.temporary)return {status:200,body:{kind:'clarify',text:'Görev kaydedileceği için önce gizli oturumu kapatır mısın?'}};
    // A verified remote inventory is resolved independently of any retried Firestore transaction.
-   const prompt=str(decision.prompt??text,MAX_PROMPT);if(managerName==='Negan'&&!unsafe.test(normalize(prompt))&&!routes.manager.some(p=>adapter.configured(p)))return {status:200,body:{kind:'clarify',text:'Negan hazır ancak doğrulanmış model bağlantısı yok. Henüz görev veya ücretli çağrı başlatılmadı.'}};const override=explicitModel(text,b.provider)??(/\bcodex\b/iu.test(text)?'codex':undefined);if(override==='codex'&&!adapter.configured('codex'))return {status:200,body:{kind:'clarify',text:'Codex bağlantısı veya ortak harcama sınırı hazır değil. Henüz uzak oturum açılmadı.'}};
+   const prompt=str(decision.prompt??text,MAX_PROMPT);if(managerName==='Negan'&&!unsafe.test(normalize(prompt))&&!roleProviders('manager').some(p=>adapter.configured(p)))return {status:200,body:{kind:'clarify',text:'Negan hazır ancak doğrulanmış model bağlantısı yok. Henüz görev veya ücretli çağrı başlatılmadı.'}};const override=explicitModel(text,b.provider,registered())??(/\bcodex\b/iu.test(text)?'codex':undefined);if(override==='codex'&&!adapter.configured('codex'))return {status:200,body:{kind:'clarify',text:'Codex bağlantısı veya ortak harcama sınırı hazır değil. Henüz uzak oturum açılmadı.'}};
    const needsRepo=project.test(prompt)&&/(?:apk|kod|github|depo|repo|uygulama|arayüz)/iu.test(prompt);
    let target;
    // Already-accepted UUIDs retain their original target and must not depend on today's catalogue.
@@ -272,7 +277,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const explicit=PROVIDERS.includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?'muse_ember':'openai';
+ const explicit=registered().includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?'muse_ember':'openai';
  // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
  const local=!explicit?turkishDialogue(text,history):null;
  if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};

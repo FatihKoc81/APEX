@@ -34,9 +34,9 @@ jobs:
           test "$(gh api repos/$repo/actions/runs/51865761793 --jq .head_sha)" = 9f547f6c934183cb567927a6ea5ef7c3a9f45cc0
           test "$(gh api repos/$repo/actions/runs/51865761793 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/51865761793/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
-          test "$(gh api repos/$repo/actions/runs/51863873264 --jq .head_sha)" = 42aae89672099d5bbb8d322a199a2e4dc3a23a2c
-          test "$(gh api repos/$repo/actions/runs/51863873264 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/51863873264/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51865925688 --jq .head_sha)" = 42aae89672099d5bbb8d322a199a2e4dc3a23a2c
+          test "$(gh api repos/$repo/actions/runs/51865925688 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51865925688/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
           gh api repos/$repo/actions/runs/51865761793/artifacts --jq '.artifacts[] | select(.id==17879501715 and .name=="apex-test-638-signed" and .expired==false and .digest=="sha256:9dc03bf7b15289df481e580447867e2a7e024036207882e43dd5266173114a79") | .id' | grep -Fx 17879501715
           if gh api repos/$repo/git/ref/tags/apex-test-638 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

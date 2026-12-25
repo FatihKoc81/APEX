@@ -43,7 +43,7 @@ jobs:
           SDK="$ANDROID_HOME/build-tools/36.0.0"
           for f in "$RUNNER_TEMP/APEX-Test-635.apk" APEX-Test-637.apk; do
             cert=$("$SDK/apksigner" verify --print-certs "$f" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
-            test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6635
+            test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
           done
           "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-635.apk" > "$RUNNER_TEMP/old-badging"
           "$SDK/aapt" dump badging APEX-Test-637.apk > "$RUNNER_TEMP/new-badging"

@@ -1,0 +1,165 @@
+name: Sign only verified APEX Test 633 integrated owner build
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-633-candidate.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    environment: apex-test-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require pinned source, final native tests and exact configured unsigned build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51717522414 --jq .head_sha)" = c32e1464a973eb04deba7a709412b95f83090467
+          test "$(gh api repos/$repo/actions/runs/51717522414 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51717189153 --jq .head_sha)" = 8f3f5e5012e50732babc98bd22bf96a5c6a6d875
+          test "$(gh api repos/$repo/actions/runs/51717189153 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51717522414/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51717522414/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/ref/heads/security/apex-633-consented-screen --jq .object.sha)" = 8f3f5e5012e50732babc98bd22bf96a5c6a6d875
+          test "$(gh api repos/$repo/actions/runs/51717522414/artifacts --jq '.artifacts[] | select(.name=="apex-test-633-unsigned" and .expired==false) | .id')" = 17822595494
+          test "$(gh api repos/$repo/actions/artifacts/17822595494 --jq .digest)" = sha256:d02190d48796717888802e3d81d02362987b4dede777e1250323cf45292ada9a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51717522414'
+          github-token: ${{ github.token }}
+          name: apex-test-633-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Validate exact production APK configuration before access to signing credentials
+        run: |
+          set -euo pipefail
+          APK=$(find unsigned -name 'APEX-Test-633-unsigned.apk' -type f | head -1); test -n "$APK"
+          test "$(stat -c %s "$APK")" -le 180000000
+          printf '%s  %s\n' 78d6fe1fe7480d3d8bc804987a43162a96cefa5c36c4d20a8350b444b1a48dac "$APK" | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          "$SDK/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/pre-sign-manifest.txt"
+          if grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/pre-sign-manifest.txt"; then exit 1; fi
+          grep -F 'ScreenSendConsentActivity' "$RUNNER_TEMP/pre-sign-manifest.txt"
+          python3 - "$APK" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              dex=b''.join(z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+              for expected in [b'https://apex-oknl.onrender.com',b'https://apex-play-api.onrender.com',b'265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com',b'0c23302c6514dd7d026ee7acb627f2677ff3786881300145088f7d73b5613d65']:
+                  assert expected in dex, 'Missing production routing configuration'
+              for forbidden in [b'apex-fixture.test',b'1234567890-fixture.apps.googleusercontent.com',b'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']:
+                  assert forbidden not in dex, 'Fixture configuration in release APK'
+              assert not any(n.startswith('assets/speaker623/') for n in z.namelist()), 'Fixture speech found'
+          print('Release production origin and public identity configuration confirmed; fixture absent.')
+          PY
+      - name: Sign only with dedicated stable Test certificate
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}"
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$expected" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          key="$RUNNER_TEMP/apex-test-only.jks"; trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          APK=$(find unsigned -name 'APEX-Test-633-unsigned.apk' -type f | head -1); test -n "$APK"
+          digest=$(find unsigned -name 'APEX-Test-633-unsigned.sha256' -type f | head -1); test -n "$digest"
+          sha=$(cut -d' ' -f1 "$digest"); [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+          test "$sha" = 78d6fe1fe7480d3d8bc804987a43162a96cefa5c36c4d20a8350b444b1a48dac
+          printf '%s  %s\n' "$sha" "$APK" | sha256sum --check --strict
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-633.apk "$APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-633.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          "$SDK/aapt" dump badging APEX-Test-633.apk > "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='633'" "$RUNNER_TEMP/signed-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/signed-badging.txt"
+          "$SDK/aapt" dump resources APEX-Test-633.apk | grep -F 'apex_test_launcher_badge'
+          sha256sum APEX-Test-633.apk | tee APEX-Test-633.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apex-test-633-signed
+          path: |
+            APEX-Test-633.apk
+            APEX-Test-633.sha256
+          if-no-files-found: error
+          retention-days: 7
+  verify-upgrade:
+    needs: sign-test
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: apex-test-633-signed
+          path: signed
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Validate released predecessor and signed candidate
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/FatihKoc81/APEX/releases/download/apex-test-632/APEX-Test.apk -o "$RUNNER_TEMP/APEX-Test-632.apk"
+          printf '%s  %s\n' 16e6d18ad5a8e3c735b7c7ae244810f43b4f7e2cc1514572981370c04bc4d2d8 "$RUNNER_TEMP/APEX-Test-632.apk" | sha256sum --check --strict
+          cd signed
+          sha256sum --check --strict APEX-Test-633.sha256
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0"
+          for f in "$RUNNER_TEMP/APEX-Test-632.apk" APEX-Test-633.apk; do
+            cert=$("$SDK/apksigner" verify --print-certs "$f" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          done
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-632.apk" | grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='632'"
+          "$SDK/aapt" dump badging APEX-Test-633.apk | grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='633'"
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write isolated offline upgrade validation
+        run: |
+          cat > "$RUNNER_TEMP/verify-upgrade.sh" <<'UPGRADE_SCRIPT'
+          set -euo pipefail
+          adb shell getprop ro.product.cpu.abilist
+          adb shell svc wifi disable
+          adb shell svc data disable
+          pkg=com.fatihkoc.apexassistant.test
+          adb install "$RUNNER_TEMP/APEX-Test-632.apk"
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/old-package"
+          grep -F 'versionCode=632' "$RUNNER_TEMP/old-package"
+          old_uid=$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/old-package" | tr -d ' \r')
+          old_time=$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/old-package" | tr -d '\r')
+          test -n "$old_uid" && test -n "$old_time"
+          adb install -r signed/APEX-Test-633.apk
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/new-package"
+          grep -F 'versionCode=633' "$RUNNER_TEMP/new-package"
+          test "$old_uid" = "$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/new-package" | tr -d ' \r')"
+          test "$old_time" = "$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/new-package" | tr -d '\r')"
+          adb shell am start -W -n "$pkg/com.apex.app.MainActivity" | tee "$RUNNER_TEMP/launch.txt"
+          grep -F 'Status: ok' "$RUNNER_TEMP/launch.txt"
+          adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' | grep -F "$pkg"
+          echo 'PASS exact published 632 -> signed 633 adb install -r same package UID/firstInstallTime; initial Android activity launched offline; no uninstall or external calls'
+          
+          UPGRADE_SCRIPT
+      - name: Verify actual in-place install without data deletion
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save
+          script: bash "$RUNNER_TEMP/verify-upgrade.sh"

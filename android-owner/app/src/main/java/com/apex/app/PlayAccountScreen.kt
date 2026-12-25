@@ -99,6 +99,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var restoring by remember { mutableStateOf(true) }
     var ownerMarker by remember { mutableStateOf(OwnerTestBuild.SUBJECT_MARKER.takeIf{it.matches(Regex("[a-f0-9]{64}"))}?:OwnerRoutingMarkerStore.load(activity)) }
     var enrollDialog by remember { mutableStateOf(false) }
+    var pairDialog by remember { mutableStateOf(false) }
     var enrollCode by remember { mutableStateOf("") }
     fun rememberOwnerMarker(marker:String){val pinned=OwnerTestBuild.SUBJECT_MARKER;if(pinned.isNotBlank()&&pinned!=marker)throw OwnerGatewayUnavailable();val cached=ownerMarker;if(cached!=null&&cached!=marker)throw OwnerGatewayUnavailable();check(OwnerRoutingMarkerStore.save(activity,marker));ownerMarker=marker}
     fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
@@ -286,6 +287,14 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         else if(restoring)Box(Modifier.fillMaxSize().background(ApexCanvas))
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
         else {
+            if(pairDialog)AlertDialog(onDismissRequest={if(!busy){pairDialog=false;enrollCode=""}},title={Text("APEX Test cihazını eşleştir")},text={Column{
+                Text("Bu işlem bağımsız Test hesabına özeldir. Özel, tek kullanımlık kurulum kodunu gir. Anahtar telefonunun güvenli kasasında kalır.")
+                OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Tek kullanımlık kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            }},confirmButton={TextButton(enabled=!busy&&enrollCode.matches(Regex("[A-Za-z0-9_-]{43}")),onClick={val code=enrollCode;enrollCode="";busy=true;error=null;scope.launch{
+                try{acceptOwner(checkNotNull(ownerApi).pairOwner(code));pairDialog=false}
+                catch(e:CancellationException){throw e}catch(_:Exception){error="Cihaz eşleşmesi doğrulanamadı. Eşleşmiş cihazla giriş yapmayı dene; gerekirse yeni kurulum kodu iste."}finally{busy=false}
+            }}){Text("Cihazı eşleştir")}},dismissButton={TextButton(enabled=!busy,onClick={pairDialog=false;enrollCode=""}){Text("Vazgeç")}})
             if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
                 Text("Tek kullanımlık kurulum kodunu gir. Ardından yalnız kendi Google hesabını seç. Şifre veya Google token paylaşılmaz.")
                 OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
@@ -322,7 +331,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                     Spacer(Modifier.height(22.dp))
                     Text("APEX", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(28.dp))
-                    Button(enabled = !busy && PlayAccountApi.configured, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().height(54.dp), onClick = {
+                    if(ownerApi?.supportsIsolatedPairing!=true)Button(enabled = !busy && PlayAccountApi.configured, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().height(54.dp), onClick = {
                         busy = true; error = null; googleHelp = false
                         scope.launch {
                             try { unifiedGoogleLogin() }
@@ -339,9 +348,13 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = TextMain, strokeWidth = 2.dp)
                         else Text("Google ile giriş yap", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if(ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())TextButton(enabled=!busy,onClick={enrollDialog=true;enrollCode="";error=null}){Text("Kişisel hesabı kur")}
-                    if (reviewAvailable) TextButton(enabled = !busy, onClick = { reviewCode = ""; error = null; googleHelp = false; reviewDialog = true }) { Text("Google Play inceleme girişi", color = TextMuted) }
-                    if (!PlayAccountApi.configured) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
+                    if(ownerApi?.supportsIsolatedPairing==true){
+                        TextButton(enabled=!busy,onClick={pairDialog=true;enrollCode="";error=null}){Text("APEX Test cihazını eşleştir")}
+                        TextButton(enabled=!busy,onClick={busy=true;error=null;scope.launch{try{acceptOwner(checkNotNull(ownerApi).loginPairedOwner())}catch(e:CancellationException){throw e}catch(_:Exception){error="Eşleşmiş Test cihazı doğrulanamadı."}finally{busy=false}}}){Text("Eşleşmiş Test cihazıyla giriş yap")}
+                    }
+                    if(ownerApi?.supportsIsolatedPairing!=true&&ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())TextButton(enabled=!busy,onClick={enrollDialog=true;enrollCode="";error=null}){Text("Kişisel hesabı kur")}
+                    if (reviewAvailable&&ownerApi?.supportsIsolatedPairing!=true) TextButton(enabled = !busy, onClick = { reviewCode = ""; error = null; googleHelp = false; reviewDialog = true }) { Text("Google Play inceleme girişi", color = TextMuted) }
+                    if (!PlayAccountApi.configured&&ownerApi?.supportsIsolatedPairing!=true) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp)) }
                     if (googleHelp) TextButton(onClick = {
                         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/auth/clients?project=apex-play-c9ea6"))) }

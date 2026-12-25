@@ -170,6 +170,30 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             .header("X-Apex-Realtime-Consent","yes").build()
         return http.newWebSocket(request,listener)
     }
+    val supportsIsolatedPairing:Boolean get()=origin.host=="apex-owner-test-isolated.fatihkoc7.workers.dev"&&context!=null
+    suspend fun pairOwner(code:String):OwnerTestSession {
+        require(supportsIsolatedPairing&&code.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val app=checkNotNull(context);val alias=withContext(Dispatchers.IO){OwnerPairingStore.getOrCreate(app)}
+        val publicKey=withContext(Dispatchers.IO){OwnerDeviceProof.publicKey(alias)}
+        val begin=deviceCall("/owner-test/pair/begin",JSONObject().put("setupCode",code).put("publicKey",publicKey))
+        val nonce=begin.getString("nonce");require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val signature=withContext(Dispatchers.IO){OwnerDeviceProof.pairSign(alias,"enroll",nonce)}
+        require(deviceCall("/owner-test/pair/finish",JSONObject().put("nonce",nonce).put("signature",signature)).getBoolean("ok"))
+        return loginPairedOwner()
+    }
+    suspend fun loginPairedOwner():OwnerTestSession {
+        require(supportsIsolatedPairing)
+        val app=checkNotNull(context);val pairAlias=withContext(Dispatchers.IO){checkNotNull(OwnerPairingStore.alias(app))}
+        val nonce=deviceCall("/owner-test/pair/challenge",JSONObject()).getString("nonce");require(nonce.matches(Regex("[A-Za-z0-9_-]{43}")))
+        val key=withContext(Dispatchers.IO){OwnerDeviceProof.create()}
+        try {
+            val signature=withContext(Dispatchers.IO){OwnerDeviceProof.pairSign(pairAlias,"login",nonce,key.publicKey)}
+            val reply=deviceCall("/owner-test/pair/login",JSONObject().put("nonce",nonce).put("signature",signature).put("sessionKey",key.publicKey))
+            val ttl=reply.getLong("expiresIn");val deviceId=reply.getString("deviceId");val deviceTtl=reply.getLong("deviceExpiresIn")
+            require(ttl in 1..1800&&deviceId.matches(Regex("dev_[A-Za-z0-9_-]{43}"))&&deviceTtl in 1..2592000)
+            return OwnerTestSession(reply.getString("token"),System.currentTimeMillis()+ttl*1000,deviceId=deviceId,deviceExpiresAt=System.currentTimeMillis()+deviceTtl*1000,deviceAlias=key.alias).also{require(it.active())}
+        }catch(e:Exception){withContext(Dispatchers.IO){OwnerDeviceProof.clear(key.alias)};throw e}
+    }
     suspend fun challenge(): OwnerGatewayChallenge {
         val reply=call("POST","/owner-test/challenge",body=JSONObject());val nonce=reply.getString("nonce");val marker=reply.getString("routingMarker")
         require(nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&marker.matches(Regex("[a-f0-9]{64}")))

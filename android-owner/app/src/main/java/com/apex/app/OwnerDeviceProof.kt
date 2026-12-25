@@ -31,5 +31,27 @@ internal object OwnerDeviceProof {
         signer.update(("apex-owner-device-v1\n"+action+"\n"+id+"\n"+nonce).toByteArray(Charsets.UTF_8))
         return encode(signer.sign())
     }
+    fun publicKey(alias:String):String {
+        require(validAlias(alias));return encode(checkNotNull(store().getCertificate(alias)).publicKey.encoded)
+    }
+    fun pairSign(alias:String,action:String,nonce:String,sessionKey:String?=null):String {
+        require(validAlias(alias)&&action in setOf("enroll","login")&&nonce.matches(Regex("[A-Za-z0-9_-]{43}"))&&(action=="login")== (sessionKey!=null))
+        fun hash(v:String)=java.security.MessageDigest.getInstance("SHA-256").digest(v.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+        val signer=Signature.getInstance("SHA256withECDSA");signer.initSign(store().getKey(alias,null) as? java.security.PrivateKey?:error("Device credential unavailable"))
+        signer.update(("apex-isolated-device-pair-v1\n"+action+"\n"+nonce+"\n"+hash(publicKey(alias))+(sessionKey?.let{"\n"+hash(it)}?:"")).toByteArray(Charsets.UTF_8))
+        return encode(signer.sign())
+    }
     fun clear(alias:String){if(validAlias(alias))runCatching{store().deleteEntry(alias)}}
+}
+
+/** Persistent owner pairing key is deliberately separate from short session device keys. */
+internal object OwnerPairingStore {
+    private const val prefs="apex_isolated_pairing_v1"
+    fun alias(context:android.content.Context):String?=context.getSharedPreferences(prefs,android.content.Context.MODE_PRIVATE).getString("keyAlias",null)?.takeIf{OwnerDeviceProof.exists(it)}
+    @Synchronized fun getOrCreate(context:android.content.Context):String {
+        alias(context)?.let{return it}
+        val key=OwnerDeviceProof.create()
+        if(!context.getSharedPreferences(prefs,android.content.Context.MODE_PRIVATE).edit().putString("keyAlias",key.alias).commit()){OwnerDeviceProof.clear(key.alias);error("Pairing credential could not be stored")}
+        return key.alias
+    }
 }

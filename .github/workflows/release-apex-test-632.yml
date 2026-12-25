@@ -1,0 +1,69 @@
+name: Publish only verified APEX Test 632 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-632.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-632
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51711500949 --jq .head_sha)" = b1a6d2d4bd1c0bd4d010da0f359a65f19a07d160
+          test "$(gh api repos/$repo/actions/runs/51711500949 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51711500949/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51711500949/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/ref/heads/main --jq .object.sha)" = fd8ab25b7a6c2acaba3ffb6f652c1de2d19c01ad
+          if gh api repos/$repo/git/ref/tags/apex-test-632 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51711500949'
+          github-token: ${{ github.token }}
+          name: apex-test-632-signed
+          path: verified-test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-632.apk
+          echo '16e6d18ad5a8e3c735b7c7ae244810f43b4f7e2cc1514572981370c04bc4d2d8  verified-test/APEX-Test-632.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-632.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-632.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='632'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-632.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-632.apk APEX-Test.apk
+          echo '16e6d18ad5a8e3c735b7c7ae244810f43b4f7e2cc1514572981370c04bc4d2d8  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-632 APEX-Test.apk --repo FatihKoc81/APEX --target fd8ab25b7a6c2acaba3ffb6f652c1de2d19c01ad --title 'APEX Test 632' --notes 'APEX Test 632: Hey APEX artık sözsüz kapanmaz; telefonun ses tanıması çalışmazsa uygulamadaki Türkçe model dinler. Çek deyince ekranın resmini alır, sorunca nereye basılacağını sesle söyler (bir kez ekran izni ister; ekran yorumu için APEX sunucusunun güncellenmesi gerekir). Aynı kimlik ve imza ile 631 üstüne kurulum öykünücüde doğrulandı; sesli akış öykünücüde yapay sesle denendi, gerçek telefon denenmedi. SHA-256: 16e6d18ad5a8e3c735b7c7ae244810f43b4f7e2cc1514572981370c04bc4d2d8. Test sertifikası: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-632 --jq .object.sha)" = fd8ab25b7a6c2acaba3ffb6f652c1de2d19c01ad
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-632 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-632") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:16e6d18ad5a8e3c735b7c7ae244810f43b4f7e2cc1514572981370c04bc4d2d8") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-632/APEX-Test.apk'

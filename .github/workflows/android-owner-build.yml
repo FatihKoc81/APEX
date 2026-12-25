@@ -2,7 +2,7 @@
 name: APEX Owner Android Read-only Verification
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/apex-633-consented-screen']
     paths:
       - 'android-owner/**'
       - '.github/workflows/android-owner-build.yml'

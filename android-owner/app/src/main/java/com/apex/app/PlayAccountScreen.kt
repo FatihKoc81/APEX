@@ -633,7 +633,19 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     }
     fun openSettings(privacy:Boolean=false){closeDrawer();if(privacy){settingsPrivacy=true;legacySettings=true}else settings=true}
     fun openLegacy(privacy:Boolean){settings=false;settingsPrivacy=privacy;legacySettings=true}
-    fun startUpdate(){closeDrawer();if(activity.packageName!= "com.fatihkoc.apexassistant")testUpdateDialog=true else runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.fatihkoc.apexassistant")))}.recoverCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant")))}}
+    fun startUpdate(){
+        closeDrawer()
+        when(activity.packageName){
+            APEX_TEST_PACKAGE -> testUpdateDialog=true
+            "com.fatihkoc.apexassistant" -> runCatching {
+                // Play-distributed packages update through Google Play, never through an APK sideload.
+                activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.fatihkoc.apexassistant")).setPackage("com.android.vending"))
+            }.recoverCatching{
+                activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.fatihkoc.apexassistant")))
+            }.onFailure { android.widget.Toast.makeText(activity,"Google Play açılamadı; bağlantını kontrol et.",android.widget.Toast.LENGTH_LONG).show() }
+            else -> android.widget.Toast.makeText(activity,"Bu paket için güvenli güncelleme kanalı bulunamadı.",android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     fun openVoice(){if(busy||!sessionActive())return; if(owner!=null&&!temporary)realtimeOpen=true else if(providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok."}
     fun toggleTemporary(){if(busy)return;ownerPendingApproval=null;ownerLastIngress=null;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
     fun updateChat(id:String,turns:List<MemberTurn>){if(temporary&&tempChat.id==id)tempChat=tempChat.copy(turns=turns)else if(!temporary)chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}

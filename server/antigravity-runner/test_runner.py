@@ -33,11 +33,11 @@ class TestRunner(unittest.TestCase):
             self.assertEqual(r.submit(request('b'))['state'],'blocked');self.assertEqual(len(calls),1)
         finally:r.close()
     def test_cancel_queued(self):
-        event=threading.Event()
-        def run(job):event.wait(2);return 'ok'
+        event=threading.Event(); started=threading.Event()
+        def run(job):started.set();event.wait(2);return 'ok'
         r=Runner(':memory:',run)
         try:
-            a=request(); b=request('b');r.submit(a);r.submit(b)
+            a=request(); b=request('b');r.submit(a);self.assertTrue(started.wait(1));r.submit(b)
             self.assertEqual(r.cancel(parse_job(b)['operation'])['state'],'cancelled')
             self.assertEqual(r.cancel(parse_job(a)['operation'])['state'],'running')
             event.set();self.assertEqual(wait(r,a)['state'],'completed')

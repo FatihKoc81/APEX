@@ -1,0 +1,80 @@
+name: Publish only verified APEX Test 634 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-634.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-634
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51799637154 --jq .head_sha)" = 849ec87e6c09acc013be77fa5e7dbf3691ce2677
+          test "$(gh api repos/$repo/actions/runs/51799637154 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51799637154/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51800222182 --jq .head_sha)" = b340e113448a923158cc01c3257e7926a091dd60
+          test "$(gh api repos/$repo/actions/runs/51800222182 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51800222182/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/commits/2242ff55e39cf105f02cb023e6f105e069e30a8f --jq .sha)" = 2242ff55e39cf105f02cb023e6f105e069e30a8f
+          test "$(gh api repos/$repo/actions/runs/51798620231 --jq .head_sha)" = 452bfc2343a9dd14d720191190cc45149034a9eb
+          test "$(gh api repos/$repo/actions/runs/51798620231 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51799637154/artifacts --jq '.artifacts[] | select(.name=="apex-test-634-signed" and .expired==false) | .id')" = 17854211691
+          test "$(gh api repos/$repo/actions/artifacts/17854211691 --jq .digest)" = sha256:2d330ba17a39760865e6d6ba4f034bc4efb27d2884f5ea812695c75224ddf1df
+          if gh api repos/$repo/git/ref/tags/apex-test-634 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51799637154'
+          github-token: ${{ github.token }}
+          name: apex-test-634-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-634.apk
+          echo '1642b6c75bccd73c86275aa944064e70a1948f54e88d1d2eab52c4d3417ed41c  verified-test/APEX-Test-634.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-634.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-634.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='634'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-634.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-634.apk APEX-Test.apk
+          echo '1642b6c75bccd73c86275aa944064e70a1948f54e88d1d2eab52c4d3417ed41c  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-634 APEX-Test.apk --repo FatihKoc81/APEX --target 2242ff55e39cf105f02cb023e6f105e069e30a8f --title 'APEX Test 634' --notes 'APEX Test 634: Güncellemeleri denetleye tek dokunuşla sürüm kontrolü, güvenli APK indirme ve anlık ilerleme başlar; Android kurulum onayı korunur. Play sürümünde resmi Play Store kullanılır. Test 633 ekran paylaşımı onayı ve güvenlik sınırlamaları korunmuştur. Aynı paket ve imza ile Test 633 üstüne 634 kurulum ve açılış çevrim dışı Android öykünücüsünde doğrulandı. Gerçek telefon üzerinden indirme, Android izin ekranı ve Play Protect henüz doğrulanmadı. SHA-256: 1642b6c75bccd73c86275aa944064e70a1948f54e88d1d2eab52c4d3417ed41c.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-634 --jq .object.sha)" = 2242ff55e39cf105f02cb023e6f105e069e30a8f
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-634 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-634") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:1642b6c75bccd73c86275aa944064e70a1948f54e88d1d2eab52c4d3417ed41c") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-634/APEX-Test.apk'
+          url=https://github.com/FatihKoc81/APEX/releases/download/apex-test-634/APEX-Test.apk
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' "$url")
+          test "$status" = 200
+          echo '1642b6c75bccd73c86275aa944064e70a1948f54e88d1d2eab52c4d3417ed41c  released.apk' | sha256sum --check --strict
+          echo 'Public download returned HTTP 200 and exact verified APK.'

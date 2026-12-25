@@ -1,5 +1,8 @@
 package com.apex.app
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +28,12 @@ internal fun parseStandingOrder(j:JSONObject):OwnerStandingOrder? {
 
 @Composable internal fun OwnerStandingOrdersDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit){
     val scope=rememberCoroutineScope()
+    val context=LocalContext.current
+    var oauthAvailable by remember(session.identityKey){mutableStateOf(false)}
+    var gmailConnected by remember(session.identityKey){mutableStateOf(false)}
+    var calendarConnected by remember(session.identityKey){mutableStateOf(false)}
+    var wantGmail by remember{mutableStateOf(true)}
+    var wantCalendar by remember{mutableStateOf(true)}
     var rows by remember(session.identityKey){mutableStateOf(emptyList<OwnerStandingOrder>())}
     var ready by remember(session.identityKey){mutableStateOf(emptySet<String>())}
     var busy by remember(session.identityKey){mutableStateOf(true)}
@@ -37,6 +46,8 @@ internal fun parseStandingOrder(j:JSONObject):OwnerStandingOrder? {
     var editing by remember{mutableStateOf<OwnerStandingOrder?>(null)}
     var approved by remember{mutableStateOf(false)}
     suspend fun reload(){
+        val oauth=try{api.call("GET","/owner-test/personal/oauth/status",session)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        oauthAvailable=oauth?.optBoolean("available")==true;gmailConnected=oauth?.optBoolean("gmail")==true;calendarConnected=oauth?.optBoolean("calendar")==true
         val bots=api.call("GET","/owner-test/bots",session)
         val a=bots.optJSONArray("bots");ready=if(bots.optBoolean("standingOrdersReady")&&a!=null)(0 until minOf(a.length(),10)).mapNotNull{i->a.optJSONObject(i)?.let{if(it.optBoolean("ready")&&it.optBoolean("readOnly"))it.optString("id").takeIf{it in standingKinds}else null}}.toSet()else emptySet()
         if(bots.optBoolean("standingOrdersReady")){
@@ -57,6 +68,21 @@ internal fun parseStandingOrder(j:JSONObject):OwnerStandingOrder? {
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Text("Yalnız açıkça seçtiğin ve onayladığın okuma kontrolleri otomatik çalışır. Gönderme, silme, değiştirme ve ücretli çağrı yapılmaz.")
+            if(oauthAvailable){
+                Text("Google hesabı · yalnız okuma")
+                Row{Checkbox(wantGmail,{wantGmail=it},enabled=!busy);Text("Gmail konu ve tarih bilgisi"+if(gmailConnected)" · bağlı"else"")}
+                Row{Checkbox(wantCalendar,{wantCalendar=it},enabled=!busy);Text("Takvim etkinlikleri"+if(calendarConnected)" · bağlı"else"")}
+                TextButton(enabled=!busy&&(wantGmail||wantCalendar),onClick={perform{
+                    val reply=api.call("POST","/owner-test/personal/oauth/begin",session,JSONObject().put("approved",true).put("gmail",wantGmail).put("calendar",wantCalendar))
+                    val u=Uri.parse(reply.getString("url"));require(u.scheme=="https"&&u.host=="accounts.google.com"&&u.path=="/o/oauth2/v2/auth"&&u.getQueryParameter("redirect_uri")=="https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/personal/oauth/callback"&&u.getQueryParameter("code_challenge_method")=="S256")
+                    val scopes=u.getQueryParameter("scope").orEmpty().split(" ").toSet()
+                    val allowed=setOf("openid","email")+(if(wantGmail)setOf("https://www.googleapis.com/auth/gmail.metadata")else emptySet())+(if(wantCalendar)setOf("https://www.googleapis.com/auth/calendar.events.readonly")else emptySet())
+                    require(scopes==allowed)
+                    context.startActivity(Intent(Intent.ACTION_VIEW,u))
+                }}){Text("Google hesabını güvenli bağla")}
+                if(gmailConnected||calendarConnected)TextButton(enabled=!busy,onClick={perform{api.call("POST","/owner-test/personal/oauth/disconnect",session,JSONObject().put("approved",true))}}){Text("Yerel bağlantıyı kaldır")}
+                Text("Google izin ekranını tamamlayınca buraya dönüp Yenile'ye dokun. Gmail gövdesi okunmaz, mesaj gönderilmez, takvim değiştirilmez.",style=MaterialTheme.typography.bodySmall)
+            }else Text("Google hesabı bağlantısı henüz etkin değil; Gmail ve Takvim botları kapalı.",style=MaterialTheme.typography.bodySmall)
             rows.forEach{r->
                 Card{Column(Modifier.padding(10.dp)){
                     Text(r.title);Text("${standingStates[r.status]} · ${r.interval} dk")

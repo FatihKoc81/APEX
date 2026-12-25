@@ -15,11 +15,11 @@ internal data class OwnerIngressRequest(
     val history:List<OwnerIngressTurn> = emptyList(),val temporary:Boolean = false,
     val requestId:String = UUID.randomUUID().toString(),val forceCommand:Boolean = false,
     val classifyOnly:Boolean = false,val freeOnly:Boolean = false,
-    val repository:String?=null,val sourceBranch:String?=null
+    val repository:String?=null,val sourceBranch:String?=null,val dynamicProviderVerified:Boolean=false
 ) {
     fun valid() = text.isNotBlank() && text.length<=4000 &&
         source in setOf("text","microphone","realtime") &&
-        (provider=="auto"||provider.matches(Regex("[a-z][a-z0-9_]{1,31}"))) &&
+        (provider=="auto"||provider in ownerTestModelIds||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
         ownerMultiUuid(requestId) && history.size<=20 &&
         (repository==null||ownerRepoName(repository)) && (sourceBranch==null||repository!=null&&ownerRepoBranch(sourceBranch)) &&
         history.all{it.role in setOf("user","assistant")}

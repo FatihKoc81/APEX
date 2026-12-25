@@ -1,0 +1,75 @@
+name: Publish verified independent APEX Test638 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-negan-638-settings]
+    paths: ['.github/workflows/release-apex-test-638.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-638
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-negan-638-settings' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/589e29fc907d6dbed9f685328d0b7df5bd104706...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/apex-owner-638-release-build.yml' '.github/workflows/release-apex-test-638.yml' '.github/workflows/verify-apex-test-638-navigation.yml' 'android-owner/app/src/androidTest/java/com/apex/app/OwnerSettings638InstrumentedTest.kt' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/51864922284 --jq .head_sha)" = fd0e4711c835bbfe24ff966c61d1d3f0dfe5c792
+          test "$(gh api repos/$repo/actions/runs/51864922284/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51864922284/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51865607165 --jq .head_sha)" = 4448b9809f8864df024198c5f832a3d1076eb18a
+          test "$(gh api repos/$repo/actions/runs/51865607165 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51865607165/jobs --jq '.jobs[]|select(.name=="navigation-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51865761793 --jq .head_sha)" = 9f547f6c934183cb567927a6ea5ef7c3a9f45cc0
+          test "$(gh api repos/$repo/actions/runs/51865761793 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51865761793/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51863873264 --jq .head_sha)" = 42aae89672099d5bbb8d322a199a2e4dc3a23a2c
+          test "$(gh api repos/$repo/actions/runs/51863873264 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51863873264/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51865761793/artifacts --jq '.artifacts[] | select(.id==17879501715 and .name=="apex-test-638-signed" and .expired==false and .digest=="sha256:9dc03bf7b15289df481e580447867e2a7e024036207882e43dd5266173114a79") | .id' | grep -Fx 17879501715
+          if gh api repos/$repo/git/ref/tags/apex-test-638 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51865761793'
+          github-token: ${{ github.token }}
+          name: apex-test-638-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'fb38614a39d46ef8d0f2c679168ac2d154c69bcccc0819d28dcba227d92f79c2  verified-test/APEX-Test-638.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-638.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-638.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='638'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-638.apk APEX-Test.apk
+          echo 'fb38614a39d46ef8d0f2c679168ac2d154c69bcccc0819d28dcba227d92f79c2  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-638 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 638 - Negan' --notes 'APEX Test 638: Görevler ve GitHub çalışma alanı sol menüden FK → Ayarlar bölümünün en altına taşındı. APEX Test cihazını eşleştir seçeneği aynı bölümde, mevcut oturumu kapatmadan açılabilir. Diğer menü düzeni korunur. Önceki yerel sohbetler ve istek kayıtları korunur; ayrı Test hesabına ilk geçişte eski sunucu emirleri otomatik tekrar gönderilmez. Kayıtlı oturum ve sohbeti koruyan gerçek çevrimdışı Android navigasyon testi geçti. Aynı Test imzası ve paket ile Test637 üstüne 638 adb install -r doğrulandı. Bağımsız sunucu kurulumu için cihaz parmak izi henüz gerekli; Play/ücretli model değişikliği yok. Derlenen kaynak: 589e29fc907d6dbed9f685328d0b7df5bd104706. SHA256: fb38614a39d46ef8d0f2c679168ac2d154c69bcccc0819d28dcba227d92f79c2.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-638 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-638 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:fb38614a39d46ef8d0f2c679168ac2d154c69bcccc0819d28dcba227d92f79c2") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-638/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-638/APEX-Test.apk)
+          test "$status" = 200
+          echo 'fb38614a39d46ef8d0f2c679168ac2d154c69bcccc0819d28dcba227d92f79c2  released.apk' | sha256sum --check --strict

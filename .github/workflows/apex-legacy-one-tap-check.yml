@@ -1,0 +1,42 @@
+# Isolated verification for the old com.nexora.mobile APK.
+# Never restores signing material, publishes releases, or deploys.
+name: APEX legacy one tap updater verification
+on:
+  push:
+    branches: [candidate/apex-legacy-one-tap-1225]
+    paths:
+      - 'android/**'
+      - '.github/workflows/apex-legacy-one-tap-check.yml'
+permissions:
+  contents: read
+jobs:
+  verify-legacy-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Unit tests and unsigned APK validation
+        working-directory: android
+        run: gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify legacy package and unsigned APK identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/legacy-badging.txt"
+          grep -m1 -F "package: name='com.nexora.mobile'" "$RUNNER_TEMP/legacy-badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" | grep -F 'android.permission.REQUEST_INSTALL_PACKAGES'
+          sha256sum "$apk"

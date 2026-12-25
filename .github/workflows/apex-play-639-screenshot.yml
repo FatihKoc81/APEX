@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d1041441e6c466f87a88038a92b1da99ad585b4a
+          ref: 65e08797e8ad23041ce91c3c6729a6dbb078bbe3
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -33,7 +33,7 @@ jobs:
       - name: Verify normal Play isolation from owner Test
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "d1041441e6c466f87a88038a92b1da99ad585b4a"
+          test "$(git rev-parse HEAD)" = "65e08797e8ad23041ce91c3c6729a6dbb078bbe3"
           python3 - <<'PY'
           from pathlib import Path
           s=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt').read_text()
@@ -81,9 +81,9 @@ jobs:
           adb install "$app"
           adb install "$testapk"
           adb shell am instrument -w -e class com.apex.app.PlayModern639InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play639-screens/RESULT.txt"
-          adb shell run-as com.fatihkoc.apexassistant ls /sdcard/Android/data/com.fatihkoc.apexassistant/files/play639-screens
+          adb shell run-as com.fatihkoc.apexassistant ls files/play639-screens
           for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response; do
-            adb exec-out run-as com.fatihkoc.apexassistant cat "/sdcard/Android/data/com.fatihkoc.apexassistant/files/play639-screens/$s.png" > "$RUNNER_TEMP/play639-screens/$s.png"
+            adb exec-out run-as com.fatihkoc.apexassistant cat "files/play639-screens/$s.png" > "$RUNNER_TEMP/play639-screens/$s.png"
             python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); assert p.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))' "$RUNNER_TEMP/play639-screens/$s.png"
           done
           grep -F 'OK (1 test)' "$RUNNER_TEMP/play639-screens/RESULT.txt"
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: apex-play-639-visual-evidence-retrieved
+          name: apex-play-639-visual-evidence-private-files
           path: ${{ runner.temp }}/play639-screens/
           if-no-files-found: warn
           retention-days: 7

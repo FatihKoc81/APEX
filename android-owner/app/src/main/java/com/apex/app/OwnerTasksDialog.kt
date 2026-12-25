@@ -320,6 +320,7 @@ internal fun OwnerTasksDialog(
 private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onSaved:()->Unit){
     val scope=rememberCoroutineScope()
     var loaded by remember(session.identityKey){mutableStateOf<OwnerTaskSettings?>(null)}
+    var connections by remember(session.identityKey){mutableStateOf(emptyList<OwnerProviderConnection>())}
     var taskBudget by remember{mutableStateOf("")}
     var dayBudget by remember{mutableStateOf("")}
     var maxTasks by remember{mutableStateOf(1)}
@@ -328,6 +329,10 @@ private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,on
     var error by remember{mutableStateOf<String?>(null)}
     fun load(value:OwnerTaskSettings){loaded=value;taskBudget=value.taskBudgetUsd.toString();dayBudget=value.dailyBudgetUsd.toString();maxTasks=value.maxTasks;maxAgents=value.maxAgents}
     LaunchedEffect(session.identityKey){try{load(api.multiSettings(session))}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerMultiFailureText(e)}finally{busy=false}}
+    LaunchedEffect(session.identityKey){
+        try{connections=parseOwnerProviderConnections(api.configuration(session))}
+        catch(e:CancellationException){throw e}catch(_:Exception){connections=emptyList()}
+    }
     val tb=taskBudget.replace(',','.').toDoubleOrNull()
     val db=dayBudget.replace(',','.').toDoubleOrNull()
     val candidate=if(tb!=null&&db!=null)OwnerTaskSettings(tb,db,maxTasks,maxAgents).takeIf{it.valid()}else null
@@ -335,6 +340,16 @@ private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,on
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            Text("Negan · sağlayıcı bağlantıları",fontWeight=FontWeight.SemiBold)
+            if(connections.isEmpty()){
+                Text("Ayrı Negan Test sunucusu veya bağlantı durumu henüz doğrulanmadı.",fontSize=12.sp)
+            }else{
+                connections.forEach{connection->
+                    Text(connection.title(),fontWeight=FontWeight.SemiBold)
+                    Text(connection.description(),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("Bağlamak için sağlayıcıda ayrı Test anahtarı oluşturulur ve yalnız ayrılmış Test sunucusunun şifreli gizli alanına eklenir. Anahtarını sohbet alanına yazma. Bu ekran anahtar göstermez veya göndermez. Codex yalnız metin analizi yapabilir; GitHub dosyalarına ve diğer hesaplara erişmez.",fontSize=12.sp)
+            }
             if(loaded!=null){
                 OutlinedTextField(taskBudget,{taskBudget=it.take(12)},label={Text("Görev başına en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
                 OutlinedTextField(dayBudget,{dayBudget=it.take(12)},label={Text("Günlük en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))

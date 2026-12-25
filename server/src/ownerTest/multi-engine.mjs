@@ -122,7 +122,7 @@ function view(t){
  const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
  return {id:t.id,prompt:t.prompt,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,repository:t.repo??null,sourceBranch:t.sourceRef?.sourceBranch??null,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),mode:t.mode};
 }
-export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,now=Date.now}){
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,now=Date.now}){
  const monthlyCap=typeof monthlyBudgetUsd==='number'&&Number.isFinite(monthlyBudgetUsd)&&monthlyBudgetUsd>=0&&monthlyBudgetUsd<=10?units(monthlyBudgetUsd):0;
  const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
  const routes={...LANES,manager:hierarchy?.CEO?.providers??LANES.manager,final:hierarchy?.CEO?.providers??LANES.final,writer:[...manager('yazilim'),...LANES.writer],test:[...manager('kalite'),...LANES.test],test_writer:[...manager('sistem'),...LANES.test_writer],research:[...manager('gemini'),...LANES.research],security:[...manager('guvenlik'),...LANES.security],analysis:[...manager('gpt'),...LANES.analysis]};
@@ -233,7 +233,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });
  }
  async function tick(){if(ticking)return;ticking=true;try{const snap=await storage.read();if(!snap.tasks.some(t=>['queued','running'].includes(t.status))&&!running.size){close();return;}for(let i=0;i<6;i++){const j=await claim();if(!j)break;const k=j.runId,p=run(j).catch(()=>{}).finally(()=>running.delete(k));running.set(k,p);}}finally{ticking=false;}}
- function start(){if(!timer){timer=setInterval(()=>void tick().catch(()=>{}),4000);timer.unref?.();void tick().catch(()=>{});}}
+ function start(){if(!autoSchedule)return;if(!timer){timer=setInterval(()=>void tick().catch(()=>{}),4000);timer.unref?.();void tick().catch(()=>{});}}
  function close(){if(timer)clearInterval(timer);timer=null;}
  const cleanedHistory=h=>Array.isArray(h)?h.filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string').slice(-5).map(x=>({role:x.role,content:str(x.content,1000)})):[];
  const reqKey=b=>typeof b.requestId==='string'&&/^[a-zA-Z0-9_-]{8,90}$/.test(b.requestId)?b.requestId:null;

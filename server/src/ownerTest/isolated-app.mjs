@@ -3,11 +3,8 @@ import {createHash,timingSafeEqual} from 'node:crypto';
 import {createOwnerStore,hash} from './store.mjs';
 import {createOwnerEnrollment} from './enrollment-core.mjs';
 const safeEq=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
-const LEGACY_AUDIENCE='265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com';
-const oauth=/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/;
-export function validateIsolatedConfig(c){
- if(!/^apex-isolated-test-[a-z0-9]{3,10}$/.test(c?.project)||c.project.length>30||c.database!=='(default)'||!oauth.test(c.clientId??'')||c.clientId===LEGACY_AUDIENCE||!Array.isArray(c.deniedAudiences)||!c.deniedAudiences.includes(LEGACY_AUDIENCE)||c.deniedAudiences.includes(c.clientId)||!c.deniedAudiences.every(x=>oauth.test(x))||!/^\S+@\S+\.\S+$/.test(c.ownerEmail??'')||!Buffer.isBuffer(c.key)||c.key.length!==32||!(/^[A-Za-z0-9_-]{6,255}$/.test(c.ownerSub??'')||/^[a-f0-9]{64}$/.test(c.enrollHash??''))||c.ownerSub&&c.enrollHash)throw Error('isolated_test_configuration_invalid');return c;
-}
+import {validateIsolatedConfig} from './isolated-config.mjs';
+export {validateIsolatedConfig} from './isolated-config.mjs';
 // Narrow read-only owner catalog staging. Explicit allowlist: no legacy app, media, models, tasks,
 // background worker, keepalive, Play endpoint or remote action is mounted here.
 export function createIsolatedOwnerTestApp({config,db,verifyGoogle,repoCatalog,now=Date.now}){

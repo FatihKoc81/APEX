@@ -1,0 +1,18 @@
+name = "apex-owner-test-isolated"
+main = "worker.mjs"
+compatibility_date = "2026-12-25"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[vars]
+APEX_CF_TEST_ENABLED = "false"
+APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD = "0"
+
+[[durable_objects.bindings]]
+name = "OWNER_TEST"
+class_name = "ApexOwnerTest"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ApexOwnerTest"]

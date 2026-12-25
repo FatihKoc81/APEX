@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -95,11 +96,22 @@ class ScreenSendConsentActivity : Activity() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 32, 24, 24) }
         layout.addView(text("Bu ekran resmi gönderilsin mi?", 22f))
         layout.addView(text("Alıcı: ${p.recipient}. Yalnız bu resim ve soru gönderilir. Şifre, banka, kimlik, doğrulama kodu ya da başkasının özel bilgisi varsa İptal'e dokun."))
-        if (p.recipient.contains("Gemini")) layout.addView(text("Ücretsiz Gemini, gönderilenleri hizmetlerini ve modellerini geliştirmek için kullanabilir."))
+        if (p.recipient.contains("Gemini")) layout.addView(text("Ücretsiz Gemini’ye kişisel, gizli veya hassas bilgi gönderilmemelidir. Gönderilen resim, soru ve cevaplar insan incelemesine konu olabilir ve hizmet/model geliştirmede kullanılabilir."))
         layout.addView(text("Soru: ${p.question}"))
         layout.addView(ImageView(this).apply { setImageBitmap(image); adjustViewBounds = true; contentDescription = "Göndermeden önce kontrol edilecek ekran resmi" },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        layout.addView(Button(this).apply { text = "Yalnız bu resmi ve soruyu gönder"; setOnClickListener { settle(true) } })
+        val noSensitiveContent = CheckBox(this).apply {
+            text = "Resimde ve soruda bana ya da başkasına ait kişisel, gizli veya hassas bilgi olmadığını kontrol ettim."
+            isChecked = false
+        }
+        val send = Button(this).apply {
+            text = "Yalnız bu resmi ve soruyu gönder"
+            isEnabled = false
+            setOnClickListener { if (noSensitiveContent.isChecked) settle(true) }
+        }
+        noSensitiveContent.setOnCheckedChangeListener { _, checked -> send.isEnabled = checked }
+        layout.addView(noSensitiveContent)
+        layout.addView(send)
         layout.addView(Button(this).apply { text = "İptal — sesli sohbet açık kalsın"; setOnClickListener { settle(false) } })
         setContentView(ScrollView(this).apply { addView(layout) })
         handler.post(check)

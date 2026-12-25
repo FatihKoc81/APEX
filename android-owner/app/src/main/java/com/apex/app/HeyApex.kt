@@ -156,7 +156,7 @@ internal fun OwnerWakeRow(activity: ComponentActivity) {
                 return@PlayDrawerIconRow
             }
             AlertDialog.Builder(activity).setTitle("İsteğe bağlı ekran yardımı")
-                .setMessage("Android’in ekran paylaşım iznini ayrıca onaylayacaksın. “Çek” dediğinde tek kare alınır; önizlemesini ve sorunu kontrol edip Gönder’e dokunmadan resim sunucuya gitmez. Resim ve soru APEX sunucusu üzerinden Google Gemini’ye gönderilir; ücretsiz Gemini verileri hizmetlerini ve modellerini geliştirmek için kullanabilir. Banka, parola, doğrulama kodu ve özel bilgi ekranlarını paylaşma. İptal edersen sesli sohbet çalışmaya devam eder. Bildirimden her an durdurabilirsin.")
+                .setMessage("Android’in ekran paylaşım iznini ayrıca onaylayacaksın. Seçenek varsa yalnız incelemek istediğin uygulamayı paylaş. “Çek” dediğinde tek kare alınır; önizlemesini ve sorunu kontrol edip Gönder’e dokunmadan resim sunucuya gitmez. Resim ve soru APEX sunucusu üzerinden Google Gemini’ye gönderilir; ücretsiz Gemini’de insan incelemesi ve hizmet/model geliştirme olabilir. Kişisel, gizli veya hassas bilgi gönderme; banka, parola, doğrulama kodu, kimlik ve başka kişilere ait bilgi içeren ekranları paylaşma. İptal edersen sesli sohbet çalışmaya devam eder. Bildirimden her an durdurabilirsin.")
                 .setNegativeButton("Vazgeç", null)
                 .setPositiveButton("Android ekran seçimini aç") { _, _ ->
                     if (OwnerWakeScope.current() != null && OwnerWakeScope.wanted(activity)) {

@@ -55,7 +55,7 @@ class WakeOrderTest {
         val owner = File("src/main/java/com/apex/app/HeyApex.kt").readText()
         assertTrue(owner.contains("createScreenCaptureIntent()")); assertTrue(owner.contains("ScreenShare.stop(activity)"))
         val consent = File("src/main/java/com/apex/app/ScreenSendConsent.kt").readText()
-        assertTrue(consent.contains("FLAG_SECURE")); assertTrue(consent.contains("settle(true)")); assertTrue(consent.contains("settle(false)"))
+        assertTrue(consent.contains("FLAG_SECURE")); assertTrue(consent.contains("isEnabled = false")); assertTrue(consent.contains("if (noSensitiveContent.isChecked) settle(true)")); assertTrue(consent.contains("settle(true)")); assertTrue(consent.contains("settle(false)"))
         val share = File("src/main/java/com/apex/app/ScreenShareService.kt").readText()
         assertFalse(share.contains("latestImage")); assertTrue(share.contains("requested = null")); assertTrue(share.contains("cancelAll()"))
     }

@@ -43,4 +43,11 @@ class OwnerDispatchQueueTest{
         assertTrue(req.valid());assertFalse(req.copy(repository="someone/Hiz").valid())
         assertFalse(req.copy(sourceBranch="../main").valid())
     }
+    @Test fun independentPairingPreservesOldReceiptsWithoutAutomaticReplay(){
+        val entries=listOf(entry("Önceki görev","queued"),entry("Sonuç bilinmiyor","sending"),entry("Onaylı","approval"))
+        val preserved=ownerDispatchesForIndependentPairing(entries)
+        assertEquals(entries.map{it.request},preserved.map{it.request})
+        assertEquals(entries.map{it.chatId},preserved.map{it.chatId})
+        assertTrue(preserved.all{it.status=="retry"&&!it.retryable()&&it.approvalText.isEmpty()})
+    }
 }

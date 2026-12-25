@@ -59,3 +59,8 @@ internal fun decodeOwnerDispatches(rows:JSONArray?):List<OwnerDispatchEntry> = (
         OwnerDispatchEntry(chat,r,state,o.optInt("attempts").coerceIn(0,OWNER_OUTBOX_ATTEMPTS),o.optString("approval").take(12000),o.optString("error").take(1000)).recover()
     }.getOrNull()
 }.distinctBy{it.id}
+
+/** Never replay old-host queued commands into an independent newly paired gateway. The local message and receipt remain available. */
+internal fun ownerDispatchesForIndependentPairing(entries:List<OwnerDispatchEntry>):List<OwnerDispatchEntry> = entries.map {
+    it.copy(status="retry",attempts=OWNER_OUTBOX_ATTEMPTS,approvalText="",error="Önceki sunucuya ait istek; yeni Test hesabında otomatik gönderilmeyecek.")
+}

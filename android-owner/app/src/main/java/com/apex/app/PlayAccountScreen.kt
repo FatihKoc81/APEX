@@ -102,6 +102,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     var pairDialog by remember { mutableStateOf(false) }
     var pairFingerprint by remember { mutableStateOf("") }
     var enrollCode by remember { mutableStateOf("") }
+    fun openPairing(){if(ownerApi?.supportsIsolatedPairing==true){pairDialog=true;pairFingerprint="";error=null}}
     fun rememberOwnerMarker(marker:String){val pinned=OwnerTestBuild.SUBJECT_MARKER;if(pinned.isNotBlank()&&pinned!=marker)throw OwnerGatewayUnavailable();val cached=ownerMarker;if(cached!=null&&cached!=marker)throw OwnerGatewayUnavailable();check(OwnerRoutingMarkerStore.save(activity,marker));ownerMarker=marker}
     fun showGoogleFailure(issue: PlayGoogleLoginIssue) {
         error = playGoogleLoginFailureText(issue, testPackage)
@@ -124,14 +125,23 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         ReviewVoiceScope.bind(value)
         session = value
     }
-    suspend fun acceptOwner(value:OwnerTestSession) {
+    suspend fun acceptOwner(value:OwnerTestSession,independentPairing:Boolean=false) {
         val api=checkNotNull(ownerApi)
         val data=api.initialConfiguration(value)
         data.getJSONArray("providers")
         check(value.active())
         if(!withContext(Dispatchers.IO){OwnerSessionStore.save(activity,value)}){runCatching{api.logout(value)};throw IllegalStateException("Özel oturum kaydedilemedi.")}
         withContext(Dispatchers.IO){PlaySessionStore.clear(activity)}
-        withContext(Dispatchers.IO){OwnerWorkspaceStore.saveConfig(activity,data)}
+        withContext(Dispatchers.IO){
+            val migration=activity.getSharedPreferences("apex_isolated_pairing_v1",android.content.Context.MODE_PRIVATE)
+            if(independentPairing&&!migration.getBoolean("workspaceMigrated",false)){
+                val old=OwnerWorkspaceStore.load(activity)
+                val paused=ownerDispatchesForIndependentPairing(old.dispatches)
+                check(OwnerWorkspaceStore.saveChats(activity,old.chats,old.chatId,paused))
+                check(migration.edit().putBoolean("workspaceMigrated",true).commit())
+            }
+            OwnerWorkspaceStore.saveConfig(activity,data)
+        }
         ownerSnapshot=withContext(Dispatchers.IO){OwnerWorkspaceStore.load(activity)}
         ReviewVoiceScope.clear();session=null;ownerInitialConfig=data;ownerVerified=true;ownerSession=value
     }
@@ -284,20 +294,20 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
     ApexTheme {
         val currentOwner=ownerSession
         val current = session
-        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.identityKey){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig,ownerSnapshot))}
-        else if(restoring)Box(Modifier.fillMaxSize().background(ApexCanvas))
-        else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount) }
-        else {
-            if(pairDialog)AlertDialog(onDismissRequest={if(!busy){pairDialog=false;pairFingerprint=""}},title={Text("APEX Test cihazını eşleştir")},text={Column{
+        if(pairDialog&&ownerApi?.supportsIsolatedPairing==true)AlertDialog(onDismissRequest={if(!busy){pairDialog=false;pairFingerprint=""}},title={Text("APEX Test cihazını eşleştir")},text={Column{
                 Text("Cihazın oluşturduğu yalnızca istek parmak izini kopyala ve hesap sahibinin kurulum kanalına gönder. Özel tek kullanımlık kod ve anahtar bu telefondan çıkmaz. Sunucu hazır olduğunda eşleştir.")
                 if(pairFingerprint.isNotBlank())Text(pairFingerprint,fontSize=12.sp)
                 TextButton(enabled=!busy,onClick={scope.launch{try{pairFingerprint=withContext(Dispatchers.IO){OwnerPairingStore.prepare(activity)}}catch(_:Exception){error="Cihaz isteği oluşturulamadı."}}}){Text("Kurulum isteği oluştur")}
                 TextButton(enabled=!busy&&pairFingerprint.isNotBlank(),onClick={val cm=activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;cm.setPrimaryClip(android.content.ClipData.newPlainText("APEX Test istek parmak izi",pairFingerprint))}){Text("İstek parmak izini kopyala")}
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             }},confirmButton={TextButton(enabled=!busy&&pairFingerprint.isNotBlank(),onClick={busy=true;error=null;scope.launch{
-                try{acceptOwner(checkNotNull(ownerApi).pairOwner());pairDialog=false;pairFingerprint=""}
+                try{acceptOwner(checkNotNull(ownerApi).pairOwner(),independentPairing=true);pairDialog=false;pairFingerprint=""}
                 catch(e:CancellationException){throw e}catch(_:Exception){error="Cihaz eşleşmesi doğrulanamadı. Sunucunun hazır olduğunu kontrol et veya eşleşmiş cihazla giriş yap."}finally{busy=false}
             }}){Text("Sunucu hazır, eşleştir")}},dismissButton={TextButton(enabled=!busy,onClick={pairDialog=false;pairFingerprint=""}){Text("Vazgeç")}})
+        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.identityKey){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig,ownerSnapshot),onPairDevice=if(ownerApi.supportsIsolatedPairing)::openPairing else null)}
+        else if(restoring)Box(Modifier.fillMaxSize().background(ApexCanvas))
+        else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount,onPairDevice=if(ownerApi?.supportsIsolatedPairing==true)::openPairing else null) }
+        else {
             if(enrollDialog)AlertDialog(onDismissRequest={if(!busy){enrollDialog=false;enrollCode=""}},title={Text("Kişisel APEX hesabını kur")},text={Column{
                 Text("Tek kullanımlık kurulum kodunu gir. Ardından yalnız kendi Google hesabını seç. Şifre veya Google token paylaşılmaz.")
                 OutlinedTextField(enrollCode,{enrollCode=it.take(43)},singleLine=true,enabled=!busy,label={Text("Kurulum kodu")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
@@ -353,7 +363,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                     }
                     if(ownerApi?.supportsIsolatedPairing==true){
                         TextButton(enabled=!busy,onClick={pairDialog=true;pairFingerprint="";error=null}){Text("APEX Test cihazını eşleştir")}
-                        TextButton(enabled=!busy,onClick={busy=true;error=null;scope.launch{try{acceptOwner(checkNotNull(ownerApi).loginPairedOwner())}catch(e:CancellationException){throw e}catch(_:Exception){error="Eşleşmiş Test cihazı doğrulanamadı."}finally{busy=false}}}){Text("Eşleşmiş Test cihazıyla giriş yap")}
+                        TextButton(enabled=!busy,onClick={busy=true;error=null;scope.launch{try{acceptOwner(checkNotNull(ownerApi).loginPairedOwner(),independentPairing=true)}catch(e:CancellationException){throw e}catch(_:Exception){error="Eşleşmiş Test cihazı doğrulanamadı."}finally{busy=false}}}){Text("Eşleşmiş Test cihazıyla giriş yap")}
                     }
                     if(ownerApi?.supportsIsolatedPairing!=true&&ownerEnabled&&ownerMarker==null&&OwnerTestBuild.SUBJECT_MARKER.isBlank())TextButton(enabled=!busy,onClick={enrollDialog=true;enrollCode="";error=null}){Text("Kişisel hesabı kur")}
                     if (reviewAvailable&&ownerApi?.supportsIsolatedPairing!=true) TextButton(enabled = !busy, onClick = { reviewCode = ""; error = null; googleHelp = false; reviewDialog = true }) { Text("Google Play inceleme girişi", color = TextMuted) }
@@ -529,7 +539,7 @@ internal data class MemberChat(val id: String = UUID.randomUUID().toString(), va
 private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
-    onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null) {
+    onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null) {
     check((session!=null)!=(owner!=null))
     val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
     val displayName=session?.displayName?:owner?.session?.displayName
@@ -870,8 +880,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
-                        if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler · $ownerManagerName yönetici"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
-                        if(owner!=null&&!temporary)item("repos"){PlayDrawerIconRow(Icons.Default.Tune,"GitHub çalışma alanı"){closeDrawer();ownerRepositoryPicker=true}}
                         if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){OwnerWakeRow(activity)}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
@@ -1014,7 +1022,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null)
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null,
+        ownerTasksTitle="Görevler · $ownerManagerName yönetici",
+        onOwnerTasks=if(owner!=null){{settings=false;ownerTaskScreen=true;ownerTaskRefresh++}}else null,
+        onGithubWorkspace=if(owner!=null&&!temporary){{settings=false;ownerRepositoryPicker=true}}else null,
+        onPairDevice=onPairDevice?.let{callback->{settings=false;callback()}})
     if(ownerVoiceEnrollment&&owner!=null)OwnerVoiceEnrollment623Dialog(activity,owner.session,{ownerVoiceEnrollment=false},{ownerVoiceFilterVersion++})
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)

@@ -89,50 +89,6 @@ import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private fun checkApkUpdate(activity: ComponentActivity, prefix: String, appTitle: String) {
-    Thread {
-        try {
-            val request = Request.Builder()
-                .url("https://api.github.com/repos/FatihKoc81/APEX/releases?per_page=30")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "APEX-Android-Updater")
-                .get().build()
-            val releases = http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IllegalStateException("Güncelleme sunucusu: HTTP ${response.code}")
-                JSONArray(response.body?.string() ?: "[]")
-            }
-            var downloadUrl: String? = null
-            var releaseName = ""
-            for (i in 0 until releases.length()) {
-                val release = releases.getJSONObject(i)
-                if (!release.optString("tag_name").startsWith(prefix)) continue
-                val assets = release.optJSONArray("assets") ?: JSONArray()
-                for (j in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(j)
-                    if (asset.optString("name").endsWith(".apk", true)) {
-                        downloadUrl = asset.optString("browser_download_url")
-                        releaseName = release.optString("name", release.optString("tag_name"))
-                        break
-                    }
-                }
-                if (downloadUrl != null) break
-            }
-            val apkUrl = downloadUrl
-            activity.runOnUiThread {
-                if (apkUrl.isNullOrBlank()) {
-                    android.widget.Toast.makeText(activity, "Henüz yayınlanmış güncelleme bulunamadı.", android.widget.Toast.LENGTH_LONG).show()
-                } else {
-                    showUpdateCard(activity, "$appTitle güncellemesi", "${if (releaseName.startsWith(appTitle, true)) releaseName else "$appTitle $releaseName"} sürümü indirilsin ve kurulsun mu?", apkUrl, "$prefix-update.apk")
-                }
-            }
-        } catch (e: Exception) {
-            activity.runOnUiThread {
-                android.widget.Toast.makeText(activity, e.message ?: "Güncelleme kontrol edilemedi", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }.start()
-}
-
 /**
  * Update card exactly like ARENA's (owner 2026-11-27, ARENA `guncelleme.js`): navy #0B1528 card, 2 dp #2F7BE5 outline,
  * 24 dp corners; "İNDİR VE KUR" downloads inside the card (button "İNDİRİLİYOR %N" + progress bar), then opens the
@@ -1717,6 +1673,8 @@ fun ApexHome() {
         // button), with APEX's own logo and name.
         var modelMenu by remember { mutableStateOf(false) }
         var nameDialog by remember { mutableStateOf(false) }
+        var legacyUpdateDialog by remember { mutableStateOf(false) }
+        if(legacyUpdateDialog) ApexLegacyUpdaterDialog(activity){legacyUpdateDialog=false}
         var drawerSearchOpen by remember { mutableStateOf(false) }
         var drawerQuery by remember { mutableStateOf("") }
         var showAllChats by remember { mutableStateOf(false) }
@@ -1818,7 +1776,7 @@ fun ApexHome() {
                                     DrawerRow(Icons.Default.Extension, ghLabel) { closeDrawer(); extensionsOpen = true }
                                 }
                                 item(key = "m4") { DrawerRow(Icons.Outlined.VerifiedUser, "Bu cihazı yetkilendir") { closeDrawer(); enrollmentOpen = true } }
-                                item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); checkApkUpdate(activity, "apex-v", "APEX") } }
+                                item(key = "m5") { DrawerRow(Icons.Outlined.SystemUpdate, "Güncellemeleri denetle") { closeDrawer(); legacyUpdateDialog=true } }
                                 // Owner 2026-12-09: EVREN's free GPU pool (64 H200, credits by tasks; e-Devlet login, web only).
                                 item(key = "div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) }
                                 if (chatMessages.isNotEmpty()) item(key = "current") {

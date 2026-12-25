@@ -1,4 +1,4 @@
-name: APEX Negan GitHub device pairing validation only
+name: APEX Negan isolated owner phone pairing validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

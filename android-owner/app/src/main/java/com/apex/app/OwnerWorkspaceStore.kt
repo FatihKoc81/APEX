@@ -17,14 +17,15 @@ internal const val SAVED_TURNS = 100
 private const val SAVED_TEXT = 12_000
 
 /** What the app shows at once on start: the chats, the open chat and the last known model list. */
-internal data class OwnerWorkspaceSnapshot(val chats: List<MemberChat> = emptyList(), val chatId: String? = null, val config: JSONObject? = null)
+internal data class OwnerWorkspaceSnapshot(val chats: List<MemberChat> = emptyList(), val chatId: String? = null, val config: JSONObject? = null, val dispatches:List<OwnerDispatchEntry> = emptyList())
 
-internal fun encodeOwnerChats(chats: List<MemberChat>, chatId: String?): JSONObject {
-    val used = chats.filter { it.turns.isNotEmpty() }; val last = used.takeLast(SAVED_CHATS)
+internal fun encodeOwnerChats(chats: List<MemberChat>, chatId: String?, dispatches:List<OwnerDispatchEntry> = emptyList()): JSONObject {
+    val used = chats.filter { it.turns.isNotEmpty() }; val pending=dispatches.filterNot{it.request.temporary}.map{it.chatId}.toSet()
+    val important = used.filter{it.id in pending};val last = (important+used.filterNot{it.id in pending}.takeLast(SAVED_CHATS-important.size)).distinctBy{it.id}
     val open = used.firstOrNull { it.id == chatId }
-    val kept = if (open == null || open in last) last else listOf(open) + last.drop(1)
-    return JSONObject().put("chatId", chatId ?: JSONObject.NULL).put("chats", JSONArray(kept.map { c ->
-        JSONObject().put("id", c.id).put("turns", JSONArray(c.turns.takeLast(SAVED_TURNS).map { JSONObject().put("role", it.role).put("text", it.text.take(SAVED_TEXT)) }))
+    val kept = if (open == null || open in last) last else listOf(open) + last.filterNot{it.id==open.id}.dropLast(1)
+    return JSONObject().put("chatId", chatId ?: JSONObject.NULL).put("dispatches",encodeOwnerDispatches(dispatches)).put("chats", JSONArray(kept.map { c ->
+        JSONObject().put("id", c.id).put("turns", JSONArray(c.turns.takeLast(SAVED_TURNS).map { JSONObject().put("role", it.role).put("text", it.text.take(SAVED_TEXT)).put("requestId",it.requestId) }))
     }))
 }
 
@@ -33,7 +34,7 @@ internal fun decodeOwnerChats(json: JSONObject): Pair<List<MemberChat>, String?>
     val chats = (0 until minOf(rows.length(), SAVED_CHATS)).map { rows.getJSONObject(it) }.mapNotNull { c ->
         val turns = c.getJSONArray("turns")
         val list = (0 until minOf(turns.length(), SAVED_TURNS)).map { turns.getJSONObject(it) }
-            .filter { it.optString("role") in setOf("user", "assistant") }.map { MemberTurn(it.getString("role"), it.getString("text")) }
+            .filter { it.optString("role") in setOf("user", "assistant") }.map { MemberTurn(it.getString("role"), it.getString("text"),requestId=it.optString("requestId").takeIf(::ownerMultiUuid)) }
         c.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9-]{8,64}")) && list.isNotEmpty() }?.let { MemberChat(it, list) }
     }.distinctBy { it.id }
     return chats to json.optString("chatId").takeIf { id -> chats.any { it.id == id } }
@@ -76,10 +77,12 @@ internal object OwnerWorkspaceStore {
     }.getOrNull()
 
     @Synchronized fun load(context: Context): OwnerWorkspaceSnapshot {
-        val (chats, id) = read(context, "chats")?.let { runCatching { decodeOwnerChats(it) }.getOrNull() } ?: (emptyList<MemberChat>() to null)
-        return OwnerWorkspaceSnapshot(chats, id, read(context, "config")?.takeIf { it.optJSONArray("providers") != null })
+        val saved=read(context,"chats")
+        val (chats,id)=saved?.let{runCatching{decodeOwnerChats(it)}.getOrNull()}?:(emptyList<MemberChat>() to null)
+        val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId&&c.turns.any{it.role=="user"&&it.requestId==e.id}}}
+        return OwnerWorkspaceSnapshot(chats,id,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches)
     }
-    @Synchronized fun saveChats(context: Context, chats: List<MemberChat>, chatId: String?) { runCatching { write(context, "chats", encodeOwnerChats(chats, chatId)) } }
+    @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{write(context,"chats",encodeOwnerChats(chats,chatId,dispatches));true}.getOrDefault(false)
     @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }
     @Synchronized fun clear(context: Context) {
         listOf("chats", "config").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }

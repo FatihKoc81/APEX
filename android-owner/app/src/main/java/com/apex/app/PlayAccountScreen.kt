@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -504,13 +505,12 @@ internal fun selectReadyProvider(providers: List<PlayProvider>, choice: String?)
     if (choice == null || choice == "auto") providers.firstOrNull { it.id == "groq" && it.configured }
     else providers.firstOrNull { it.id == choice && it.configured }
 
-internal data class MemberTurn(val role: String, val text: String, val reportId: String? = null)
+internal data class MemberTurn(val role: String, val text: String, val reportId: String? = null,val requestId:String?=null)
 internal data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
     val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
 }
 
 private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
-private data class OwnerPendingIngress(val chatId:String,val request:OwnerIngressRequest,val approvalText:String="")
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null) {
@@ -546,7 +546,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerVoiceFilterVersion by remember(sessionKey){mutableIntStateOf(0)}
     val ownerVoiceProtected=remember(sessionKey,ownerVoiceFilterVersion){owner!=null&&OwnerVoiceProfileStore623.required(activity,owner.session)}
     var chatId by remember(sessionKey) { mutableStateOf(owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id) }
-    if(owner!=null)LaunchedEffect(sessionKey,chats,chatId){kotlinx.coroutines.delay(150);withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,chats,chatId)}}
+    var ownerDispatches by remember(sessionKey){mutableStateOf(owner?.snapshot?.dispatches.orEmpty())}
+    var ownerSending by remember(sessionKey){mutableStateOf<String?>(null)}
+    var ownerRepositoryPicker by remember(sessionKey){mutableStateOf(false)}
+    var ownerRepository by remember(sessionKey){mutableStateOf<OwnerRepositoryTarget?>(null)}
+    if(owner!=null)LaunchedEffect(sessionKey,chats,chatId,ownerDispatches){
+        kotlinx.coroutines.delay(150)
+        val savedChats=chats; val savedId=chatId;val savedDispatches=ownerDispatches
+        withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,savedChats,savedId,savedDispatches)}
+    }
     var input by remember(sessionKey) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -605,6 +613,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     val chat = if(temporary)tempChat else chats.first { it.id == chatId }
+    val messagesScroll=rememberLazyListState()
+    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(chat.turns.lastIndex)}
     val active = if(owner!=null) {
         if(chosen=="auto")providers.firstOrNull{it.configured&&it.free}
         else providers.firstOrNull{it.configured&&it.id==chosen}
@@ -618,8 +628,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerTasksLoading by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskError by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerTaskRefresh by remember(sessionKey){mutableIntStateOf(0)}
-    var ownerPendingApproval by remember(sessionKey){mutableStateOf<OwnerPendingIngress?>(null)}
-    var ownerLastIngress by remember(sessionKey){mutableStateOf<OwnerPendingIngress?>(null)}
     var ownerCreative by remember{mutableStateOf(false)}
     var ownerSocial by remember{mutableStateOf(false)}
     var ownerMediaReady by remember(sessionKey){mutableStateOf(false)}
@@ -647,12 +655,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     fun openVoice(){if(busy||!sessionActive())return; if(owner!=null&&!temporary)realtimeOpen=true else if(providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok."}
-    fun toggleTemporary(){if(busy)return;ownerPendingApproval=null;ownerLastIngress=null;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
-    fun updateChat(id:String,turns:List<MemberTurn>){if(temporary&&tempChat.id==id)tempChat=tempChat.copy(turns=turns)else if(!temporary)chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
+    fun toggleTemporary(){if(busy||ownerDispatches.any{it.request.temporary})return;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
+    fun updateChat(id:String,turns:List<MemberTurn>){if(tempChat.id==id&&temporary)tempChat=tempChat.copy(turns=turns)else chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
     fun newChat() {
         if (busy) return
-        ownerPendingApproval=null;ownerLastIngress=null
-        if(temporary){tempChat=MemberChat();input="";notice=null;closeDrawer();return}
+        if(temporary){if(ownerDispatches.any{it.request.temporary})return;tempChat=MemberChat();input="";notice=null;closeDrawer();return}
         val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
         chatId = empty.id; input = ""; notice = null; closeDrawer()
     }
@@ -684,40 +691,80 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             finally { busy = false }
         }
     }
-    fun sendOwner(source:String="text",approved:OwnerPendingIngress?=null){
+    fun turnsFor(entry:OwnerDispatchEntry)=if(entry.request.temporary&&tempChat.id==entry.chatId)tempChat.turns else chats.firstOrNull{it.id==entry.chatId}?.turns.orEmpty()
+    suspend fun persistOwnerDispatches():Boolean{
+        val savedChats=chats;val savedId=chatId;val savedDispatches=ownerDispatches
+        return withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,savedChats,savedId,savedDispatches)}
+    }
+    fun concludeLocal(entry:OwnerDispatchEntry,text:String){
+        updateChat(entry.chatId,ownerDispatchComplete(turnsFor(entry),entry.id,text))
+        ownerDispatches=ownerDispatches.filterNot{it.id==entry.id}
+    }
+    fun dispatchOwner(entry:OwnerDispatchEntry,approvedPaid:Boolean=false){
         val o=owner?:return
-        if(!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return}
-        if(busy)return
-        val submitted=input.trim()
-        if(approved==null&&submitted.isBlank())return
-        if(approved!=null&&(approved.chatId!=chat.id||approved.request.text!=submitted||approved.request.temporary!=temporary)){
-            notice="İstek değişti. Yeni mesajı gönder.";ownerPendingApproval=null;return
+        if(ownerSending!=null||!sessionActive())return
+        val current=ownerDispatches.firstOrNull{it.id==entry.id}?:return
+        if(approvedPaid&&current.status!="approval"||!approvedPaid&&current.status!="queued"&&!current.retryable())return
+        if(current.attempts>=OWNER_OUTBOX_ATTEMPTS){notice="Yeniden deneme sınırı doldu. Görevleri kontrol et.";return}
+        val frozen=current.request.let{if(current.attempts==0&&!it.temporary)it.copy(history=ownerDispatchHistory(turnsFor(current),current.id))else it}
+        val sending=current.copy(request=frozen,status="sending",attempts=current.attempts+1,error="")
+        ownerDispatches=ownerDispatchReplace(ownerDispatches,sending);ownerSending=sending.id;notice=null
+        scope.launch{
+            try{
+                // Durable request UUID and exact history reach storage BEFORE any network side effect.
+                if(!sending.request.temporary&&!persistOwnerDispatches())error("outbox_save_failed")
+                val result=o.api.ingress(o.session,sending.request,approvePaid=approvedPaid)
+                if(!sessionActive())return@launch
+                if(result.kind=="approval"){
+                    if(result.action=="paid_chat")ownerDispatches=ownerDispatchReplace(ownerDispatches,sending.copy(status="approval",approvalText=result.text))
+                    else {concludeLocal(sending,"İşlem için görev ekranından açık onay gerekli.");ownerTaskRefresh++}
+                }else{
+                    val answer=if(result.kind=="command")when(result.status){
+                        "waiting_approval"->"Görev kaydedildi. Onay bekliyor; henüz çalışmadı."
+                        "completed"->"Bu görev daha önce tamamlandı. Ayrıntısını görevlerde görebilirsin."
+                        "failed"->"Bu görev daha önce durdu. Ayrıntısını görevlerde görebilirsin."
+                        "cancelled"->"Bu görev daha önce iptal edildi."
+                        else->"Görev kaydedildi. Kimi yönetici ve uzman ekibi görev ekranında takip edilebilir."
+                    }else result.text
+                    concludeLocal(sending,answer)
+                    if(result.kind=="command"){taskAccepted(result);ownerTaskRefresh++}
+                }
+                if(!sending.request.temporary)persistOwnerDispatches()
+            }catch(e:CancellationException){throw e}
+            catch(e:OwnerHttpError){
+                if(ownerWorkspaceAuthRejected(e))onSessionEnd(false)
+                else {ownerDispatches=ownerDispatchReplace(ownerDispatches,sending.copy(status="retry",error=ownerMultiFailureText(e)));if(!sending.request.temporary)persistOwnerDispatches()}
+            }catch(e:Exception){
+                ownerDispatches=ownerDispatchReplace(ownerDispatches,sending.copy(status="retry",error=if(e.message=="outbox_save_failed")"Yerel kayıt alınamadığı için gönderilmedi."else ownerMultiFailureText(e)))
+                if(!sending.request.temporary)persistOwnerDispatches()
+            }finally{ownerSending=null}
         }
-        val currentId=chat.id
-        val turns=(chat.turns+MemberTurn("user",submitted)).takeLast(20)
-        val candidate=OwnerIngressRequest(text=submitted,source=source,provider=chosen?: "auto",
-            history=chat.turns.map{OwnerIngressTurn(it.role,it.text)},temporary=temporary,forceCommand=ownerTaskMode&&!temporary)
-        val old=ownerLastIngress
-        val pending=approved?:if(old!=null&&old.chatId==currentId&&old.request.sameSubmission(candidate))old
-            else OwnerPendingIngress(currentId,candidate)
-        ownerLastIngress=pending
+    }
+    // Serial request transport, not serial tasks: after a real task receipt, the composer and queue
+    // continue whilst the encrypted server-side Kimi workers run independently.
+    LaunchedEffect(sessionKey,ownerSending,ownerDispatches){
+        if(ownerSending==null&&sessionActive())ownerDispatches.firstOrNull{it.status=="queued"}?.let{dispatchOwner(it)}
+    }
+    fun sendOwner(source:String="text"){
+        if(owner==null||!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return}
+        val submitted=input.trim();if(submitted.isBlank())return
+        if(ownerDispatches.size>=OWNER_OUTBOX_LIMIT){notice="Yerel gönderim kuyruğu dolu. Bekleyen bir isteği sonuçlandır.";return}
+        if(temporary&&ownerDispatches.any{it.request.temporary}){notice="Gizli oturumun yanıtını bekle.";return}
+        val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
+        val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
+            history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
+            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch)
+        if(!req.valid()||((target?.name?.length?:0)+submitted.length>3960&&target!=null)){notice="İstek çok uzun veya depo seçimi geçersiz.";return}
+        val item=OwnerDispatchEntry(chat.id,req)
+        // Critical latency fix: visible bubble and empty editable composer, without network wait.
+        updateChat(chat.id,ownerDispatchAppend(chat.turns,item));input="";notice=null;ownerTaskMode=false;ownerRepository=null
+        ownerDispatches=ownerDispatches+item
         keyboard?.hide();focus.clearFocus(force=true)
-        request("Kişisel istek tamamlanamadı."){
-            val result=o.api.ingress(o.session,pending.request,approvePaid=approved!=null)
-            if(result.kind=="approval"){
-                if(result.action!="paid_chat"){notice="İşlem için görev ekranından açık onay gerekli.";ownerTaskRefresh++;return@request}
-                ownerPendingApproval=pending.copy(approvalText=result.text);return@request
-            }
-            ownerPendingApproval=null;ownerLastIngress=null
-            updateChat(currentId,turns+MemberTurn("assistant",result.text))
-            if(result.kind=="command"){taskAccepted(result);ownerTaskRefresh++;ownerTaskMode=false}
-            if(chat.id==currentId&&input.trim()==submitted)input=""
-        }
     }
     LaunchedEffect(ownerDictationSubmission){
         val dictated=ownerDictationSubmission?:return@LaunchedEffect
         ownerDictationSubmission=null
-        if(owner!=null&&!busy&&sessionActive()&&input==dictated)sendOwner("microphone")
+        if(owner!=null&&sessionActive()&&input==dictated)sendOwner("microphone")
     }
     // Antigravity refreshes itself beside the chat; opening or closing its screen only changes how often.
     if(ownerAg!=null){
@@ -802,7 +849,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
-                        if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
+                        if(owner!=null)item("tasks"){PlayDrawerIconRow(Icons.Default.List,"Görevler · Kimi yönetici"){closeDrawer();ownerTaskScreen=true;ownerTaskRefresh++}}
+                        if(owner!=null&&!temporary)item("repos"){PlayDrawerIconRow(Icons.Default.Tune,"GitHub çalışma alanı"){closeDrawer();ownerRepositoryPicker=true}}
                         if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){OwnerWakeRow(activity)}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
@@ -818,8 +866,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     val sorted = filtered.sortedByDescending { it.id == chatId }
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
                     items(visible, key = { it.id }) { item -> PlayHistoryRow(item.title, item.id == chatId, onClick = {
-                        if (!busy) { temporary=false;tempChat=MemberChat();chatId = item.id; input = ""; notice = null; closeDrawer() }
-                    }, onLongClick = { if (!busy) pendingDelete = item }) }
+                        if (!busy&&ownerDispatches.none{it.request.temporary}) { temporary=false;tempChat=MemberChat();chatId = item.id; input = ""; notice = null; closeDrawer() }
+                    }, onLongClick = { if (!busy) {if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır." else pendingDelete=item} }) }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -840,10 +888,15 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Spacer(Modifier.height(22.dp)); val greeting = nickname.ifBlank { displayName.orEmpty() }
                         Text(if(temporary)"Gizli oturum"else if (greeting.isBlank()) "Nasıl yardımcı olabilirim?" else "$greeting.\nNasıl yardımcı olabilirim?", color = TextMain, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         if(temporary)Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp));if (!acceptsInput&&providers.isNotEmpty()) Text(if(owner!=null)"Hazır kişisel model bulunamadı."else"Ücretsiz model şu anda hazır değil.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
-                    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
                                 Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
+                                ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->
+                                    Text(when(entry.status){"queued"->"Gönderim sırasında";"sending"->"Gönderiliyor…";"approval"->"Açık onay bekliyor";else->entry.error.ifBlank{"Gönderim doğrulanamadı"}},color=TextMuted,fontSize=12.sp)
+                                    if(entry.retryable())TextButton(enabled=ownerSending==null,onClick={dispatchOwner(entry)}){Text("Aynı isteği yeniden denetle")}
+                                    if(entry.status=="queued"||entry.status=="retry")TextButton(onClick={concludeLocal(entry,if(entry.attempts==0)"Yerel gönderim iptal edildi."else"Yerel yeniden deneme kaldırıldı. Sunucu görevi başladıysa Görevler ekranından durdurabilirsin.")}){Text("Kuyruktan kaldır")}
+                                }
                             } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                                 Text(t.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp)
                                 if (t.reportId != null) {
@@ -854,32 +907,36 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         }
                     }
                 }
-                if(owner!=null&&!temporary&&ownerTaskRows.any{it.status in setOf("running","queued","waiting_approval","paused")})Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                if(owner!=null&&!temporary)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                     val activeCount=ownerTaskRows.count{it.status=="running"||it.status=="queued"}
                     val approvalCount=ownerTaskRows.count{it.status=="waiting_approval"}
-                    Text("$activeCount çalışan/sırada"+if(approvalCount>0)" · $approvalCount onay bekliyor"else "",modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
+                    Text("Kimi yönetici · $activeCount çalışan/sırada"+(if(approvalCount>0)" · $approvalCount onay bekliyor"else "")+(if(ownerDispatches.isNotEmpty())" · "+ownerDispatches.size+" gönderim"else ""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
                     TextButton(onClick={ownerTaskScreen=true;ownerTaskRefresh++}){Text("Görevler")}
                 }
                 if(ownerAg!=null&&!temporary)ownerAgStrip(ownerAg.jobs,ownerAg.seenIds)?.let{line->Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(line,modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     TextButton(onClick={openAntigravity(ownerAgStripJob(ownerAg.jobs,ownerAg.seenIds)?.id)}){Text("Gör")}
                 }}
+                if(owner!=null&&!temporary&&ownerRepository!=null)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(ownerRepository!!.name+(ownerRepository!!.branch?.let{" · "+it}?:""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    TextButton(onClick={ownerRepository=null}){Text("Kaldır")}
+                }
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
                 Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            if (input.isEmpty()) Text(if (busy) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
-                            BasicTextField(input, { input = it.take(4_000) }, enabled = acceptsInput && !busy,
+                            if (input.isEmpty()) Text(if (busy&&owner==null) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
+                            BasicTextField(input, { input = it.take(4_000) }, enabled = acceptsInput && (owner!=null||!busy),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
                                 textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
                         }
                         if (input.isBlank() && !busy) IconButton(onClick = { dictationConsent = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
-                            .clickable(enabled = !busy && (input.isBlank() || acceptsInput)) { if(input.isBlank())openVoice()else send() }, contentAlignment = Alignment.Center) {
-                            when { busy -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
+                            .clickable(enabled = (owner!=null||!busy) && (input.isBlank() || acceptsInput)) { if(input.isBlank())openVoice()else send() }, contentAlignment = Alignment.Center) {
+                            when { busy&&owner==null -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
                                 input.isNotBlank() -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }
                         }
@@ -891,11 +948,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     PlayMenuButton { openDrawer() }
                     Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 19.sp)
-                        Text(" " + (if(ownerTaskMode) "Kimi" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
+                        Text(" " + (if(ownerTaskMode) "Kimi yönetici" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMuted, fontSize = 19.sp, maxLines = 1)
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    Surface(onClick={toggleTemporary()},enabled=!busy,color=if(temporary)AccentBlue else Color.Transparent,
+                    Surface(onClick={toggleTemporary()},enabled=!busy&&ownerDispatches.none{it.request.temporary},color=if(temporary)AccentBlue else Color.Transparent,
                         shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,if(temporary)AccentBlue else CardBorder),
                         modifier=Modifier.height(36.dp).width(44.dp).semantics{
                             contentDescription=if(temporary)"Gizli sohbeti kapat"else "Gizli sohbet"
@@ -963,11 +1020,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     if(owner!=null)OwnerWakeKeeper(activity,owner.api,owner.session,realtimeOpen||voiceOpen||autoDictation)
-    ownerPendingApproval?.let{pending->AlertDialog(
-        onDismissRequest={ownerPendingApproval=null},title={Text("Ücretli model kullanımı")},
-        text={Column{Text(pending.approvalText);Spacer(Modifier.height(8.dp));Text("Onay yalnız bu istek için geçerlidir.")}},
-        confirmButton={TextButton(enabled=!busy,onClick={ownerPendingApproval=null;sendOwner(pending.request.source,pending)}){Text("Bu isteği onayla")}},
-        dismissButton={TextButton(onClick={ownerPendingApproval=null}){Text("Vazgeç")}})
+    ownerDispatches.firstOrNull{it.status=="approval"}?.let{pending->AlertDialog(
+        onDismissRequest={concludeLocal(pending,"Ücretli istek için onay verilmedi.")},title={Text("Ücretli model kullanımı")},
+        text={Text(pending.approvalText)},
+        confirmButton={TextButton(enabled=ownerSending==null,onClick={dispatchOwner(pending,true)}){Text("Bu isteği onayla")}},
+        dismissButton={TextButton(onClick={concludeLocal(pending,"Ücretli istek için onay verilmedi.")}){Text("Vazgeç")}})}
+    if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
+        ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
     }
     if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTaskNextCursor,ownerTasksLoading,ownerTaskError,
         {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})

@@ -109,7 +109,7 @@ function planFor(raw,prompt,override,repo){
 }
 function view(t){
  const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
- return {id:t.id,prompt:t.prompt,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),mode:t.mode};
+ return {id:t.id,prompt:t.prompt,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn})=>({id,role,provider,status,attempts,text,branch,error,dependsOn})),result:t.result,error:t.error,approval:t.approval,created:t.created,updated:t.updated,repository:t.repo??null,sourceBranch:t.sourceRef?.sourceBranch??null,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),mode:t.mode};
 }
 export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,now=Date.now}){
  const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
@@ -156,7 +156,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        if(!reserve(s,t,x,cost)){waitApproval(t,'budget','Görev veya günlük harcama sınırına ulaşıldı. Yeni sınır seçerek devam edebilirsin.');continue;}
        x.status='running';x.provider=p;x.worker=instance;x.runId=uid();x.lease=now()+LEASE_MS;x.attempts++;t.updated=now();
        if(isWriter(x.role))x.branch='apex/multi-'+t.id.slice(6,18)+'-'+x.id;
-       return {taskId:t.id,stepId:x.id,runId:x.runId,role:x.role,provider:p,branch:x.branch,repo:t.repo,ctx,limit:isWriter(x.role)?2048:1024};
+       return {taskId:t.id,stepId:x.id,runId:x.runId,role:x.role,provider:p,branch:x.branch,repo:t.repo,sourceRef:t.sourceRef,ctx,limit:isWriter(x.role)?2048:1024};
      }}
      return null;
    });
@@ -170,7 +170,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        if(!repoAdapter||!j.repo)throw Object.assign(Error('repo_unavailable'),{code:'repo_unavailable'});
        const existing=!j.ctx.needRevision?await repoAdapter.resumeWrite?.(j.repo,j.branch,j.taskId+'-'+j.stepId+'-'):null;
        if(existing){result={text:'Önceden kaydedilmiş Git değişikliği doğrulandı.',cost:0,proof:existing};}else{
-       const files=await repoAdapter.read(j.repo,j.branch,j.ctx.files);
+       const files=await repoAdapter.read(j.repo,j.branch,j.ctx.files,j.sourceRef);
        result=await adapter.call(j.provider,{...j.ctx,files},j.limit);
        const patch=result?.data?.patch;if(!Array.isArray(patch)||!patch.length||patch.some(f=>!j.ctx.files.includes(f.path)||restrictedPath(f.path)||typeof f.old!=='string'||typeof f.new!=='string'||f.old.length>50000||f.new.length>50000))throw Object.assign(Error('invalid_patch'),{code:'invalid_patch',cost:result?.cost});
        // Never apply a stale or stopped execution. Deterministic Git operation is restart-safe via operation id.
@@ -181,7 +181,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      }else if(j.role==='review'){
        const writers=j.ctx.prior.filter(x=>isWriter(x.role));
        if(writers.some(x=>x.provider===j.provider||!x.proof?.sha))throw Object.assign(Error('independent_review_required'),{code:'independent_review_required'});
-       const evidence=writers.length?await repoAdapter?.review(j.repo,writers.map(x=>x.proof)):null;
+       const evidence=writers.length?await repoAdapter?.review(j.repo,writers.map(x=>x.proof),j.sourceRef):null;
        result=await adapter.call(j.provider,{...j.ctx,evidence},j.limit);if(writers.length&&(!evidence||result.data?.approved!==true))throw Object.assign(Error('review_rejected'),{code:'review_rejected',cost:result.cost});
      }else if(j.role==='final'&&j.repo&&j.ctx.steps.some(x=>isWriter(x.role))){
        // Actual deterministic integration/check result is required; a model assertion is not evidence.
@@ -193,12 +193,12 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        let chosen=writers;
        if(j.ctx.mode==='competition'&&!j.ctx.winner){const choice=await adapter.call(j.provider,{...j.ctx,instruction:'Yarışan çözümlerden yalnızca bir writer id seç; JSON {"winner":"..."}'},j.limit);if(!writers.some(x=>x.id===choice.data?.winner))throw Object.assign(Error('competition_no_winner'),{code:'competition_no_winner',cost:choice.cost});await storage.tx(s=>{const t=s.tasks.find(x=>x.id===j.taskId);if(t?.finalizing?.runId===j.runId){settle(s,t,t.finalizing,choice.cost,choice.estimated);t.winner=choice.data.winner;t.finalizing.status='queued';delete t.finalizing.runId;delete t.finalizing.lease;delete t.finalizing.worker;t.updated=now();}return null;});return;}
        if(j.ctx.mode==='competition')chosen=writers.filter(x=>x.id===j.ctx.winner);
-       const evidence=await repoAdapter?.integrate({repo:j.repo,taskId:j.taskId,proofs:chosen.map(x=>x.proof)});
+       const evidence=await repoAdapter?.integrate({repo:j.repo,taskId:j.taskId,proofs:chosen.map(x=>x.proof),sourceRef:j.sourceRef});
        if(!evidence?.sha||!evidence?.testsPassed)throw Object.assign(Error('verification_pending_or_failed'),{code:evidence?.pending?'verification_pending':evidence?.conflict?'integration_conflict':'verification_failed',cost:0});
        if(/\bapk\b/iu.test(j.ctx.prompt)&&!evidence.apks?.length)throw Object.assign(Error('apk_not_verified'),{code:'apk_not_verified',cost:0});
        if(!result)result=await adapter.call(j.provider,{...j.ctx,evidence},j.limit);
        result.proof=evidence;
-     }else if(j.role==='manager'&&j.repo&&repoAdapter?.list){const inventory=await repoAdapter.list(j.repo);result=await adapter.call(j.provider,{...j.ctx,inventory},j.limit);}else result=await adapter.call(j.provider,j.ctx,j.limit);
+     }else if(j.role==='manager'&&j.repo&&repoAdapter?.list){const inventory=await repoAdapter.list(j.repo,j.sourceRef);result=await adapter.call(j.provider,{...j.ctx,inventory},j.limit);}else result=await adapter.call(j.provider,j.ctx,j.limit);
      if(!result||typeof result.text!=='string')throw Object.assign(Error('invalid_model_response'),{code:'invalid_model_response'});
    }catch(e){failed=e;}finally{clearInterval(heartbeat);}
    await storage.tx(s=>{
@@ -226,17 +226,34 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  const cleanedHistory=h=>Array.isArray(h)?h.filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string').slice(-5).map(x=>({role:x.role,content:str(x.content,1000)})):[];
  const reqKey=b=>typeof b.requestId==='string'&&/^[a-zA-Z0-9_-]{8,90}$/.test(b.requestId)?b.requestId:null;
  async function ingress(b,sessionHash){const text=str(b.text,MAX_PROMPT),rid=reqKey(b),history=b.temporary?[]:cleanedHistory(b.history);if(!text||!rid||!['text','microphone','realtime'].includes(b.source))return {status:400,body:{error:'invalid_request'}};
+ if(!b.temporary&&repoAdapter?.catalog&&!unsafe.test(normalize(text))&&/github/iu.test(text)&&/(?:depolar|depo[\s-]+envanter|repo list|repository)/iu.test(text)&&/(?:bağla|listele|göster|senkron|envanter)/iu.test(text)&&!/(?:geliştir|kod|düzelt|güncelle|yaz)/iu.test(text)){
+   try{const catalog=await repoAdapter.catalog();return {status:200,body:{kind:'chat',provider:'apex_local',text:catalog.length+' erişilebilir GitHub depon doğrulandı. Depo ve dalları GitHub çalışma alanından seçebilirsin. Hiçbir dala kod yazılmadı.'}};}
+   catch{return {status:200,body:{kind:'clarify',text:'GitHub depo envanteri doğrulanamadı. Hesap yetkisi veya bağlantı gerekiyor.'}};}
+ }
  const decision=b.forceCommand===true?{kind:'command',prompt:text}:classifyMessage(text,history,legacyClassify);if(decision.kind==='clarify')return {status:200,body:decision};
  if(decision.kind==='command'){
    if(b.temporary)return {status:200,body:{kind:'clarify',text:'Görev kaydedileceği için önce gizli oturumu kapatır mısın?'}};
+   // A verified remote inventory is resolved independently of any retried Firestore transaction.
+   const prompt=str(decision.prompt??text,MAX_PROMPT);
+   const needsRepo=project.test(prompt)&&/(?:apk|kod|github|depo|repo|uygulama|arayüz)/iu.test(prompt);
+   let target;
+   // Already-accepted UUIDs retain their original target and must not depend on today's catalogue.
+   const previous=(await storage.read()).requests[rid];
+   if(!previous&&repoAdapter?.resolveTarget&&(needsRepo||b.repository||adapter.repo(prompt))&&!unsafe.test(normalize(prompt))){
+     try{target=await repoAdapter.resolveTarget(prompt,b.repository,b.sourceBranch);}
+     catch{target={kind:'unavailable'};}
+   }
+
    const receipt=receiptSecret&&sessionHash?createHmac('sha256',receiptSecret).update(sessionHash+':'+rid).digest('base64url'):randomBytes(32).toString('base64url'),receiptDigest=sha(receipt);const attach=t=>{if(!sessionHash)return; t.receipts??=[];t.receipts=t.receipts.filter(r=>r.exp>now()&&r.digest!==receiptDigest).slice(-4);t.receipts.push({digest:receiptDigest,sessionHash,exp:now()+48*3600000});};
    const answer=await storage.tx(async(s,io)=>{
      const archivedRequest=s.requests[rid]?null:await io.getRequest(rid),previousId=s.requests[rid]??archivedRequest?.id;
      if(previousId){let t=s.tasks.find(x=>x.id===previousId),archived=null;if(!t){archived=await io.getArchive(previousId);if(archived&&!archived.active)t=archived.task;}if(t){attach(t);if(archived)io.putArchive(previousId,archived);}return t?{kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum',...(sessionHash?{receipt}:{})}:{kind:'clarify',text:'Bu istek daha önce alındı.'};}
      if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};
-     const prompt=str(decision.prompt??text,MAX_PROMPT),repo=adapter.repo(prompt);if(project.test(prompt)&&/(?:apk|kod|github|depo|repo|uygulama|arayüz)/iu.test(prompt)&&!repo&&!unsafe.test(normalize(prompt)))return {kind:'clarify',text:'Hangi GitHub deposunda çalışmamı istiyorsun?'};const t={id:'multi_'+uid(),prompt,repo:repoRe.test(repo??'')?repo:undefined,override:explicitModel(text,b.provider),priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};
+     if(target?.kind==='unavailable')return {kind:'clarify',text:'GitHub sahibi veya depo envanteri doğrulanamadı. Hiçbir kod değişikliği yapılmadı.'};
+     if(target&&target.kind!=='matched'&&target.kind!=='none')return {kind:'clarify',text:target.kind==='ambiguous'?'Birden fazla depo eşleşti. GitHub çalışma alanından birini seç.':target.kind==='readonly'?'Eşleşen depo yazmaya açık değil. Hiçbir kod değişikliği yapılmadı.':'Depo veya kaynak dalı doğrulanamadı. GitHub çalışma alanından seç.'};
+     const repo=target?target.repo:adapter.repo(prompt);if(needsRepo&&!repo&&!unsafe.test(normalize(prompt)))return {kind:'clarify',text:'Hangi GitHub deposunda çalışmamı istiyorsun?'};const t={id:'multi_'+uid(),prompt,repo:repoRe.test(repo??'')?repo:undefined,sourceRef:target?.sourceRef,override:explicitModel(text,b.provider),priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};
      if(unsafe.test(normalize(prompt)))waitApproval(t,'external_share','Silme, ücretli işlem veya dışarıya yayın/mesaj için açık onay gerekli. Bu işlem otomatik yürütülmez. İstek: '+prompt.slice(0,300));
-     attach(t);s.tasks.push(t);s.requests[rid]=t.id;return {kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum',...(sessionHash?{receipt}:{})};
+     attach(t);s.tasks.push(t);s.requests[rid]=t.id;return {kind:'command',id:t.id,status:t.status,text:t.status==='waiting_approval'?'Görev kaydedildi, onay bekliyor.':'Görev kaydedildi, sırada.',...(sessionHash?{receipt}:{})};
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};

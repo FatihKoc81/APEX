@@ -207,6 +207,7 @@ internal fun OwnerTasksDialog(
                 else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     item("summary"){TaskBox{
                         Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+    task.repository?.let{Text(it+(task.sourceBranch?.let{" · "+it}?:""),color=TasksMuted,fontSize=12.sp)}
                         Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontWeight=FontWeight.Medium)
                         TaskProgress(task)
                         Text((if(task.estimatedSpend)"Tahmini harcama: "else"Gerçek harcama: ")+ownerTaskDollars(task.spentUsd),color=Color.White)

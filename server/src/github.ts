@@ -7,6 +7,7 @@
 import dotenv from "dotenv";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import {matchOwnerRepository,normalizeOwnerRepoRows,validSourceBranch} from "./ownerTest/repository-catalog.mjs";
 import {extractVerifiedOwnerApk,verifyOwnerApk,OWNER_APK_LIMIT} from "./ownerMultiApk.js";
 const ownerMultiToken = new AsyncLocalStorage<string>();
 import { unzipSync } from "fflate";
@@ -117,12 +118,13 @@ export async function commentIssue(repo: string, number: number, body: string) {
 }
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
-async function ensureBranch(repo: string, branch: string) {
+async function ensureBranch(repo: string, branch: string, sourceSha?:string) {
   try { return (await gh(`repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)).object.sha as string; }
   catch (e: any) { if (!/Not Found/i.test(e.message)) throw e; }
-  const base = await gh(`repos/${repo}/git/ref/heads/${encodeURIComponent(BASE)}`);
-  await gh(`repos/${repo}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: base.object.sha }) });
-  return base.object.sha as string;
+  const sha=sourceSha??String((await gh(`repos/${repo}/git/ref/heads/${encodeURIComponent(BASE)}`)).object.sha);
+  if(!/^[a-f0-9]{40}$/.test(sha))throw new Error("invalid_source_sha");
+  await gh(`repos/${repo}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha }) });
+  return sha;
 }
 
 /** One commit with many files through the Git data API (text or base64 binary). */
@@ -373,6 +375,57 @@ export const githubToolDefs = [
 // models never choose repository/ref/tool addresses or see credentials.
 export function createOwnerMultiRepoAdapter() {
  const identityCache=new Map<string,number>();
+ type RepoRow={fullName:string;defaultBranch:string;private:boolean;canWrite:boolean};
+ type SourceRef={sourceBranch:string;sourceSha:string};
+ let inventoryCache:{key:string;time:number;rows:RepoRow[]}|null=null;
+ const branchCache=new Map<string,{time:number;rows:string[]}>();
+ async function verifyInventoryCredential(scoped:string){
+   const digest=createHash("sha256").update(scoped).digest("hex");
+   if((identityCache.get(digest)??0)>Date.now())return digest;
+   const res=await fetch("https://api.github.com/user",{headers:{authorization:"Bearer "+scoped,accept:"application/vnd.github+json"},redirect:"error",signal:AbortSignal.timeout(10000)});
+   const user=res.ok?await res.json():null;
+   if(String(user?.login??"").toLowerCase()!=="fatihkoc81")throw Object.assign(Error("owner_multi_github_identity_unverified"),{code:"owner_multi_github_identity_unverified"});
+   identityCache.clear();identityCache.set(digest,Date.now()+120000);return digest;
+ }
+ async function catalog(){
+   const key=await verifyInventoryCredential(token());
+   if(inventoryCache?.key===key&&Date.now()-inventoryCache.time<120000)return inventoryCache.rows;
+   const rows:RepoRow[]=[];
+   for(let page=1;page<=10;page++){
+     const result=await gh("user/repos?affiliation=owner&sort=full_name&per_page=100&page="+page,{redirect:"error",signal:AbortSignal.timeout(12000)});
+     if(!Array.isArray(result))throw Error("owner_repo_inventory_invalid");
+     rows.push(...normalizeOwnerRepoRows(result));
+     if(result.length<100)break;
+     if(page===10)throw Error("owner_repo_inventory_limit");
+   }
+   const unique=[...new Map(rows.map(r=>[r.fullName.toLowerCase(),r])).values()];
+   inventoryCache={key,time:Date.now(),rows:unique};branchCache.clear();return unique;
+ }
+ async function branches(repo:string){
+   const full=refs(repo),rows=await catalog();
+   if(!rows.some(r=>r.fullName.toLowerCase()===full.toLowerCase()))throw Error("owner_repo_unavailable");
+   const cacheKey=inventoryCache!.key+":"+full.toLowerCase(),old=branchCache.get(cacheKey);
+   if(old&&Date.now()-old.time<120000)return old.rows;
+   const found:string[]=[];
+   for(let page=1;page<=10;page++){
+      const list=await gh("repos/"+full+"/branches?per_page=100&page="+page,{redirect:"error",signal:AbortSignal.timeout(12000)});
+      if(!Array.isArray(list))throw Error("owner_branch_inventory_invalid");
+      found.push(...list.map((r:any)=>r.name).filter(validSourceBranch));
+      if(list.length<100)break;
+      if(page===10)throw Error("owner_branch_inventory_limit");
+   }
+   const list=[...new Set(found)];if(branchCache.size>=100)branchCache.clear();branchCache.set(cacheKey,{time:Date.now(),rows:list});return list;
+ }
+ async function resolveTarget(prompt:string,requested?:string,branch?:string){
+   const rows=await catalog(),result=matchOwnerRepository(prompt,rows,requested);
+   if(result.kind!=="matched"||!result.row)return {kind:result.kind};
+   const row=result.row;if(!row.canWrite)return {kind:"readonly"};
+   const sourceBranch=branch??row.defaultBranch;
+   if(!validSourceBranch(sourceBranch)||branch&&!(await branches(row.fullName)).includes(branch))return {kind:"invalid_branch"};
+   const sourceSha=await head(row.fullName,sourceBranch);
+   if(!/^[a-f0-9]{40}$/.test(sourceSha))return {kind:"invalid_branch"};
+   return {kind:"matched",repo:row.fullName,sourceRef:{sourceBranch,sourceSha}};
+ }
  async function scopedCredential(){
   const dedicated=process.env.APEX_OWNER_MULTI_GITHUB_TOKEN?.trim();if(dedicated)return dedicated;
   const captured=githubToken();if(!captured)throw Object.assign(new Error("owner_multi_github_unconfigured"),{code:"owner_multi_github_unconfigured",cost:0});
@@ -387,7 +440,7 @@ export function createOwnerMultiRepoAdapter() {
  const pathOk=(p:string,self:boolean)=>{const safe=checkPath(p,self);if(safe!==p||safe.startsWith(".github/workflows/")||safe.startsWith(".git/"))throw new Error("restricted_file_scope");return safe;};
  const head=async(repo:string,branch:string)=>String((await gh("repos/"+repo+"/git/ref/heads/"+encodeURIComponent(branch))).object.sha);
  const evidence=(repo:string,branch:string,sha:string)=>({repo,branch,sha});
- async function list(repo:string){const full=refs(repo);const tree=await gh("repos/"+full+"/git/trees/"+encodeURIComponent(BASE)+"?recursive=1");return (tree.tree??[]).filter((x:any)=>x.type==="blob").map((x:any)=>String(x.path)).filter((p:string)=>{try{return !!pathOk(p,resolveRepo(full).self);}catch{return false;}}).slice(0,300);}
+ async function list(repo:string,source?:SourceRef){const full=refs(repo);const tree=await gh("repos/"+full+"/git/trees/"+encodeURIComponent(source?.sourceSha??BASE)+"?recursive=1");return (tree.tree??[]).filter((x:any)=>x.type==="blob").map((x:any)=>String(x.path)).filter((p:string)=>{try{return !!pathOk(p,resolveRepo(full).self);}catch{return false;}}).slice(0,300);}
  async function downloadArtifact(repo:string,artifactId:number){
   if(!Number.isSafeInteger(artifactId)||artifactId<1)throw new Error("artifact_invalid");
   const first=await fetch("https://api.github.com/repos/"+repo+"/actions/artifacts/"+artifactId+"/zip",{headers:{authorization:"Bearer "+token(),accept:"application/vnd.github+json"},redirect:"manual",signal:AbortSignal.timeout(30000)});
@@ -402,9 +455,10 @@ export function createOwnerMultiRepoAdapter() {
   return verifyOwnerApk(Buffer.concat(chunks,n))===expected;
  }
  const adapter = {
-  list,
-  async read(repo:string,branch:string,files:string[]){
+  list,catalog,branches,resolveTarget,
+  async read(repo:string,branch:string,files:string[],source?:SourceRef){
    const full=refs(repo),self=resolveRepo(full).self;if(!branchOk(branch)||!Array.isArray(files)||files.length>8)throw new Error("invalid_writer_scope");
+   if(source)await ensureBranch(full,branch,source.sourceSha);
    let bytes=0;
    const out=[];for(const name of files){const path=pathOk(name,self),content=await readText(full,path,branch);bytes+=Buffer.byteLength(content??"");if(bytes>40000)throw new Error("input_file_scope_too_large");out.push({path,content});}
    return out;
@@ -428,10 +482,10 @@ export function createOwnerMultiRepoAdapter() {
    if(await head(full,branch)!==commit.sha)throw new Error("write_unconfirmed");
    return evidence(full,branch,commit.sha);
   },
-  async review(repo:string,proofs:{repo:string;branch:string;sha:string}[]){
+  async review(repo:string,proofs:{repo:string;branch:string;sha:string}[],source?:SourceRef){
    const full=refs(repo);let total=0;const out=[];
    for(const p of proofs){if(p.repo.toLowerCase()!==full.toLowerCase()||!branchOk(p.branch)||!/^[a-f0-9]{40}$/.test(p.sha)||await head(full,p.branch)!==p.sha)throw new Error("writer_head_changed");
-    const c=await gh("repos/"+full+"/compare/"+encodeURIComponent(BASE)+"..."+p.sha);
+    const c=await gh("repos/"+full+"/compare/"+encodeURIComponent(source?.sourceSha??BASE)+"..."+p.sha);
     const files=(c.files??[]).map((f:any)=>({path:pathOk(String(f.filename),resolveRepo(full).self),status:String(f.status),patch:String(f.patch??"")}));
     if(!files.length||files.some((f:any)=>!f.patch||f.status==="removed"))throw new Error("review_diff_incomplete");
     total+=Buffer.byteLength(JSON.stringify(files));if(total>35000)throw new Error("review_scope_too_large");
@@ -445,10 +499,10 @@ export function createOwnerMultiRepoAdapter() {
    const row=await gh("repos/"+full+"/actions/artifacts/"+descriptor.artifactId);if(row.expired||row.workflow_run?.id!==descriptor.runId||row.workflow_run?.head_sha!==descriptor.commitSha||row.size_in_bytes>OWNER_APK_LIMIT)throw new Error("artifact_scope_mismatch");
    const file=await downloadArtifact(full,descriptor.artifactId);if(file.name!==descriptor.name||file.sha256!==descriptor.sha256)throw new Error("artifact_digest_mismatch");return file;
   },
-  async integrate({repo,taskId,proofs}:{repo:string;taskId:string;proofs:{repo:string;branch:string;sha:string}[]}){
+  async integrate({repo,taskId,proofs,sourceRef}:{repo:string;taskId:string;proofs:{repo:string;branch:string;sha:string}[];sourceRef?:SourceRef}){
    const full=refs(repo);if(!/^multi_[A-Za-z0-9_-]{32}$/.test(taskId)||!proofs.length||proofs.length>8)throw new Error("integration_scope_invalid");
    const branch="apex/multi-"+taskId.slice(6,18)+"-integration";
-   await ensureBranch(full,branch);
+   await ensureBranch(full,branch,sourceRef?.sourceSha);
    for(const p of proofs){
     if(p.repo.toLowerCase()!==full.toLowerCase()||!branchOk(p.branch)||!/^[a-f0-9]{40}$/.test(p.sha)||await head(full,p.branch)!==p.sha)throw new Error("writer_head_changed");
     // GitHub's merge endpoint performs an actual merge and fails on conflicts; only task integration ref, never main.
@@ -458,10 +512,12 @@ export function createOwnerMultiRepoAdapter() {
     catch{return {sha:before,testsPassed:false,conflict:true};}
    }
    const sha=await head(full,branch);
+   // Do not verify against a moved source or silently switch bases.
+   if(sourceRef&&await head(full,sourceRef.sourceBranch)!==sourceRef.sourceSha)return {sha,testsPassed:false,conflict:true};
    // Draft PR triggers repository checks without running legacy APEX Ship's autonomous fix/publish path.
    const prs=await gh("repos/"+full+"/pulls?head="+encodeURIComponent("FatihKoc81:"+branch)+"&state=open");
    let pr=Array.isArray(prs)&&prs.find((x:any)=>x.head?.sha===sha);
-   if(!pr)pr=await gh("repos/"+full+"/pulls",{method:"POST",body:JSON.stringify({title:"APEX multi-agent verification",head:branch,base:BASE,draft:true,body:"Task integration branch. Independent review and CI verification."})});
+   if(!pr)pr=await gh("repos/"+full+"/pulls",{method:"POST",body:JSON.stringify({title:"APEX multi-agent verification",head:branch,base:sourceRef?.sourceBranch??BASE,draft:true,body:"Task integration branch. Independent review and CI verification. No merge or deployment."})});
    if(pr.head?.sha!==sha)throw new Error("integration_head_changed");
    const actual=await gh("repos/"+full+"/pulls/"+pr.number);if(actual.head?.sha!==sha||actual.mergeable===false)return {sha,testsPassed:false,conflict:true};
    // Inspect current branch exact SHA/check-run proof; PR merge ref is accepted only while the PR head is exact.

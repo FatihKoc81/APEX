@@ -14,12 +14,14 @@ internal data class OwnerIngressRequest(
     val text:String,val source:String,val provider:String,
     val history:List<OwnerIngressTurn> = emptyList(),val temporary:Boolean = false,
     val requestId:String = UUID.randomUUID().toString(),val forceCommand:Boolean = false,
-    val classifyOnly:Boolean = false,val freeOnly:Boolean = false
+    val classifyOnly:Boolean = false,val freeOnly:Boolean = false,
+    val repository:String?=null,val sourceBranch:String?=null
 ) {
     fun valid() = text.isNotBlank() && text.length<=4000 &&
         source in setOf("text","microphone","realtime") &&
         (provider=="auto"||provider in ownerTestModelIds) &&
         ownerMultiUuid(requestId) && history.size<=20 &&
+        (repository==null||ownerRepoName(repository)) && (sourceBranch==null||repository!=null&&ownerRepoBranch(sourceBranch)) &&
         history.all{it.role in setOf("user","assistant")}
     fun sameSubmission(other:OwnerIngressRequest)=copy(requestId=other.requestId)==other
 }
@@ -37,7 +39,7 @@ internal data class OwnerTaskView(
     val id:String,val prompt:String,val status:String,val priority:Int,
     val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
     val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
-    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
@@ -106,7 +108,7 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
         progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",false),steps,
         j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
-        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch))
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
@@ -117,11 +119,15 @@ internal suspend fun OwnerTestApi.ingress(
 ):OwnerIngressReply{
     require(request.valid())
     val history=boundedOwnerHistory(request.history)
-    val payload=JSONObject().put("text",request.text).put("source",request.source)
+    val transformed=if(request.repository!=null) "GitHub deposu: "+request.repository+"\n"+request.text else ownerKnownPublicProject(request.text)
+    require(transformed.length<=4000)
+    val payload=JSONObject().put("text",transformed).put("source",request.source)
         .put("provider",request.provider).put("requestId",request.requestId)
         .put("temporary",request.temporary).put("approvePaid",approvePaid)
         .put("forceCommand",request.forceCommand).put("classifyOnly",request.classifyOnly).put("freeOnly",request.freeOnly)
         .put("history",JSONArray(history.map{JSONObject().put("role",it.role).put("content",it.content)}))
+    request.repository?.let{payload.put("repository",it)}
+    request.sourceBranch?.let{payload.put("sourceBranch",it)}
     val j=call("POST","/owner-test/ingress",session,payload)
     val kind=j.getString("kind");require(kind in setOf("chat","command","clarify","approval"))
     val id=j.textOrNull("id",100)

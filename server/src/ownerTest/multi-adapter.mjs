@@ -20,10 +20,10 @@ const rate=(cfg)=>{
 const secret=/\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 const statusCode=s=>s===401||s===403?'provider_auth':s===402?'provider_balance':s===429?'provider_rate_limit':s===404?'provider_model_unavailable':s>=500?'provider_upstream':'provider_request_rejected';
 const fail=(code,cost)=>Object.assign(Error(code),{code,cost});
-const repoNames=['APEX','ARENA','F_TV','F-SPEED','F-TRADE','RESET-NIGHT','DERBI','NOVA','Katip','VIDEO-OTOMASYON','IPTV-PLAYER'];
+const repoNames=['APEX','ARENA','F_TV','F-SPEED','F-TRADE','RESET-NIGHT','DERBI','NOVA','Katip','VIDEO-OTOMASYON','IPTV-PLAYER','Hiz','PlayTest','AKINCI'];
 export function explicitRepo(prompt){
  const full=/\bFatihKoc81\/([A-Za-z0-9._-]{1,90})\b/i.exec(prompt);if(full)return 'FatihKoc81/'+full[1];
- const p=prompt.toLowerCase();const name=repoNames.find(n=>new RegExp('(?:^|[^a-z0-9])'+n.toLowerCase().replace(/[-_]/g,'[-_ ]?')+'(?:[^a-z0-9]|$)','i').test(p));return name?'FatihKoc81/'+name:undefined;
+ const p=prompt.toLocaleLowerCase("tr").normalize("NFKD").replace(/\p{M}/gu,"").replace(/ı/g,"i");const name=repoNames.find(n=>new RegExp('(?:^|[^a-z0-9])'+n.toLowerCase().replace(/[-_]/g,'[-_ ]?')+'(?:[^a-z0-9]|$)','i').test(p));return name?'FatihKoc81/'+name:undefined;
 }
 const schemas={
  manager:'JSON only: {"mode":"single|pipeline|parallel|write_review|competition","steps":[{"id":"short-id","role":"writer|test_writer|test|research|review|security|analysis","prompt":"concrete task","dependsOn":["id"],"files":["exact repo path"],"provider":"optional configured id"}]}. Use 1-8 acyclic steps. Code needs a writer and distinct review, actual CI. For no repository, omit writer; analyze only. If task needs code but repository or exact paths unavailable, return an invalid plan instead of pretending. Do not invent file paths: use provided repo file inventory. Only existing named repo; no secrets, deletion, payments, external posts.',

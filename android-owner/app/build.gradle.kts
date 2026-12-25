@@ -131,6 +131,10 @@ val prepareSpeaker623 = tasks.register("prepareSpeaker623") {
 android {
     sourceSets.getByName("main").assets.srcDir(wakeAssets)
     sourceSets.getByName("main").assets.srcDir(speaker623Assets)
+    // Only the separately distributed Test APK can request Android's user-controlled package installer.
+    // Keep the Play variant and its merged manifest free of sideload permissions.
+    if (System.getenv("APEX_PLAY_BUILD") != "true")
+        listOf("debug", "release").forEach { sourceSets.getByName(it).manifest.srcFile("src/testUpdater/AndroidManifest.xml") }
     // Voice screen guidance uses Android MediaProjection only, with per-image consent.
     namespace = "com.apex.app"
     compileSdk = 36

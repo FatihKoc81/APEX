@@ -1,0 +1,109 @@
+name: APEX Play 639 offline screenshot collection
+on:
+  push:
+    branches: ['candidate/apex-play-639-modern-20261225']
+    paths: ['.github/workflows/apex-play-639-screenshot.yml']
+permissions:
+  contents: read
+jobs:
+  play:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-play-639-modern-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      APEX_PLAY_BUILD: 'true'
+      APEX_OWNER_TEST_VERSION_CODE: '639'
+      APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
+      APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d1041441e6c466f87a88038a92b1da99ad585b4a
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Verify normal Play isolation from owner Test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "d1041441e6c466f87a88038a92b1da99ad585b4a"
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt').read_text()
+          for field in ('ORIGIN','HOST','SUBJECT_MARKER'):
+              assert f'const val {field} = ""' in s, "Private owner Test routing must remain blank"
+          p=Path('android-owner/app/src/main/AndroidManifest.xml')
+          assert 'android.permission.REQUEST_INSTALL_PACKAGES' not in p.read_text()
+          assert 'ScreenSendConsentActivity' in p.read_text()
+          PY
+      - name: Fetch exact licensed pinned offline assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"; mkdir -p "$p"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar -o "$p/sherpa.aar"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx -o "$p/speaker.onnx"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip -o "$p/tr.zip"
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$p/wake.zip"
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          echo "APEX_SPEAKER_AAR=$p/sherpa.aar" >> "$GITHUB_ENV"
+          echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
+          echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
+          echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Compile debug-only instrumentation without release signer
+        working-directory: android-owner
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PAPEX_API_BASE_URL=https://apex-play-api.onrender.com/ -PAPEX_API_FALLBACK_URL=https://apex-play-api.onrender.com/ :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare offline public UI instrumentation
+        run: |
+          cat > "$RUNNER_TEMP/play639-test.sh" <<'NAV'
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/play639-screens"
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable
+          adb shell svc data disable
+          app=$(find android-owner/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          testapk=$(find android-owner/app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
+          test -f "$app"; test -f "$testapk"
+          adb install "$app"
+          adb install "$testapk"
+          adb shell am instrument -w -e class com.apex.app.PlayModern639InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play639-screens/RESULT.txt"
+          adb shell run-as com.fatihkoc.apexassistant ls /sdcard/Android/data/com.fatihkoc.apexassistant/files/play639-screens
+          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response; do
+            adb exec-out run-as com.fatihkoc.apexassistant cat "/sdcard/Android/data/com.fatihkoc.apexassistant/files/play639-screens/$s.png" > "$RUNNER_TEMP/play639-screens/$s.png"
+            python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); assert p.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))' "$RUNNER_TEMP/play639-screens/$s.png"
+          done
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/play639-screens/RESULT.txt"
+          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response; do test -s "$RUNNER_TEMP/play639-screens/$s.png"; done
+          adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=639'
+          NAV
+      - name: Verify actual public-member modern UI and capture screenshots
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save
+          script: bash "$RUNNER_TEMP/play639-test.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apex-play-639-visual-evidence-retrieved
+          path: ${{ runner.temp }}/play639-screens/
+          if-no-files-found: warn
+          retention-days: 7

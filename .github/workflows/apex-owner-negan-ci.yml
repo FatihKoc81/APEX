@@ -1,4 +1,4 @@
-name: APEX Negan Antigravity specialist validation only
+name: APEX Negan GitHub device pairing validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

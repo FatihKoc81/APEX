@@ -1,0 +1,83 @@
+name: APEX isolated Test Cloudflare bootstrap (one-time disabled)
+on:
+  push:
+    branches: [candidate/apex-test-cloudflare-bootstrap-deploy]
+    paths: [.github/workflows/apex-isolated-cf-bootstrap.yml]
+permissions:
+  contents: read
+concurrency:
+  group: apex-isolated-cf-bootstrap
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-cloudflare-bootstrap-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: apex-isolated-test-deploy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact isolated target and disabled state
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          test "$(git rev-parse HEAD^)" = "8284e3c5ebab38728ff0b7a814b6328cb2bc8111"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/apex-isolated-cf-bootstrap.yml"
+          python - <<'PY'
+          import tomllib
+          c=tomllib.load(open('cloudflare/owner-test/wrangler.toml','rb'))
+          assert c['name']=='apex-owner-test-isolated'
+          assert c['main']=='worker.mjs'
+          assert c['vars']=={'APEX_CF_TEST_ENABLED':'false','APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD':'0'}
+          assert c['durable_objects']['bindings']==[{'name':'OWNER_TEST','class_name':'ApexOwnerTest'}]
+          assert c['migrations']==[{'tag':'v1','new_sqlite_classes':['ApexOwnerTest']}]
+          assert c['workers_dev'] is True and c['preview_urls'] is False
+          assert not c.get('routes') and not c.get('env') and not c.get('triggers')
+          PY
+          node --test cloudflare/owner-test/*.test.mjs
+          npm install --prefix "$RUNNER_TEMP/cf-test-cli" --no-audit --no-fund wrangler@4.177.0
+          "$RUNNER_TEMP/cf-test-cli/node_modules/.bin/wrangler" deploy --dry-run --config cloudflare/owner-test/wrangler.toml --outdir "$RUNNER_TEMP/cf-dry-run"
+      - name: Only create a missing Worker in the exact approved account
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.APEX_ISOLATED_CF_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '12137531df7b6194324206190b457d22'
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          code=$(curl --silent --show-error --max-time 20 -o "$RUNNER_TEMP/cf-scripts.json" -w '%{http_code}' --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts")
+          test "$code" = 200
+          python - <<'PY'
+          import json,os
+          data=json.load(open(os.path.join(os.environ['RUNNER_TEMP'],'cf-scripts.json')))
+          assert data.get('success') is True and isinstance(data.get('result'),list)
+          assert all(isinstance(i,dict) and isinstance(i.get('id'),str) for i in data['result'])
+          assert not any(i['id']=='apex-owner-test-isolated' for i in data['result']), 'Worker already exists; refusing any existing Worker mutation'
+          PY
+          rm -f "$RUNNER_TEMP/cf-scripts.json"
+          "$RUNNER_TEMP/cf-test-cli/node_modules/.bin/wrangler" deploy --config cloudflare/owner-test/wrangler.toml --name apex-owner-test-isolated
+      - name: Verify only health works and all owner routes remain fail closed
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request, urllib.error
+          origin='https://apex-owner-test-isolated.fatihkoc7.workers.dev'
+          for i in range(5):
+              try:
+                  with urllib.request.urlopen(origin+'/health',timeout=15) as r:
+                      body=json.load(r)
+                      assert r.status==200 and body['service']=='apex-owner-test-isolated' and body['configured'] is False and body['repositoryWrites'] is False
+                      break
+              except Exception:
+                  if i==4: raise
+                  time.sleep(5)
+          for path,status in [('/owner-test/repositories',503),('/play/health',404)]:
+              try: urllib.request.urlopen(origin+path,timeout=15); raise AssertionError('unexpected open endpoint')
+              except urllib.error.HTTPError as e: assert e.code==status
+          print('Dedicated Cloudflare Worker health verified; owner information and all commands disabled')
+          PY

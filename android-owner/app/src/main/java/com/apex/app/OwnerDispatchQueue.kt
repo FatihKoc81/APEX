@@ -48,7 +48,7 @@ internal fun encodeOwnerDispatches(entries:List<OwnerDispatchEntry>):JSONArray=J
         .put("approval",e.approvalText.take(12000)).put("error",e.error.take(1000))
         .put("repository",r.repository).put("branch",r.sourceBranch)
 })
-internal fun decodeOwnerDispatches(rows:JSONArray?):List<OwnerDispatchEntry>=(0 until minOf(rows?.length()?:0,OWNER_OUTBOX_LIMIT)).mapNotNull{i->
+internal fun decodeOwnerDispatches(rows:JSONArray?):List<OwnerDispatchEntry> = (0 until minOf(rows?.length()?:0,OWNER_OUTBOX_LIMIT)).mapNotNull{i->
     runCatching{
         val o=checkNotNull(rows?.optJSONObject(i));val h=o.optJSONArray("history")?:JSONArray()
         val r=OwnerIngressRequest(o.getString("text"),o.getString("source"),o.getString("provider"),

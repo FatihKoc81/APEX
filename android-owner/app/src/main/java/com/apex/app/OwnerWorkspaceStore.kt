@@ -79,8 +79,9 @@ internal object OwnerWorkspaceStore {
     @Synchronized fun load(context: Context): OwnerWorkspaceSnapshot {
         val saved=read(context,"chats")
         val (chats,id)=saved?.let{runCatching{decodeOwnerChats(it)}.getOrNull()}?:(emptyList<MemberChat>() to null)
-        val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId&&c.turns.any{it.role=="user"&&it.requestId==e.id}}}
-        return OwnerWorkspaceSnapshot(chats,id,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches)
+        val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId}}
+        val restored=chats.map{c->c.copy(turns=dispatches.filter{it.chatId==c.id}.fold(c.turns){turns,e->ownerDispatchAppend(turns,e)})}
+        return OwnerWorkspaceSnapshot(restored,id,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches)
     }
     @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{write(context,"chats",encodeOwnerChats(chats,chatId,dispatches));true}.getOrDefault(false)
     @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }

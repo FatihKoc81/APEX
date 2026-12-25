@@ -8,6 +8,7 @@ export function normalizeOwnerRepoRows(rows){
  return (Array.isArray(rows)?rows:[]).filter(r=>r&&validOwnerRepo(r.full_name)&&String(r.owner?.login??'').toLowerCase()==='fatihkoc81'&&validSourceBranch(r.default_branch)&&!r.disabled)
   .map(r=>({fullName:r.full_name,defaultBranch:r.default_branch,private:r.private===true,canWrite:r.permissions?.push===true&&!r.archived}));
 }
+/** @param {string} prompt @param {any[]} rows @param {string|null|undefined} explicit */
 export function matchOwnerRepository(prompt,rows,explicit=null){
  if(!Array.isArray(rows))return {kind:'unavailable'};
  const byName=name=>rows.find(r=>r.fullName.toLowerCase()===String(name).toLowerCase());

@@ -9,10 +9,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
@@ -51,10 +68,107 @@ private suspend fun downloadTest(activity:ComponentActivity,release:ApexTestRele
  check(total==release.size&&digest.digest().joinToString(""){"%02x".format(it)}==release.digest){"APK bütünlük kontrolü başarısız."};check(part.renameTo(apk)){"APK kaydedilemedi."};try{validateDownloadedTest(activity,apk,release.version)}catch(e:Exception){apk.delete();throw e};withContext(Dispatchers.Main){progress(1f)};apk
  }finally{connection?.disconnect();part.delete()}
 }
+internal enum class ApexUpdateInstallAction { NONE, INSTALL, REQUEST_PERMISSION }
+internal fun apexUpdateInstallAction(verified:Boolean, hasPermission:Boolean):ApexUpdateInstallAction =
+    if(!verified) ApexUpdateInstallAction.NONE else if(hasPermission) ApexUpdateInstallAction.INSTALL else ApexUpdateInstallAction.REQUEST_PERMISSION
+
 @Composable internal fun ApexTestUpdaterDialog(activity:ComponentActivity,onDismiss:()->Unit){
- var status by remember{mutableStateOf("Test sürümü denetleniyor…")};var progress by remember{mutableStateOf<Float?>(null)};var ready by remember{mutableStateOf<File?>(null)}
- fun install(file:File){runCatching{check(activity.packageName==APEX_TEST_PACKAGE&&file.isFile);val uri=FileProvider.getUriForFile(activity,"${activity.packageName}.paylas",file);activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));status="APK doğrulandı. Android kurulum ekranında Güncelle'ye dokun."}.onFailure{status="Android kurulum ekranı açılamadı."}}
- val permission=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){if(activity.packageManager.canRequestPackageInstalls())ready?.let(::install)else status="Kurulum izni verilmedi. APK indirildi; istersen yeniden izin ver."}
- LaunchedEffect(Unit){try{val current=withContext(Dispatchers.IO){validateInstalledTest(activity)};val release=newestApexTestRelease(current);if(release==null){status="APEX Test güncel (sürüm $current).";return@LaunchedEffect};status="APEX Test ${release.version} indiriliyor…";progress=0f;val file=downloadTest(activity,release){progress=it};ready=file;progress=null;if(activity.packageManager.canRequestPackageInstalls())install(file)else status="APK imzası doğrulandı. Android'de bu kaynaktan güncelleme kurulumuna izin ver."}catch(e:CancellationException){throw e}catch(e:Exception){progress=null;status=if(e is IllegalStateException&&e.message?.contains("://")!=true)e.message?.take(150)?:"Test güncellemesi tamamlanamadı."else"Test güncellemesi tamamlanamadı. Bağlantını kontrol edip yeniden dene."}}
- AlertDialog(onDismissRequest=onDismiss,title={Text("APEX Test güncellemeleri")},text={Column{Text(status);progress?.let{value->LinearProgressIndicator(progress={value.coerceIn(0f,1f)});Text("%${(value*100).toInt()}")}}},confirmButton={ready?.let{file->TextButton(onClick={if(activity.packageManager.canRequestPackageInstalls())install(file)else runCatching{permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${activity.packageName}")))}.onFailure{status="Kurulum izin ekranı açılamadı."}}){Text(if(activity.packageManager.canRequestPackageInstalls())"Kurulumu aç"else"Kuruluma izin ver")}}},dismissButton={TextButton(onClick=onDismiss){Text(if(progress!=null)"İptal"else"Kapat")}})
+    var status by remember { mutableStateOf("Test sürümü denetleniyor…") }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var ready by remember { mutableStateOf<File?>(null) }
+    var checking by remember { mutableStateOf(true) }
+    var retry by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+
+    fun install(file:File){
+        runCatching {
+            check(activity.packageName==APEX_TEST_PACKAGE && file.isFile)
+            check(activity.packageManager.canRequestPackageInstalls())
+            val uri=FileProvider.getUriForFile(activity,"${activity.packageName}.paylas",file)
+            activity.startActivity(Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri,"application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            status="APK doğrulandı (%100). Android kurulum ekranında Güncelle'ye dokun."
+        }.onFailure { status="Android kurulum ekranı açılamadı. KUR düğmesiyle tekrar dene." }
+    }
+
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
+        val file=ready
+        if(file!=null && activity.packageManager.canRequestPackageInstalls()) install(file)
+        else status="Kurulum izni verilmedi. İndirilen APK hazır; istersen yeniden izin ver."
+    }
+    fun continueInstall(){
+        // A verified archive alone can reach Android's install confirmation. Never grant OS permission ourselves.
+        when(apexUpdateInstallAction(ready?.isFile==true,activity.packageManager.canRequestPackageInstalls())){
+            ApexUpdateInstallAction.INSTALL -> ready?.let(::install)
+            ApexUpdateInstallAction.REQUEST_PERMISSION -> {
+                status="APK doğrulandı (%100). Açılan Android ekranında bu kaynaktan kuruluma izin ver; geri dönünce kurulum açılır."
+                runCatching { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${activity.packageName}"))) }
+                    .onFailure { status="Kurulum izin ekranı açılamadı. KURULUMA İZİN VER ile yeniden dene." }
+            }
+            ApexUpdateInstallAction.NONE -> Unit
+        }
+    }
+    LaunchedEffect(attempt){
+        checking=true; retry=false; progress=null; ready=null
+        status="Test sürümü denetleniyor…"
+        try {
+            val current=withContext(Dispatchers.IO){validateInstalledTest(activity)}
+            val release=newestApexTestRelease(current)
+            if(release==null){status="APEX Test güncel (sürüm $current).";return@LaunchedEffect}
+            status="APEX Test ${release.version} indiriliyor…"
+            progress=0f
+            val file=downloadTest(activity,release){progress=it}
+            // downloadTest verifies exact GitHub digest, package, newer version and pinned certificate.
+            ready=file
+            progress=1f
+            checking=false
+            continueInstall()   // the original update button is all that is required
+        } catch(e:CancellationException){throw e}
+        catch(e:Exception){
+            progress=null;retry=true
+            status=if(e is IllegalStateException && e.message?.contains("://")!=true)
+                e.message?.take(150)?:"Test güncellemesi tamamlanamadı."
+            else "Güncelleme tamamlanamadı. Bağlantını kontrol edip yeniden dene."
+        } finally { checking=false }
+    }
+
+    val navy=Color(0xFF0B1528);val border=Color(0xFF2F7BE5);val blue=Color(0xFF4EA0FF)
+    val secondary=Color(0xFFC9D3E6)
+    val label=when {
+        checking && progress==null -> "DENETLENİYOR…"
+        checking -> "İNDİRİLİYOR %${((progress?:0f)*100).toInt()}"
+        ready!=null && activity.packageManager.canRequestPackageInstalls() -> "KUR"
+        ready!=null -> "KURULUMA İZİN VER"
+        retry -> "TEKRAR DENE"
+        else -> "GÜNCEL"
+    }
+    Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)){
+        Box(Modifier.fillMaxWidth().padding(horizontal=20.dp),contentAlignment=Alignment.Center){
+            Surface(Modifier.widthIn(max=400.dp).fillMaxWidth(),shape=RoundedCornerShape(24.dp),
+                color=navy,border=BorderStroke(2.dp,border)){
+                Column(Modifier.padding(start=22.dp,end=22.dp,top=26.dp,bottom=22.dp),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Text("APEX TEST GÜNCELLEMESİ",color=Color.White,fontWeight=FontWeight.Black,fontSize=21.sp)
+                    Text(status,color=secondary,fontSize=16.sp,lineHeight=23.sp)
+                    progress?.let { value->
+                        LinearProgressIndicator(progress={value.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(),
+                            color=blue,trackColor=Color(0xFF1B2A47))
+                    }
+                    OutlinedButton(onClick={if(ready!=null)continueInstall() else attempt++},
+                        enabled=!checking&&(ready!=null||retry),
+                        modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),
+                        shape=RoundedCornerShape(18.dp),border=BorderStroke(2.dp,border),
+                        colors=ButtonDefaults.outlinedButtonColors(contentColor=blue,disabledContentColor=blue)){
+                        Text(label,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    }
+                    OutlinedButton(onClick=onDismiss,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),
+                        shape=RoundedCornerShape(18.dp),border=BorderStroke(2.dp,Color(0xFF4D5A70)),
+                        colors=ButtonDefaults.outlinedButtonColors(contentColor=secondary)){
+                        Text(if(checking)"İPTAL" else "ŞİMDİ DEĞİL",fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    }
+                }
+            }
+        }
+    }
 }

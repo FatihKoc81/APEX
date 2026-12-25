@@ -337,7 +337,13 @@ private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,on
             if(loaded!=null){
                 OutlinedTextField(taskBudget,{taskBudget=it.take(12)},label={Text("Görev başına en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
                 OutlinedTextField(dayBudget,{dayBudget=it.take(12)},label={Text("Günlük en fazla (USD)")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-                Text("Bugünkü gerçek harcama: ${ownerTaskDollars(loaded?.dailySpentUsd)}")
+                Text("Bugünkü model harcaması: ${ownerTaskDollars(loaded?.dailySpentUsd)}")
+                if(loaded?.monthlyBudgetUsd!=null){
+                    Text("Aylık model sınırı: ${ownerTaskDollars(loaded?.monthlyBudgetUsd)}")
+                    Text("Bu ay: ${ownerTaskDollars(loaded?.monthlySpentUsd)} · ayrılan: ${ownerTaskDollars(loaded?.monthlyReservedUsd)}")
+                    if(loaded?.monthlyLedgerComplete==false)Text("Eski harcama kaydı eksik; ücretli modeller yeni aya kadar durduruldu.",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
+                    Text("Aylık tavan sunucuda sabittir. Barındırma ve başka servis faturaları buna dahil değildir.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text("Sınırlar ücretli işlem için otomatik onay değildir. 0 USD seçersen ücretli çağrılar durur.",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
                 SettingCounter("Eşzamanlı görev sayısı",maxTasks,1,4,!busy){maxTasks=it}
                 SettingCounter("Eşzamanlı ajan sayısı",maxAgents,1,6,!busy){maxAgents=it}

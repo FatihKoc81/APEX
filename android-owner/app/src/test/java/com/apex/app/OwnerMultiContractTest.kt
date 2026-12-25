@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerMultiContractTest {
+    @Test fun idleOwnerTaskPollingAvoidsNetworkWasteButActiveTasksStayResponsive(){
+        assertEquals(5000L,ownerTaskPollDelay(true,true,false))
+        assertEquals(12000L,ownerTaskPollDelay(false,true,false))
+        assertEquals(30000L,ownerTaskPollDelay(true,false,false))
+        assertEquals(60000L,ownerTaskPollDelay(false,false,false))
+        assertEquals(60000L,ownerTaskPollDelay(true,true,true))
+    }
+
     @Test fun taskPathsAreScopedAndRejectTraversal(){
         assertEquals("/owner-test/tasks/multi_"+ "A".repeat(32),ownerMultiTaskPath("multi_"+"A".repeat(32)))
         assertEquals("/owner-test/tasks/task_"+"b".repeat(43),ownerMultiTaskPath("task_"+"b".repeat(43)))

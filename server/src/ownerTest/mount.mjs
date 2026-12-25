@@ -83,7 +83,7 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  mountOwnerAntigravity({router:r,parser,ownerStore:store,agent:antigravity});antigravity.startMonitor();
  mountScreenGuide({router:r,parser:express.json({limit:'1mb'}),ownerStore:store,guide:createScreenGuide({freeGeminiKey:()=>verifiedFreeGeminiKey(env)})});
  if(env.APEX_OWNER_MULTI_ENABLED==='true'&&multiDeps.repoAdapter){
-   const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs,freeGeminiKey:()=>verifiedFreeGeminiKey(env)}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
+   const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs,freeGeminiKey:()=>verifiedFreeGeminiKey(env)}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,monthlyBudgetUsd:Number(env.APEX_OWNER_TEST_MONTHLY_MODEL_BUDGET_USD??0),receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
    engine.start();
    // Owner gateway precedes the general HTTP logger. Report only static ingress error codes/status,
    // never requestId, user text, history, tokens, account IDs, raw upstream bodies or exception messages.

@@ -788,7 +788,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 withContext(Dispatchers.IO){OwnerTaskNotifications.observe(activity,rows,o.session)}
             }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(ownerWorkspaceAuthRejected(e)){onSessionEnd(false);break}else ownerTaskError=ownerMultiFailureText(e)}catch(e:Exception){ownerTaskError=ownerMultiFailureText(e)}
             finally{ownerTasksLoading=false}
-            kotlinx.coroutines.delay(if(ownerTaskScreen)5000 else 12000)
+            kotlinx.coroutines.delay(ownerTaskPollDelay(ownerTaskScreen,ownerTaskRows.any{it.status=="running"||it.status=="queued"},ownerTaskError!=null))
         }
     }
     fun send() {

@@ -43,7 +43,8 @@ internal data class OwnerTaskView(
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
-    val dailySpentUsd:Double?=null
+    val dailySpentUsd:Double?=null,val monthlyBudgetUsd:Double?=null,
+    val monthlySpentUsd:Double?=null,val monthlyReservedUsd:Double?=null,val monthlyLedgerComplete:Boolean?=null
 ){
     fun valid() = taskBudgetUsd.isFinite()&&dailyBudgetUsd.isFinite()&&taskBudgetUsd>=0&&dailyBudgetUsd>=0&&
         taskBudgetUsd<=dailyBudgetUsd&&dailyBudgetUsd<=10000&&maxTasks in 1..4&&maxAgents in 1..6
@@ -52,6 +53,12 @@ internal fun ownerMultiUuid(value:String)=value.matches(Regex("[0-9a-fA-F]{8}-[0
 internal fun ownerMultiTaskPath(id:String):String{
     require(ownerMultiUuid(id)||id.matches(Regex("task_[A-Za-z0-9_-]{43}"))||id.matches(Regex("multi_[A-Za-z0-9_-]{32}")))
     return "/owner-test/tasks/$id"
+}
+internal fun ownerTaskPollDelay(screenOpen:Boolean,active:Boolean,error:Boolean):Long = when {
+    error -> 60000L
+    active -> if(screenOpen)5000L else 12000L
+    screenOpen -> 30000L
+    else -> 60000L
 }
 internal val ownerTaskStates=setOf("queued","running","paused","waiting_approval","completed","failed","cancelled")
 internal val ownerApprovalActions=setOf("budget","paid_task","paid_chat","spend","delete","external_message","external_share","purchase")
@@ -112,7 +119,9 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
-        j.getInt("maxAgents"),j.cost("dailySpentUsd")).also{require(it.valid())}
+        j.getInt("maxAgents"),j.cost("dailySpentUsd"),j.cost("monthlyBudgetUsd"),
+        j.cost("monthlySpentUsd"),j.cost("monthlyReservedUsd"),
+        if(j.has("monthlyLedgerComplete")&&!j.isNull("monthlyLedgerComplete"))j.optBoolean("monthlyLedgerComplete")else null).also{require(it.valid())}
 
 internal suspend fun OwnerTestApi.ingress(
     session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false

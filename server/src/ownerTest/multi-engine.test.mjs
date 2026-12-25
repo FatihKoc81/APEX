@@ -107,7 +107,7 @@ test('auto chat uses only verified free fallback on missing consent, quota failu
  const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,21),ownerSub:'greeting-fallback'}),calls=[];
  let failOpenAI=false,available=true;
  const adapter={repo:()=>undefined,configured:p=>p==='openai'?available:p==='muse_ember',estimate:p=>p==='openai'?5000:p==='muse_ember'?0:null,call:async(p,c)=>{calls.push(p);if(p==='openai'&&failOpenAI)throw {code:'provider_rate_limit',cost:3000};return {text:p==='openai'?'GPT':'Muse',cost:p==='openai'?3000:0};}};
- const engine=createOwnerMultiEngine({storage,adapter});const chat=(requestId,extra={})=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider:'auto',requestId,...extra});
+ const engine=createOwnerMultiEngine({storage,adapter,monthlyBudgetUsd:1});const chat=(requestId,extra={})=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider:'auto',requestId,...extra});
  try{
  const unapproved=await chat('greeting_free_1');assert.equal(unapproved.body.provider,'muse_ember');assert.equal(unapproved.body.fallback,true);assert.deepEqual(calls,['muse_ember']);
  const explicit=await chat('greeting_explicit',{provider:'openai'});assert.equal(explicit.body.kind,'approval');assert.equal(calls.length,1);
@@ -128,4 +128,23 @@ test('freeOnly voice never spends even with paid consent or misconfigured provid
 test('questions using verbs with a second meaning are answered, real orders stay orders',()=>{
  for(const q of ['mavi ve kırmızı birleşirse hangi renk ortaya çıkar','Hangi renk ortaya çıkar?','bu işin sonunda ne çıkar','yaz ne zaman başlar','dolar kur kaç lira','insan neden aç kalır'])assert.equal(classifyMessage(q).kind,'chat',q);
  for(const c of ['şu listeden adresleri çıkar','APEX uygulamasından hangi buton fazlaysa çıkar','bunun nasıl yapılacağını yaz','listede kaç dosya varsa bul','orada ne varsa sil'])assert.equal(classifyMessage(c).kind,'command',c);
+});
+
+
+test('monthly owner model cap spans days and blocks concurrent reservations, then resets; free remains usable',async()=>{
+ let now=Date.parse('2026-12-25T10:00:00Z'),calls=0;const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,21),ownerSub:'monthly-cap-test'});
+ const adapter={repo:()=>undefined,configured:p=>['openai','muse_ember'].includes(p),estimate:p=>p==='openai'?6000:0,call:async p=>{calls++;return {text:'verified model reply',cost:p==='openai'?6000:0}}};
+ const create=()=>createOwnerMultiEngine({storage,adapter,now:()=>now,monthlyBudgetUsd:.01});let engine=create();
+ const request=(id,provider='openai')=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider,approvePaid:true,requestId:id});
+ try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});const results=await Promise.all([request('month_concurrency_a'),request('month_concurrency_b')]);assert.equal(results.filter(x=>x.body.kind==='chat').length,1);assert.equal(calls,1);assert.equal((await engine.settings()).monthlySpentUsd,.006);
+ now+=86400000;engine.close();engine=create();assert.equal((await request('month_other_day')).body.kind,'approval');assert.equal(calls,1);assert.equal((await request('month_free','muse_ember')).body.kind,'chat');assert.equal(calls,2);
+ await engine.settings({taskBudgetUsd:10,dailyBudgetUsd:10,monthlyBudgetUsd:10});assert.equal((await engine.settings()).monthlyBudgetUsd,.01);assert.equal((await request('month_override')).body.kind,'approval');
+ now=Date.parse('2027-01-01T10:00:00Z');assert.equal((await request('month_next')).body.kind,'chat');assert.equal((await engine.settings()).monthlySpentUsd,.006);
+ }finally{engine.close();}
+});
+test('legacy partial month ledger fails closed; invalid or absent ceiling denies paid calls',async()=>{
+ let now=Date.parse('2026-12-25T10:00:00Z'),calls=0;const storage=createEncryptedMultiStore({db:database(),key:Buffer.alloc(32,22),ownerSub:'monthly-legacy-test'});
+ await storage.tx(s=>{s.daily={'2026-12-24':{spent:10,reserved:0}};return null});const adapter={repo:()=>undefined,configured:p=>p==='openai',estimate:()=>100,call:async()=>{calls++;return {text:'paid',cost:100}}};
+ let engine=createOwnerMultiEngine({storage,adapter,now:()=>now,monthlyBudgetUsd:10});const req=id=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider:'openai',approvePaid:true,requestId:id});
+ try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});assert.equal((await engine.settings()).monthlyLedgerComplete,false);assert.equal((await req('month_legacy_first')).body.kind,'approval');now=Date.parse('2027-01-01T10:00:00Z');assert.equal((await req('month_legacy_next')).body.kind,'chat');engine.close();engine=createOwnerMultiEngine({storage,adapter,now:()=>now,monthlyBudgetUsd:11});assert.equal((await engine.settings()).monthlyBudgetUsd,0);assert.equal((await req('month_invalid_cap')).body.kind,'approval');assert.equal(calls,1);}finally{engine.close();}
 });

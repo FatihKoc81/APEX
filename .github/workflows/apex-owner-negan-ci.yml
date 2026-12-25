@@ -1,4 +1,4 @@
-name: APEX Negan OAuth and dynamic provider contracts validation only
+name: APEX Negan scoped GitHub writer and catalog UI validation only
 on:
   push:
     branches: [candidate/apex-test-negan-manager-ci]

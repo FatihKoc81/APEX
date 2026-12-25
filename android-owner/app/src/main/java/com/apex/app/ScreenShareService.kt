@@ -22,15 +22,11 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.Base64
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
-/**
- * Live screen sharing for voice mode (like Gemini Live): a foreground service holds the
- * MediaProjection and keeps the latest screen frame in an ImageReader. Each voice turn
- * attaches [ScreenShare.captureJpegBase64] so the model sees the current screen.
- *
- * The service also declares the microphone type so voice mode keeps listening while the
- * user is in another app.
- */
+/** Android's explicit MediaProjection session. Frames are discarded unless a current capture request exists;
+ * a captured frame is returned once for local review and never automatically sent or reused. */
 class ScreenShareService : Service() {
     private var projection: MediaProjection? = null
     private var reviewProjectionToken: String? = null
@@ -38,7 +34,11 @@ class ScreenShareService : Service() {
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
     private val frameLock = Any()
-    private var latestImage: Image? = null
+    private class FrameRequest {
+        val latch = CountDownLatch(1)
+        var image: String? = null
+    }
+    private var requested: FrameRequest? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -68,7 +68,7 @@ class ScreenShareService : Service() {
             val handler = Handler(worker.looper)
             // Android 14+ requires a callback before the virtual display is created.
             mp.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { stopSelf() }
+                override fun onStop() { ScreenShare.stop(this@ScreenShareService); stopSelf() }
             }, handler)
 
             val metrics = resources.displayMetrics
@@ -78,21 +78,23 @@ class ScreenShareService : Service() {
             val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(1)
             val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
             synchronized(frameLock) { reader = r }
-            // Keep only the latest buffer while projection is allowed; keeping the queue full
-            // otherwise causes the first “çek” to return the old permission or APEX screen.
+            // Do not retain a rolling screen buffer. Close every frame unless an explicit capture is waiting.
             r.setOnImageAvailableListener({ source ->
                 synchronized(frameLock) {
-                    if (reader === source) {
-                        val image = runCatching { source.acquireLatestImage() }.getOrNull()
-                        if (image != null) {
-                            latestImage?.close()
-                            latestImage = image
+                    val image = runCatching { source.acquireLatestImage() }.getOrNull()
+                    if (image != null) image.use { frame ->
+                        val pending = requested
+                        if (reader === source && pending != null && pending.latch.count > 0L) {
+                            runCatching { display?.setSurface(null) }
+                            pending.image = encodeFrame(frame)
+                            pending.latch.countDown()
                         }
                     }
                 }
             }, handler)
             display = mp.createVirtualDisplay("apex-screen", width, height, metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler)
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, handler)
+            if (display == null) { stopSelf(); return START_NOT_STICKY }
             ScreenShare.service = this
             ScreenShare.active.value = true
         } catch (e: Exception) {
@@ -102,10 +104,31 @@ class ScreenShareService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Encode only when requested. A static screen can legitimately retain the latest buffer. */
-    fun captureJpegBase64(freshOnly: Boolean = false): String? = synchronized(frameLock) {
-        val image = latestImage ?: return@synchronized null
-        try {
+    /** Returns a fresh post-request frame once, never a previous/cached frame. A static screen may time out. */
+    fun captureJpegBase64(freshOnly: Boolean = true): String? {
+        if (!freshOnly || ScreenShare.service !== this) return null
+        val pending = FrameRequest()
+        synchronized(frameLock) {
+            val r = reader ?: return null
+            if (requested != null || ScreenShare.service !== this) return null
+            val currentDisplay = display ?: return null
+            runCatching { r.acquireLatestImage()?.close() }
+            requested = pending
+            // Android permits attaching a surface to the one consented display; detached between requests.
+            // Attaching only on “çek” yields a fresh frame even when the visible app is static.
+            if (runCatching { currentDisplay.setSurface(r.surface) }.isFailure) { requested = null; return null }
+        }
+        return try {
+            if (!pending.latch.await(5, TimeUnit.SECONDS) || ScreenShare.service !== this) null else pending.image
+        } catch (_: InterruptedException) { Thread.currentThread().interrupt(); null }
+        finally { synchronized(frameLock) {
+            if (requested === pending) { requested = null; runCatching { display?.setSurface(null) } }
+            pending.image = null
+        } }
+    }
+
+    private fun encodeFrame(image: Image): String? {
+        return try {
             val plane = image.planes[0]
             val rowPadding = plane.rowStride - plane.pixelStride * image.width
             val padded = Bitmap.createBitmap(image.width + rowPadding / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
@@ -114,19 +137,15 @@ class ScreenShareService : Service() {
                 padded.copyPixelsFromBuffer(plane.buffer)
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
                 try {
-                    // Protected Android surfaces may be black. Never treat them as readable content.
-                    if (freshOnly && (0 until 8).all { row -> (0 until 8).all { col ->
+                    // Never attempt to reveal content obscured by Android's secure-window protection.
+                    if ((0 until 8).all { row -> (0 until 8).all { col ->
                         bitmap.getPixel((bitmap.width - 1) * col / 7, (bitmap.height - 1) * row / 7) and 0x00ffffff == 0
-                    } }) return@synchronized null
+                    } }) return null
                     val out = ByteArrayOutputStream()
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)) return@synchronized null
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out) || out.size() > 640_000) return null
                     Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                } finally {
-                    if (bitmap !== padded) bitmap.recycle()
-                }
-            } finally {
-                padded.recycle()
-            }
+                } finally { if (bitmap !== padded) bitmap.recycle() }
+            } finally { padded.recycle() }
         } catch (_: Exception) { null }
     }
 
@@ -139,8 +158,8 @@ class ScreenShareService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
         return builder
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("APEX ekranını görüyor")
-            .setContentText("Sesli sohbette ekranın paylaşılıyor. Durdurmak için dokun.")
+            .setContentTitle("APEX ekran paylaşımı açık")
+            .setContentText("Yalnız çek ve Gönder onayıyla resim gönderilir. Durdurabilirsin.")
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Durdur", stop).build())
             .setOngoing(true)
@@ -149,12 +168,13 @@ class ScreenShareService : Service() {
 
     override fun onDestroy() {
         reviewProjectionToken?.let { ReviewVoiceScope.stopProjection(it) }
+        ScreenSendConsent.cancelAll()
+        if (ScreenShare.service === this) ScreenShare.service = null
         ScreenShare.active.value = false
-        ScreenShare.service = null
         try { display?.release() } catch (_: Exception) {}
         synchronized(frameLock) {
-            runCatching { latestImage?.close() }
-            latestImage = null
+            requested?.let { it.image = null; it.latch.countDown() }
+            requested = null
             runCatching { reader?.close() }
             reader = null
         }
@@ -179,15 +199,15 @@ object ScreenShare {
     @Volatile var service: ScreenShareService? = null
     @Volatile var lastError: String? = null
 
-    fun captureJpegBase64(): String? = service?.captureJpegBase64()
-
     fun start(context: Context, resultCode: Int, data: Intent) {
         val i = Intent(context, ScreenShareService::class.java).putExtra(ScreenShareService.EXTRA_CODE, resultCode).putExtra(ScreenShareService.EXTRA_DATA, data)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
     }
 
     fun stop(context: Context) {
-        try { context.stopService(Intent(context, ScreenShareService::class.java)) } catch (_: Exception) {}
+        service = null
+        ScreenSendConsent.cancelAll()
         active.value = false
+        try { context.stopService(Intent(context, ScreenShareService::class.java)) } catch (_: Exception) {}
     }
 }

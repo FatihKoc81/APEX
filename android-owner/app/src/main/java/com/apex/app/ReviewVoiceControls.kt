@@ -101,7 +101,7 @@ internal fun ReviewVoiceControls(activity: ComponentActivity, session: PlaySessi
         else {
             AlertDialog.Builder(activity)
                 .setTitle("Ekran paylaşımı")
-                .setMessage("Ekran paylaşımını başlatınca Android izin ekranı açılır. Yalnız 'çek' veya İngilizce 'capture screen' dediğinde ekran görüntüsü APEX sunucusu ve Groq ile tek görüntü olarak işlenir. Şifre ve özel bilgi içeren ekranları paylaşma. Paylaşımı bildirimden durdurabilirsin.")
+                .setMessage("Ekran paylaşımını başlatınca Android izin ekranı açılır. Yalnız 'çek' veya İngilizce 'capture screen' dediğinde tek kare alınır. Resmi önizleyip Gönder'e dokunursan APEX sunucusu ve Groq ile paylaşılır; iptal edersen gönderilmez. Şifre ve özel bilgi içeren ekranları paylaşma. Paylaşımı bildirimden durdurabilirsin.")
                 .setNegativeButton("Vazgeç", null)
                 .setPositiveButton("Devam") { _, _ ->
                     if (ReviewVoiceScope.matches(session) && ReviewVoiceScope.wakeSession()?.token == session.token) {

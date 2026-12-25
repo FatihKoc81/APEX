@@ -37,10 +37,6 @@ internal fun wakeOrder(text: String): WakeOrder {
     return WakeOrder(ScreenGuideCommand.CAPTURE, words.drop(j).joinToString(" "))
 }
 
-/** A later question goes back to the last picture only when it is about the screen. */
-internal fun asksAboutScreen(text: String): Boolean =
-    Regex("ekran|nere[ydsl]|bas(?:ıyor|ayım|acağ|acak|malı|ıl)|düğme|buton|tuş|görüntü|menü|(?:şura|bura)", RegexOption.IGNORE_CASE).containsMatchIn(text.lowercase(trLocale))
-
 /** A lone syllable is easily written as another word; if any of the recognizer's own guesses for it is "çek", it was "çek". */
 internal fun bestHeard(guesses: List<String>): String? {
     val first = guesses.firstOrNull { it.isNotBlank() } ?: return null

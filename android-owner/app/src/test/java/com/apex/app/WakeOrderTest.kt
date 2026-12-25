@@ -21,9 +21,12 @@ class WakeOrderTest {
         }
         assertEquals(ScreenGuideCommand.STOP, wakeOrder("dur").command); assertEquals(ScreenGuideCommand.STOP, wakeOrder("İptal.").command)
     }
-    @Test fun laterScreenQuestionsUseTheLastPicture() {
-        for (t in listOf("Ekranın neresinden ne yapıyorduk?", "Şurasına nasıl basıyorduk?", "Nereye basayım", "O düğme hangisi")) assertTrue(t, asksAboutScreen(t))
-        for (t in listOf("Bugün hava nasıl?", "Bana bir fıkra anlat")) assertFalse(t, asksAboutScreen(t))
+    @Test fun screenQuestionsWithoutNewCaptureAreVoiceOnly() {
+        for (t in listOf("Ekranın neresinden ne yapıyorduk?", "Nereye basayım", "O düğme hangisi"))
+            assertEquals(ScreenGuideCommand.QUESTION, wakeOrder(t).command)
+        val guide = File("src/main/java/com/apex/app/WakeScreenGuide.kt").readText()
+        assertFalse(guide.contains("lastShot")); assertTrue(guide.contains("picture = null // consumed"))
+        assertTrue(guide.contains("ScreenSendConsent.awaitReview")); assertTrue(guide.contains("allowRetry = seen == null"))
     }
     @Test fun aGuessedCekWinsOnlyOverAnotherShortWord() {
         assertEquals("çek", bestHeard(listOf("tek", "çek", "pek"))); assertEquals("tek", bestHeard(listOf("tek", "pek"))); assertNull(bestHeard(listOf("")))
@@ -45,10 +48,15 @@ class WakeOrderTest {
         assertTrue(owner.contains("say(session, heard.say)")); assertTrue(owner.contains("Seni duyamadım, tekrar söyle.")); assertTrue(owner.contains("screenFailureText"))
         assertFalse(owner.contains("listen(session)?"))
     }
-    @Test fun screenPermissionStaysOutOfThePlayApp() {
+    @Test fun screenHelpUsesExplicitAndroidPermissionAndPerFrameReviewOnly() {
         assertFalse(File("src/main/AndroidManifest.xml").readText().contains("ACCESSIBILITY"))
-        assertTrue(File("src/ownerScreen/AndroidManifest.xml").readText().contains("ScreenEyeService"))
-        val config = File("src/main/res/xml/apex_ekran.xml").readText()
-        assertTrue(config.contains("""canRetrieveWindowContent="false"""")); assertFalse(config.contains("canPerformGestures")); assertFalse(config.contains("canRequestFilterKeyEvents"))
+        assertFalse(File("src/ownerScreen/AndroidManifest.xml").exists())
+        assertFalse(File("src/main/java/com/apex/app/ScreenEye.kt").exists())
+        val owner = File("src/main/java/com/apex/app/HeyApex.kt").readText()
+        assertTrue(owner.contains("createScreenCaptureIntent()")); assertTrue(owner.contains("ScreenShare.stop(activity)"))
+        val consent = File("src/main/java/com/apex/app/ScreenSendConsent.kt").readText()
+        assertTrue(consent.contains("FLAG_SECURE")); assertTrue(consent.contains("settle(true)")); assertTrue(consent.contains("settle(false)"))
+        val share = File("src/main/java/com/apex/app/ScreenShareService.kt").readText()
+        assertFalse(share.contains("latestImage")); assertTrue(share.contains("requested = null")); assertTrue(share.contains("cancelAll()"))
     }
 }

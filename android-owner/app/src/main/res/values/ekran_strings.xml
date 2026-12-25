@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="ekran_ad">APEX Test</string>
-    <string name="ekran_ozet">“Çek” deyince ekranın resmini alır</string>
-    <string name="ekran_aciklama">“Hey APEX” deyip “çek” dediğinde ekranın o anki resmini alır, sorduğun şeyin yerini sesle söyler. Kendiliğinden resim çekmez, yazdıklarını okumaz, ekrana dokunmaz.</string>
-</resources>

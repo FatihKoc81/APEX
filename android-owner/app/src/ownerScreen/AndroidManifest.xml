@@ -1,9 +1,0 @@
-<!-- Merged only into APEX Test (see build.gradle.kts); the Play build never declares an accessibility service. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <service android:name=".ScreenEyeService" android:exported="false" android:label="@string/ekran_ad" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
-            <meta-data android:name="android.accessibilityservice" android:resource="@xml/apex_ekran"/>
-        </service>
-    </application>
-</manifest>

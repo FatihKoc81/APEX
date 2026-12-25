@@ -2,6 +2,10 @@ package com.apex.app
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -84,8 +88,6 @@ internal object OwnerWakeScope {
     fun wanted(c: Context) = prefs(c).getBoolean("on", false)
     fun want(c: Context, on: Boolean) = prefs(c).edit().putBoolean("on", on).apply()
     fun informed(c: Context) = prefs(c).getBoolean("informed", false)
-    fun screenAsked(c: Context) = prefs(c).getBoolean("screen_asked", false)
-    fun setScreenAsked(c: Context) = prefs(c).edit().putBoolean("screen_asked", true).apply()
     fun setInformed(c: Context) = prefs(c).edit().putBoolean("informed", true).apply()
 }
 
@@ -103,8 +105,6 @@ internal fun OwnerWakeKeeper(activity: ComponentActivity, api: OwnerTestApi, ses
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
-    val askScreen by ScreenEye.askRequested.collectAsState()
-    LaunchedEffect(askScreen) { if (askScreen) { ScreenEye.askRequested.value = false; ScreenEye.ask(activity) } }
     // A voice screen or dictation needs the microphone; "Hey APEX" waits until it closes.
     DisposableEffect(microphoneBusy) {
         WakeService.voiceActive = microphoneBusy
@@ -123,9 +123,14 @@ internal fun OwnerWakeRow(activity: ComponentActivity) {
         if (!microphoneAllowed(activity)) { OwnerWakeScope.want(activity, false); toast("Hey APEX için mikrofon izni gerekli."); return }
         OwnerWakeScope.want(activity, true); tapped = true
         if (!WakeService.startOwner(activity)) { OwnerWakeScope.want(activity, false); toast("Hey APEX açılamadı. Tekrar dokunup dene.") }
-        else if (ScreenEye.available(activity) && ScreenEye.service == null && !OwnerWakeScope.screenAsked(activity)) { OwnerWakeScope.setScreenAsked(activity); ScreenEye.ask(activity) }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null || OwnerWakeScope.current() == null ||
+            !OwnerWakeScope.wanted(activity) || ScreenShare.active.value || ScreenShare.service != null) return@rememberLauncherForActivityResult
+        runCatching { ScreenShare.start(activity, result.resultCode, data) }.onFailure { toast("Ekran paylaşımı başlatılamadı.") }
+    }
     fun ask() {
         val missing = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null)
             .filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -135,10 +140,30 @@ internal fun OwnerWakeRow(activity: ComponentActivity) {
         if (heyApexLook(state) != HeyApexLook.OFF) {
             OwnerWakeScope.want(activity, false)
             activity.stopService(Intent(activity, WakeService::class.java))
+            ScreenShare.stop(activity)
         } else if (OwnerWakeScope.informed(activity)) ask()
         else AlertDialog.Builder(activity).setTitle("Hey APEX")
-            .setMessage("Açıkken mikrofon, ekran açık ve kilitsizken yalnız “Hey APEX” sözünü telefonun içinde dinler. Uyandırınca sorunu Android konuşma tanıma yazıya çevirir ve kişisel APEX'in ücretsiz modeli sesli yanıtlar. “Çek” dersen ekranının resmini alıp nereye basacağını söyler; bunun için ayrıca bir izin ister. Bildirimden veya bu satırdan kapatabilirsin.")
+            .setMessage("Açıkken mikrofon, ekran açık ve kilitsizken yalnız “Hey APEX” sözünü telefonun içinde dinler. Uyandırınca sorunu Android konuşma tanıma yazıya çevirir ve kişisel APEX'in ücretsiz modeli sesli yanıtlar. Ekran yardımı isteğe bağlıdır: ekran paylaşımını menüden Android izniyle başlat, “çek” de, seçtiğin resmi kontrol edip gönderme onayı ver. Onaylamazsan görüntü gönderilmez. Bildirimden veya bu satırdan kapatabilirsin.")
             .setNegativeButton("Vazgeç", null)
             .setPositiveButton("Aç") { _, _ -> OwnerWakeScope.setInformed(activity); ask() }.show()
     }
+    if (heyApexLook(state) != HeyApexLook.OFF) PlayDrawerIconRow(Icons.Default.RecordVoiceOver,
+        if (ScreenShare.active.value) "Hey APEX: ekran paylaşımını durdur" else "Hey APEX: ekran paylaşımını başlat", onClick = {
+        if (ScreenShare.active.value) ScreenShare.stop(activity)
+        else if (OwnerWakeScope.current() != null && OwnerWakeScope.wanted(activity)) {
+            if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                toast("Paylaşım ve resim onayı bildirimleri için önce bildirim izni ver.")
+                return@PlayDrawerIconRow
+            }
+            AlertDialog.Builder(activity).setTitle("İsteğe bağlı ekran yardımı")
+                .setMessage("Android’in ekran paylaşım iznini ayrıca onaylayacaksın. “Çek” dediğinde tek kare alınır; önizlemesini ve sorunu kontrol edip Gönder’e dokunmadan resim sunucuya gitmez. Resim ve soru APEX sunucusu üzerinden Google Gemini’ye gönderilir; ücretsiz Gemini verileri hizmetlerini ve modellerini geliştirmek için kullanabilir. Banka, parola, doğrulama kodu ve özel bilgi ekranlarını paylaşma. İptal edersen sesli sohbet çalışmaya devam eder. Bildirimden her an durdurabilirsin.")
+                .setNegativeButton("Vazgeç", null)
+                .setPositiveButton("Android ekran seçimini aç") { _, _ ->
+                    if (OwnerWakeScope.current() != null && OwnerWakeScope.wanted(activity)) {
+                        val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        projectionLauncher.launch(manager.createScreenCaptureIntent())
+                    }
+                }.show()
+        }
+    })
 }

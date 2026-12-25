@@ -53,6 +53,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
     fun cancel() {
         generation.incrementAndGet()
         request?.cancel()
+        ScreenSendConsent.cancelAll()
         capture?.close()
         work?.cancel()
         main.post {
@@ -65,7 +66,6 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
 
     fun close() {
         cancel()
-        lastShot = null
         main.post { tts?.shutdown(); tts = null; voiceReady = false; engineReady = false }
     }
 
@@ -80,56 +80,39 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         if (token.isBlank()) { say(session, "Önce APEX’te bu cihazı yetkilendirmen gerekiyor."); return }
         if (!say(session, if (english()) "I am listening. Say capture screen to inspect the screen." else "Dinliyorum. Ekranı incelemek için çek de.")) return
 
-        // Keep the shot only in this in-memory session and only while its projection remains active.
-        var frame: String? = null
-        var projection: ScreenShareService? = null
-        var capturedAt = 0L
         repeat(6) {
             if (!allowed(session)) return
             val spoken = listen(session)?.trim()?.take(1200) ?: return
             if (spoken.isBlank()) return
-            val command = reviewScreenGuideCommand(spoken)
-            if (command == ScreenGuideCommand.STOP) return
-            if (command == ScreenGuideCommand.CAPTURE) {
-                frame = null
-                projection = ScreenShare.service
-                if (projection == null || ReviewVoiceScope.projectionSession()?.token != token) {
-                    say(session, if (english()) "Start screen sharing in the menu and confirm Android permission, then say capture screen." else "Ekranı göremiyorum. APEX menüsünden ekran paylaşımını başlatıp Android’de izin ver, sonra tekrar çek de.")
-                    return
+            when (reviewScreenGuideCommand(spoken)) {
+                ScreenGuideCommand.STOP -> return
+                ScreenGuideCommand.QUESTION -> {
+                    val reply = runCatching { scopedTextGuide(session, token, spoken) }.getOrNull()
+                    if (!allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) return
+                    if (!say(session, reply ?: if (english()) "The voice assistant is unavailable right now." else "Sesli yanıt şu anda alınamadı.")) return
                 }
-                frame = projection?.captureJpegBase64(freshOnly = true)?.let(::boundedReviewImage)
-                capturedAt = SystemClock.elapsedRealtime()
-                if (frame == null) {
-                    if (!say(session, if (english()) "I could not capture this screen. It may be protected. Try another screen." else "Bu ekranın görüntüsünü alamadım. Ekran korumalı olabilir. Uygunsa tekrar çek de.")) return
-                    return@repeat
+                ScreenGuideCommand.CAPTURE -> {
+                    val projection = ScreenShare.service
+                    val permittedFrame = { allowed(session) && projection != null && ScreenShare.service === projection && ReviewVoiceScope.projectionSession()?.token == token }
+                    if (!permittedFrame()) {
+                        if (!say(session, "Önce menüden ekran paylaşımını başlat ve Android iznini onayla. Sesli sohbet açık kalır.")) return
+                        return@repeat
+                    }
+                    val frame = projection?.captureJpegBase64(freshOnly = true)?.let(::boundedReviewImage)
+                    if (frame == null) {
+                        if (!say(session, "Bu ekranın resmi alınamadı veya ekran korumalı. Güvenli bir ekranda tekrar çek de.")) return
+                        return@repeat
+                    }
+                    val question = if (english()) "Briefly describe the visible screen and useful visible controls." else "Ekranda görünenleri ve yardımcı olabilecek görünür düğmeleri Türkçe kısaca açıkla."
+                    if (!say(session, "Bildirime dokun. Resmi kontrol edip Gönder'e bas; vazgeçersen hiçbir resim gönderilmez.")) return
+                    if (!ScreenSendConsent.awaitReview(context, frame, question, "APEX sunucusu ve Groq", permittedFrame) || !permittedFrame()) {
+                        if (allowed(session) && !say(session, "Resim gönderilmedi. Sesli sohbete devam edebiliriz.")) return
+                        return@repeat
+                    }
+                    val reply = runCatching { reviewGuide(session, token, question, frame) }.getOrNull()
+                    if (!permittedFrame()) return
+                    if (!say(session, reply ?: "Ekran için şu anda sunucudan yanıt alamadım.")) return
                 }
-            }
-            // The same consented member voice path serves both a spoken
-            // question and an explicit screenshot request. A question alone
-            // does not request a screen image, even while projection is active.
-            if (command == ScreenGuideCommand.QUESTION) {
-                val reply = runCatching { scopedTextGuide(session, token, spoken) }.getOrNull()
-                if (!allowed(session) || ReviewVoiceScope.wakeSession()?.token != token) return
-                if (!say(session, reply ?: if (english()) "The voice assistant is unavailable right now." else "Sesli yanıt şu anda alınamadı.")) return
-                return@repeat
-            }
-            val image = frame
-            if (image == null || projection !== ScreenShare.service || SystemClock.elapsedRealtime() - capturedAt > 120_000) {
-                frame = null
-                if (!say(session, if (english()) "Say capture screen to send one screenshot." else "Ekranı göndermem için çek de.")) return
-                return@repeat
-            }
-            if (!allowed(session) || projection !== ScreenShare.service) return
-            if (ReviewVoiceScope.projectionSession()?.token != token) return
-            val reply = runCatching {
-                reviewGuide(session, token, spoken, image)
-            }.getOrNull()
-            frame = null  // each reviewer request needs a new explicit capture
-            if (!allowed(session) || ReviewVoiceScope.projectionSession()?.token != token) return
-            if (reply.isNullOrBlank()) {
-                if (!say(session, if (english()) "The screen guide is unavailable right now." else "Ekran için şu anda sunucudan yanıt alamadım.")) return
-            } else {
-                if (!say(session, reply)) return
             }
         }
     }
@@ -141,9 +124,8 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         data object Silence : Heard
         data object Ended : Heard
     }
-    private class Shot(val image: String, val at: Long)
-    /** The last picture lives only in memory, for a few minutes, so "şimdi nereye?" still works after the next "Hey APEX". */
-    @Volatile private var lastShot: Shot? = null
+    /** At most one explicitly requested, local-only draft in this voice session. It is consumed before send. */
+    private class Shot(val image: String, val at: Long, val projection: ScreenShareService)
     /** Android's recognizer failed for a reason that will not pass by itself (no Turkish pack, no permission). */
     @Volatile private var systemSpeechBroken = false
 
@@ -161,6 +143,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
         var useOwnEars = systemSpeechBroken
         repeat(16) {
             if (!allowed(session)) return
+            if (picture?.let { SystemClock.elapsedRealtime() - it.at >= DRAFT_MS || ScreenShare.service !== it.projection } == true) picture = null
             val heard = ownerHear(session, grant, useOwnEars) { useOwnEars = true }
             if (!allowed(session)) return
             val words = when (heard) {
@@ -183,28 +166,44 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
             misses = 0
             val order = wakeOrder(words.trim().take(1200))
             if (order.command == ScreenGuideCommand.STOP) { say(session, "Tamam."); return }
-            var question = order.question
+            val question = order.question
             if (order.command == ScreenGuideCommand.CAPTURE) {
                 turns.clear()
-                when (val shot = if (ScreenEye.available(context)) ScreenEye.shoot() else ScreenShot.NotAllowed) {
-                    is ScreenShot.Taken -> { picture = Shot(shot.jpegBase64, SystemClock.elapsedRealtime()); lastShot = picture }
-                    ScreenShot.NotAllowed -> {
-                        val where = if (ScreenEye.askFromVoice(context)) "Açılan pencereden" else "Bildirime dokun,"
-                        say(session, "Ekranını görmem için bir kez izin vermen gerekiyor. $where izni aç, sonra yeniden Hey APEX de."); return
-                    }
-                    ScreenShot.Protected -> { picture = null; if (!say(session, "Bu ekran korumalı, resmini alamadım. Başka bir ekranda çek de.")) return; return@repeat }
-                    ScreenShot.Failed -> { picture = null; if (!say(session, "Ekranın resmini alamadım. Tekrar çek de.")) return; return@repeat }
+                picture = null
+                val projection = ScreenShare.service
+                if (projection == null) {
+                    if (!say(session, "Önce APEX menüsünden ekran paylaşımını başlatıp Android iznine onay ver. Sesli sohbet açık kalır.")) return
+                    return@repeat
                 }
-                if (question.isBlank()) { if (!say(session, "Çektim. Ne yapmak istiyorsun?")) return; return@repeat }
+                val frame = projection.captureJpegBase64(freshOnly = true)?.takeIf { it.length in 200..900_000 }
+                if (frame == null || ScreenShare.service !== projection || !allowed(session)) {
+                    if (!say(session, "Resim alınamadı veya ekran korumalı. Güvenli bir ekranda tekrar çek de.")) return
+                    return@repeat
+                }
+                picture = Shot(frame, SystemClock.elapsedRealtime(), projection)
+                if (question.isBlank()) {
+                    if (!say(session, "Resim yalnız önizleme için hazır. Ne sormak istiyorsun?")) return
+                    return@repeat
+                }
             }
             if (question.isBlank()) return@repeat
-            if (picture == null && asksAboutScreen(question))
-                picture = lastShot?.takeIf { SystemClock.elapsedRealtime() - it.at < SHOT_KEPT_MS }
-            val seen = picture
+            val seen = picture?.takeIf { SystemClock.elapsedRealtime() - it.at < DRAFT_MS && ScreenShare.service === it.projection }
+            picture = null // consumed; cannot be reused for any later question, even if declined
+            if (seen != null) {
+                val permittedFrame = { allowed(session) && ScreenShare.service === seen.projection && OwnerWakeScope.current()?.session?.identityKey == grant.session.identityKey }
+                if (!permittedFrame()) return
+                if (!say(session, "Bildirime dokun, resmini ve sorunu kontrol et. Gönder'e basarsan Google Gemini’ye gider; iptal edersen gönderilmez.")) return
+                if (!ScreenSendConsent.awaitReview(context, seen.image, question, "APEX sunucusu ve Google Gemini (ücretsiz)", permittedFrame) || !permittedFrame()) {
+                    if (allowed(session) && !say(session, "Resim gönderilmedi. Sesli sohbete devam edebiliriz.")) return
+                    return@repeat
+                }
+            }
             val request = OwnerIngressRequest(question, "realtime", "auto", turns.takeLast(8), freeOnly = true)
-            val result = asking(session) {
-                if (seen != null) OwnerIngressReply("chat", grant.api.screenGuide(grant.session, seen.image, question, turns.takeLast(6)))
-                else grant.api.ingress(grant.session, request)
+            val result = asking(session, allowRetry = seen == null) {
+                if (seen != null) {
+                    if (!allowed(session) || ScreenShare.service !== seen.projection || OwnerWakeScope.current()?.session?.identityKey != grant.session.identityKey) throw CancellationException("screen sharing ended")
+                    OwnerIngressReply("chat", grant.api.screenGuide(grant.session, seen.image, question, emptyList()))
+                } else grant.api.ingress(grant.session, request)
             } ?: return
             if (!allowed(session)) return
             val reply = result.getOrNull()
@@ -215,8 +214,11 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
                 return@repeat
             }
             if (reply.kind == "command") OwnerTaskNotifications.recordReceipt(context, reply)
-            turns.add(OwnerIngressTurn("user", question))
-            turns.add(OwnerIngressTurn("assistant", reply.text.take(1200)))
+            // An image-derived answer is spoken but never carried into a later question's history.
+            if (seen == null) {
+                turns.add(OwnerIngressTurn("user", question))
+                turns.add(OwnerIngressTurn("assistant", reply.text.take(1200)))
+            } else turns.clear()
             answered = true
             if (!say(session, reply.text.take(1200))) return
         }
@@ -272,7 +274,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
     }
 
     /** Runs the question; says "bakıyorum" when the answer takes a while; retries once when the connection drops. Null = cancelled. */
-    private fun <T> asking(session: Int, step: suspend () -> T): Result<T>? {
+    private fun <T> asking(session: Int, allowRetry: Boolean = true, step: suspend () -> T): Result<T>? {
         var out: Result<T>? = null
         waiting(session) {
             coroutineScope {
@@ -281,7 +283,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
                     out = runCatching { step() }
                     val first = out?.exceptionOrNull()
                     if (first is CancellationException) throw first
-                    if (first is java.io.IOException && first !is OwnerHttpError) { delay(1500); out = runCatching { step() } }
+                    if (allowRetry && first is java.io.IOException && first !is OwnerHttpError) { delay(1500); out = runCatching { step() } }
                 } finally { notice.cancel() }
                 Unit
             }
@@ -500,7 +502,7 @@ internal class WakeScreenGuide(private val context: Context, private val reviewM
     }
 
     private companion object {
-        const val SHOT_KEPT_MS = 10 * 60_000L
+        const val DRAFT_MS = 45_000L
         /** Permission, language not supported, language pack missing: the same call would fail again. */
         val LASTING_SPEECH_ERRORS = setOf(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, 12, 13)
     }

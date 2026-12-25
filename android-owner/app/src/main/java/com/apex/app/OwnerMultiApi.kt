@@ -195,7 +195,7 @@ internal suspend fun OwnerTestApi.completionReceipt(id:String,receipt:String):St
 /** The picture the owner took with "çek" and the spoken question; the answer is meant to be read aloud. */
 internal suspend fun OwnerTestApi.screenGuide(session:OwnerTestSession,jpegBase64:String,question:String,history:List<OwnerIngressTurn>):String{
     require(jpegBase64.length in 200..900_000&&question.isNotBlank()&&question.length<=1200)
-    val body=JSONObject().put("image",jpegBase64).put("question",question)
+    val body=JSONObject().put("consent",true).put("image",jpegBase64).put("question",question)
         .put("history",JSONArray(boundedOwnerHistory(history).map{JSONObject().put("role",it.role).put("content",it.content.take(600))}))
     return call("POST","/owner-test/screen",session,body).getString("text").trim().take(1200).also{require(it.isNotEmpty())}
 }

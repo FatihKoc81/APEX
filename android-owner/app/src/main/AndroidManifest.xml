@@ -26,6 +26,7 @@
             <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="apex" android:host="github"/></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="apex" android:host="link"/></intent-filter>
         </activity>
+        <activity android:name=".ScreenSendConsentActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.NoActionBar"/>
         <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone"/>
         <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection|microphone"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.paylas" android:exported="false" android:grantUriPermissions="true">

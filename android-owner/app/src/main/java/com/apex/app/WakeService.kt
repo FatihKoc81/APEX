@@ -45,6 +45,7 @@ class WakeService : Service() {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 screenOff = true
                 guide?.cancel()
+                ScreenShare.stop(this@WakeService)
             } else {
                 screenOff = false
             }
@@ -83,7 +84,7 @@ class WakeService : Service() {
         when (intent?.action) {
             ACTION_STOP, ACTION_STOP_REVIEW -> {
                 if (reviewMode) { ReviewVoiceScope.disableWake(reviewToken); ScreenShare.stop(this) }
-                else if (intent?.action == ACTION_STOP) OwnerWakeScope.want(this, false)
+                else if (intent?.action == ACTION_STOP) { OwnerWakeScope.want(this, false); ScreenShare.stop(this) }
                 stopEverything()
                 getSystemService(NotificationManager::class.java).cancel(NOTE)
                 stopSelf(); return START_NOT_STICKY
@@ -127,7 +128,8 @@ class WakeService : Service() {
 
     override fun onDestroy() {
         stopEverything(preserveError = state.value == "error")
-        if (reviewMode) { ReviewVoiceScope.disableWake(reviewToken); ScreenShare.stop(this) }
+        if (reviewMode) ReviewVoiceScope.disableWake(reviewToken)
+        ScreenShare.stop(this)
         unregisterReceiver(screenEvents)
         guide?.close()
         guide = null

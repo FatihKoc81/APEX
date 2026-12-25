@@ -1,0 +1,71 @@
+name: Publish only verified APEX Test 633 prerelease
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-633.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-633
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require verified dedicated test build and final emulator gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51718166062 --jq .head_sha)" = 23af157202b459eaca912bb27f0625cc9904971e
+          test "$(gh api repos/$repo/actions/runs/51718166062 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51718166062/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51718166062/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          test "$(gh api repos/$repo/git/ref/heads/security/apex-633-consented-screen --jq .object.sha)" = 8f3f5e5012e50732babc98bd22bf96a5c6a6d875
+          test "$(gh api repos/$repo/actions/runs/51718166062/artifacts --jq '.artifacts[] | select(.name=="apex-test-633-signed" and .expired==false) | .id')" = 17821772513
+          test "$(gh api repos/$repo/actions/artifacts/17821772513 --jq .digest)" = sha256:c8ff1cc2a729688c1161ab14433af51705a0487171f9dbc6644c23841d736a03
+          if gh api repos/$repo/git/ref/tags/apex-test-633 > /dev/null 2> tagcheck.err; then
+            echo 'Dedicated tag already exists; refusing overwrite.'; exit 1
+          else grep -q 'HTTP 404' tagcheck.err || { echo 'Could not verify tag absence'; exit 1; }; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51718166062'
+          github-token: ${{ github.token }}
+          name: apex-test-633-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact Test APK and dedicated certificate, then stage direct asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f verified-test/APEX-Test-633.apk
+          echo 'bb6214538c661aa8e3a1f6cd4cb9a3dc95e2ea377f911e73ab72d3120875723f  verified-test/APEX-Test-633.apk' | sha256sum --check --strict
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          apksigner="$SDK/build-tools/36.0.0/apksigner"
+          aapt="$SDK/build-tools/36.0.0/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          actual=$("$apksigner" verify --print-certs verified-test/APEX-Test-633.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$aapt" dump badging verified-test/APEX-Test-633.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='633'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-633.apk APEX-Test.apk
+          cmp -s verified-test/APEX-Test-633.apk APEX-Test.apk
+          echo 'bb6214538c661aa8e3a1f6cd4cb9a3dc95e2ea377f911e73ab72d3120875723f  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish only dedicated non-latest Test prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-633 APEX-Test.apk --repo FatihKoc81/APEX --target 8f3f5e5012e50732babc98bd22bf96a5c6a6d875 --title 'APEX Test 633' --notes 'APEX Test 633: Hey APEX için Claude’un son ses ve mikrofon düzeltmeleri korunur. Ekran yardımı için APEX menüsünden Android ekran paylaşımını başlatın, izin verin, Hey APEX’e “çek” deyin, resmi ve soruyu kontrol edin. Kişisel, gizli veya hassas bilgi olmadığını onaylayıp Gönder düğmesine dokunursanız yalnız bu resim gönderilir; vazgeçerseniz sesli sohbet resimsiz devam eder. Ücretsiz Gemini gönderilenleri insan incelemesi ve hizmet/model geliştirmede kullanabilir; özel ekranları göndermeyin. Android erişilebilirlik servisi kaldırıldı, eski ekran görüntüsü yeniden kullanılmaz ve paylaşım her an durdurulabilir. Aynı paket ve imzayla 632 üstüne güncelleme ve ilk ekranın açılışı çevrim dışı Android öykünücüsünde doğrulandı. 71 JVM testi başarılı. Gerçek telefonda mikrofon, ekran paylaşımı ve Play Protect engelinin kalkması henüz doğrulanmadı. APK SHA-256: bb6214538c661aa8e3a1f6cd4cb9a3dc95e2ea377f911e73ab72d3120875723f. Test sertifikası: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-633 --jq .object.sha)" = 8f3f5e5012e50732babc98bd22bf96a5c6a6d875
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-633 --jq 'select(.prerelease==true and .draft==false and .tag_name=="apex-test-633") | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:bb6214538c661aa8e3a1f6cd4cb9a3dc95e2ea377f911e73ab72d3120875723f") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-633/APEX-Test.apk'

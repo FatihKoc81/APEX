@@ -199,7 +199,7 @@ jobs:
             done
           done
           NAV
-      - name: Verify fixed chrome, compact footer and restored owner navigation
+      - name: Verify fixed chrome, actual Compose scroll and compact footer
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30

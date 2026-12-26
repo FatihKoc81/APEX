@@ -8,11 +8,18 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.runner.RunWith
 
 /** Offline synthetic old-session fixture; no real account, token, network or source writes. */
 @RunWith(AndroidJUnit4::class)
 class OwnerSettings638InstrumentedTest {
+    @get:Rule val composeRule=createEmptyComposeRule()
     private val inst=InstrumentationRegistry.getInstrumentation()
     private val context=inst.targetContext
     private fun nodes(node:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> =
@@ -158,19 +165,13 @@ class OwnerSettings638InstrumentedTest {
             capture("drawer-populated")
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             SystemClock.sleep(750);assertNotNull(find("Sohbet mesajları"));assertNull(find("Özelleştir",600))
-            // Scroll older toward top using semantic scroll actions; bounds stay fixed.
-            val dm=context.resources.displayMetrics
-            repeat(35){
-                if(find("Fixture mesaj 0:",350)!=null)return@repeat
-                val scroll=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
-                if(scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)==true){SystemClock.sleep(400);return@repeat}
-                val start=SystemClock.uptimeMillis()
-                val x=dm.widthPixels*.53f;val y1=viewport.top+viewport.height()*.21f;val y2=viewport.top+viewport.height()*.82f
-                fun motion(action:Int,y:Float,dt:Long){val event=android.view.MotionEvent.obtain(start,start+dt,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}
-                motion(android.view.MotionEvent.ACTION_DOWN,y1,0)
-                for(i in 1..6){motion(android.view.MotionEvent.ACTION_MOVE,y1+(y2-y1)*i/6f,i*40L);SystemClock.sleep(40)}
-                motion(android.view.MotionEvent.ACTION_UP,y2,280);SystemClock.sleep(400)
-            }
+            // Compose's actual LazyColumn semantics drive the virtualized viewport to oldest.
+            // First exercise a native Compose touch gesture, then target the exact oldest index.
+            val list=composeRule.onNode(hasScrollToIndexAction())
+            list.performTouchInput{swipeDown(durationMillis=450)}
+            composeRule.waitForIdle()
+            list.performScrollToIndex(turns.lastIndex)
+            composeRule.waitForIdle()
             val first=bounds("Fixture mesaj 0:")
             assertTrue("oldest bubble can scroll clear of fixed header",first.top>=header.bottom)
             capture("oldest-chat")

@@ -154,3 +154,5 @@ jobs:
           retention-days: 7
 
 # Preserve existing white Hey APEX person glyph in approved visual build.
+
+# Retest exact shared compact footer and wordmark refinement, preserving public cache.

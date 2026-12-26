@@ -1,0 +1,25 @@
+16:34:33 READY
+16:35:07 WORKER old
+16:35:07 200 POST /owner-test/pair/begin
+16:35:07 200 POST /owner-test/pair/finish
+16:35:07 200 POST /owner-test/pair/challenge
+16:35:07 200 POST /owner-test/pair/login
+16:35:07 200 GET /owner-test/models
+16:35:08 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:35:08 200 GET /owner-test/tasks
+16:35:13 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:35:23 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:35:25 503 POST /owner-test/ingress {"error":"provider_not_configured"}
+16:35:43 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:36:08 200 GET /owner-test/tasks
+16:36:23 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:36:33 200 GET /owner-test/tasks
+16:36:41 200 GET /owner-test/tasks
+16:37:21 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:37:26 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:37:30 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:37:35 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:37:41 200 GET /owner-test/tasks
+16:37:45 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:38:06 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:38:14 404 GET /owner-test/realtime/status {"error":"isolated_test_route_not_enabled"}

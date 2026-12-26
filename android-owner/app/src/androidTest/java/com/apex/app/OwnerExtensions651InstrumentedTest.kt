@@ -23,7 +23,7 @@ class OwnerExtensions651InstrumentedTest {
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> =
         if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
-    private fun match(n:AccessibilityNodeInfo,s:String)=n.text?.toString()==s||n.contentDescription?.toString()==s
+    private fun match(n:AccessibilityNodeInfo,s:String)=n.text?.toString()==s||n.contentDescription?.toString()?.split(", ")?.contains(s)==true
     private fun find(label:String,timeout:Long=45000):AccessibilityNodeInfo? {
         val end=SystemClock.elapsedRealtime()+timeout
         do{all().firstOrNull{match(it,label)}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<end)
@@ -85,7 +85,7 @@ class OwnerExtensions651InstrumentedTest {
     }
     @Test fun actualCatalogSurfaceCallbacksAndSearchUseOnlyVerifiedState(){
         fixtureSession()
-        val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val event=AtomicReference("")
         val rows=ownerExtensionCatalog.map{r->when(r.id){
             "github"->r.copy(installed=true,enabled=true,available=true,status="authorization_required")

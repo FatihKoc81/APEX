@@ -1,0 +1,90 @@
+name: Verify exact signed APEX Test 650 offline upgrade
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/verify-apex-test-650-upgrade.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify-upgrade:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check exact signed candidate provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51956935988 --jq .head_sha)" = 830cf823ce91ade128ee016ec34843393d53a2d3
+          test "$(gh api repos/$repo/actions/runs/51956935988 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51956935988/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51956935988/artifacts --jq '.artifacts[] | select(.id==17915716778 and .name=="apex-test-650-signed" and .expired==false and .digest=="sha256:cb46cd7cd96a77b10bbee6eb736c42deeafcf7a309532a8691258ef0a15809e8") | .id' | grep -Fx 17915716778
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 51956935988
+          github-token: ${{ github.token }}
+          name: apex-test-650-signed
+          path: signed
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Validate exact published predecessor and signed candidate
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --silent --show-error --max-time 180 https://github.com/FatihKoc81/APEX/releases/download/apex-test-649/APEX-Test.apk -o "$RUNNER_TEMP/APEX-Test-649.apk"
+          printf '%s  %s\n' 00f3bdbc3ae4c40e7d61f7630044a208de6c730d0d0cdc9af7bd0380068f54b4 "$RUNNER_TEMP/APEX-Test-649.apk" | sha256sum --check --strict
+          cd signed
+          sha256sum --check --strict APEX-Test-650.sha256
+          echo 'd2f2b19799909f8fcac733c5190a61bf3cfab0c8b4fd7b683025e3ad33399f87  APEX-Test-650.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          for f in "$RUNNER_TEMP/APEX-Test-649.apk" APEX-Test-650.apk; do
+            cert=$("$SDK/apksigner" verify --print-certs "$f" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          done
+          "$SDK/aapt" dump badging "$RUNNER_TEMP/APEX-Test-649.apk" > "$RUNNER_TEMP/old-badging"
+          "$SDK/aapt" dump badging APEX-Test-650.apk > "$RUNNER_TEMP/new-badging"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='649'" "$RUNNER_TEMP/old-badging"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='650'" "$RUNNER_TEMP/new-badging"
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write isolated offline upgrade validation
+        run: |
+          cat > "$RUNNER_TEMP/verify-upgrade.sh" <<'UPGRADE_SCRIPT'
+          set -euo pipefail
+          adb shell cmd connectivity airplane-mode enable || true
+          adb shell svc wifi disable
+          adb shell svc data disable
+          pkg=com.fatihkoc.apexassistant.test
+          adb install "$RUNNER_TEMP/APEX-Test-649.apk"
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/old-package"
+          grep -F 'versionCode=649' "$RUNNER_TEMP/old-package"
+          old_uid=$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/old-package" | tr -d ' \r')
+          old_time=$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/old-package" | tr -d '\r')
+          test -n "$old_uid" && test -n "$old_time"
+          adb install -r signed/APEX-Test-650.apk
+          adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/new-package"
+          grep -F 'versionCode=650' "$RUNNER_TEMP/new-package"
+          test "$old_uid" = "$(grep -m1 -E '^[[:space:]]*(userId|appId)=' "$RUNNER_TEMP/new-package" | tr -d ' \r')"
+          test "$old_time" = "$(grep -m1 -E '^[[:space:]]*firstInstallTime=' "$RUNNER_TEMP/new-package" | tr -d '\r')"
+          adb shell am start -W -n "$pkg/com.apex.app.MainActivity" | tee "$RUNNER_TEMP/launch.txt"
+          grep -F 'Status: ok' "$RUNNER_TEMP/launch.txt"
+          adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' | grep -F "$pkg"
+          echo 'PASS exact published 649 -> signed 650 adb install -r same package UID/firstInstallTime; initial Android activity launched offline; no uninstall or live account usage'
+          UPGRADE_SCRIPT
+      - name: Verify in-place install without deleting data
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save
+          script: bash "$RUNNER_TEMP/verify-upgrade.sh"

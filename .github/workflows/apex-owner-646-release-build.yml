@@ -198,6 +198,19 @@ jobs:
               adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex646-$shot.png" > "ui-646/$config/$shot.png"
               test -s "ui-646/$config/$shot.png"
             done
+            python3 - "ui-646/$config/drawer-empty.png" <<'PIXEL'
+          import sys
+          from PIL import Image
+          im=Image.open(sys.argv[1]).convert("RGB")
+          w,h=im.size
+          target=(41,46,60)
+          pts=[(x,y) for y in range(int(h*.035),int(h*.13)) for x in range(int(w*.60),int(w*.80)) if max(abs(a-b) for a,b in zip(im.getpixel((x,y)),target))<=3]
+          assert len(pts)>20,"real oval border not found"
+          bw=max(x for x,y in pts)-min(x for x,y in pts)+1
+          bh=max(y for x,y in pts)-min(y for x,y in pts)+1
+          assert bw>bh*1.12 and bw<w*.16, f"real search oval wrong: {bw}x{bh}, screen {w}x{h}"
+          print(f"Verified visible search oval {bw}x{bh} pixels on {w}x{h} actual screenshot")
+          PIXEL
           done
           NAV
       - name: Verify exact owner drawer at 9:20 normal and large fonts, preserve chronology

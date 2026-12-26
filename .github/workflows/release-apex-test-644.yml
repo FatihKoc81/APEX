@@ -1,0 +1,72 @@
+name: Publish verified independent APEX Test644 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-644-chrome]
+    paths: ['.github/workflows/release-apex-test-644.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-644
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-644-chrome' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/e2804c457e89cfd3e418d02f161e148bd6270104...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/release-apex-test-644.yml' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/51888211259 --jq .head_sha)" = e2804c457e89cfd3e418d02f161e148bd6270104
+          test "$(gh api repos/$repo/actions/runs/51888211259 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51888211259/jobs --jq '.jobs[]|select(.name=="navigation-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51888772790 --jq .head_sha)" = 2909d7cda5737f7cdbc9305bb7f29a8891d09500
+          test "$(gh api repos/$repo/actions/runs/51888772790 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51888772790/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51888866135 --jq .head_sha)" = 7eeae41e3fa6453e64f7b2b09b214a9fdf648121
+          test "$(gh api repos/$repo/actions/runs/51888866135 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51888866135/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51888772790/artifacts --jq '.artifacts[] | select(.id==17888018558 and .name=="apex-test-644-signed" and .expired==false and .digest=="sha256:88013924e4bba8824654d3545fc0372a1fd59c0e5d6b0dc63d319eb754bb3bff") | .id' | grep -Fx 17888018558
+          if gh api repos/$repo/git/ref/tags/apex-test-644 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51888772790'
+          github-token: ${{ github.token }}
+          name: apex-test-644-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'f05bda2af3cd6482a26c17ce6566733a7311388c9f1c8f3027aad9e158fe00c6  verified-test/APEX-Test-644.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-644.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-644.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='644'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-644.apk APEX-Test.apk
+          echo 'f05bda2af3cd6482a26c17ce6566733a7311388c9f1c8f3027aad9e158fe00c6  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-644 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 644 - Negan' --notes 'APEX Test 644: Üst menü ve gizli sohbet simgesi aynı hizaya getirildi. Sohbetler artık sabit başlığın veya mesaj yazma alanının arkasına geçmez; son mesaj görünür ve eski mesajlara geri kaydırma doğrulandı. Referans çekmece logosu, çizgi ikonlar, tek satırlı gerçek profil adı ve kompakt Sohbet düğmesi. Büyük yazı ölçeğinde iki gerçek emülatör ekranı, birim ve sunucu testleri başarılı. Aynı Test imzasıyla 642 üzerine 644 kurulum doğrulandı. Mevcut sohbet ve eşleştirme davranışı korunur. Sunucu ve Google Play değiştirilmedi. Derlenen kaynak: e2804c457e89cfd3e418d02f161e148bd6270104. SHA256: f05bda2af3cd6482a26c17ce6566733a7311388c9f1c8f3027aad9e158fe00c6.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-644 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-644 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:f05bda2af3cd6482a26c17ce6566733a7311388c9f1c8f3027aad9e158fe00c6") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-644/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-644/APEX-Test.apk)
+          test "$status" = 200
+          echo 'f05bda2af3cd6482a26c17ce6566733a7311388c9f1c8f3027aad9e158fe00c6  released.apk' | sha256sum --check --strict

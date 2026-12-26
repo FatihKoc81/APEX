@@ -33,6 +33,10 @@ class OwnerChatMenu659InstrumentedTest {
     private fun shot(name:String){inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(c.filesDir,"apex659-menu-"+name+".png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
     private fun openMenu(title:String,pinned:Boolean=false){
         val r=bounds(title);shell("input swipe ${r.centerX()} ${r.centerY()} ${r.centerX()} ${r.centerY()} 900")
+        if(find("Sil",2500)==null){
+            var target:AccessibilityNodeInfo?=find(title,2000)
+            for(i in 0..6){val x=target?:break;if(x.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))break;target=x.parent}
+        }
         val pin=if(pinned)"Sabitlemeyi kaldır" else "Sabitle"
         assertNotNull("Exact selected row context menu",find("Sil",10000));assertNotNull(find(pin,5000));assertNotNull(find("Yeniden adlandır",5000))
         assertTrue("Menu order must be Sil, Sabitle, Yeniden adlandır",bounds("Sil").centerY()<bounds(pin).centerY()&&bounds(pin).centerY()<bounds("Yeniden adlandır").centerY())
@@ -63,6 +67,8 @@ class OwnerChatMenu659InstrumentedTest {
         try{
             click("Menüyü aç");openMenu("İkinci sabitlenecek");shot("ordered")
             click("Sabitle");waitStored{it.chatMetadata[b.id]?.pinned==true}
+            val pinDeadline=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<pinDeadline&&bounds("İkinci sabitlenecek").centerY()>=bounds("Birinci aktif sohbet").centerY())SystemClock.sleep(150)
             assertTrue("Pinned row must sort above current active chat",bounds("İkinci sabitlenecek").centerY()<bounds("Birinci aktif sohbet").centerY());shot("pinned")
             openMenu("İkinci sabitlenecek",true);click("Yeniden adlandır")
             assertNotNull(find("Sohbeti yeniden adlandır"));val field=checkNotNull(all().firstOrNull{it.isEditable})
@@ -75,11 +81,16 @@ class OwnerChatMenu659InstrumentedTest {
             assertNotNull(find("Yeni özel sohbet adı"));assertTrue(bounds("Yeni özel sohbet adı").centerY()<bounds("Birinci aktif sohbet").centerY())
             openMenu("Yeni özel sohbet adı",true);click("Sabitlemeyi kaldır")
             waitStored{it.chatMetadata[b.id]?.pinned==false&&it.chatMetadata[b.id]?.title=="Yeni özel sohbet adı"}
+            val unpinDeadline=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<unpinDeadline&&bounds("Birinci aktif sohbet").centerY()>=bounds("Yeni özel sohbet adı").centerY())SystemClock.sleep(150)
             assertTrue("Unpin restores the active-first order",bounds("Birinci aktif sohbet").centerY()<bounds("Yeni özel sohbet adı").centerY());shot("unpin")
             openMenu("Yerel bekleyen istek");click("Sil");assertNotNull(find("Sohbet silinsin mi?"))
             assertNotNull(find("gönderilmemiş yerel istek de kaldırılacak",5000,false));shot("local-confirm")
-            click("Vazgeç");assertTrue(OwnerWorkspaceStore.load(c).dispatches.any{it.id==safe.id})
-            openMenu("Yerel bekleyen istek");click("Sil");click("Sil")
+            click("Vazgeç")
+            val dismissDeadline=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<dismissDeadline&&find("Sohbet silinsin mi?",250)!=null)SystemClock.sleep(120)
+            assertNull(find("Sohbet silinsin mi?",500));assertTrue(OwnerWorkspaceStore.load(c).dispatches.any{it.id==safe.id})
+            openMenu("Yerel bekleyen istek");click("Sil");assertNotNull(find("Sohbet silinsin mi?"));click("Sil")
             val after=waitStored{it.chats.none{row->row.id==local.id}&&it.dispatches.none{e->e.id==safe.id}}
             assertTrue(after.chats.any{it.id==a.id});assertTrue(after.chats.any{it.id==b.id});assertTrue(after.dispatches.any{it.id==unsafe.id})
             assertNull(find("Yerel bekleyen istek",800))

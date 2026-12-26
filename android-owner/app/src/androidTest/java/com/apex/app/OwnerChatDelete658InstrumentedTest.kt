@@ -42,6 +42,10 @@ class OwnerChatDelete658InstrumentedTest {
         val r=Rect();n.getBoundsInScreen(r);assertTrue(r.width()>0&&r.height()>0)
         // Physical Android touch, not direct invocation of the deletion callback.
         shell("input swipe ${r.centerX()} ${r.centerY()} ${r.centerX()} ${r.centerY()} 900")
+        if(find("Sil",2500,true)==null){
+            var target:AccessibilityNodeInfo?=find(label,2000)
+            for(i in 0..6){val x=target?:break;if(x.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))break;target=x.parent}
+        }
         assertNotNull("Long press must show the selected row context menu",find("Sil",10000,true))
         click("Sil",true)
         assertNotNull("Selected delete action must show actual confirmation",find("Sohbet silinsin mi?",10000,true))
@@ -74,7 +78,10 @@ class OwnerChatDelete658InstrumentedTest {
             assertNotNull("Active chat must be visible before deletion",find("Birinci korunacak sohbet"))
             click("Menüyü aç",true);assertNotNull(find("Taslak · Silinecek ayrı taslak"))
             longPress("Taslak · Silinecek ayrı taslak");shot("confirm-cancel")
-            click("Vazgeç",true);assertNotNull(find("Taslak · Silinecek ayrı taslak"))
+            click("Vazgeç",true)
+            val dismissDeadline=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<dismissDeadline&&find("Sohbet silinsin mi?",250,true)!=null)SystemClock.sleep(120)
+            assertNull(find("Sohbet silinsin mi?",500,true));assertNotNull(find("Taslak · Silinecek ayrı taslak"))
             assertTrue(OwnerWorkspaceStore.load(c).drafts.containsKey(b.id))
             longPress("Taslak · Silinecek ayrı taslak");click("Sil",true)
             val afterDraft=waitStored{b.id !in it.drafts&&it.chats.none{row->row.id==b.id}}

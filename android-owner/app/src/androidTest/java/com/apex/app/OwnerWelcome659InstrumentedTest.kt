@@ -52,9 +52,13 @@ class OwnerWelcome659InstrumentedTest {
         val field=checkNotNull(find("Mesaj",20000,true))
         assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)}))
         click("Gönder",true)
-        assertNotNull("Actual first submitted local user bubble",find(text,20000,true))
-        assertNull("Welcome must disappear after first message",find("Nasıl yardımcı olabilirim?",1500))
-        assertNull(find("APEX Yapay Zekâ Üssü",1000,true))
+        // The same text can briefly still be in the composer. Wait for the actual persisted local turn.
+        stored{it.chats.any{row->row.turns.any{turn->turn.role=="user"&&turn.text==text}}}
+        val until=SystemClock.elapsedRealtime()+10000
+        while(SystemClock.elapsedRealtime()<until&&(find("Nasıl yardımcı olabilirim?",200)!=null||find("APEX Yapay Zekâ Üssü",200,true)!=null))SystemClock.sleep(150)
+        assertNotNull("Actual first submitted local user bubble",find(text,10000,true))
+        assertNull("Welcome must disappear after first message",find("Nasıl yardımcı olabilirim?",500))
+        assertNull(find("APEX Yapay Zekâ Üssü",500,true))
     }
     private fun stored(predicate:(OwnerWorkspaceSnapshot)->Boolean):OwnerWorkspaceSnapshot{
         val stop=SystemClock.elapsedRealtime()+15000

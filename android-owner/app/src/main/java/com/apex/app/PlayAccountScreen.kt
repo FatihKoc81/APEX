@@ -931,7 +931,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val unit=apex646DrawerScale()
         ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.width(drawerWidth)) {
             Column(Modifier.fillMaxHeight().apex646DrawerBackground().statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(start=28.dp*unit,end=16.dp*unit,top=14.dp*unit,bottom=9.dp*unit), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start=28.dp*unit,end=16.dp*unit,top=14.dp*unit,bottom=13.dp*unit), verticalAlignment = Alignment.CenterVertically) {
                     if (searching) {
                         Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(38.dp*unit)) {
                             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
@@ -943,8 +943,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     } else Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){Apex644Wordmark()}
                     Spacer(Modifier.width(10.dp))
                     Surface(color=Color(0xFF10131B),shape=RoundedCornerShape(50),border=BorderStroke(1.dp,Color(0xFF292E3C)),
-                        onClick = { searching = !searching; if (!searching) query = "" }, modifier=Modifier.width(46.dp*unit).height(38.dp*unit)) {
-                        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Apex646Icon(if(searching)Apex646Glyph.CLOSE else Apex646Glyph.SEARCH,Modifier.size(22.dp*unit),tint=TextMain,description="Sohbetlerde ara") }
+                        onClick = { searching = !searching; if (!searching) query = "" }, modifier=Modifier.width(46.dp*unit).height(38.dp*unit).semantics{contentDescription="Sohbetlerde ara"}) {
+                        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Apex646Icon(if(searching)Apex646Glyph.CLOSE else Apex646Glyph.SEARCH,Modifier.size(22.dp*unit),tint=TextMain) }
                     }
                 }
                 val filtered = (if(temporary)emptyList()else chats).filter { (it.turns.isNotEmpty()||!ownerDrafts[it.id].isNullOrBlank()) && (query.isBlank() || ownerHistoryTitle(it,ownerDrafts).contains(query.trim(), ignoreCase = true)) }
@@ -987,7 +987,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Spacer(Modifier.width(5.dp*unit))
                     Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.2.dp,Apex642Lavender.copy(alpha=.5f)),onClick={newChat()},modifier=Modifier.height(40.dp*unit).width(117.dp*unit)){
                         Row(Modifier.fillMaxSize().padding(horizontal=10.dp*unit),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                            Apex646Icon(Apex646Glyph.PENCIL,Modifier.size(20.dp*unit));Spacer(Modifier.width(7.dp*unit));Apex644FooterName("Sohbet",Modifier.weight(1f),targetSp=17f)
+                            Apex646Icon(Apex646Glyph.PENCIL,Modifier.size(20.dp*unit));Spacer(Modifier.width(7.dp*unit));Apex644FooterName("Sohbet",Modifier.weight(1f),targetSp=18.5f)
                         }
                     }
                 }

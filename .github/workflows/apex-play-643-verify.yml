@@ -141,3 +141,5 @@ jobs:
           path: ${{ runner.temp }}/play643-screens/
           if-no-files-found: warn
           retention-days: 7
+
+# Preserve existing white Hey APEX person glyph in approved visual build.

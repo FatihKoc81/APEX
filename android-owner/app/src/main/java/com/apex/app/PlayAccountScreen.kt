@@ -609,6 +609,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     fun clearAttachments(){cameraDraft?.delete();cameraDraft=null;draftAttachments=emptyList()}
     DisposableEffect(sessionKey){onDispose{cameraDraft?.delete()}}
     var mediaRecord by remember(sessionKey){mutableStateOf(owner?.session?.let{OwnerMediaStore650.load(activity,it)})}
+    var mediaSource653 by remember(sessionKey){mutableStateOf<SourceDraft653?>(null)}
+    var mediaSourceOpen653 by remember(sessionKey){mutableStateOf(false)}
+    var mediaSourceLoading653 by remember(sessionKey){mutableStateOf(true)}
+    LaunchedEffect(sessionKey){
+        try{mediaSource653=owner?.session?.let{withContext(Dispatchers.IO){OwnerSource653.load(activity,it)}}}finally{mediaSourceLoading653=false}
+    }
+
     var mediaBusy by remember(sessionKey){mutableStateOf(false)}
     var mediaPreview by remember(sessionKey){mutableStateOf(false)}
     var mediaDiscard by remember(sessionKey){mutableStateOf(false)}
@@ -635,6 +642,42 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if(sessionActive()){mediaRecord=record;notice="Ekler şifreli olarak cihazda hazır. Önizleyebilir veya gönderebilirsin."}
         }catch(e:CancellationException){throw e}catch(e:Exception){if(sessionActive())notice=mediaError650(e)}finally{mediaBusy=false}}
     }
+    fun selectMedia653(uris:List<Uri>){
+        val o=owner?:return
+        if(temporary){notice="Gizli sohbette dosya saklanmaz.";return}
+        if(mediaBusy||mediaSourceLoading653||!sessionActive())return
+        val unique=uris.distinct();if(unique.isEmpty())return
+        val id=chatId
+        scope.launch{
+            val types=try{withContext(Dispatchers.IO){unique.map{sourceKind653(activity,it)}}}catch(e:Exception){notice=mediaError650(e);return@launch}
+            if(!sessionActive()||chatId!=id)return@launch
+            if(types.none{it!=null}){attach650{readMediaSelection650(activity,unique)};return@launch}
+            if(unique.size!=1){notice="ZIP, PDF veya büyük dosyayı önce tek başına seç. Diğer ekleri sonra ekleyebilirsin.";return@launch}
+            if(mediaSource653!=null){notice="Önce cihazdaki mevcut kaynak dosyayı tamamla veya sil.";return@launch}
+            if(mediaRecord?.let{it.chatId!=id||it.route!=null}==true){notice="Önce bekleyen ekli mesajı tamamla.";return@launch}
+            mediaBusy=true
+            try{
+                val d=withContext(Dispatchers.IO){OwnerSource653.stage(activity,o.session,unique.single(),id,checkNotNull(types.single()))}
+                if(sessionActive()){mediaSource653=d;mediaSourceOpen653=true;notice="Kaynak dosya şifreli olarak cihazda. Gönderilecek içerikleri seç."}
+            }catch(e:CancellationException){throw e}catch(e:Exception){if(sessionActive())notice=mediaError650(e)}finally{mediaBusy=false}
+        }
+    }
+    fun extractSource653(indices:Set<Int>){
+        val o=owner?:return;val d=mediaSource653?:return
+        if(d.chatId!=chatId||temporary||mediaBusy)return
+        mediaSourceOpen653=false
+        attach650{OwnerSource653.extract(activity,o.session,d,indices)}
+    }
+    fun removeSource653(){
+        val o=owner?:return;val d=mediaSource653?:return
+        if(mediaBusy)return
+        mediaBusy=true;scope.launch{
+            try{val ok=withContext(Dispatchers.IO){OwnerSource653.clear(activity,o.session,d)}
+                if(ok&&sessionActive()){mediaSource653=null;mediaSourceOpen653=false;notice="Kaynak silindi. Ayrı seçilmiş ekler varsa önizlemeden kaldırabilirsin."}
+                else notice="Kaynak silinemedi."
+            }finally{mediaBusy=false}
+        }
+    }
     fun removeMedia650(index:Int?=null){
         val o=owner?:return;val r=mediaRecord?:return
         if(mediaBusy)return
@@ -658,10 +701,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     val photos=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)){uris->
-        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)attach650{readMediaSelection650(activity,uris)}else{clearAttachments();draftAttachments=uris.distinct().take(20);notice="Bu hesapta medya gönderimi desteklenmiyor."}}
+        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)selectMedia653(uris)else{clearAttachments();draftAttachments=uris.distinct().take(20);notice="Bu hesapta medya gönderimi desteklenmiyor."}}
     }
     val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
-        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)attach650{readMediaSelection650(activity,uris)}else scope.launch{
+        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)selectMedia653(uris)else scope.launch{
             clearAttachments();val distinct=uris.distinct().take(20)
             val text=if(distinct.size==1)withContext(Dispatchers.IO){runCatching{val u=distinct.single();if(activity.contentResolver.getType(u)?.startsWith("text/")!=true)return@runCatching null;activity.contentResolver.openInputStream(u)?.bufferedReader()?.use{r->val chars=CharArray(4001);var n=0;while(n<chars.size){val z=r.read(chars,n,chars.size-n);if(z<=0)break;n+=z};String(chars,0,n).take(4000)}}.getOrNull()}else null
             if(sessionActive()){if(text!=null){input=(input+if(input.isNotBlank())"\n"+text else text).take(4000);notice="Metin taslağa eklendi."}else{draftAttachments=distinct;notice="Bu hesapta dosya gönderimi desteklenmiyor."}}
@@ -1142,6 +1185,19 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Text(ownerRepository!!.name+(ownerRepository!!.branch?.let{" · "+it}?:""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     TextButton(onClick={ownerRepository=null}){Text("Kaldır")}
                 }
+                if(owner!=null&&mediaSource653!=null&&!temporary){
+                    val source=mediaSource653!!
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        if(source.chatId==chatId){
+                            Text((if(source.kind=="zip")"ZIP" else "Kaynak")+" · "+source.rows.size+" öğe · cihazda şifreli",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!mediaBusy,onClick={mediaSourceOpen653=true}){Text("İçeriği seç")}
+                            TextButton(enabled=!mediaBusy,onClick={removeSource653()}){Text("Sil")}
+                        }else{
+                            Text("Önceki sohbette şifreli kaynak bekliyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            TextButton(onClick={if(chats.none{it.id==source.chatId})chats=chats+MemberChat(source.chatId);chooseSavedChat(source.chatId)}){Text("Kaynağa dön")}
+                        }
+                    }
+                }
                 if(owner!=null&&mediaRecord!=null&&!temporary){
                     val record=mediaRecord!!
                     Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1178,6 +1234,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
 
         }
     }
+    if(owner!=null&&mediaSourceOpen653&&mediaSource653?.chatId==chatId&&!temporary)mediaSource653?.let{d->OwnerSourceDialog653(d,mediaBusy,{extractSource653(it)},{removeSource653()},{mediaSourceOpen653=false})}
     if(owner!=null&&mediaPreview&&mediaHere!=null)OwnerMediaPreview650(mediaHere,mediaHere.route!=null,{removeMedia650(it)},{mediaPreview=false})
     if(owner!=null&&mediaRouteDialog&&mediaHere!=null)OwnerMediaRouteDialog650(mediaReadiness,mediaLoading,mediaHere,{refreshMedia650()},{sendMedia650(it,it.endpoint=="google-ai-studio-direct"&&mediaReadiness?.consentGranted!=true)},{mediaRouteDialog=false},{mediaRouteDialog=false;ownerAg?.showManaged()})
     if(mediaDiscard)AlertDialog(onDismissRequest={mediaDiscard=false},title={Text("Bekleyen eklerden vazgeçilsin mi?")},text={Text("Cihazdaki şifreli dosyalar silinecek. Daha önce sağlayıcıya ulaşan bir isteği geri çekemez; aynı istek otomatik yeniden gönderilmez.")},confirmButton={TextButton(onClick={removeMedia650()}){Text("Sil")}},dismissButton={TextButton(onClick={mediaDiscard=false}){Text("Vazgeç")}})

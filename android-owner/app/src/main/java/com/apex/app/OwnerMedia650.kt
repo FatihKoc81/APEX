@@ -33,15 +33,15 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal const val MEDIA650_MAX_BYTES=2_000_000
+internal const val MEDIA650_MAX_BYTES=6*1024*1024
 internal const val MEDIA650_MAX_PARTS=4
-internal const val MEDIA650_MAX_INPUT=12_000_000
+internal const val MEDIA650_MAX_INPUT=50*1024*1024
 internal data class MediaPart650(val mime:String,val data:String,val label:String,val bytes:Int)
 internal data class MediaRoute650(val model:String,val endpoint:String,val provider:String,val zdr:Boolean=true){
     fun valid()=if(endpoint=="google-ai-studio-direct")model=="gemini-3.8-flash"&&provider=="Google AI Studio"&&!zdr else model.matches(Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:free"))&&model.length<=140&&endpoint.matches(Regex("[a-zA-Z0-9._/-]{1,90}"))&&provider.isNotBlank()&&provider.length<=100
 }
 internal data class MediaRecord650(val chatId:String,val parts:List<MediaPart650>,val text:String="",val requestId:String=UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis(),val route:MediaRoute650?=null){
-    fun valid()=createdAt>0&&chatId.matches(Regex("[A-Za-z0-9-]{8,64}"))&&ownerMultiUuid(requestId)&&text.length<=4000&&parts.size in 1..MEDIA650_MAX_PARTS&&parts.sumOf{it.bytes}<=MEDIA650_MAX_BYTES&&parts.all{it.mime in setOf("image/jpeg","image/png","image/webp","text/plain")&&it.bytes>0&&it.data.length<=((it.bytes+2)/3)*4&&it.label.length<=60}&&(route==null||route.valid())
+    fun valid()=createdAt>0&&chatId.matches(Regex("[A-Za-z0-9-]{8,64}"))&&ownerMultiUuid(requestId)&&text.length<=4000&&parts.size in 1..MEDIA650_MAX_PARTS&&parts.sumOf{it.bytes}<=MEDIA650_MAX_BYTES&&parts.all{it.mime in setOf("image/jpeg","image/png","image/webp","text/plain")&&it.bytes>0&&it.data.length==((it.bytes+2)/3)*4&&it.label.length<=60}&&(route==null||route.valid())
 }
 internal data class MediaReadiness650(val ready:Boolean,val configured:Boolean,val routes:List<MediaRoute650>,val reason:String,val consentGranted:Boolean=false,val setupAvailable:Boolean=false)
 internal class Media650Error(val reason:String):Exception(reason)
@@ -64,11 +64,11 @@ internal object OwnerMediaStore650{
     }
     @Synchronized fun save(c:Context,s:OwnerTestSession,r:MediaRecord650):Boolean{
         val a=aad(c,s)?:return false;if(!r.valid())return false
-        val raw=r.encode().toString().toByteArray();if(raw.size>2_740_000){raw.fill(0);return false}
+        val raw=r.encode().toString().toByteArray();if(raw.size>8_500_000){raw.fill(0);return false}
         return try{val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,checkNotNull(key(true)));cipher.updateAAD(a);val bytes=cipher.iv+cipher.doFinal(raw);val f=file(c);val o=f.startWrite();try{o.write(bytes);f.finishWrite(o);true}catch(e:Exception){f.failWrite(o);false}finally{bytes.fill(0)}}catch(_:Exception){false}finally{raw.fill(0)}
     }
     @Synchronized fun load(c:Context,s:OwnerTestSession,now:Long=System.currentTimeMillis()):MediaRecord650?{
-        val a=aad(c,s)?:return null;val f=file(c);if(!f.baseFile.isFile||f.baseFile.length() !in 29..2_740_040)return null
+        val a=aad(c,s)?:return null;val f=file(c);if(!f.baseFile.isFile||f.baseFile.length() !in 29..8_500_040)return null
         val bytes=runCatching{f.readFully()}.getOrNull()?:return null;var plain:ByteArray?=null
         return try{val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,checkNotNull(key(false)),GCMParameterSpec(128,bytes,0,12));cipher.updateAAD(a);val raw=cipher.doFinal(bytes,12,bytes.size-12);plain=raw;val r=decodeMediaRecord650(JSONObject(String(raw,Charsets.UTF_8)));r}catch(_:Exception){null}finally{plain?.fill(0);bytes.fill(0)}
     }
@@ -88,47 +88,94 @@ private fun jpegPart650(bitmap:Bitmap,label:String):MediaPart650{
     try{for(q in listOf(90,80,65,48)){val o=ByteArrayOutputStream();check(b.compress(Bitmap.CompressFormat.JPEG,q,o));val bytes=o.toByteArray();if(bytes.size<=1_450_000){try{return MediaPart650("image/jpeg",Base64.encodeToString(bytes,Base64.NO_WRAP),label,bytes.size)}finally{bytes.fill(0)}};bytes.fill(0)};throw Media650Error("size")}finally{if(b!==scaled)b.recycle();if(scaled!==bitmap)scaled.recycle()}
 }
 internal fun cameraMedia650(bitmap:Bitmap)=jpegPart650(bitmap,"Kamera görüntüsü")
-internal fun readMediaSelection650(c:Context,uris:List<Uri>):List<MediaPart650>{
-    if(uris.isEmpty()||uris.size>MEDIA650_MAX_PARTS)throw Media650Error("count");val output=mutableListOf<MediaPart650>()
-    for(u in uris.distinct()){
-        val mime=c.contentResolver.getType(u)?.lowercase().orEmpty()
-        when{
-            mime in listOf("image/jpeg","image/png","image/webp")->{
-                val raw=limitedRead(c,u,MEDIA650_MAX_INPUT);try{val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(raw,0,raw.size,bounds);if(bounds.outWidth<=0||bounds.outHeight<=0||bounds.outWidth.toLong()*bounds.outHeight>45_000_000L||bounds.outMimeType !in listOf("image/jpeg","image/png","image/webp"))throw Media650Error("image");var sample=1;while(maxOf(bounds.outWidth,bounds.outHeight)/sample>2400)sample*=2;val bitmap=BitmapFactory.decodeByteArray(raw,0,raw.size,BitmapFactory.Options().apply{inSampleSize=sample})?:throw Media650Error("image");try{
-                    val orient=if(bounds.outMimeType=="image/jpeg")runCatching{android.media.ExifInterface(java.io.ByteArrayInputStream(raw)).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)}.getOrDefault(1)else 1
-                    val mx=android.graphics.Matrix();when(orient){2->mx.setScale(-1f,1f);3->mx.setRotate(180f);4->mx.setScale(1f,-1f);5->{mx.setRotate(90f);mx.postScale(-1f,1f)};6->mx.setRotate(90f);7->{mx.setRotate(-90f);mx.postScale(-1f,1f)};8->mx.setRotate(-90f)}
-                    val corrected=if(orient in 2..8)Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,mx,true)else bitmap
-                    try{output+=jpegPart650(corrected,"Fotoğraf "+(output.size+1))}finally{if(corrected!==bitmap)corrected.recycle()}
-                }finally{bitmap.recycle()}}finally{raw.fill(0)}
-            }
-            mime=="application/pdf"->{
-                // On-device rendering only; no PDF sent to an external parser, no scripts/actions executed.
-                val fd=c.contentResolver.openFileDescriptor(u,"r")?:throw Media650Error("pdf")
-                fd.use{descriptor->if(descriptor.statSize !in 1L..MEDIA650_MAX_INPUT.toLong())throw Media650Error("size");PdfRenderer(descriptor).use{pdf->
-                    if(pdf.pageCount !in 1..3||output.size+pdf.pageCount>MEDIA650_MAX_PARTS)throw Media650Error("pdf_pages")
-                    for(i in 0 until pdf.pageCount)pdf.openPage(i).use{page->val ratio=minOf(3f,1700f/maxOf(page.width,page.height));val b=Bitmap.createBitmap(maxOf(1,(page.width*ratio).toInt()),maxOf(1,(page.height*ratio).toInt()),Bitmap.Config.ARGB_8888);try{b.eraseColor(AndroidColor.WHITE);page.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);output+=jpegPart650(b,"PDF sayfa "+(i+1)+"/"+pdf.pageCount)}finally{b.recycle()}}
+internal fun prepareImageStream653(open:()->java.io.InputStream,label:String):MediaPart650{
+    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+    open().use{BitmapFactory.decodeStream(it,null,bounds)}
+    if(bounds.outWidth<=0||bounds.outHeight<=0||bounds.outWidth.toLong()*bounds.outHeight>100_000_000L||bounds.outMimeType !in listOf("image/jpeg","image/png","image/webp"))throw Media650Error("image")
+    var sample=1;while(maxOf(bounds.outWidth,bounds.outHeight)/sample>2400)sample*=2
+    val bitmap=open().use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})}?:throw Media650Error("image")
+    try{
+        val orient=if(bounds.outMimeType=="image/jpeg")runCatching{open().use{android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)}}.getOrDefault(1)else 1
+        val mx=android.graphics.Matrix();when(orient){2->mx.setScale(-1f,1f);3->mx.setRotate(180f);4->mx.setScale(1f,-1f);5->{mx.setRotate(90f);mx.postScale(-1f,1f)};6->mx.setRotate(90f);7->{mx.setRotate(-90f);mx.postScale(-1f,1f)};8->mx.setRotate(-90f)}
+        val corrected=if(orient in 2..8)Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,mx,true)else bitmap
+        try{return jpegPart650(corrected,label.take(60))}finally{if(corrected!==bitmap)corrected.recycle()}
+    }finally{bitmap.recycle()}
+}
+internal fun preparePdfPage653(page:PdfRenderer.Page,label:String):MediaPart650{
+    val ratio=minOf(3f,1700f/maxOf(page.width,page.height))
+    val b=Bitmap.createBitmap(maxOf(1,(page.width*ratio).toInt()),maxOf(1,(page.height*ratio).toInt()),Bitmap.Config.ARGB_8888)
+    return try{b.eraseColor(AndroidColor.WHITE);page.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);jpegPart650(b,label.take(60))}finally{b.recycle()}
+}
+internal fun prepareMediaBytes653(c:Context,raw:ByteArray,mime:String,label:String):List<MediaPart650>{
+    if(raw.isEmpty())throw Media650Error("read")
+    return when(mime){
+        "image/jpeg","image/png","image/webp"->listOf(prepareImageStream653({java.io.ByteArrayInputStream(raw)},label))
+        "text/plain"->{
+            if(raw.size>SOURCE653_TEXT)throw Media650Error("source_select")
+            try{val t=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw))
+                if(t.any{it.code<32&&it !in listOf('\t','\n','\r')})throw Media650Error("text")
+                if(!t.any{!it.isWhitespace()})throw Media650Error("text_empty")
+                listOf(MediaPart650("text/plain",Base64.encodeToString(raw,Base64.NO_WRAP),label.take(60),raw.size))
+            }catch(e:Media650Error){throw e}catch(_:Exception){throw Media650Error("text")}
+        }
+        "application/pdf"->{
+            val thread=android.os.HandlerThread("apex-zip-pdf").apply{start()}
+            try{
+                val manager=c.getSystemService(android.os.storage.StorageManager::class.java)?:throw Media650Error("pdf")
+                val fd=manager.openProxyFileDescriptor(android.os.ParcelFileDescriptor.MODE_READ_ONLY,object:android.os.ProxyFileDescriptorCallback(){
+                    override fun onGetSize()=raw.size.toLong()
+                    override fun onRead(offset:Long,size:Int,data:ByteArray):Int{val n=minOf(size.toLong(),raw.size-offset).coerceAtLeast(0).toInt();if(n>0)raw.copyInto(data,0,offset.toInt(),offset.toInt()+n);return n}
+                    override fun onRelease(){}
+                },android.os.Handler(thread.looper))
+                fd.use{PdfRenderer(it).use{pdf->
+                    if(pdf.pageCount !in 1..MEDIA650_MAX_PARTS)throw Media650Error("pdf_pages")
+                    (0 until pdf.pageCount).map{i->pdf.openPage(i).use{page->preparePdfPage653(page,label.take(42)+" · sayfa "+(i+1)+"/"+pdf.pageCount)}}
                 }}
-            }
-            mime.startsWith("text/")->{
-                val raw=limitedRead(c,u,32768);try{val t=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw)).toString();if(t.isBlank()||t.any{it.code<32&&it !in listOf('\t','\n','\r')})throw Media650Error("text");output+=MediaPart650("text/plain",Base64.encodeToString(raw,Base64.NO_WRAP),"Metin dosyası",raw.size)}finally{raw.fill(0)}
-            }
-            mime.startsWith("video/")->throw Media650Error("video")
-            mime.startsWith("audio/")->throw Media650Error("audio")
-            else->throw Media650Error("format")
+            }catch(e:Media650Error){throw e}catch(_:Exception){throw Media650Error("pdf")}finally{thread.quitSafely()}
+        }
+        else->throw Media650Error("format")
+    }
+}
+private fun checkInputSize653(c:Context,u:Uri):Long{
+    var total=0L;val buf=ByteArray(65536)
+    try{c.contentResolver.openInputStream(u)?.use{input->while(true){val n=input.read(buf);if(n<0)break;if(n==0)throw Media650Error("read");total+=n;if(total>MEDIA650_MAX_INPUT)throw Media650Error("source_size")}}?:throw Media650Error("read")}finally{buf.fill(0)}
+    if(total==0L)throw Media650Error("read")
+    return total
+}
+internal fun readMediaSelection650(c:Context,uris:List<Uri>):List<MediaPart650>{
+    if(uris.isEmpty()||uris.size>MEDIA650_MAX_PARTS)throw Media650Error("count")
+    val output=mutableListOf<MediaPart650>();var sourceTotal=0L
+    for(u in uris.distinct()){
+        val label=sourceLabel653(c,u);val original=c.contentResolver.getType(u)?.lowercase().orEmpty()
+        val mime=sourceMime653(label,original)
+        sourceTotal+=checkInputSize653(c,u)
+        if(sourceTotal>MEDIA650_MAX_INPUT)throw Media650Error("source_size")
+        when(mime){
+            "image/jpeg","image/png","image/webp"->output+=prepareImageStream653({c.contentResolver.openInputStream(u)?:throw Media650Error("read")},label)
+            "text/plain"->{val raw=limitedRead(c,u,SOURCE653_TEXT);try{output+=prepareMediaBytes653(c,raw,mime,label)}finally{raw.fill(0)}}
+            "application/pdf"->{val raw=limitedRead(c,u,ZipSource653.FILE_MAX);try{output+=prepareMediaBytes653(c,raw,mime,label)}finally{raw.fill(0)}}
+            else->when{original.startsWith("video/")->throw Media650Error("video");original.startsWith("audio/")->throw Media650Error("audio");else->throw Media650Error("format")}
         }
         if(output.size>MEDIA650_MAX_PARTS||output.sumOf{it.bytes}>MEDIA650_MAX_BYTES)throw Media650Error("size")
-    };return output
+    }
+    return output
 }
 internal fun mediaError650(e:Throwable)=when((e as? Media650Error)?.reason){
-    "size"->"Ekler toplam 2 MB hazırlanmış boyutu veya giriş sınırını aşıyor. Daha küçük dosya seç."
+    "size"->"Seçilen eklerin hazırlanmış toplamı 6 MB sınırını aşıyor. Daha az öğe seç."
+    "source_size"->"Normal dosya boyutu veya bir kerede seçilen toplam 50 MB sınırını aşıyor."
+    "zip_size"->"ZIP dosyası sıkıştırılmış 50 MB sınırını aşıyor."
+    "source_existing"->"Önce cihazdaki açık kaynak dosyayı tamamla veya sil."
+    "source_locked"->"Şifreli kaynak bu hesapla açılamadı."
+    "source_select"->"Büyük metin/PDF/ZIP dosyalarını tek başına seç, ardından gönderilecek bölümlerini seç."
+    "text_empty"->"Seçilen bölüm yalnız boşluk içeriyor; kaynak dosya korunuyor."
     "count"->"Bir mesajda en fazla dört ek veya PDF sayfası seçebilirsin."
     "video"->"Video analizi henüz desteklenmiyor; fotoğraf veya PDF seçebilirsin."
     "audio"->"Ses dosyasının analizi henüz desteklenmiyor. Sesim bölümünde WAV önizleyebilirsin."
-    "format"->"Bu biçim desteklenmiyor. JPG, PNG, WebP, en fazla 3 sayfalık PDF veya UTF-8 metin seç."
-    "pdf_pages"->"PDF en fazla 3 sayfa olabilir. Hiçbir sayfa sessizce atlanmadı."
+    "format"->"JPG, PNG, WebP, PDF, UTF-8 metin ve ZIP desteklenir. Diğer biçimler gönderilmez."
+    "pdf_pages"->"PDF sayfa sınırını aşıyor. Normal PDF'yi tek başına seçip sayfaları ayrı ayrı gönder; arşiv içi PDF en fazla dört sayfa. Hiçbir sayfa atlanmadı."
     "pdf"->"PDF güvenli olarak açılamadı."
     "text"->"Metin dosyası geçerli UTF-8 değil veya boş."
-    else->"Dosya güvenli olarak hazırlanamadı. Başka bir dosya seç."
+    else->if((e as? Media650Error)?.reason?.startsWith("zip_")==true)"ZIP güvenli değil veya desteklenmeyen yapıda (yol, bağlantı, şifreleme, iç boyut ya da bütünlük sınırı). Dosya açılmadı." else "Dosya güvenli olarak hazırlanamadı. Başka bir dosya seç."
 }
 internal suspend fun OwnerTestApi.mediaReadiness650(session:OwnerTestSession):MediaReadiness650{
     val j=call("GET","/owner-test/media/readiness",session);require(j.getBoolean("supported"))
@@ -160,13 +207,13 @@ internal fun mediaTransportError650(e:Throwable)=when((e as? OwnerHttpError)?.co
     AlertDialog(onDismissRequest=onClose,title={Text("Ek önizlemesi")},text={Column(Modifier.heightIn(max=530.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){record.parts.forEachIndexed{i,p->
         Text(p.label+" · "+(p.bytes/1024).coerceAtLeast(1)+" KB")
         if(p.mime.startsWith("image/")){val bmp=remember(p.data){runCatching{val bytes=Base64.decode(p.data,Base64.NO_WRAP);try{BitmapFactory.decodeByteArray(bytes,0,bytes.size)}finally{bytes.fill(0)}}.getOrNull()};bmp?.let{Image(it.asImageBitmap(),p.label,Modifier.fillMaxWidth().heightIn(max=180.dp),contentScale=ContentScale.Fit)}}
-        else Text(remember(p.data){runCatching{String(Base64.decode(p.data,Base64.NO_WRAP),Charsets.UTF_8).take(700)}.getOrDefault("")})
+        else Text(remember(p.data){runCatching{val t=String(Base64.decode(p.data,Base64.NO_WRAP),Charsets.UTF_8);t.take(700)+if(t.length>700)"\n(İlk 700 karakter önizlemesi; seçilen bölümün tamamı gönderilir.)" else ""}.getOrDefault("")})
         if(!locked)TextButton(onClick={onRemove(i)}){Text("Bu eki kaldır")}
     }}},confirmButton={TextButton(onClick=onClose){Text("Tamam")}})
 }
 @Composable internal fun OwnerMediaRouteDialog650(readiness:MediaReadiness650?,loading:Boolean,record:MediaRecord650,onRefresh:()->Unit,onSend:(MediaRoute650)->Unit,onClose:()->Unit,onSetup:()->Unit={}){
     AlertDialog(onDismissRequest=onClose,title={Text("Ekleri gönder")},text={Column(Modifier.heightIn(max=470.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text("Ekler önce yalnız cihazda şifreli saklanır. Yalnız açıkça yetkilendirdiğin hazır medya modeli dosyaları işleyebilir. Ücretli ya da başka modele geçilmez. PDF seçtiysen tüm sayfaları yerel görsele dönüştürdük; belgeye ait metaveriler gönderilmez.")
+        Text("Ekler önce yalnız cihazda şifreli saklanır. Yalnız açıkça yetkilendirdiğin hazır medya modeli dosyaları işleyebilir. Ücretli ya da başka modele geçilmez. Yalnız seçilen dosya/bölüm/sayfalar gönderilir. PDF sayfaları yerel görsele çevrilir; arşivin kendisi ve belge metaverileri gönderilmez.")
         if(loading)CircularProgressIndicator(Modifier.size(26.dp))
         else if(readiness?.ready!=true){Text(if(readiness?.configured==false)"Yetkilendirilmiş medya modeli yok. Ekler cihazda bekliyor."else"Doğrulanmış ücretsiz görsel model hazır değil veya medya sunucusu henüz güncellenmedi. Ekler cihazda bekliyor.");TextButton(onClick=onRefresh){Text("Bağlantıyı yenile")};if(readiness?.setupAvailable==true)TextButton(onClick=onSetup){Text("Google bağlantısını kur")}}
         else readiness.routes.forEach{r->

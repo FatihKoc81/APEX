@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 const BASE='https://openrouter.ai/api/v1',MAX_TOTAL=2_000_000,MAX_TEXT=32768,MAX_PARTS=4;
-export const MEDIA_BODY_MAX=2_740_000;
+export const MEDIA_BODY_MAX=8_500_000;
+export const DIRECT_MEDIA_MAX=6*1024*1024,DIRECT_TEXT_MAX=512*1024;
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const zero=v=>(typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))&&Number(v)===0;
 const free=p=>p&&typeof p==='object'&&!Array.isArray(p)&&zero(p.prompt)&&zero(p.completion)&&Object.values(p).every(zero);
@@ -10,18 +11,19 @@ const providerId=v=>typeof v==='string'&&/^[a-zA-Z0-9._/-]{1,90}$/.test(v);
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 const fail=(status,error)=>({status,body:{error}});
 const secret=/\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
-function shape(b,m){
+function shape(b,m,maxText=MAX_TEXT){
  if(m==='image/jpeg')return b.length>12&&b[0]===255&&b[1]===216&&b[2]===255&&b[b.length-2]===255&&b[b.length-1]===217;
  if(m==='image/png')return b.length>32&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&b.subarray(12,16).toString()==='IHDR'&&b.readUInt32BE(16)>0&&b.readUInt32BE(20)>0&&b.readUInt32BE(16)*b.readUInt32BE(20)<=16_000_000;
  if(m==='image/webp')return b.length>20&&b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP'&&b.readUInt32LE(4)+8===b.length;
- if(m==='text/plain')return b.length<=MAX_TEXT&&(()=>{try{const t=new TextDecoder('utf-8',{fatal:true}).decode(b);return t.trim().length>0&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t)&&!secret.test(t)}catch{return false}})();
+ if(m==='text/plain')return b.length<=maxText&&(()=>{try{const t=new TextDecoder('utf-8',{fatal:true}).decode(b);return t.trim().length>0&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t)&&!secret.test(t)}catch{return false}})();
  return false;
 }
 export function decodeMedia650(b,{directGoogle=false}={}){
  if(!b||Object.keys(b).some(k=>!['requestId','text','parts','model','endpoint','consent','freeOnly','retentionAccepted'].includes(k))||!uuid(b.requestId)||typeof b.text!=='string'||b.text.length>4000||secret.test(b.text)||!(directGoogle?b.model==='gemini-3.8-flash'&&b.endpoint==='google-ai-studio-direct':modelId(b.model)&&providerId(b.endpoint))||b.consent!==true||b.freeOnly!==true||typeof b.retentionAccepted!=='boolean'||!Array.isArray(b.parts)||b.parts.length<1||b.parts.length>MAX_PARTS)return null;
+ const maxTotal=directGoogle?DIRECT_MEDIA_MAX:MAX_TOTAL,maxText=directGoogle?DIRECT_TEXT_MAX:MAX_TEXT;
  let total=0;const parts=[];for(const p of b.parts){
-  if(!p||Object.keys(p).some(k=>!['mime','data'].includes(k))||!['image/jpeg','image/png','image/webp','text/plain'].includes(p.mime)||typeof p.data!=='string'||p.data.length>Math.ceil(MAX_TOTAL/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(p.data))return null;
-  const data=Buffer.from(p.data,'base64');if(data.toString('base64')!==p.data||!shape(data,p.mime))return null;total+=data.length;if(total>MAX_TOTAL)return null;parts.push({mime:p.mime,data:p.data,digest:sha(data)});
+  if(!p||Object.keys(p).some(k=>!['mime','data'].includes(k))||!['image/jpeg','image/png','image/webp','text/plain'].includes(p.mime)||typeof p.data!=='string'||p.data.length>Math.ceil(maxTotal/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(p.data))return null;
+  const data=Buffer.from(p.data,'base64');if(data.toString('base64')!==p.data||!shape(data,p.mime,maxText))return null;total+=data.length;if(total>maxTotal)return null;parts.push({mime:p.mime,data:p.data,digest:sha(data)});
  }
  const fingerprint=sha(JSON.stringify({text:b.text,model:b.model,endpoint:b.endpoint,retentionAccepted:b.retentionAccepted,parts:parts.map(({mime,digest})=>({mime,digest}))}));
  return {requestId:b.requestId,text:b.text,model:b.model,endpoint:b.endpoint,retentionAccepted:b.retentionAccepted,parts,fingerprint};

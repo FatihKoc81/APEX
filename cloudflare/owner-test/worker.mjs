@@ -113,7 +113,7 @@ export class ApexOwnerTest {
   if(path.endsWith('/readiness'))return await s.auth(token)?answer(200,await this.media650.readiness()):fail(401,'owner_auth_required');
   if(Number(req.headers.get('content-length')??0)>MEDIA_BODY_MAX)return fail(413,'media_too_large');
   let n=0,parts=[];const reader=req.body?.getReader();if(reader){try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>MEDIA_BODY_MAX)return fail(413,'media_too_large');parts.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}}
-  let payload;try{payload=JSON.parse(Buffer.concat(parts,n).toString('utf8'))}catch{return fail(400,'media_invalid')}
+  let payload;try{const raw=Buffer.concat(parts,n);parts.length=0;let json=raw.toString('utf8');raw.fill(0);payload=JSON.parse(json);json=null}catch{return fail(400,'media_invalid')}
   const result=await this.media650.send(payload,()=>s.auth(token));return await s.auth(token)?answer(result.status,result.body):fail(401,'owner_auth_required');
  }
  if(path==='/owner-test/logout'){await s.logout(token);await this.engine.revokeNotifications(identity);return answer(200,{ok:true});}

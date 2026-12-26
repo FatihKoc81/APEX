@@ -8,18 +8,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import org.junit.Rule
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeDown
 import org.junit.runner.RunWith
 
 /** Offline synthetic old-session fixture; no real account, token, network or source writes. */
 @RunWith(AndroidJUnit4::class)
 class OwnerSettings638InstrumentedTest {
-    @get:Rule val composeRule=createEmptyComposeRule()
     private val inst=InstrumentationRegistry.getInstrumentation()
     private val context=inst.targetContext
     private fun nodes(node:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> =
@@ -157,6 +150,23 @@ class OwnerSettings638InstrumentedTest {
             assertTrue("real menu and privacy buttons aligned",kotlin.math.abs(menu.centerY()-ghost.centerY())<=context.resources.displayMetrics.density*2)
             assertTrue("last message fully above composer",tail.top>=viewport.top&&tail.bottom<=viewport.bottom)
             capture("populated-chat")
+            // Real Android input, before opening the drawer. The scrollable chronological
+            // list must move towards the oldest message; fallback accessibility backward.
+            val x=viewport.centerX()
+            val y1=viewport.top+viewport.height()/5
+            val y2=viewport.bottom-viewport.height()/5
+            repeat(20){
+                if(find("Fixture mesaj 0:",250)!=null)return@repeat
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450")).use{it.readBytes()}
+                SystemClock.sleep(300)
+                if(find("Fixture mesaj 0:",250)==null){
+                    all().firstOrNull{node->node.isScrollable&&node.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD}}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+                    SystemClock.sleep(350)
+                }
+            }
+            val first=bounds("Fixture mesaj 0:")
+            assertTrue("oldest bubble can scroll clear of fixed header",first.top>=header.bottom)
+            capture("oldest-chat")
             click("Menüyü aç");assertNotNull(find("Fatih KOÇ"));SystemClock.sleep(350);capture("drawer-populated")
             fun exactBounds(label:String)=android.graphics.Rect().also{rect->checkNotNull(all().firstOrNull{it.text?.toString()==label||it.contentDescription?.toString()==label}){"Exact footer node unavailable: "+label}.getBoundsInScreen(rect)}
             val name=exactBounds("Fatih KOÇ");val sohbet=exactBounds("Sohbet")
@@ -165,16 +175,6 @@ class OwnerSettings638InstrumentedTest {
             capture("drawer-populated")
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             SystemClock.sleep(750);assertNotNull(find("Sohbet mesajları"));assertNull(find("Özelleştir",600))
-            // Compose's actual LazyColumn semantics drive the virtualized viewport to oldest.
-            // First exercise a native Compose touch gesture, then target the exact oldest index.
-            val list=composeRule.onNode(hasScrollToIndexAction())
-            list.performTouchInput{swipeDown(durationMillis=450)}
-            composeRule.waitForIdle()
-            list.performScrollToIndex(turns.lastIndex)
-            composeRule.waitForIdle()
-            val first=bounds("Fixture mesaj 0:")
-            assertTrue("oldest bubble can scroll clear of fixed header",first.top>=header.bottom)
-            capture("oldest-chat")
             assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
         }finally{inst.runOnMainSync{activity.finish()}}
     }

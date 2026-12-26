@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicTextField
@@ -665,7 +666,17 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     val chat = if(temporary)tempChat else chats.first { it.id == chatId }
     LaunchedEffect(chat.id,temporary){clearAttachments()}
     val messagesScroll=rememberLazyListState()
-    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(0)}
+    LaunchedEffect(chat.id,chat.turns.size){
+        if(chat.turns.isNotEmpty()){
+            // Standard chronological list: only initial selection/new turn anchors bottom.
+            // Do not force scroll on unrelated recomposition or when the user reads older turns.
+            messagesScroll.scrollToItem(chat.turns.lastIndex)
+            val layout=messagesScroll.layoutInfo
+            val last=layout.visibleItemsInfo.lastOrNull{it.index==chat.turns.lastIndex}
+            val overflow=last?.let{it.offset+it.size-layout.viewportEndOffset}?:0
+            if(overflow>0)messagesScroll.scrollBy(overflow.toFloat())
+        }
+    }
     val active = if(owner!=null) {
         if(chosen=="auto")providers.firstOrNull{it.configured&&it.free}
         else providers.firstOrNull{it.configured&&it.id==chosen}
@@ -1004,8 +1015,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                             Text("Gizli oturum",color=TextMain,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                             Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp))
                         }
-                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, reverseLayout=true, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
-                        items(chat.turns.asReversed()) { t ->
+                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
+                        items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
                                 Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
                                 ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->

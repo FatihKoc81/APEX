@@ -51,9 +51,12 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(145, TimeUnit.SECONDS).callTimeout(160, TimeUnit.SECONDS).build()
     // Cold-start verification has a bounded deadline; ordinary task calls retain their existing timeouts.
-    private val restoreHttp = http.newBuilder().retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS)
+    // These two never repeat a request by themselves, so they also never start on an idle connection that the network has
+    // already dropped: that showed "internetini kontrol et" on a healthy phone (found with 653 on the emulator, 2026-12-26).
+    private val freshPool=okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)
+    private val restoreHttp = http.newBuilder().retryOnConnectionFailure(false).connectionPool(freshPool).connectTimeout(5,TimeUnit.SECONDS)
         .readTimeout(14,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).build()
-    private val connectorHttp = http.newBuilder().retryOnConnectionFailure(false).connectTimeout(5,TimeUnit.SECONDS).readTimeout(22,TimeUnit.SECONDS).callTimeout(25,TimeUnit.SECONDS).build()
+    private val connectorHttp = http.newBuilder().retryOnConnectionFailure(false).connectionPool(freshPool).connectTimeout(5,TimeUnit.SECONDS).readTimeout(22,TimeUnit.SECONDS).callTimeout(25,TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
     private suspend fun deviceCall(path:String,body:JSONObject):JSONObject=withContext(Dispatchers.IO){
         val url=checkNotNull(origin.resolve(path));require(url.isHttps&&url.host==origin.host&&url.port==origin.port)

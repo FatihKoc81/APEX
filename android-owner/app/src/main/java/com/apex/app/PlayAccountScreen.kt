@@ -396,10 +396,21 @@ private fun PlayMenuButton(onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlayHistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Text(title, color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().background(if (selected) PlayDrawerSelected else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 24.dp, vertical = 16.dp))
+private fun PlayHistoryRow(title:String,selected:Boolean,pinned:Boolean,menuExpanded:Boolean,onDismiss:()->Unit,onClick:()->Unit,onLongClick:()->Unit,onDelete:()->Unit,onPin:()->Unit,onRename:()->Unit) {
+    Box(Modifier.fillMaxWidth()){
+        Row(Modifier.fillMaxWidth().background(if(selected)PlayDrawerSelected else Color.Transparent)
+            .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=24.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(title,color=TextMain,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+            if(pinned){Spacer(Modifier.width(8.dp));Icon(Icons.Outlined.PushPin,contentDescription="Sabitlenmiş sohbet",tint=TextMuted,modifier=Modifier.size(17.dp))}
+        }
+        DropdownMenu(expanded=menuExpanded,onDismissRequest=onDismiss,modifier=Modifier.width(240.dp),
+            shape=RoundedCornerShape(20.dp),containerColor=Color(0xFF2D2D2D),border=BorderStroke(.75.dp,Color(0xFF484848))){
+            val red=Color(0xFFFF6868)
+            DropdownMenuItem(text={Text("Sil",color=red,fontSize=16.sp)},leadingIcon={Icon(Icons.Outlined.Delete,null,tint=red)},onClick=onDelete)
+            DropdownMenuItem(text={Text(if(pinned)"Sabitlemeyi kaldır"else"Sabitle",color=Color.White,fontSize=16.sp)},leadingIcon={Icon(Icons.Outlined.PushPin,null,tint=Color.White)},onClick=onPin)
+            DropdownMenuItem(text={Text("Yeniden adlandır",color=Color.White,fontSize=16.sp)},leadingIcon={Icon(Icons.Outlined.Edit,null,tint=Color.White)},onClick=onRename)
+        }
+    }
 }
 
 @Composable
@@ -506,8 +517,8 @@ internal fun selectReadyProvider(providers: List<PlayProvider>, choice: String?)
     else providers.firstOrNull { it.id == choice && it.configured }
 
 internal data class MemberTurn(val role: String, val text: String, val reportId: String? = null,val requestId:String?=null)
-internal data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
-    val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
+internal data class MemberChat(val id:String=UUID.randomUUID().toString(),val turns:List<MemberTurn> = emptyList(),val customTitle:String?=null,val pinned:Boolean=false){
+    val title:String get()=customTitle?.takeIf{it.isNotBlank()}?:turns.firstOrNull{it.role=="user"}?.text?.replace("\n"," ")?.take(60)?:"Yeni sohbet"
 }
 
 internal data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
@@ -535,7 +546,8 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     var chooseModel by remember { mutableStateOf(false) }
     var chosen by remember(sessionKey) { mutableStateOf<String?>("auto") }
     val listedProviders = providers
-    var chats by remember(sessionKey) { mutableStateOf(owner?.snapshot?.chats?.takeIf{it.isNotEmpty()}?:listOf(MemberChat())) }
+    val publicSnapshot=remember(sessionKey){session?.let{PlayMemberCache.load(activity,it)}}
+    var chats by remember(sessionKey){mutableStateOf(publicSnapshot?.chats?:owner?.snapshot?.chats?.takeIf{it.isNotEmpty()}?:listOf(MemberChat()))}
     var temporary by remember(sessionKey){mutableStateOf(false)}
     var tempChat by remember(sessionKey){mutableStateOf(MemberChat())}
     var temporaryInfo by remember{mutableStateOf(false)}
@@ -546,7 +558,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     var ownerVoiceEnrollment by remember(sessionKey){mutableStateOf(false)}
     var ownerVoiceFilterVersion by remember(sessionKey){mutableIntStateOf(0)}
     val ownerVoiceProtected=remember(sessionKey,ownerVoiceFilterVersion){owner!=null&&OwnerVoiceProfileStore623.required(activity,owner.session)}
-    var chatId by remember(sessionKey) { mutableStateOf(owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id) }
+    var chatId by remember(sessionKey){mutableStateOf(publicSnapshot?.selected?.takeIf{id->chats.any{it.id==id}}?:owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id)}
     var ownerDispatches by remember(sessionKey){mutableStateOf(owner?.snapshot?.dispatches.orEmpty())}
     var ownerSending by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerRepositoryPicker by remember(sessionKey){mutableStateOf(false)}
@@ -556,15 +568,51 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
         val savedChats=chats; val savedId=chatId;val savedDispatches=ownerDispatches
         withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,savedChats,savedId,savedDispatches)}
     }
-    var input by remember(sessionKey) { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var publicDrafts by remember(sessionKey){mutableStateOf(publicSnapshot?.drafts.orEmpty())}
+    var input by remember(sessionKey){mutableStateOf(publicDrafts[chatId].orEmpty())}
+    val publicRevision=remember(sessionKey){java.util.concurrent.atomic.AtomicLong(System.nanoTime())}
     var notice by remember { mutableStateOf<String?>(null) }
+    fun stashPublicDraft(){if(session!=null&&!temporary)publicDrafts=playDraftsWith(publicDrafts,chatId,input)}
+    fun currentPublicDrafts()=if(session!=null&&!temporary)playDraftsWith(publicDrafts,chatId,input)else publicDrafts
+    fun choosePublicChat(id:String){stashPublicDraft();temporary=false;tempChat=MemberChat();chatId=id;input=if(session!=null)publicDrafts[id].orEmpty()else ""}
+    fun publicSnapshotNow():PlayMemberSnapshot{stashPublicDraft();return PlayMemberSnapshot(chats,chatId,publicDrafts,publicRevision.incrementAndGet())}
+    if(session!=null){
+        LaunchedEffect(sessionKey,chats,chatId,input,temporary,publicDrafts){
+            val snapshot=publicSnapshotNow()
+            kotlinx.coroutines.delay(150)
+            val saved=withContext(Dispatchers.IO){PlayMemberCache.save(activity,session,snapshot)}
+            if(!saved&&session.active()&&snapshot.revision==publicRevision.get())notice="Yerel sohbet geçmişi kaydedilemedi. Depolama alanını kontrol et."
+        }
+        val currentSnapshot by rememberUpdatedState(newValue={publicSnapshotNow()})
+        DisposableEffect(sessionKey){
+            val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
+                if(event==androidx.lifecycle.Lifecycle.Event.ON_STOP)PlayMemberCache.save(activity,session,currentSnapshot())
+            }
+            activity.lifecycle.addObserver(observer)
+            onDispose{activity.lifecycle.removeObserver(observer)}
+        }
+    }
+    var busy by remember { mutableStateOf(false) }
+    /** Commit menu mutations synchronously before presenting success. A stale debounced snapshot has a lower revision and cannot resurrect a deletion. */
+    fun commitPublicHistory(next:List<MemberChat>,nextId:String,drafts:Map<String,String>):Boolean{
+        val s=session?:return false
+        if(busy||!s.active()||next.none{it.id==nextId}){notice="Önce devam eden mesaj tamamlanmalı.";return false}
+        if(!PlayMemberCache.save(activity,s,PlayMemberSnapshot(next,nextId,drafts,publicRevision.incrementAndGet()))){notice="Sohbet değişikliği güvenli kaydedilemedi; önceki durum korundu.";return false}
+        val changed=chatId!=nextId
+        chats=next;chatId=nextId;publicDrafts=drafts
+        if(changed)input=drafts[nextId].orEmpty()
+        notice=null
+        return true
+    }
     var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
     var reported by remember { mutableStateOf(setOf<String>()) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<MemberChat?>(null) }
+    var historyMenuId by remember(sessionKey){mutableStateOf<String?>(null)}
+    var pendingRename by remember(sessionKey){mutableStateOf<String?>(null)}
+    var renameText by remember(sessionKey){mutableStateOf("")}
     var nickname by remember(sessionKey) { mutableStateOf("") }
     var nicknameInput by remember { mutableStateOf("") }
     var customize by remember { mutableStateOf(false) }
@@ -656,13 +704,15 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
         }
     }
     fun openVoice(){if(busy||!sessionActive())return; if(owner!=null&&!temporary)realtimeOpen=true else if(providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok."}
-    fun toggleTemporary(){if(busy||ownerDispatches.any{it.request.temporary})return;temporary=!temporary;tempChat=MemberChat();input="";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
+    fun toggleTemporary(){if(busy||ownerDispatches.any{it.request.temporary})return;stashPublicDraft();temporary=!temporary;tempChat=MemberChat();input=if(!temporary&&session!=null)publicDrafts[chatId].orEmpty()else "";notice=null;ownerTaskMode=false;if(temporary)temporaryInfo=true}
     fun updateChat(id:String,turns:List<MemberTurn>){if(tempChat.id==id&&temporary)tempChat=tempChat.copy(turns=turns)else chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
     fun newChat() {
         if (busy) return
         if(temporary){if(ownerDispatches.any{it.request.temporary})return;tempChat=MemberChat();input="";notice=null;closeDrawer();return}
-        val empty = chats.firstOrNull { it.turns.isEmpty() } ?: MemberChat().also { chats = chats + it }
-        chatId = empty.id; input = ""; notice = null; closeDrawer()
+        stashPublicDraft()
+        val empty=if(session!=null)playBlankChat(chats,publicDrafts)else chats.firstOrNull{it.turns.isEmpty()}?:MemberChat()
+        if(chats.none{it.id==empty.id}){if(session!=null&&chats.size>=300){notice="Yerel sohbet sınırı doldu. Bir sohbeti silmeden yeni sohbet açılamaz.";return};chats=chats+empty}
+        choosePublicChat(empty.id);notice=null;closeDrawer()
     }
     suspend fun refresh(initialConfig:JSONObject?=null) {
         if(owner!=null){
@@ -805,7 +855,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
         if (data.toString().toByteArray(Charsets.UTF_8).size > 8_000) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return }
         keyboard?.hide(); focus.clearFocus(force = true)
         // The public member sees their own message immediately, without waiting for network response.
-        updateChat(currentId,turns); input = ""
+        updateChat(currentId,turns); input = "";if(!temporary)publicDrafts=publicDrafts-currentId
         request("Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
             val reply = memberChat(checkNotNull(session), provider.id, data)
             updateChat(currentId,turns+MemberTurn("assistant",reply.text,if(temporary)null else reply.reportId))
@@ -848,7 +898,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                         Box(contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
                     }
                 }
-                val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
+                val filtered=(if(temporary)emptyList()else chats).filter{(it.turns.isNotEmpty()||session!=null&&!publicDrafts[it.id].isNullOrBlank())&&(query.isBlank()||playHistoryTitle(it,publicDrafts).contains(query.trim(),ignoreCase=true))}
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
                         item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
@@ -861,11 +911,17 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                         item("div") { HorizontalDivider(color = CardBorder, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
                     }
                     if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
-                    val sorted = filtered.sortedByDescending { it.id == chatId }
+                    val sorted=if(session!=null)sortPlayChats660(filtered,chatId)else filtered.sortedByDescending{it.id==chatId}
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
-                    items(visible, key = { it.id }) { item -> PlayHistoryRow(item.title, item.id == chatId, onClick = {
-                        if (!busy&&ownerDispatches.none{it.request.temporary}) { temporary=false;tempChat=MemberChat();chatId = item.id; input = ""; notice = null; closeDrawer() }
-                    }, onLongClick = { if (!busy) {if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır." else pendingDelete=item} }) }
+                    items(visible,key={it.id}){item->
+                        PlayHistoryRow(playHistoryTitle(item,publicDrafts),item.id==chatId,item.pinned,historyMenuId==item.id,
+                            onDismiss={historyMenuId=null},
+                            onClick={if(!busy&&ownerDispatches.none{it.request.temporary}){choosePublicChat(item.id);notice=null;closeDrawer()}},
+                            onLongClick={if(!busy){if(session!=null)historyMenuId=item.id else if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır."else pendingDelete=item}},
+                            onDelete={historyMenuId=null;pendingDelete=item},
+                            onPin={historyMenuId=null;if(session!=null)commitPublicHistory(chats.map{if(it.id==item.id)it.copy(pinned=!it.pinned)else it},chatId,currentPublicDrafts())},
+                            onRename={historyMenuId=null;pendingRename=item.id;renameText=playHistoryTitle(item,publicDrafts)})
+                    }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -964,7 +1020,31 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     }
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
-    pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
+    pendingRename?.let{id->
+        val selected=chats.find{it.id==id}
+        if(selected!=null)AlertDialog(onDismissRequest={pendingRename=null},title={Text("Sohbeti yeniden adlandır")},
+            text={Column{OutlinedTextField(renameText,{renameText=it.take(80)},label={Text("Sohbet adı")},singleLine=true);notice?.let{Text(it,color=MaterialTheme.colorScheme.error)}}},
+            confirmButton={TextButton(enabled=!busy&&normalizePlayChatTitle660(renameText).isNotBlank(),onClick={
+                val name=normalizePlayChatTitle660(renameText)
+                if(commitPublicHistory(chats.map{if(it.id==id)it.copy(customTitle=name)else it},chatId,currentPublicDrafts()))pendingRename=null
+            }){Text("Kaydet")}},dismissButton={TextButton(onClick={pendingRename=null}){Text("Vazgeç")}})
+    }
+    pendingDelete?.let{selected->
+        AlertDialog(onDismissRequest={pendingDelete=null},title={Text("Sohbet silinsin mi?")},
+            text={Column{Text(playHistoryTitle(selected,publicDrafts)+(if(session!=null)"\nBu sohbet ve varsa yerel taslağı bu cihazdaki geçmişten kaldırılır. Diğer sohbetler korunur."else""));notice?.let{Text(it,color=MaterialTheme.colorScheme.error)}}},
+            confirmButton={TextButton(enabled=!busy,onClick={
+                val found=chats.any{it.id==selected.id}
+                if(!found){pendingDelete=null}
+                else if(ownerDispatches.any{it.chatId==selected.id}){notice="Önce bu sohbetin bekleyen isteğini sonuçlandır.";pendingDelete=null}
+                else if(session!=null){
+                    val drafts=currentPublicDrafts()-selected.id
+                    var next=chats.filterNot{it.id==selected.id}
+                    val nextId=if(chatId==selected.id){val blank=playBlankChat(next,drafts);if(next.none{it.id==blank.id})next=next+blank;blank.id}else chatId
+                    if(commitPublicHistory(next,nextId,drafts)){pendingDelete=null}
+                }else{chats=chats.filterNot{it.id==selected.id}.ifEmpty{listOf(MemberChat())};if(chatId==selected.id){chatId=chats.first().id;input=""};pendingDelete=null}
+            }){Text("Sil",color=Color(0xFFFF6868))}},
+            dismissButton={TextButton(onClick={pendingDelete=null}){Text("Vazgeç")}})
+    }
     if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true };if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){additions=false;ownerCreative=true};PlayDrawerIconRow(Icons.Default.Tune,"Kimi ile görev yürüt"){additions=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."};PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){additions=false;ownerSocial=true}} } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
     if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Ses filtresi açıksa yalnız kayıtlı ses çevrimdışı olarak doğrulanır ve yazıya çevrilir. Diğer durumda Android ses tanıma kullanılır. Sessizlikten sonra boş olmayan sonuç otomatik gönderilir. Ücretli isteklerde mevcut onay gerekir. Android hizmeti ağ bağlantısı kullanabilir."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null)autoDictation=true else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
     if(autoDictation&&owner!=null){

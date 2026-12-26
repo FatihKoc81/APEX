@@ -116,9 +116,9 @@ jobs:
           adb install "$app"
           adb install "$testapk"
           adb shell am instrument -w -e class com.apex.app.PlayWelcome660InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play660-screens/RESULT.txt"
-          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again; do adb exec-out run-as com.fatihkoc.apexassistant cat "files/play660-screens/$s.png" > "$RUNNER_TEMP/play660-screens/$s.png"; done
-          grep -F 'OK (1 test)' "$RUNNER_TEMP/play660-screens/RESULT.txt"
-          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again; do test -s "$RUNNER_TEMP/play660-screens/$s.png"; done
+          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do adb exec-out run-as com.fatihkoc.apexassistant cat "files/play660-screens/$s.png" > "$RUNNER_TEMP/play660-screens/$s.png"; done
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/play660-screens/RESULT.txt"
+          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do test -s "$RUNNER_TEMP/play660-screens/$s.png"; done
           adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=660'
           NAV
       - name: Verify actual public-member modern UI and capture screenshots
@@ -138,3 +138,5 @@ jobs:
           path: ${{ runner.temp }}/play660-screens/
           if-no-files-found: warn
           retention-days: 7
+
+# Verify exact updated context menu and encrypted normal-only history persistence.

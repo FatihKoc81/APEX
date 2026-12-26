@@ -57,6 +57,17 @@ class PlayWelcome660InstrumentedTest {
         assertNull(find("Fatih KOÇ.",700))
         assertNotNull(find("APEX Yapay Zekâ Üssü"))
     }
+    private fun findExact(label:String,timeout:Long=12000):AccessibilityNodeInfo?{
+        val end=SystemClock.elapsedRealtime()+timeout
+        do{all().firstOrNull{it.text?.toString()==label||it.contentDescription?.toString()==label}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<end)
+        return null
+    }
+    private fun longClickExact(label:String){
+        var n=checkNotNull(findExact(label)){"Missing history row "+label}
+        repeat(8){if(n.isEnabled&&n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))return;n=n.parent?:error("Not long-clickable "+label)}
+        error("Not long-clickable "+label)
+    }
+    private fun top(n:AccessibilityNodeInfo)=android.graphics.Rect().also{n.getBoundsInScreen(it)}.top
     private fun text(value: String) {
         val end = SystemClock.elapsedRealtime() + 10000
         var n:AccessibilityNodeInfo?=null
@@ -169,4 +180,56 @@ class PlayWelcome660InstrumentedTest {
             PlaySessionStore.clear(context)
         }
     }
+    @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
+        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(660,BuildConfig.VERSION_CODE)
+        PlaySessionStore.clear(context)
+        val session=PlaySession("apxplay1."+"B".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Örnek Kişi")
+        val first=MemberChat(turns=listOf(MemberTurn("user","Birinci sohbet"),MemberTurn("assistant","Birinci yanıt")))
+        val second=MemberChat(turns=listOf(MemberTurn("user","İkinci sohbet"),MemberTurn("assistant","İkinci yanıt")))
+        assertTrue(PlaySessionStore.save(context,session))
+        val stale=PlayMemberSnapshot(listOf(second,first),first.id,mapOf(second.id to "korunan taslak"),System.nanoTime())
+        assertTrue(PlayMemberCache.save(context,session,stale))
+        fun launch():MainActivity{
+            val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            inst.runOnMainSync{a.setContent{ApexTheme{PlayMemberHome(a,checkNotNull(PlaySessionStore.load(context)),{error("logout")},{error("account deleted")},
+                memberProviders={JSONArray().put(JSONObject().put("id","groq").put("label","Groq").put("configured",true).put("defaultModel","fixture"))},
+                memberChat={_,_,_->error("No provider call in history test")})}}}
+            return a
+        }
+        var activity=launch()
+        try{
+            assertNotNull(find("Birinci yanıt"));click("Menüyü aç")
+            longClickExact("Birinci sohbet")
+            val del=checkNotNull(findExact("Sil"));val pin=checkNotNull(findExact("Sabitle"));val rename=checkNotNull(findExact("Yeniden adlandır"))
+            assertTrue(top(del)<top(pin)&&top(pin)<top(rename));assertNull(findExact("Arşivle",500));screenshot("09-menu")
+            clickExact("Sabitle")
+            assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
+            clickExact("İkinci sohbet");assertNotNull(find("İkinci yanıt"));click("Menüyü aç")
+            assertTrue(top(checkNotNull(findExact("Birinci sohbet")))<top(checkNotNull(findExact("İkinci sohbet"))))
+            clickExact("Birinci sohbet");click("Menüyü aç")
+            longClickExact("Birinci sohbet");assertNotNull(findExact("Sabitlemeyi kaldır"));screenshot("10-pin")
+            clickExact("Sabitlemeyi kaldır")
+            assertFalse(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
+            longClickExact("Birinci sohbet");clickExact("Sabitle")
+            longClickExact("Birinci sohbet");clickExact("Yeniden adlandır")
+            assertNotNull(find("Sohbeti yeniden adlandır"));text("Değişen başlık");clickExact("Kaydet")
+            assertNotNull(findExact("Değişen başlık"));assertNull(findExact("Birinci sohbet",600));screenshot("11-rename")
+            val stored=checkNotNull(PlayMemberCache.load(context,session))
+            assertTrue(stored.chats.first{it.id==first.id}.pinned);assertEquals("Değişen başlık",stored.chats.first{it.id==first.id}.customTitle)
+            assertEquals("korunan taslak",stored.drafts[second.id]);assertEquals("İkinci yanıt",stored.chats.first{it.id==second.id}.turns.last().text)
+            inst.runOnMainSync{activity.finish()};inst.waitForIdleSync();activity=launch()
+            assertNotNull(find("Birinci yanıt"));click("Menüyü aç");assertNotNull(findExact("Değişen başlık"))
+            assertNotNull(find("Sabitlenmiş sohbet"));longClickExact("Değişen başlık");clickExact("Sil")
+            assertNotNull(find("Sohbet silinsin mi?"));screenshot("12-delete-confirm")
+            clickExact("Vazgeç");assertNotNull(findExact("Değişen başlık"));longClickExact("Değişen başlık");clickExact("Sil");assertNotNull(find("Sohbet silinsin mi?"));clickExact("Sil")
+            assertNull(findExact("Değişen başlık",1000));assertNotNull(findExact("İkinci sohbet"));screenshot("13-deleted")
+            val deleted=checkNotNull(PlayMemberCache.load(context,session))
+            assertTrue(deleted.chats.none{it.id==first.id});assertEquals("korunan taslak",deleted.drafts[second.id])
+            assertFalse(PlayMemberCache.save(context,session,stale));assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.none{it.id==first.id})
+            inst.runOnMainSync{activity.finish()};inst.waitForIdleSync();activity=launch()
+            assertNotNull(find("Nasıl yardımcı olabilirim?"));click("Menüyü aç");assertNull(findExact("Değişen başlık",700));assertNotNull(findExact("İkinci sohbet"));screenshot("14-restart")
+            clickExact("İkinci sohbet");assertNotNull(find("İkinci yanıt"))
+        }finally{inst.runOnMainSync{activity.finish()};PlaySessionStore.clear(context)}
+    }
+
 }

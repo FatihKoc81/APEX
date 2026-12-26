@@ -93,7 +93,7 @@ internal object PlaySessionStore {
             val json = JSONObject(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8))
             PlaySession(json.getString("token"), json.getLong("expiresAt"), PlayAccess.valueOf(json.getString("access")), json.optString("displayName").takeIf { it.isNotBlank() }, json.optBoolean("review"), json.optBoolean("reviewVision"))
                 .takeIf { it.token.isNotBlank() && it.active() && it.access != PlayAccess.DENIED }
-        }.getOrNull().also { if (it == null) clear(context) }
+        }.getOrNull().also { if (it == null) clear(context) else PlayMemberCache.bind(context,it) }
     }
 
     @Synchronized fun save(context: Context, session: PlaySession): Boolean = runCatching {
@@ -102,10 +102,11 @@ internal object PlaySessionStore {
         require(cipher.iv.size == IV_BYTES)
         val json = JSONObject().put("token", session.token).put("expiresAt", session.expiresAt).put("access", session.access.name).put("displayName", session.displayName.orEmpty()).put("review", session.review).put("reviewVision", session.reviewVision)
         val value = Base64.encodeToString(cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, value).commit()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, value).commit().also{if(it)PlayMemberCache.bind(context,session)}
     }.getOrDefault(false)
 
     @Synchronized fun clear(context: Context) {
+        PlayMemberCache.clear(context)
         // Remove the key as well as the ciphertext. A failed preference write cannot make the old credential usable.
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(VALUE).commit()

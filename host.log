@@ -1,0 +1,91 @@
+16:33:58 READY
+16:34:31 WORKER old
+16:34:31 200 POST /owner-test/pair/begin
+16:34:31 200 POST /owner-test/pair/finish
+16:34:31 200 POST /owner-test/pair/challenge
+16:34:31 200 POST /owner-test/pair/login
+16:34:31 200 GET /owner-test/models
+16:34:31 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:34:31 200 GET /owner-test/tasks
+16:34:36 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:34:45 503 POST /owner-test/ingress {"error":"provider_not_configured"}
+16:34:46 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:35:02 503 POST /owner-test/ingress {"error":"provider_not_configured"}
+16:35:06 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+16:35:11 WORKER new
+16:35:25 FREE @cf/google/gemma-4-26b-a4b-it
+16:35:25 200 POST /owner-test/ingress
+16:35:34 200 GET /owner-test/models
+16:35:34 200 GET /owner-test/tasks
+16:35:35 200 GET /owner-test/antigravity/status
+16:35:35 200 GET /owner-test/antigravity/jobs
+16:36:00 FREE @cf/google/gemma-4-26b-a4b-it
+16:36:00 200 POST /owner-test/ingress
+16:36:14 200 POST /owner-test/ingress
+16:36:25 200 POST /owner-test/ingress
+16:36:35 200 POST /owner-test/ingress
+16:36:35 200 GET /owner-test/tasks
+16:36:51 200 GET /owner-test/connections
+16:37:06 MODEL kimi-k3.1-pro chat
+16:37:07 200 POST /owner-test/connections
+16:37:07 MODEL amazon/ergo-1.0 chat
+16:37:07 MODEL meta/muse-ember-1.1 chat
+16:37:08 200 POST /owner-test/connections
+16:37:08 MODEL deepseek-flash chat
+16:37:09 200 POST /owner-test/connections
+16:37:09 200 GET /owner-test/models
+16:37:26 200 PUT /owner-test/connections/budget
+16:37:26 200 GET /owner-test/models
+16:37:35 200 GET /owner-test/tasks
+16:37:43 200 GET /owner-test/team
+16:37:54 GRANT 200 {"ok":true,"revision":1,"receipt":"GCVVo8oeiquHYVO8KIe90A"}
+16:38:10 202 POST /owner-test/ingress
+16:38:10 200 GET /owner-test/tasks
+16:38:12 MODEL kimi-k3.1-pro manager
+16:38:13 200 GET /owner-test/tasks
+16:38:16 200 GET /owner-test/tasks
+16:38:18 MODEL amazon/ergo-1.0 writer
+16:38:18 MODEL deepseek-flash test_writer
+16:38:19 200 GET /owner-test/tasks
+16:38:21 200 GET /owner-test/team
+16:38:22 200 GET /owner-test/tasks
+16:38:25 200 GET /owner-test/tasks
+16:38:25 200 GET /owner-test/team
+16:38:28 200 GET /owner-test/tasks
+16:38:29 200 GET /owner-test/team
+16:38:31 200 GET /owner-test/tasks
+16:38:32 MODEL meta/muse-ember-1.1 review
+16:38:33 200 GET /owner-test/team
+16:38:34 200 GET /owner-test/tasks
+16:38:37 200 GET /owner-test/tasks
+16:38:37 200 GET /owner-test/team
+16:38:40 200 GET /owner-test/tasks
+16:38:41 200 GET /owner-test/team
+16:38:43 200 GET /owner-test/tasks
+16:38:45 200 GET /owner-test/team
+16:38:46 200 GET /owner-test/tasks
+16:38:49 200 GET /owner-test/tasks
+16:38:49 MODEL kimi-k3.1-pro final
+16:38:49 200 GET /owner-test/team
+16:38:52 200 GET /owner-test/tasks
+16:38:53 200 GET /owner-test/team
+16:38:55 200 GET /owner-test/tasks
+16:38:57 200 GET /owner-test/team
+16:39:39 200 GET /owner-test/github/device/status
+16:39:39 200 GET /owner-test/repositories
+16:39:55 200 GET /owner-test/tasks
+16:40:07 200 GET /owner-test/extensions
+16:40:44 200 GET /owner-test/tasks
+16:40:52 200 GET /owner-test/tasks
+16:41:34 200 GET /owner-test/antigravity/status
+16:41:34 200 GET /owner-test/antigravity/jobs
+16:41:43 200 GET /owner-test/antigravity/jobs
+16:41:52 200 GET /owner-test/tasks
+16:42:08 200 GET /owner-test/github/device/status
+16:42:08 200 GET /owner-test/repositories
+16:42:25 404 GET /owner-test/realtime/status {"error":"isolated_test_route_not_enabled"}
+16:42:47 200 GET /owner-test/antigravity/status
+16:42:48 200 GET /owner-test/antigravity/jobs
+16:42:52 200 GET /owner-test/tasks
+16:43:18 200 GET /owner-test/antigravity/status
+16:43:18 200 GET /owner-test/antigravity/jobs

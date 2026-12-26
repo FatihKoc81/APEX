@@ -115,9 +115,10 @@ class OwnerSettings638InstrumentedTest {
         assertTrue(OwnerWorkspaceStore.markOwnerAway(context,chat.id,OwnerAwayStamp(now.wall-900100,0,if(now.boot>=0)now.boot+1 else -1)))
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try{
-            assertNotNull("blank home composer after 15 minutes",find("Emret"));assertNull(find("Nasıl yardımcı olabilirim?",750));assertNull(find("APEX Yapay Zekâ Üssü",750))
-            assertNull(find("Eski sohbet korunuyor",800));assertNull(find("Eski taslak korunuyor",800))
+            assertNotNull("blank home composer after 15 minutes",find("Mesaj"));assertNull(find("Nasıl yardımcı olabilirim?",750));assertNull(find("APEX Yapay Zekâ Üssü",750))
+            assertNull(find("Eski sohbet korunuyor",800));assertNull(find("Eski taslak korunuyor",800));assertTrue("no prior draft visible in composer",all().filter{it.isEditable}.all{it.text.isNullOrEmpty()||it.text.toString()=="Emret..."})
             capture("home")
+            SystemClock.sleep(500);assertNotEquals("selected conversation must reset, not clear history",chat.id,OwnerWorkspaceStore.load(context).chatId)
             click("Menüyü aç")
             assertNotNull(find("Eski sohbet korunuyor"));assertNotNull(find("Taslak · Ayrı taslak korunuyor"))
             click("Eski sohbet korunuyor")

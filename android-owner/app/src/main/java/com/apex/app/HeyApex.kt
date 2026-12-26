@@ -66,7 +66,7 @@ internal fun HeyApexRow(look: HeyApexLook, progress: Int, onToggle: () -> Unit) 
         .semantics { stateDescription = look.spoken }
         .padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(25.dp)) {
-            Icon(heyApexPerson, null, tint = Apex642Lavender, modifier = Modifier.fillMaxSize())
+            Icon(heyApexPerson, null, tint = TextMain, modifier = Modifier.fillMaxSize())
             Icon(heyApexWaves, null, tint = heyApexWaveColor(look), modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(15.dp))

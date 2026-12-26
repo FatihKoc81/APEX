@@ -1,4 +1,4 @@
-name: APEX Test 642 exact owner release build (unsigned)
+name: APEX Test 642 exact owner release build (unsigned, corrected fixture)
 on:
   push:
     branches: [candidate/apex-test-642-approved-ui]

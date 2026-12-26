@@ -89,7 +89,11 @@ class OwnerExtensions655InstrumentedTest {
             click("Aramayı temizle",true);click("Bağlı",true)
             assertNotNull("Verified-only two-service heading",find("Bağlı hizmetler • 2",10000,true))
             assertNotNull("Verified GitHub management row",find("GitHub Yönet",10000))
-            shot("bound-two-before-filter");search("Gmail");assertNotNull("Verified Gmail management row in the bound-only filter",find("Gmail Yönet",10000))
+            shot("bound-two-before-filter");click("2 bağlı hizmet");SystemClock.sleep(400)
+            // Verify the actual second bound row in the list, rather than racing a text-field/IME update.
+            var gmailRow=find("Gmail Yönet",1500)
+            repeat(4){if(gmailRow==null){all().filter{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id}}.firstOrNull()?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id);SystemClock.sleep(400);gmailRow=find("Gmail Yönet",1200)}}
+            assertNotNull("Verified Gmail management row in bound-only list",gmailRow)
             search("Google Takvim");assertNotNull("Bound tab excludes unverified Calendar",find("Bu bölümde uygun eklenti yok.",500)?:find("Doğrulanmış bağlantı yok.",5000));assertNull("Unbound Calendar action must not appear",find("Google Takvim Kurulum",500));search("")
             shot("verified-google");assertFalse(calls.any{it.contains("/repositories")})
             click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("WhatsApp Aç");assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")

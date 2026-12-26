@@ -82,9 +82,9 @@ private fun clearGithubCode655(c:Context,code:String){
         }else if(githubVerified655(actual,"writer")){
             verified=true;notice="Yalnız seçili kaynak depoları için GitHub yetkisi doğrulandı. Tüm depo kataloğu bağlı değil."
         }else if(writer?.optBoolean("available")==true&&!writer.optBoolean("checkFailed")){
-            notice="Tüm depo metadata bağlantısı bu sunucuda hazır değil. Seçili normal kaynak depoları için ayrı GitHub yazma izni kurulabilir."
+            notice="Tüm depoların bağlantısı henüz hazır değil. İstersen yalnız seçili depolar için ayrı GitHub izni verebilirsin."
         }else{
-            notice=if(cat?.optBoolean("checkFailed")==true||writer?.optBoolean("checkFailed")==true)"GitHub bağlantısı doğrulanamadı. Yenile ve tekrar dene." else "GitHub App sunucu kurulumu eksik. Geçerli resmî izin isteği oluşturulamadı; bağlı sayılmaz."
+            notice=if(cat?.optBoolean("checkFailed")==true||writer?.optBoolean("checkFailed")==true)"GitHub bağlantısı doğrulanamadı. Yenile ve tekrar dene." else "GitHub bağlantısı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır. Hesabın bağlı değil."
         }
     }
     fun action(block:suspend ()->Unit){

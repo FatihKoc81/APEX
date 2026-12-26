@@ -70,6 +70,7 @@ class OwnerExtensions655InstrumentedTest {
             SystemClock.sleep(2600);val after=(0..2).map(::position);shot("moving")
             assertTrue("first moves left",after[0]>before[0]);assertTrue("middle moves right",after[1]<before[1]);assertTrue("third moves left",after[2]>before[2])
             click("Önerileri duraklat",true);SystemClock.sleep(300);val paused=(0..2).map(::position);SystemClock.sleep(900);assertEquals(paused,(0..2).map(::position));click("Önerileri oynat",true)
+            search("Google Takvim");click("Google Takvim Kurulum");assertNotNull(find("Google bağlantısı henüz hazır değil"));assertNotNull(find("Hesabın bağlı değil"));shot("missing-google");click("Kapat",true)
             search("GitHub");assertNotNull(find("GitHub",10000,true));click("GitHub Bağla")
             assertNotNull(find("GitHub'a bağlan",10000,true));assertNotNull(find("AB12-CD34",10000));shot("github-code")
             assertEquals(1,opened.size);assertEquals("catalog",opened[0].kind);val intent=githubDeviceIntent655(opened[0]);assertEquals(Intent.ACTION_VIEW,intent.action);assertEquals("https://github.com/login/device",intent.dataString)

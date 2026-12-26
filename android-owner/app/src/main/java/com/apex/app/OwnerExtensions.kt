@@ -67,7 +67,7 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
 }
 internal fun ownerExtensionStatus(row:OwnerExtension)=when(row.status){
     "catalog"->"Kataloğa eklenebilir";"integration_required"->"Entegrasyon gerekli";"disabled"->"Kapalı";"connected"->"Bağlı";
-    "partial"->"Kısmi bağlantı · yetkili GitHub kapsamı bağlı";"authorization_required"->"Yetkilendirme gerekli";"configuration_required"->"Sunucu kurulumu gerekli";"connection_check_failed"->"Bağlantı denetimi başarısız";"authorization_pending"->"Resmî izin bekleniyor";"reauthorization_required"->"İzin süresi doldu veya kaldırıldı";else->"Durum doğrulanmadı"
+    "partial"->"Kısmi bağlantı · yetkili GitHub kapsamı bağlı";"authorization_required"->"Yetkilendirme gerekli";"configuration_required"->"Bağlantı kurulmalı";"connection_check_failed"->"Bağlantı denetimi başarısız";"authorization_pending"->"Resmî izin bekleniyor";"reauthorization_required"->"İzin süresi doldu veya kaldırıldı";else->"Durum doğrulanmadı"
 }
 internal fun ownerExtensionControl(row:OwnerExtension,action:String):Boolean=when(action){
     "install"->!row.installed;"remove"->row.installed;"enable"->row.installed&&row.implemented&&!row.enabled;
@@ -98,7 +98,7 @@ internal fun ownerFilePreviewId(raw:String,kind:String):String?{
 internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
     is OwnerHttpError->when(e.code){
         "owner_auth_required"->"APEX kişisel oturumu doğrulanamadı. Test cihaz eşleştirmesini kontrol et."
-        "github_device_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantının resmî sunucu kurulumu eksik. Kurulum bilgilerini aç."
+        "github_device_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır."
         "github_device_not_connected","google_files_auth_required"->"Önce bu sağlayıcıyı resmî izin ekranından bağla."
         "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
         "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
@@ -115,11 +115,10 @@ private fun extensionCategory(row:OwnerExtension)=when(row.id){
     "drive","docs","sheets","slides"->"Dosyalar ve belgeler";"gmail"->"E-posta";"calendar"->"Takvim";"github"->"Geliştirme";"antigravity"->"Yapay zekâ";"web"->"Web";else->"Tümü"
 }
 private fun extensionSetup(id:String)=when(id){
-    "github"->"APEX'e ait resmî GitHub App kurulumu ve ayrı cihaz yetkilendirmesi gerekiyor. Metadata izni kod yazma izni değildir."
-    "gmail","calendar"->"Google Cloud'da ayrı APEX Test OAuth istemcisi, Gmail metadata / Takvim salt okuma API kapsamı, sahibin test hesabı ve resmî HTTPS callback kaydı gerekli. Anahtar veya şifreni sohbete yazma."
-    "drive","docs","sheets","slides"->"Google Cloud'da ayrı APEX dosya ve belge OAuth istemcisi, seçilen Google API'si ve resmî HTTPS callback kaydı gerekli. Kurulunca yalnız seçtiğin kapsam için Google izin ekranı açılır."
-    "antigravity"->"Resmî kişisel Free agy oturumu, kalıcı yetkili çalışma ortamı ve doğrulanmış kota/sandbox gerekli. Android uygulaması tek başına uzak çalıştırıcı oluşturmaz."
-    else->"Bu bağlantı henüz desteklenmiyor."
+    "github"->"GitHub bağlantısı henüz hazır değil. Kurulum tamamlanınca Bağla resmî GitHub izin ekranını açar. Hesabın bağlı değil."
+    "gmail","calendar","drive","docs","sheets","slides"->"Google bağlantısı henüz hazır değil. Kurulum tamamlanınca Bağla resmî Google izin ekranını açar. Hesabın bağlı değil."
+    "antigravity"->"Google Antigravity bağlantısı henüz doğrulanmadı. Resmî kurulum sayfasını açabilirsin."
+    else->"Bu eklentinin bağlantısı henüz hazır değil."
 }
 private fun extensionSetupLink(id:String)=when(id){
     "github"->"https://github.com/settings/apps"
@@ -249,7 +248,10 @@ private fun extensionSetupLink(id:String)=when(id){
         }
     }
     if(whatsappShare)AlertDialog(onDismissRequest={whatsappShare=false},title={Text("WhatsApp'ta paylaş")},text={Column{Text("Paylaşım WhatsApp uygulamasında senin kontrolünde açılır; APEX hiçbir mesaj göndermez veya hesabı bağlamaz.");OutlinedTextField(whatsappDraft,{whatsappDraft=it.take(4000)},label={Text("Paylaşacağın metin")},modifier=Modifier.fillMaxWidth())}},confirmButton={TextButton(enabled=whatsappDraft.isNotBlank(),onClick={sharePersonalWhatsApp()}){Text("WhatsApp'ı aç")}},dismissButton={TextButton(onClick={whatsappShare=false}){Text("Vazgeç")}})
-    setupId?.let{id->AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;extensionSetupLink(id)?.let{openExternal(Uri.parse(it))}}){Text("Resmî kurulum")}},dismissButton={TextButton(onClick={setupId=null}){Text("Kapat")}})}
+    setupId?.let{id->
+        val link=extensionSetupLink(id)
+        AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;if(link!=null)openExternal(Uri.parse(link))}){Text(if(link!=null)"Resmî kurulumu aç" else "Kapat")}},dismissButton={if(link!=null)TextButton(onClick={setupId=null}){Text("Kapat")}})
+    }
     confirmation?.let{(id,action)->AlertDialog(onDismissRequest={confirmation=null},title={Text(if(action=="remove")"Eklenti kaldırılsın mı?"else"Yerel bağlantı kaldırılsın mı?")},text={
         Text(when{action=="remove"->"Eklenti kapanır ve kurulu listeden çıkar. Hesap verileri veya görevler silinmez. İzinler ayrı yönetilir."
             id=="github"->"Bu Test cihazına ait GitHub katalog ve yazıcı bağlantıları yerel olarak kaldırılır. GitHub hesabı veya depolar silinmez."

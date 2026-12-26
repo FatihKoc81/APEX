@@ -3,6 +3,8 @@ package com.apex.app
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,14 +49,14 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
         require(seen.add(spec.id));val installed=r.optBoolean("installed");val implemented=spec.implemented&&r.optBoolean("implemented")
         val enabled=installed&&implemented&&r.optBoolean("enabled");val available=implemented&&r.optBoolean("available")
         val connected=enabled&&available&&r.optBoolean("connected");val partial=enabled&&available&&spec.id=="github"&&r.optBoolean("partial")
-        val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";connected->"connected";partial->"partial";available->"authorization_required";else->"configuration_required"}
+        val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")};val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";connected->"connected";partial->"partial";extra!=null->extra;available->"authorization_required";else->"configuration_required"}
         spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status)
     }
     require(parsed.size==known.size);return OwnerExtensionsState(revision,parsed)
 }
 internal fun ownerExtensionStatus(row:OwnerExtension)=when(row.status){
     "catalog"->"Kataloğa eklenebilir";"integration_required"->"Entegrasyon gerekli";"disabled"->"Kapalı";"connected"->"Bağlı";
-    "partial"->"Kısmi bağlantı · GitHub izinlerini tamamla";"authorization_required"->"Yetkilendirme gerekli";"configuration_required"->"Sunucu bağlantısı gerekli";else->"Durum doğrulanmadı"
+    "partial"->"Kısmi bağlantı · yetkili GitHub kapsamı bağlı";"authorization_required"->"Yetkilendirme gerekli";"configuration_required"->"Sunucu kurulumu gerekli";"connection_check_failed"->"Bağlantı denetimi başarısız";"authorization_pending"->"Resmî izin bekleniyor";"reauthorization_required"->"İzin süresi doldu veya kaldırıldı";else->"Durum doğrulanmadı"
 }
 internal fun ownerExtensionControl(row:OwnerExtension,action:String):Boolean=when(action){
     "install"->!row.installed;"remove"->row.installed;"enable"->row.installed&&row.implemented&&!row.enabled;
@@ -81,90 +84,133 @@ internal fun ownerFilePreviewId(raw:String,kind:String):String?{
     val type=when(kind){"docs"->"document";"sheets"->"spreadsheets";"slides"->"presentation";else->return null}
     return Regex("^/"+type+"/d/([A-Za-z0-9_-]{10,150})(?:/.*)?$").matchEntire(u.path.orEmpty())?.groupValues?.get(1)
 }
-@Composable internal fun OwnerExtensionsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:()->Unit){
+internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
+    is OwnerHttpError->when(e.code){
+        "owner_auth_required"->"APEX kişisel oturumu doğrulanamadı. Test cihaz eşleştirmesini kontrol et."
+        "github_device_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantının resmî sunucu kurulumu eksik. Kurulum bilgilerini aç."
+        "github_device_not_connected","google_files_auth_required"->"Önce bu sağlayıcıyı resmî izin ekranından bağla."
+        "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
+        "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
+        "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
+        "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."
+        "personal_oauth_scope_mismatch","google_files_scope_mismatch"->"Resmî izin kapsamı uyuşmadı; bağlantı açılmadı."
+        "extension_disabled"->"Bu eklenti kapalı. Önce aç."
+        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı. Yenile'ye dokun."
+    }
+    else->"Bağlantı denetlenemedi. İnternetini kontrol edip Yenile'ye dokun; önceki bağlantılar hazır sayılmaz."
+}
+private val extensionCategories=listOf("Tümü","Bağlı","Dosyalar ve belgeler","E-posta","Takvim","Geliştirme","Yapay zekâ")
+private fun extensionCategory(row:OwnerExtension)=when(row.id){
+    "drive","docs","sheets","slides"->"Dosyalar ve belgeler";"gmail"->"E-posta";"calendar"->"Takvim";"github"->"Geliştirme";"antigravity"->"Yapay zekâ";else->"Tümü"
+}
+private fun extensionSetup(id:String)=when(id){
+    "github"->"APEX'e ait resmî GitHub App kurulumu ve ayrı cihaz yetkilendirmesi gerekiyor. Metadata izni kod yazma izni değildir."
+    "gmail","calendar"->"Google Cloud'da ayrı APEX Test OAuth istemcisi, Gmail metadata / Takvim salt okuma API kapsamı, sahibin test hesabı ve resmî HTTPS callback kaydı gerekli. Anahtar veya şifreni sohbete yazma."
+    "drive","docs","sheets","slides"->"Google Cloud'da ayrı APEX dosya ve belge OAuth istemcisi, seçilen Google API'si ve resmî HTTPS callback kaydı gerekli. Kurulunca yalnız seçtiğin kapsam için Google izin ekranı açılır."
+    "antigravity"->"Resmî kişisel Free agy oturumu, kalıcı yetkili çalışma ortamı ve doğrulanmış kota/sandbox gerekli. Android uygulaması tek başına uzak çalıştırıcı oluşturmaz."
+    else->"Bu bağlantı henüz desteklenmiyor."
+}
+private fun extensionSetupLink(id:String)=when(id){
+    "github"->"https://github.com/settings/apps"
+    "antigravity"->"https://antigravity.google/docs/install/?tab=cli"
+    "gmail","calendar","drive","docs","sheets","slides"->"https://console.cloud.google.com/apis/credentials"
+    else->null
+}
+@Composable internal fun OwnerExtensionsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:(Boolean)->Unit){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var state by remember(session.identityKey){mutableStateOf<OwnerExtensionsState?>(null)}
+    var stale by remember(session.identityKey){mutableStateOf(true)}
     var busy by remember{mutableStateOf(true)};var error by remember{mutableStateOf<String?>(null)}
-    var tab by remember{mutableIntStateOf(0)};var confirmation by remember{mutableStateOf<Pair<String,String>?>(null)}
-    var fileConsent by remember{mutableStateOf<String?>(null)};var previewId by remember{mutableStateOf<String?>(null)};var fileInput by remember{mutableStateOf("")};var range by remember{mutableStateOf("A1:F20")};var previewResult by remember{mutableStateOf<JSONObject?>(null)}
-    var googleConsent by remember{mutableStateOf(false)};var gmail by remember{mutableStateOf(false)};var calendar by remember{mutableStateOf(false)}
-    suspend fun reload(){state=parseOwnerExtensions(api.call("GET","/owner-test/extensions",session))}
+    var permissionsOpen by remember(session.identityKey){mutableStateOf(false)}
+    var providersOpen by remember(session.identityKey){mutableStateOf(false)}
+    var tab by remember{mutableStateOf("Tümü")};var search by remember{mutableStateOf("")}
+    var confirmation by remember{mutableStateOf<Pair<String,String>?>(null)}
+    var setupId by remember{mutableStateOf<String?>(null)}
+    var previewId by remember{mutableStateOf<String?>(null)};var fileInput by remember{mutableStateOf("")};var range by remember{mutableStateOf("A1:F20")};var previewResult by remember{mutableStateOf<JSONObject?>(null)}
+    var externalPending by remember{mutableStateOf(false)}
+    suspend fun reload(){state=parseOwnerExtensions(api.call("GET","/owner-test/extensions",session));stale=false}
     fun perform(refresh:Boolean=true,block:suspend ()->Unit){if(busy)return;busy=true;error=null;scope.launch{
-        try{block();if(refresh)reload()}catch(e:CancellationException){throw e}catch(_:Exception){error="Eklenti durumu doğrulanamadı. Sunucu hazır olduğunda Yenile'ye dokun."}finally{busy=false}
+        try{block();if(refresh)reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);if(refresh)stale=true}finally{busy=false}
     }}
-    LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){error="Eklenti sunucusu henüz hazır değil. Katalog görüntülenebilir; durum veya izin değişikliği yapılmadı."}finally{busy=false}}
-    fun change(row:OwnerExtension,action:String){val current=state?:return;if(!ownerExtensionControl(row,action))return
-        perform{val result=api.call("POST","/owner-test/extensions/"+row.id+"/control",session,JSONObject().put("action",action).put("revision",current.revision).put("approved",true));require(result.optBoolean("ok"))}}
-    fun google(id:String){gmail=id=="gmail";calendar=id=="calendar";googleConsent=true}
-    val rows=state?.items?:ownerExtensionCatalog
-    val installed=rows.filter{it.installed}
-    val visible=if(tab==0&&state!=null)installed else if(tab==1&&state!=null)rows.filterNot{it.installed}else rows
+    LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);stale=true}finally{busy=false}}
+    // User returning from official consent refreshes the actual state; no repeated approval prompt.
+    val activity=generateSequence(context){(it as? android.content.ContextWrapper)?.baseContext?.takeIf{b->b!==it}}.filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
+    if(activity!=null)DisposableEffect(activity,session.identityKey){val obs=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME&&externalPending&&!busy){externalPending=false;perform{}}};activity.lifecycle.addObserver(obs);onDispose{activity.lifecycle.removeObserver(obs)}}
+    suspend fun modify(id:String,action:String){val current=checkNotNull(state);val r=api.call("POST","/owner-test/extensions/"+id+"/control",session,JSONObject().put("action",action).put("revision",current.revision).put("approved",true));require(r.optBoolean("ok"));reload()}
+    fun change(row:OwnerExtension,action:String){if(stale||state==null||!ownerExtensionControl(row,action))return;perform(refresh=false){modify(row.id,action)}}
+    fun connect(row:OwnerExtension){
+        if(stale){perform{};return}
+        if(!row.available||!row.implemented){setupId=row.id;return}
+        if(row.connected||row.status=="partial"){if(row.id=="github")onOpenGithub(false)else confirmation=row.id to "disconnect";return}
+        if(row.status=="connection_check_failed"){perform{};return}
+        perform(refresh=false){
+            var r=checkNotNull(state?.items?.find{it.id==row.id})
+            if(!r.installed){modify(r.id,"install");r=checkNotNull(state?.items?.find{it.id==row.id})}
+            if(!r.enabled){modify(r.id,"enable");r=checkNotNull(state?.items?.find{it.id==row.id})}
+            if(r.connected){return@perform}
+            if(r.id=="github"){onOpenGithub(true);return@perform}
+            if(r.id in setOf("gmail","calendar")){
+                val g=r.id=="gmail";val c=r.id=="calendar";val x=api.call("POST","/owner-test/personal/oauth/begin",session,JSONObject().put("approved",true).put("gmail",g).put("calendar",c))
+                externalPending=true;context.startActivity(Intent(Intent.ACTION_VIEW,ownerGoogleExtensionUri(x.getString("url"),g,c)))
+            }else if(r.id in ownerGoogleFileScopes){
+                val x=api.call("POST","/owner-test/extensions/"+r.id+"/oauth/begin",session,JSONObject().put("approved",true));externalPending=true;context.startActivity(Intent(Intent.ACTION_VIEW,ownerFileExtensionUri(x.getString("url"),r.id)))
+            }else setupId=r.id
+        }
+    }
+    val rows=(state?.items?:ownerExtensionCatalog).filter{it.implemented}
+    val connectedCount=if(stale||state==null)null else rows.count{it.connected||it.status=="partial"}
+    val visible=rows.filter{r->(tab=="Tümü"||tab=="Bağlı"&&!stale&&(r.connected||r.status=="partial")||tab==extensionCategory(r))&&(search.isBlank()||(r.title+" "+r.description).contains(search,ignoreCase=true))}
     Dialog(onDismissRequest={if(!busy)onClose()},properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(color=ApexCanvas,modifier=Modifier.fillMaxSize()){
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=14.dp)){
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick=onClose,enabled=!busy){Icon(Icons.Default.ArrowBack,"Geri")}
-                    Text("Eklentiler",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                    IconButton(enabled=!busy,onClick={perform{}}){Icon(Icons.Default.Refresh,"Yenile")}
-                }
-                Text("Kur, aç veya kapat. Ayrı izinler olmadan hiçbir dış işlem yapılmaz.",style=MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=16.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=onClose,enabled=!busy){Icon(Icons.Default.ArrowBack,"Geri")};Text("Eklentiler",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));IconButton(enabled=!busy,onClick={perform{}}){Icon(Icons.Default.Refresh,"Yenile")}}
+                Text(if(connectedCount==null)"Bağlı: doğrulanamadı"else"$connectedCount bağlı hizmet",style=MaterialTheme.typography.bodyMedium,color=TextMuted)
+                OutlinedTextField(search,{search=it.take(100)},singleLine=true,placeholder={Text("Eklenti ara")},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.fillMaxWidth().padding(top=10.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){extensionCategories.forEach{label->FilterChip(selected=tab==label,onClick={tab=label},label={Text(label)})}}
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(vertical=8.dp))}
-                Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    FilterChip(selected=tab==0,onClick={tab=0},label={Text("Kurulu"+if(state!=null)" · "+installed.size else "")})
-                    FilterChip(selected=tab==1,onClick={tab=1},label={Text("Katalog")})
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(vertical=6.dp))}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedButton(onClick={permissionsOpen=true},enabled=!busy,modifier=Modifier.weight(1f)){Text("Yetkiler ve izinler")}
+                    OutlinedButton(onClick={providersOpen=true},enabled=!busy,modifier=Modifier.weight(1f)){Text("Yapay zekâ bağlantıları")}
                 }
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
+                LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     items(visible,key={it.id}){row->
-                        Surface(shape=RoundedCornerShape(18.dp),color=CardColor,modifier=Modifier.fillMaxWidth()){
-                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Icon(Icons.Default.Extension,null,tint=TextMuted,modifier=Modifier.size(24.dp));Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)){Text(row.title,fontWeight=FontWeight.SemiBold);Text(row.description,style=MaterialTheme.typography.bodySmall,color=TextMuted)}
-                                    if(row.installed&&row.implemented)Switch(checked=row.enabled,enabled=state!=null&&!busy,onCheckedChange={change(row,if(it)"enable"else"disable")})
-                                }
-                                Text(ownerExtensionStatus(row),color=if(row.connected)AccentBlue else TextMuted,style=MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    if(!row.installed) TextButton(enabled=state!=null&&!busy,onClick={change(row,"install")}){Text("Ekle")}
-                                    else{
-                                        TextButton(enabled=state!=null&&!busy,onClick={confirmation=row.id to "remove"}){Text("Kaldır")}
-                                        if(row.enabled&&row.available&&row.id=="github")TextButton(enabled=!busy,onClick=onOpenGithub){Text(if(row.connected||row.status=="partial")"Bağlantıyı yönet"else"Bağla")}
-                                        if(row.enabled&&row.available&&row.id in setOf("gmail","calendar"))TextButton(enabled=!busy,onClick={google(row.id)}){Text(if(row.connected)"İzinleri yönet"else"Bağla")}
-                                        if(row.enabled&&row.available&&row.id in ownerGoogleFileScopes){
-                                            TextButton(enabled=!busy,onClick={fileConsent=row.id}){Text(if(row.connected)"İzinleri yönet"else"Bağla")}
-                                            if(row.connected)TextButton(enabled=!busy,onClick={previewId=row.id;fileInput="";range="A1:F20";previewResult=null}){Text(if(row.id=="drive")"Dosya ara"else"Önizle")}
-                                        }
-                                        if(row.id in ownerGoogleFileScopes&&row.available)TextButton(enabled=!busy,onClick={confirmation=row.id to "disconnect"}){Text("Bağlantıyı kaldır")}
-                                        if(row.id=="github"&&row.available)TextButton(enabled=!busy,onClick={confirmation="github" to "disconnect"}){Text("Bağlantıyı kaldır")}
-                                    }
-                                }
+                        Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+                            OwnerServiceLogo(row.id,Modifier.size(42.dp));Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)){Text(row.title,fontWeight=FontWeight.SemiBold);Text(row.description,style=MaterialTheme.typography.bodySmall,color=TextMuted,maxLines=2);Text(if(stale)"Durum doğrulanmadı"else ownerExtensionStatus(row),style=MaterialTheme.typography.labelSmall,color=if(!stale&&(row.connected||row.status=="partial"))AccentBlue else TextMuted)}
+                            val actualConnected=!stale&&(row.connected||row.status=="partial")
+                            TextButton(enabled=!busy,onClick={connect(row)}){
+                                Text(if(stale||row.status=="connection_check_failed")"Yenile"else if(actualConnected)"Yönet"else if(!row.available)"Kurulum"else if(row.status=="authorization_pending")"Tamamla"else"Bağla")
                             }
                         }
+                        if(!stale&&row.connected&&row.id in ownerGoogleFileScopes){
+                            TextButton(enabled=!busy,onClick={previewId=row.id;fileInput="";range="A1:F20";previewResult=null}){Text(if(row.id=="drive")"Dosya ara"else"Önizle")}
+                        }
+                        if(!stale&&row.installed){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                                if(row.enabled)TextButton(enabled=!busy,onClick={change(row,"disable")}){Text("Kapat")}else TextButton(enabled=!busy,onClick={change(row,"enable")}){Text("Aç")}
+                                TextButton(enabled=!busy,onClick={confirmation=row.id to "remove"}){Text("Kaldır")}
+                            }
+                        }
+                        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     }
-                    if(visible.isEmpty())item{Text("Bu bölümde eklenti yok.",color=TextMuted)}
-                    if(rows.any{it.id in setOf("gmail","calendar")&&it.available})item{
-                        TextButton(enabled=!busy,onClick={confirmation="google" to "disconnect"}){Text("Google bağlantısını kaldır (Gmail ve Takvim)")}
-                    }
-                    item{Text("Bir eklentiyi kapatınca yeni çağrılar durur. Başlamış bir istek tamamlanabilir. Kaldırma kişisel verileri veya uzak görevleri silmez; ortak Google izni ayrı yönetilir.",style=MaterialTheme.typography.bodySmall,color=TextMuted)}
+                    if(visible.isEmpty())item{Text("Bu bölümde uygun eklenti yok.",color=TextMuted)}
+                    item{Text("İzinler seçtiğin gerçek sağlayıcı ve kapsama özeldir. Yerel bağlantıyı kaldırmak hesabı veya dosyaları silmez.",style=MaterialTheme.typography.bodySmall,color=TextMuted)}
                 }
             }
         }
     }
+    setupId?.let{id->AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;extensionSetupLink(id)?.let{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(it)))}}){Text("Resmî kurulum")}},dismissButton={TextButton(onClick={setupId=null}){Text("Kapat")}})}
     confirmation?.let{(id,action)->AlertDialog(onDismissRequest={confirmation=null},title={Text(if(action=="remove")"Eklenti kaldırılsın mı?"else"Yerel bağlantı kaldırılsın mı?")},text={
         Text(when{action=="remove"->"Eklenti kapanır ve kurulu listeden çıkar. Hesap verileri veya görevler silinmez. İzinler ayrı yönetilir."
             id=="github"->"Bu Test cihazına ait GitHub katalog ve yazıcı bağlantıları yerel olarak kaldırılır. GitHub hesabı veya depolar silinmez."
             id in ownerGoogleFileScopes->"Yalnız bu eklentinin yerel izin kaydı kaldırılır; Google dosyaları silinmez."
-            else->"Gmail ve Takvim'in bu Test hesabındaki ortak Google bağlantısı kaldırılır; Google hesabı ve verileri silinmez."})
+            else->"Yalnız seçilen hizmetin yerel izni kaldırılır; diğer Google kapsamları ve hesap verileri silinmez. Google hesabından uzakta iptal etmek için Google Hesabı bağlantı ayarlarını yönet."})
     },confirmButton={TextButton(onClick={confirmation=null;if(action=="remove")state?.items?.find{it.id==id}?.let{change(it,"remove")}else perform{
         if(id=="github"){api.call("POST","/owner-test/extensions/github/disconnect",session,JSONObject().put("approved",true))}
         else if(id in ownerGoogleFileScopes)api.call("POST","/owner-test/extensions/"+id+"/disconnect",session,JSONObject().put("approved",true))
-        else api.call("POST","/owner-test/personal/oauth/disconnect",session,JSONObject().put("approved",true))
+        else api.call("POST","/owner-test/personal/oauth/disconnect",session,JSONObject().put("approved",true).put("id",id))
     }}){Text("Kaldır")}},dismissButton={TextButton(onClick={confirmation=null}){Text("Vazgeç")}})}
-    fileConsent?.let{id->AlertDialog(onDismissRequest={fileConsent=null},title={Text("Google salt okunur izin")},text={Text(
-        "Yalnız "+rows.first{it.id==id}.title+" kapsamı istenir. "+(if(id=="drive")"Dosya adları, türleri ve tarihleri okunur; dosyalar indirilmez."else"Google ilgili belge türünü salt okumaya izin verir; APEX yalnız senin seçtiğin dosya kimliğini önizler. İçerik modele gönderilmez, değiştirilmez.")
-    )},confirmButton={TextButton(onClick={fileConsent=null;perform{
-        val r=api.call("POST","/owner-test/extensions/"+id+"/oauth/begin",session,JSONObject().put("approved",true));context.startActivity(Intent(Intent.ACTION_VIEW,ownerFileExtensionUri(r.getString("url"),id)))
-    }}){Text("Google izin ekranını aç")}},dismissButton={TextButton(onClick={fileConsent=null}){Text("Vazgeç")}})}
     previewId?.let{id->AlertDialog(onDismissRequest={if(!busy){previewId=null;previewResult=null}},title={Text(if(id=="drive")"Drive dosya ara"else"Salt okunur önizleme")},text={Column(Modifier.heightIn(max=440.dp)){
         Text(if(id=="drive")"Dosya adını yaz. Yalnız dosya bilgileri gösterilir."else"Google dosya bağlantısını veya kimliğini gir. Yalnız seçtiğin dosya önizlenir.")
         OutlinedTextField(fileInput,{fileInput=it.take(250)},singleLine=true,enabled=!busy,label={Text(if(id=="drive")"Dosya adı"else"Dosya bağlantısı veya kimliği")})
@@ -184,13 +230,6 @@ internal fun ownerFilePreviewId(raw:String,kind:String):String?{
         val body=JSONObject().put("approved",true);if(id=="drive")body.put("query",fileInput)else body.put("fileId",checkNotNull(ownerFilePreviewId(fileInput,id)));if(id=="sheets")body.put("range",range)
         previewResult=api.call("POST","/owner-test/extensions/"+id+"/preview",session,body)
     }}){Text(if(id=="drive")"Ara"else"Önizle")}},dismissButton={TextButton(enabled=!busy,onClick={previewId=null;previewResult=null}){Text("Kapat")}})}
-    if(googleConsent)AlertDialog(onDismissRequest={googleConsent=false},title={Text("Google izinleri · yalnız okuma")},text={Column{
-        Text("Bağlamak istediğin kapsamları seç. Yalnız seçilen kapsamlar istenir; yeniden bağlantı önceki ortak izni değiştirebilir.")
-        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(gmail,{gmail=it},enabled=rows.any{it.id=="gmail"&&it.enabled&&it.available});Text("Gmail konu ve tarih")}
-        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(calendar,{calendar=it},enabled=rows.any{it.id=="calendar"&&it.enabled&&it.available});Text("Takvim etkinlikleri")}
-        Text("Mesaj gönderilmez, e-posta gövdesi okunmaz, takvim değiştirilmez.")
-    }},confirmButton={TextButton(enabled=gmail||calendar,onClick={googleConsent=false;perform{
-        val r=api.call("POST","/owner-test/personal/oauth/begin",session,JSONObject().put("gmail",gmail).put("calendar",calendar).put("approved",true))
-        context.startActivity(Intent(Intent.ACTION_VIEW,ownerGoogleExtensionUri(r.getString("url"),gmail,calendar)))
-    }}){Text("Google izin ekranını aç")}},dismissButton={TextButton(onClick={googleConsent=false}){Text("Vazgeç")}})
+    if(permissionsOpen)OwnerPermissionsDialog(api,session,{permissionsOpen=false})
+    if(providersOpen)OwnerProviderOnboardingDialog(api,session,{providersOpen=false})
 }

@@ -3,7 +3,7 @@ import {randomBytes,createHash,createCipheriv,createDecipheriv,hkdfSync,createHm
 import {turkishDialogue} from './chat-dialogue.mjs';
 const uid=()=>randomBytes(24).toString('base64url'), sha=v=>createHash('sha256').update(v).digest('hex');
 const MAX_TASKS=12, MAX_STEPS=8, MAX_ATTEMPTS=6, LEASE_MS=180000, MAX_PROMPT=4000, MAX_RESULT=1800;
-const PROVIDERS=['kimi','openai','amazon_ergo','deepseek_v41','muse_ember','codex'];
+const PROVIDERS=['kimi','openai','amazon_ergo','deepseek_v41','muse_ember','openrouter_free','codex'];
 const LANES={manager:['kimi','openai'],writer:['amazon_ergo','deepseek_v41','openai','kimi'],test:['deepseek_v41','muse_ember','openai'],test_writer:['deepseek_v41','amazon_ergo','openai'],research:['muse_ember','deepseek_v41','openai'],review:['muse_ember','openai','deepseek_v41'],security:['openai','muse_ember','deepseek_v41'],analysis:['openai','muse_ember','deepseek_v41'],final:['kimi','openai']};
 const isWriter=r=>r==='writer'||r==='test_writer';
 const MODES=['single','pipeline','parallel','write_review','competition'];
@@ -238,6 +238,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        if(t.antigravityOnly){x.status='failed';t.status='failed';t.error='Antigravity işi doğrulanamadı; başka model kullanılmadı: '+code;return null;}
        if(j.provider==='codex'){if(['codex_session_pending','codex_creation_uncertain','codex_api_unavailable'].includes(code)){x.waitSince??=now();if(now()-x.waitSince<900000){x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+15000;return null;}}x.status='failed';t.status='failed';t.error='Codex görevi doğrulanamadı; ikinci uzak oturum oluşturulmadı: '+code;return null;}
        if(['negan_shared_budget_unavailable','negan_monthly_budget_reached','negan_paid_repeat_denied'].includes(code)){x.status='failed';t.status='failed';t.error='Ortak model bütçesi veya güvenli görev yetkisi doğrulanamadı.';return null;}
+       if(code==='owner_capability_required'){x.status='failed';t.status='failed';t.error='Bu depo için aday kod değişikliği izni yok ya da kaldırıldı. Eklentiler > Yetkiler ve izinler bölümünden yetki kapsamını seç. Başka sağlayıcıya geçilmedi.';return null;}
        if(['owner_multi_github_unconfigured','owner_multi_github_identity_unverified'].includes(code)){x.status='failed';t.status='failed';t.error='GitHub sahibi doğrulanmadı. FatihKoc81 hesabını güvenli şekilde bağladıktan sonra yeniden dene; hiçbir kod değişikliği yapılmadı.';return null;}
        if(code==='review_rejected'){const writer=t.steps.find(y=>x.dependsOn.includes(y.id)&&isWriter(y.role));if(writer&&writer.attempts<MAX_ATTEMPTS){writer.status='queued';writer.needRevision=true;writer.prompt=(writer.prompt+'\\nBağımsız denetim reddetti; mevcut dalı ve testleri yeniden incele.').slice(0,1600);x.status='queued';return null;}}
        if(code==='verification_pending'){x.waitSince??=now();if(now()-x.waitSince>900000){t.status='failed';t.error='Gerçek CI sonucu 15 dakika içinde alınamadı.';x.status='failed';return null;}x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+30000;return null;}
@@ -301,21 +302,21 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      const accepted=await findAccepted(s,io);if(accepted)return accepted;
      if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};
      if(target?.kind==='unavailable')return {kind:'clarify',text:'GitHub sahibi veya depo envanteri doğrulanamadı. Hiçbir kod değişikliği yapılmadı.'};
-     if(target&&target.kind!=='matched'&&target.kind!=='none')return {kind:'clarify',text:target.kind==='ambiguous'?'Birden fazla depo eşleşti. GitHub çalışma alanından birini seç.':target.kind==='readonly'?'Eşleşen depo yazmaya açık değil. Hiçbir kod değişikliği yapılmadı.':'Depo veya kaynak dalı doğrulanamadı. GitHub çalışma alanından seç.'};
+     if(target&&target.kind!=='matched'&&target.kind!=='none')return {kind:'clarify',text:target.kind==='permission_required'?'Bu depo için aday kod değişikliği izni yok. Eklentiler > Yetkiler ve izinler bölümünden kapsamı seç. Hiçbir model çağrısı veya kod değişikliği yapılmadı.':target.kind==='ambiguous'?'Birden fazla depo eşleşti. GitHub çalışma alanından birini seç.':target.kind==='readonly'?'Eşleşen depo yazmaya açık değil. Hiçbir kod değişikliği yapılmadı.':'Depo veya kaynak dalı doğrulanamadı. GitHub çalışma alanından seç.'};
      const repo=target?target.repo:adapter.repo(prompt);if(needsRepo&&!repo&&!unsafe.test(normalize(prompt)))return {kind:'clarify',text:'Hangi GitHub deposunda çalışmamı istiyorsun?'};const t={id:'multi_'+uid(),prompt,repo:repoRe.test(repo??'')?repo:undefined,sourceRef:target?.sourceRef,override,manager:managerName??undefined,priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};
      if(unsafe.test(normalize(prompt)))waitApproval(t,'external_share','Silme, ücretli işlem veya dışarıya yayın/mesaj için açık onay gerekli. Bu işlem otomatik yürütülmez. İstek: '+prompt.slice(0,300));
      attach(t);s.tasks.push(t);s.requests[rid]=t.id;return {kind:'command',id:t.id,status:t.status,text:t.status==='waiting_approval'?'Görev kaydedildi, onay bekliyor.':'Görev kaydedildi, sırada.',...(sessionHash?{receipt}:{})};
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const explicit=registered().includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?'muse_ember':'openai';
+ const explicit=registered().includes(b.provider),automatic=b.freeOnly!==true&&!explicit,preferred=explicit?b.provider:b.freeOnly===true?(adapter.configured('openrouter_free')?'openrouter_free':'muse_ember'):'openai';
  // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
  const local=!explicit?turkishDialogue(text,history):null;
  if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};
  if(b.provider==='codex')return {status:200,body:{kind:'clarify',text:'Codex uzmanı yalnızca onaylı görevlerde çalışır.'}};const ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null;
  // Automatic fallback is strictly free and known-price. Explicitly selected providers never change.
- const freeFallback=()=>automatic&&preferred!=='muse_ember'&&quote('muse_ember')===0?'muse_ember':null;
+ const freeFallback=()=>automatic?['openrouter_free','muse_ember'].find(p=>p!==preferred&&quote(p)===0)??null:null;
  let provider=preferred,cost=quote(provider),fallback=false;
  if(b.freeOnly===true&&cost!==0)return {status:409,body:{error:'free_provider_unavailable'}};
  const switchFree=()=>{const p=freeFallback();if(!p)return false;provider=p;cost=0;fallback=true;return true;};

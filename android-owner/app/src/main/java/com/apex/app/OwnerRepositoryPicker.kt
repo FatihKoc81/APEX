@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,10 +38,12 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
     val rows=j.getJSONArray("branches");require(rows.length()<=1000)
     return (0 until rows.length()).map{rows.optString(it)}.filter(::ownerRepoBranch).distinct()
 }
-@Composable internal fun OwnerRepositoryPicker(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onChoose:(OwnerRepositoryTarget?)->Unit){
+@Composable internal fun OwnerRepositoryPicker(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,autoStartCatalog:Boolean=false,onChoose:(OwnerRepositoryTarget?)->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var connectionStatus by remember(session.identityKey){mutableStateOf<JSONObject?>(null)}
+    var autoStarted by remember(session.identityKey){mutableStateOf(false)}
+    var connectionError by remember{mutableStateOf<String?>(null)}
     var deviceKind by remember(session.identityKey){mutableStateOf<String?>(null)}
     var deviceCode by remember(session.identityKey){mutableStateOf<String?>(null)}
     var deviceFlowId by remember(session.identityKey){mutableStateOf<String?>(null)}
@@ -58,21 +61,60 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
     var refresh by remember{mutableIntStateOf(0)}
     fun normalize(s:String)=s.lowercase(java.util.Locale("tr")).replace('ı','i')
     suspend fun loadConnectionStatus(){
-        connectionStatus=try{api.call("GET","/owner-test/github/device/status",session)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        connectionError=null;connectionStatus=try{api.call("GET","/owner-test/github/device/status",session)}catch(e:CancellationException){throw e}catch(e:Exception){connectionError=ownerConnectorFailureText(e);null}
     }
     fun deviceAction(block:suspend ()->Unit){
         if(deviceBusy)return
         deviceBusy=true;deviceNotice=null
-        scope.launch{try{block()}catch(e:CancellationException){throw e}catch(_:Exception){deviceNotice="GitHub yetkisi doğrulanamadı. Durumu yenile veya güvenli bağlantıyı yeniden başlat."}finally{deviceBusy=false}}
+        scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){deviceNotice=ownerConnectorFailureText(e)}finally{deviceBusy=false}}
+    }
+    fun openOfficialCode(code:String){
+        val cm=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("GitHub cihaz kodu",code))
+        context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/login/device")))
+    }
+    suspend fun begin(kind:String){
+        val r=api.call("POST","/owner-test/github/device/"+kind+"/begin",session,JSONObject().put("approved",true))
+        require(r.optString("verificationUri")=="https://github.com/login/device")
+        val code=r.getString("userCode");val flow=r.getString("flowId");require(code.matches(Regex("[A-Z0-9]{4}-[A-Z0-9]{4}"))&&flow.matches(Regex("[A-Za-z0-9_-]{32}")))
+        deviceKind=kind;deviceFlowId=flow;deviceCode=code;deviceNextPoll=r.optLong("nextPollAt",0)
+        deviceNotice="GitHub kodu kopyalandı. Açılan resmî ekranda yapıştırıp izin ver."
+        openOfficialCode(code)
+    }
+    suspend fun pollCurrent(){
+        val kind=deviceKind?:return;val flow=deviceFlowId?:return
+        if(System.currentTimeMillis()<deviceNextPoll)return
+        val r=api.call("POST","/owner-test/github/device/"+kind+"/poll",session,JSONObject().put("flowId",flow))
+        if(r.optString("status")=="connected"){deviceCode=null;deviceKind=null;deviceFlowId=null;deviceNotice="GitHub yetkisi doğrulandı.";refresh++}
+        else{deviceNextPoll=r.optLong("nextPollAt",System.currentTimeMillis()+5000);deviceNotice="GitHub izin onayı bekleniyor."}
+    }
+    LaunchedEffect(deviceFlowId,deviceKind){
+        val flow=deviceFlowId?:return@LaunchedEffect
+        while(deviceFlowId==flow){
+            delay((deviceNextPoll-System.currentTimeMillis()).coerceIn(1000,30000))
+            if(deviceBusy)continue
+            deviceBusy=true
+            try{pollCurrent()}catch(e:CancellationException){throw e}catch(e:Exception){deviceNotice=ownerConnectorFailureText(e);if(e is OwnerHttpError&&e.code in setOf("github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize")){deviceCode=null;deviceKind=null;deviceFlowId=null};break}finally{deviceBusy=false}
+        }
     }
     LaunchedEffect(refresh){
         error=null;catalog=null
         loadConnectionStatus()
-        try{val result=api.call("GET","/owner-test/repositories",session);catalog=parseOwnerRepoCatalog(result);catalogComplete=result.optBoolean("catalogComplete").takeIf{result.has("catalogComplete")}}catch(e:CancellationException){throw e}catch(_:Exception){error="GitHub depo envanteri alınamadı. Yetkili Test bağlantısı veya sunucu sürümü gerekiyor."}
+        val g=connectionStatus
+        if(g==null){error=connectionError;return@LaunchedEffect}
+        val c=g.optJSONObject("catalog");val w=g.optJSONObject("writer")
+        if(autoStartCatalog&&!autoStarted&&c?.optBoolean("available")==true&&c.optBoolean("connected")!=true){
+            autoStarted=true;deviceAction{begin("catalog")}
+        }
+        if(c?.optBoolean("connected")!=true&&w?.optBoolean("connected")!=true){
+            error=if(c?.optBoolean("available")==true||w?.optBoolean("available")==true)"Önce GitHub izin ekranında hesabını bağla. İzin doğrulanınca depolar otomatik yüklenir."else"APEX'e ait GitHub App sunucu kurulumu eksik. Resmî Test bağlantısı gerekli."
+            return@LaunchedEffect
+        }
+        try{val result=api.call("GET","/owner-test/repositories",session);catalog=parseOwnerRepoCatalog(result);catalogComplete=result.optBoolean("catalogComplete").takeIf{result.has("catalogComplete")}}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e)}
     }
     LaunchedEffect(selected){
         branches=null;query=""
-        selected?.let{repo->if(repo.branchAccess==false){branches=emptyList();error="Bu depo yalnız metadata erişimine açık; dal ve kaynak içeriği paylaşılmaz.";return@let};try{branches=api.ownerRepoBranches(session,repo)}catch(e:CancellationException){throw e}catch(_:Exception){error="Dallar doğrulanamadı. Yalnız depo seçebilir veya yeniden deneyebilirsin."}}
+        selected?.let{repo->if(repo.branchAccess==false){branches=emptyList();error="Bu depo yalnız metadata erişimine açık; dal ve kaynak içeriği paylaşılmaz.";return@let};try{branches=api.ownerRepoBranches(session,repo)}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e)}}
     }
     AlertDialog(onDismissRequest=onClose,title={Text(if(selected==null)"GitHub çalışma alanı"else selected!!.fullName.substringAfter('/'))},text={
         Column(Modifier.fillMaxWidth().heightIn(max=460.dp)){
@@ -85,7 +127,7 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
                             val label=if(kind=="catalog")"Depo metadata bağlantısı" else "Seçili kaynak depoları bağlantısı"
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                 Text(label+if(connected)" · bağlı"else" · kapalı",modifier=Modifier.weight(1f))
-                                TextButton(enabled=!deviceBusy,onClick={if(connected)disconnectConnection=kind else approvedConnection=kind}){Text(if(connected)"Ayır"else"Bağla")}
+                                if(row.optBoolean("legacyAuthorized"))Text("Test sunucu izni",style=MaterialTheme.typography.bodySmall)else TextButton(enabled=!deviceBusy,onClick={if(connected)disconnectConnection=kind else if(kind=="catalog"||row.optBoolean("authorizationPending"))deviceAction{begin(kind)}else approvedConnection=kind}){Text(if(connected)"Ayır"else if(row.optBoolean("authorizationPending"))"İzni tamamla"else"Bağla")}
                             }
                         }
                     }
@@ -93,14 +135,8 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
                 deviceCode?.let{code->
                     Text("GitHub doğrulama kodu: "+code)
                     Text("Kod yalnız GitHub'ın resmi cihaz giriş ekranına yazılır. APEX anahtar veya şifre istemez.")
-                    TextButton(enabled=!deviceBusy,onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/login/device")))}){Text("GitHub izin ekranını aç")}
-                    TextButton(enabled=!deviceBusy,onClick={deviceAction{
-                        if(System.currentTimeMillis()<deviceNextPoll){deviceNotice="Birkaç saniye sonra yeniden kontrol et.";return@deviceAction}
-                        val kind=deviceKind?:return@deviceAction;val flow=deviceFlowId?:return@deviceAction
-                        val r=api.call("POST","/owner-test/github/device/"+kind+"/poll",session,JSONObject().put("flowId",flow))
-                        if(r.optString("status")=="connected"){deviceCode=null;deviceKind=null;deviceFlowId=null;deviceNotice="GitHub yetkisi doğrulandı.";refresh++}
-                        else{deviceNextPoll=r.optLong("nextPollAt",0);deviceNotice="GitHub izin onayı bekleniyor."}
-                    }}){Text("İzni kontrol et")}
+                    TextButton(enabled=!deviceBusy,onClick={openOfficialCode(code)}){Text("GitHub izin ekranını aç")}
+                    TextButton(enabled=!deviceBusy,onClick={deviceAction{if(System.currentTimeMillis()<deviceNextPoll){deviceNotice="Birkaç saniye sonra otomatik kontrol edilecek."}else pollCurrent()}}){Text("İzni kontrol et")}
                 }
                 deviceNotice?.let{Text(it,style=MaterialTheme.typography.bodySmall)}
             }
@@ -131,11 +167,8 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
             text={Text(if(kind=="catalog")"Yalnız hesabındaki depo metadata bilgileri okunacak. Kod ve özel imza depolarının içeriği okunmayacak."
             else "Yalnız önceden seçilmiş normal kaynak depolarında, açık emrinle ayrı aday dalına kod ekleme ve taslak PR/test doğrulama yapılabilir. İmza depoları, ana dal, Play ve güvenlik ayarları değiştirilemez. GitHub işlemleri hesabın adına kaydedilebilir.")},
             confirmButton={TextButton(onClick={approvedConnection=null;deviceAction{
-                val r=api.call("POST","/owner-test/github/device/"+kind+"/begin",session,JSONObject().put("approved",true))
-                require(r.optString("verificationUri")=="https://github.com/login/device")
-                val code=r.getString("userCode");val flow=r.getString("flowId");require(code.matches(Regex("[A-Z0-9]{4}-[A-Z0-9]{4}"))&&flow.matches(Regex("[A-Za-z0-9_-]{32}")))
-                deviceKind=kind;deviceFlowId=flow;deviceCode=code;deviceNextPoll=r.optLong("nextPollAt",0)
-            }}){Text("İzin ekranını hazırla")}},dismissButton={TextButton(onClick={approvedConnection=null}){Text("Vazgeç")}})
+                begin(kind)
+            }}){Text("Resmî izin ekranını aç")}},dismissButton={TextButton(onClick={approvedConnection=null}){Text("Vazgeç")}})
     }
     disconnectConnection?.let{kind->
         AlertDialog(onDismissRequest={disconnectConnection=null},title={Text("GitHub bağlantısını ayır")},

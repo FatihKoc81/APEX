@@ -579,6 +579,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     var customize by remember { mutableStateOf(false) }
     var additions by remember { mutableStateOf(false) }
     var attachmentTools by remember{mutableStateOf(false)}
+    var playExtensions by remember{mutableStateOf(false)}
     var draftAttachmentCount by remember(sessionKey){mutableIntStateOf(0)}
     fun clearAttachments(){draftAttachmentCount=0}
     val photos=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)){uris->
@@ -906,6 +907,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                                 Column{
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
+                                    if(owner==null){Apex642DrawerRow(Icons.Outlined.Extension,"Eklentiler"){closeDrawer();playExtensions=true};Apex642MenuDivider()}
                                     if(session!=null&&!session.review)PlayGeceRow(session)
                                     Apex642DrawerRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
                                     if(owner==null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;customize=true};Apex642MenuDivider()}
@@ -1030,6 +1032,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
 
         }
     }
+    if(playExtensions&&owner==null)PlayExtensionsScreen(chat.title.ifBlank{"APEX"},chat.turns.lastOrNull{it.role!="user"&&it.text.isNotBlank()}?.text,{playExtensions=false;importText.launch("text/plain")}){playExtensions=false}
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
     pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { publicDrafts=publicDrafts-selected.id;chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = publicDrafts[chatId].orEmpty() }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }

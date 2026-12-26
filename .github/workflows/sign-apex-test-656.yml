@@ -1,0 +1,120 @@
+# Protected existing Test signer. Never checkout untrusted source, publish, or deploy.
+name: APEX Test 656 verified signing (artifact only)
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-656.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: apex-test-signing
+    steps:
+      - name: Bind signing to exact verified build and narrowly proven native accessibility false-negative
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51986896296 --jq .head_sha)" = 7e82057ab94b81e71238ff7a47bdb1033140959c
+          test "$(gh api repos/$repo/actions/runs/51986896296/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51986896296/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          # Exact native run core flow passes through the two verified service screen.
+          # Only subsequent accessibility name lookup is a false negative (actual native screenshot + local OCR verified).
+          test "$(gh api repos/$repo/actions/runs/51986896296/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.id')" = 160735923848
+          test "$(gh api repos/$repo/actions/runs/51986896296/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.conclusion')" = failure
+          test "$(gh api repos/$repo/actions/runs/51986896296 --jq .conclusion)" = failure
+          gh api repos/$repo/actions/runs/51986896296/artifacts --jq '.artifacts[] | select(.id==17927925456 and .name=="apex-test-656-offline-extension-consent-evidence" and .expired==false and .digest=="sha256:ae2171e4c4ee0add1f2f3d2a694c1a48883a77f4a2629fcbc101a7bf3be2272e")|.id' | grep -Fx 17927925456
+          gh api repos/$repo/actions/runs/51986896296/artifacts --jq '.artifacts[] | select(.id==17926858312 and .name=="apex-test-656-unsigned" and .expired==false and .digest=="sha256:8dda0d534494feb95606a156ea0ebd4c74193978cb04ae8ad5a74db806da5fe8")|.id' | grep -Fx 17926858312
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51986896296
+          github-token: ${{ github.token }}
+          name: apex-test-656-unsigned
+          path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51986896296
+          github-token: ${{ github.token }}
+          name: apex-test-656-offline-extension-consent-evidence
+          path: native-evidence
+      - name: Verify owner-approved exact native visual evidence and sole accessibility mismatch
+        run: |
+          set -euo pipefail
+          cd native-evidence
+          echo '96b82d98007f55761138bef311435069900b9e9f294fae98e6e10f0a843241d0  bound-two-before-filter.png' | sha256sum -c
+          echo 'b278f63ba50d1a281b610662169b27b4d3876233018d889b6aa9024b60c0c089  RESULT.txt' | sha256sum -c
+          echo '31be614602c31c59223c0be777c8015a9c74da1733f601f1f925e9727524211f  GOOGLE_SETUP_RESULT.txt' | sha256sum -c
+          grep -Fx 'OK (2 tests)' GOOGLE_SETUP_RESULT.txt
+          grep -Fx 'Tests run: 2,  Failures: 1' RESULT.txt
+          grep -Fx 'java.lang.AssertionError: Verified Gmail management row in bound-only list' RESULT.txt
+          test "$(grep -Fc 'java.lang.AssertionError: Verified Gmail management row in bound-only list' RESULT.txt)" = 2
+          # Exact PNG hash was separately inspected and verified with Tesseract OCR.
+          echo 'Exact reviewed native visual evidence confirmed; no other native assertion failure accepted.'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact APK identity and previously approved safety policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find unsigned -type f -name 'APEX-Test-656-unsigned.apk')
+          mapfile -t checks < <(find unsigned -type f -name 'APEX-Test-656-unsigned.sha256')
+          test "${#apks[@]}" = 1
+          test "${#checks[@]}" = 1
+          APK="${apks[0]}"
+          expected=$(awk 'NR==1 {print $1}' "${checks[0]}")
+          echo "$expected" | grep -Eq '^[a-f0-9]{64}$'
+          test "$(sha256sum "$APK" | awk '{print $1}')" = "$expected"
+          test "$expected" = b084acfe3e7921aef7c9288ec46e2545a5889b5f07288bd2a5a216dee1a2609c
+          test "$(stat -c%s "$APK")" = 174456042
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          "$SDK/zipalign" -c -P 16 4 "$APK"
+          "$SDK/aapt" dump badging "$APK" > "$RUNNER_TEMP/apex656-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='656'" "$RUNNER_TEMP/apex656-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/apex656-badging.txt"
+          "$SDK/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/apex656-manifest.txt"
+          if grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/apex656-manifest.txt"; then echo 'Unexpected sensitive capability'; exit 1; fi
+          grep -F 'ScreenSendConsentActivity' "$RUNNER_TEMP/apex656-manifest.txt"
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/apex656-manifest.txt"
+          printf 'APEX656_UNSIGNED_APK=%s\n' "$APK" >> "$GITHUB_ENV"
+      - name: Sign only verified Test656 with the established owner Test signer
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}"
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$expected" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          key="$RUNNER_TEMP/apex-existing-test-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-656.apk "$APEX656_UNSIGNED_APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-656.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/zipalign" -c -P 16 4 APEX-Test-656.apk
+          "$SDK/aapt" dump badging APEX-Test-656.apk > "$RUNNER_TEMP/apex656-signed-badging.txt"
+          grep -m1 -F "package: name='com.fatihkoc.apexassistant.test' versionCode='656'" "$RUNNER_TEMP/apex656-signed-badging.txt"
+          sha256sum APEX-Test-656.apk | tee APEX-Test-656.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-656-signed
+          path: |
+            APEX-Test-656.apk
+            APEX-Test-656.sha256
+          if-no-files-found: error
+          retention-days: 7

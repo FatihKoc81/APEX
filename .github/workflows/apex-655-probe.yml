@@ -1,0 +1,24 @@
+name: APEX 655 GitHub device probe
+on:
+  push:
+    branches: [claude/apex-son-hal]
+    paths: ['.github/workflows/apex-655-probe.yml']
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: GitHub device endpoint, with and without User-Agent
+        run: |
+          mkdir p && cd p && npm init -y >/dev/null && npm i --silent miniflare@4 >/dev/null 2>&1
+          cat > t.mjs <<'J'
+          import {Miniflare} from 'miniflare';
+          const mf=new Miniflare({modules:true,compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],script:`export default {async fetch(r){const u=new URL(r.url),out={};
+           for(const [n,h] of [['noUA',{}],['UA',{'User-Agent':'apex-isolated-device'}]])for(const id of ['Iv23liZZZZZZZZZZZZZZ','178c6fc778ccc68e1d6a']){
+            try{const x=await fetch('https://github.com/login/device/code',{method:'POST',redirect:'manual',headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded',...h},body:new URLSearchParams({client_id:id,scope:'offline_access'})});const t=await x.text();let j;try{j=JSON.parse(t)}catch{}out[n+':'+id.slice(0,6)]={status:x.status,type:x.headers.get('content-type'),error:j?.error,keys:j?Object.keys(j):t.slice(0,80)};}catch(e){out[n+':'+id.slice(0,6)]=String(e).slice(0,120)}}
+           const k=crypto.subtle;try{const seed=new Uint8Array(32).fill(7),p=new Uint8Array([48,46,2,1,0,48,5,6,3,43,101,112,4,34,4,32,...seed]);const key=await k.importKey('pkcs8',p,{name:'Ed25519'},true,['sign']);const jwk=await k.exportKey('jwk',key);const sig=await k.sign({name:'Ed25519'},key,new TextEncoder().encode('x'));out.ed={x:jwk.x,len:sig.byteLength}}catch(e){out.ed=String(e)}
+           return Response.json(out)}}`});
+          const r=await mf.dispatchFetch('http://x/');console.log(JSON.stringify(await r.json(),null,1));await mf.dispose();
+          J
+          node t.mjs

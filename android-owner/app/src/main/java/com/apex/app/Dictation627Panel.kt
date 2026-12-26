@@ -32,7 +32,7 @@ import kotlin.math.abs
 @Composable internal fun Dictation627Panel(
     detail:String, preview:String, level:Float, listening:Boolean, processing:Boolean,
     canRetry:Boolean, protectedVoice:Boolean, onCancel:()->Unit, onFinish:()->Unit,
-    onRetry:()->Unit
+    onRetry:()->Unit,retryLabel:String="Tekrar konuş"
 ){
     val ink=Color(0xfff4f4f5);val muted=Color(0xffa9abb0);val surface=Color(0xff1a1b1e)
     val amplitude=if(level.isFinite())level.coerceIn(0f,1f)else 0f
@@ -68,7 +68,7 @@ import kotlin.math.abs
                     if(listening)Text("Yaklaşık bir saniye sustuğunda otomatik gönderilir.",color=muted,style=MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         OutlinedButton(onClick=onCancel,modifier=Modifier.weight(1f)){Text("Vazgeç",color=ink)}
-                        if(canRetry)Button(onClick=onRetry,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=ink,contentColor=Color.Black)){Text("Tekrar konuş")}
+                        if(canRetry)Button(onClick=onRetry,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=ink,contentColor=Color.Black)){Text(retryLabel)}
                         else Button(onClick=onFinish,enabled=listening&&!processing,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=ink,contentColor=Color.Black)){
                             Icon(Icons.Default.Check,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text(if(processing)"İşleniyor"else "Bitir ve gönder")
                         }

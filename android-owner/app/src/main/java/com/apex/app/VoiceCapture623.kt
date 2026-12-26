@@ -50,7 +50,8 @@ internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_
     fun clear(){buf.fill(0);pos=0;lastActive=0;activeFrames=0;silentMs=0;started=false;overlong=false;waiting=true;floor=8.0}
 }
 /** [brief] also hands over a single short word such as "çek"; the caller decides what it may be used for. */
-internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
+internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES,private val maxDurationMs:Long=22000,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
+    init { require(maxSamples in SPEAKER_623_MAX_SAMPLES..960000 && maxDurationMs in 22000..68000) }
     private val stopped=AtomicBoolean(false)
     private val finishRequested=AtomicBoolean(false)
     fun finish(){finishRequested.set(true)}
@@ -60,7 +61,7 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
         val minimum=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);check(minimum>0)
         val r=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(minimum*2,6400))
-        record=r;val effects=mutableListOf<AudioEffect>();val collector=UtteranceCollector623(brief=brief);val samples=ShortArray(320);val gain=Realtime621Gain()
+        record=r;val effects=mutableListOf<AudioEffect>();val collector=UtteranceCollector623(maxSamples=maxSamples,brief=brief);val samples=ShortArray(320);val gain=Realtime621Gain()
         var hardwareGain=false
         fun fx(make:()->AudioEffect?):Boolean=runCatching{val e=make()?:return@runCatching false;effects+=e;e.setEnabled(true)==AudioEffect.SUCCESS&&e.enabled}.getOrDefault(false)
         try {
@@ -69,7 +70,7 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
             hardwareGain=fx{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(r.audioSessionId)else null}
             r.startRecording();check(r.recordingState==AudioRecord.RECORDSTATE_RECORDING)
             val began=android.os.SystemClock.elapsedRealtime();var lastLevel=began
-            while(!stopped.get()&&android.os.SystemClock.elapsedRealtime()-began<22000){
+            while(!stopped.get()&&android.os.SystemClock.elapsedRealtime()-began<maxDurationMs){
                 val n=r.read(samples,0,samples.size,AudioRecord.READ_BLOCKING);if(n<=0){if(stopped.get())return null;error("mic")}
                 if(!hardwareGain)gain.process(samples,n)
                 val now=android.os.SystemClock.elapsedRealtime()

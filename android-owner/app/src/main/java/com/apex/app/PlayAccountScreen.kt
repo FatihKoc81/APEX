@@ -571,6 +571,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var realtimeOpen by remember(sessionKey){mutableStateOf(false)}
     var autoDictation by remember(sessionKey){mutableStateOf(false)}
     var ownerVoiceEnrollment by remember(sessionKey){mutableStateOf(false)}
+    var ownerVoiceStudio by remember(sessionKey){mutableStateOf(false)}
     var ownerVoiceFilterVersion by remember(sessionKey){mutableIntStateOf(0)}
     val ownerVoiceProtected=remember(sessionKey,ownerVoiceFilterVersion){owner!=null&&OwnerVoiceProfileStore623.required(activity,owner.session)}
     var chatId by remember(sessionKey) { mutableStateOf(initialBlank?.id?:owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id) }
@@ -1067,7 +1068,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
                                 textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
                         }
-                        if (input.isBlank() && !busy) IconButton(onClick = { dictationConsent = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
+                        if (input.isBlank() && !busy) IconButton(onClick = { if(owner!=null&&OwnerVoiceConsent648.dictationAllowed(activity,owner.session))autoDictation=true else dictationConsent=true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
                             .clickable(enabled = (owner!=null||!busy) && (input.isBlank() || acceptsInput)) { if(input.isBlank())openVoice()else send() }, contentAlignment = Alignment.Center) {
@@ -1097,13 +1098,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){attachmentTools=false;ownerSocial=true}
         }
     }},confirmButton={TextButton(onClick={attachmentTools=false}){Text("Kapat")}})
-    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Ses filtresi açıksa yalnız kayıtlı ses çevrimdışı olarak doğrulanır ve yazıya çevrilir. Diğer durumda Android ses tanıma kullanılır. Sessizlikten sonra boş olmayan sonuç otomatik gönderilir. Ücretli isteklerde mevcut onay gerekir. Android hizmeti ağ bağlantısı kullanabilir."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null)autoDictation=true else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
+    if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Türkçe dikte bu cihazda çevrimdışı çözümlenir; ham mikrofon sesi gönderilmez. Ses filtresi açıksa doğrulama da cihazda yapılır. Sessizlikten sonra boş olmayan metin otomatik gönderilir; ücretli istekler ayrıca onay gerektirir. Bundan sonra küçük mikrofona dokunmak dikteyi doğrudan başlatır. Bu tercihi Sesim ayarlarından değiştirebilirsin."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null){OwnerVoiceConsent648.allowDictation(activity,owner.session);autoDictation=true} else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
     if(autoDictation&&owner!=null){
         val submit:(String)->Unit={spoken->
             if(sessionActive()&&spoken.isNotBlank()&&!busy){val hadDraft=input.isNotBlank();input=(input+if(hadDraft)" "+spoken else spoken).take(4000);if(!hadDraft)ownerDictationSubmission=input else notice="Dikte eklendi; önceki taslak korunuyor."}
         }
         if(ownerVoiceProtected)OwnerVerifiedDictation623Dialog(activity,owner.session,{autoDictation=false},submit)
-        else Dictation621Dialog(activity,{autoDictation=false},submit)
+        else OwnerOfflineDictation648Dialog(activity,owner.session,{autoDictation=false},submit)
     }
     reportTarget?.let { selected ->
         AlertDialog(
@@ -1122,11 +1123,12 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;managerInput=ownerManagerName;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null,
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;managerInput=ownerManagerName;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceStudio=true}}else null,
         ownerTasksTitle="Görevler · $ownerManagerName yönetici",
         onOwnerTasks=if(owner!=null){{settings=false;ownerTaskScreen=true;ownerTaskRefresh++}}else null,
         onGithubWorkspace=if(owner!=null&&!temporary){{settings=false;ownerRepositoryPicker=true}}else null,
         onPairDevice=onPairDevice?.let{callback->{settings=false;callback()}})
+    if(ownerVoiceStudio&&owner!=null)OwnerVoiceStudio648Dialog(activity,owner.session,{ownerVoiceStudio=false},{ownerVoiceStudio=false;ownerVoiceEnrollment=true})
     if(ownerVoiceEnrollment&&owner!=null)OwnerVoiceEnrollment623Dialog(activity,owner.session,{ownerVoiceEnrollment=false},{ownerVoiceFilterVersion++})
     if(legacySettings&&session!=null)PlaySettings(activity,session,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},onAccountDeleted,settingsPrivacy)
     if(legacySettings&&owner!=null)OwnerWorkspaceSettings(displayName,{legacySettings=false},{legacySettings=false;configure=true},{onSessionEnd(true)},settingsPrivacy)
@@ -1152,7 +1154,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             PlayAccountApi.chat(checkNotNull(session),free.id,encoded()).text
         }
     }
-    if(owner!=null)OwnerWakeKeeper(activity,owner.api,owner.session,realtimeOpen||voiceOpen||autoDictation)
+    if(owner!=null)OwnerWakeKeeper(activity,owner.api,owner.session,realtimeOpen||voiceOpen||autoDictation||ownerVoiceStudio||ownerVoiceEnrollment)
     ownerDispatches.firstOrNull{it.status=="approval"}?.let{pending->AlertDialog(
         onDismissRequest={concludeLocal(pending,"Ücretli istek için onay verilmedi.")},title={Text("Ücretli model kullanımı")},
         text={Text(pending.approvalText)},

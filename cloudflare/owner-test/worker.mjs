@@ -41,13 +41,14 @@ import {createProviderVault,MODELS} from './provider-vault.mjs';
 import {createRenderBridge} from './render-bridge.mjs';
 import {createModelRouter,createOwnerBudget} from './model-router.mjs';
 import {createGithubSource} from './github-source.mjs';
+import {createTeamBots,localOrderStore} from './team-bots.mjs';
 import {SCREEN_SYSTEM,SCREEN_MAX_IMAGE,screenRequest} from '../../server/src/ownerTest/screen-guide.mjs';
 const answer=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}),fail=(status,error)=>answer(status,{error});
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 const marker=sub=>hash('apex-owner-routing-v1:'+sub);
 const permitted=(method,path)=>route655(method,path)||isGoogleSmokeRoute(method,path)||isGoogleRenewalRoute(method,path)||isGoogleOperatorRoute(method,path)||isManagedAntigravityRoute(method,path)||method==='POST'&&path==='/owner-test/media/google/control'||method==='GET'&&(path==='/health'||/^\/owner-test\/(?:models|media\/readiness|providers\/readiness|providers\/openrouter\/(?:callback|status)|permissions|extensions|extensions\/google\/callback|repositories|repositories\/[A-Za-z0-9._-]{1,90}\/branches|tasks|tasks\/multi_[A-Za-z0-9_-]{32}|task-settings|orders|bots|github\/device\/status|personal\/oauth\/(?:callback|status))$/.test(path))||method==='POST'&&/^\/owner-test\/(?:media|enroll\/(?:challenge|native-verify)|pair\/(?:begin|finish|challenge|login)|challenge|login|logout|device\/(?:challenge|renew|logout)|ingress|orders|providers\/openrouter\/(?:begin|disconnect)|permissions\/control|extensions\/(?:[a-z]{2,24}\/control|github\/disconnect|(?:drive|docs|sheets|slides)\/(?:oauth\/begin|preview|disconnect))|github\/device\/(?:catalog|writer)\/(?:begin|poll|disconnect)|personal\/oauth\/(?:begin|disconnect)|orders\/order_[A-Za-z0-9_-]{24}\/control|task-notification|tasks\/multi_[A-Za-z0-9_-]{32}\/control)$/.test(path)||method==='PUT'&&path==='/owner-test/task-settings';
 const AG=/^\/owner-test\/antigravity\/(?:status|jobs|jobs\/[A-Za-z0-9_-]{8,90}(?:\/(?:file|cancel))?)$/;
-const route655=(method,path)=>method==='GET'&&(/^\/owner-test\/(?:connections|connections\/openrouter\/callback|bridge\/key|balances)$/.test(path)||AG.test(path)&&!path.endsWith('/cancel')||/^\/owner-test\/tasks\/multi_[A-Za-z0-9_-]{32}\/apk\/[0-4]$/.test(path))||method==='POST'&&(/^\/owner-test\/(?:connections|connections\/openrouter\/begin|screen|antigravity\/jobs)$/.test(path)||AG.test(path)&&path.endsWith('/cancel'))||method==='PUT'&&path==='/owner-test/connections/budget';
+const route655=(method,path)=>method==='GET'&&(/^\/owner-test\/(?:connections|connections\/openrouter\/callback|bridge\/key|balances|team)$/.test(path)||AG.test(path)&&!path.endsWith('/cancel')||/^\/owner-test\/tasks\/multi_[A-Za-z0-9_-]{32}\/apk\/[0-4]$/.test(path))||method==='POST'&&(/^\/owner-test\/(?:connections|connections\/openrouter\/begin|screen|team|antigravity\/jobs)$/.test(path)||AG.test(path)&&path.endsWith('/cancel'))||method==='PUT'&&path==='/owner-test/connections/budget';
 // What each model is called in an answer, and why a picked one could not answer.
 const modelName=id=>MODELS[id]?.title??FREE_MODELS[id]?.title??id,whyNot={provider_balance:'kredisi yok',provider_auth:'anahtarı kabul edilmedi',provider_model_unavailable:'şu an açık değil'};
 const NO_MODEL='Şu anda cevap verecek bağlı bir model yok. Menüden Yapay zekâ bağlantıları’nı açıp birini bağla.';
@@ -100,7 +101,8 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
  }
  const personal=createPersonalReadBots({grant:this.fixturePersonalGrant??await this.personalOAuth?.grant(),ownerSub:this.owner,clientId:personalId,enabled:s=>extensions.enabled(s===GMAIL_METADATA?'gmail':'calendar'),now:this.now});
  this.bots={...personal,repository_catalog:{ready:()=>extensions.enabled('github')&&(!!this.githubDevice||this.e.APEX_CF_TEST_GITHUB_APP_APPROVED==='true'||!!this.e.APEX_CF_TEST_GITHUB_READ_TOKEN||!!this.fixtureOrderStore),read:async o=>this.permissions.use({id:'github_read',scope:'catalog_metadata',operation:'catalog:'+o.id+':'+o.lease.id},async()=>{const r=await this.catalog.catalog();return {count:r.length,summary:r.map(x=>x.fullName).join(' · ').slice(0,700)||'Depo yok.'};})},task_monitor:{ready:()=>true,read:async o=>{const t=await this.engine.detail(o.taskId);return {count:t?1:0,summary:t?'Görev: '+t.status:'Görev bulunamadı.'};}}};
- this.orders=orderStore?createStandingOrders({store:orderStore,bots:this.bots,now:this.now}):null;return this.store;}
+ this.team=createTeamBots({bridge:this.bridge,vault:this.vault,engine:this.engine,wake:o=>this.wakeBridge(o),adapter:this.adapter,gece:this.ftvGece,storage:connections,now:this.now});Object.assign(this.bots,this.team.bots);
+ this.orders=createStandingOrders({store:orderStore??localOrderStore(connections),bots:this.bots,now:this.now});this.team.use(this.orders);return this.store;}
  async githubConnectionStatus(){
   const viaServer=this.bridge?.github();if(viaServer){const row={available:true,connected:true,viaServer:true,repositories:viaServer.count};return {catalog:row,writer:row};}
   if(this.githubDevice)return this.githubDevice.status();
@@ -136,9 +138,11 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
  }
  async screen(b){
   const q=screenRequest(b);if(!q)return fail(400,'invalid_request');
-  // The free model on this Worker answers in seconds; the older server's Gemini is the second pair of eyes when it cannot.
-  try{return answer(200,await this.free.screen({system:SCREEN_SYSTEM,...q}));}
-  catch(e){if(this.bridge.enabled)try{const r=await this.bridge.rpc('screen',{question:q.question,image:q.image,history:q.history});return answer(r.status,r.body);}catch{}return fail(e?.code==='provider_rate_limit'?429:502,e?.code??'provider_network');}
+  // Both free eyes look at once: the older server's Gemini is preferred while it is awake, the model on this Worker answers when
+  // that server sleeps (it needs up to a minute). Neither picture nor answer is stored.
+  const own=this.free.screen({system:SCREEN_SYSTEM,...q}).then(v=>({v}),e=>({e})),other=this.bridge.enabled?this.bridge.rpc('screen',{question:q.question,image:q.image,history:q.history}).then(r=>r?.status===200?r.body:null,()=>null):Promise.resolve(null);
+  const early=await Promise.race([other,new Promise(done=>setTimeout(()=>done(null),this.screenWait??11000))]);if(early)return answer(200,early);
+  const mine=await own;if(mine.v)return answer(200,mine.v);const late=await other;return late?answer(200,late):fail(mine.e?.code==='provider_rate_limit'?429:502,mine.e?.code??'provider_network');
  }
  async schedule(delay=1000){const t=this.now()+delay,existing=await this.state.storage.getAlarm();if(existing===null||existing>t)await this.state.storage.setAlarm(t);}
  async alarm(){if(!await this.ownerServices())return;if(this.orders){await this.orders.tick();const due=await this.orders.next();if(Number.isFinite(due))await this.schedule(Math.max(1000,due-this.now()));}const cancelPending=await this.codex.cleanupCancelled();if(!pending((await this.engine.list()).tasks)){if(cancelPending)await this.schedule(30000);return;}await this.schedule(210000);
@@ -185,6 +189,7 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
  if(path==='/owner-test/logout'){await s.logout(token);await this.engine.revokeNotifications(identity);return answer(200,{ok:true});}
  if(isManagedAntigravityRoute(method,path)){const a=await this.managedAgRoutes({method,path,body:b});if(!await s.auth(token))return fail(401,'owner_auth_required');return a.binary?new Response(a.binary,{status:200,headers:a.headers}):answer(200,a.json);}
  if(path.startsWith('/owner-test/connections')){result=await this.connections(method,path,b,identity);if(!result)return fail(400,'connection_request_invalid');return await s.auth(token)?answer(200,result):fail(401,'owner_auth_required');}
+ if(path==='/owner-test/team'){const v=method==='POST'?await this.team.control(b):await this.team.view();if(!v)return fail(409,'team_control_rejected');await this.schedule(method==='POST'?1000:60000);return await s.auth(token)?answer(200,v):fail(401,'owner_auth_required');}
  if(path==='/owner-test/balances')return answer(200,{balances:this.vault.view().accounts.flatMap(a=>a.balance?a.models.map(m=>({id:m.id,credit:{kind:'account_balance',...a.balance}})):[])});
  if(AG.test(path)){if(!this.bridge.enabled)return fail(404,'antigravity_unavailable');const a=await this.antigravityRoute(method,path,b);return await s.auth(token)?a:fail(401,'owner_auth_required');}
  if(path==='/owner-test/screen'){const a=await this.screen(b);return await s.auth(token)?a:fail(401,'owner_auth_required');}
@@ -219,7 +224,7 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
  else if(/^\/owner-test\/repositories\//.test(path))result={branches:await this.catalog.listBranches('FatihKoc81/'+path.split('/')[3])};
  else if(path==='/owner-test/ingress'){
   // The night job answers from its own record: no model, no quota, also while every model is down.
-  const gece=await this.ftvGece?.sohbet(b.text);if(gece&&b.provider!=='antigravity')return await s.auth(token)?answer(200,{kind:'chat',provider:'apex_local',text:gece}):fail(401,'owner_auth_required');
+  const gece=await this.ftvGece?.sohbet(b.text)??await this.team.sohbet(b.text);if(gece&&b.provider!=='antigravity')return await s.auth(token)?answer(200,{kind:'chat',provider:'apex_local',text:gece}):fail(401,'owner_auth_required');
   const v=await this.engine.ingress(b,identity);
   if(['provider_not_configured','free_provider_unavailable'].includes(v.body.error))return answer(200,{kind:'chat',provider:'apex_local',text:NO_MODEL});
   if(v.body.replaced){const {provider,reason}=v.body.replaced;v.body.text+='\n\n('+modelName(provider)+' '+(whyNot[reason]??'bağlı değil')+'. Bu cevabı ücretsiz '+modelName(v.body.provider)+' verdi.)';}

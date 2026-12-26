@@ -77,7 +77,13 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
   if(approved!==true||typeof m!=='number'||!Number.isFinite(m)||m<0||m>MONTHLY_MAX_USD||typeof ask!=='boolean')throw err('budget_invalid');
   await save(v=>{v.budget={monthlyUsd:Math.round(m*100)/100,ask,setAt:now()};});return mem.budget;
  }
- return {initialize,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,
+ /** Balances only, from the providers' free account pages; no model is called. */
+ async function refreshCredit(){
+  for(const id of Object.keys(mem.accounts)){const a=row(id),def=ACCOUNTS[id];const c=a.source==='server'?await bridge.rpc('credit',{id:def.providers[0]}).catch(()=>({state:'unknown'})):await providerCredit({id:def.providers[0],baseUrl:def.baseUrl,key:a.key,fetchImpl});
+   if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state='ready';x.models=Object.fromEntries(def.providers.map(p=>[p,'ready']));}x.checkedAt=now();});}
+  return Object.entries(mem.accounts).map(([id,a])=>({id,title:ACCOUNTS[id].title,state:a.state,balance:a.balance??null}));
+ }
+ return {initialize,refreshCredit,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,
   /** True only after the owner chose a limit above 0 and turned "her seferinde sor" off. */
   consent:()=>mem.budget.monthlyUsd>0&&mem.budget.ask===false,
   connected:p=>!!row(accountOf(p))&&(keyOf(p)!==''||viaServer(p)),

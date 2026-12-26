@@ -5,7 +5,7 @@ import {createPublicKey,verify} from 'node:crypto';
 import {createOwnerMultiAdapter} from './multi-adapter.mjs';
 import {providerCredit} from './provider-credit.mjs';
 export const WORKER_KEY_URL='https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/bridge/key';
-const REPO=new Set(['catalog','branches','resolveTarget','list','read','write','review','resumeWrite','integrate']);
+const REPO=new Set(['health','catalog','branches','resolveTarget','list','read','write','review','resumeWrite','integrate']);
 const SKEW=120000;
 export function createBridgeAuth({fetchImpl=fetch,now=Date.now,url=WORKER_KEY_URL}={}){
  let key=null,fetched=0,pending=null;const seen=new Map();

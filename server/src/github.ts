@@ -456,6 +456,15 @@ export function createOwnerMultiRepoAdapter() {
  }
  const adapter = {
   list,catalog,branches,resolveTarget,
+  /** Depo Nöbetçisi: the last finished run on the default branch of the twelve most recently changed repositories. Reads only. */
+  async health(){
+   const repos=await gh("user/repos?affiliation=owner&sort=pushed&per_page=12",{redirect:"error",signal:AbortSignal.timeout(12000)});
+   if(!Array.isArray(repos))throw Error("owner_repo_inventory_invalid");
+   return (await Promise.all(repos.filter((r:any)=>!r.archived&&validSourceBranch(r.default_branch)).map(async(r:any)=>{
+    try{const x=(await gh("repos/"+refs(r.full_name)+"/actions/runs?status=completed&per_page=1&exclude_pull_requests=true&branch="+encodeURIComponent(r.default_branch),{redirect:"error",signal:AbortSignal.timeout(12000)})).workflow_runs?.[0];
+     return x?{repo:String(r.name).slice(0,90),run:String(x.name??"").slice(0,80),ok:!["failure","timed_out","startup_failure"].includes(x.conclusion),at:String(x.updated_at??"").slice(0,30)}:null;}catch{return null;}
+   }))).filter(Boolean);
+  },
   async read(repo:string,branch:string,files:string[],source?:SourceRef){
    const full=refs(repo),self=resolveRepo(full).self;if(!branchOk(branch)||!Array.isArray(files)||files.length>8)throw new Error("invalid_writer_scope");
    if(source)await ensureBranch(full,branch,source.sourceSha);

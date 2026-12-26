@@ -33,5 +33,5 @@ export function createRenderBridge({key,storage,enabled=false,now=Date.now,fetch
   isReady:()=>enabled&&ready,github:()=>enabled&&ready&&github?.ok===true?github:null,features:()=>enabled&&ready?features:{},has:p=>enabled&&ready&&Object.hasOwn(models,p),info:p=>models[p]??null,
   call:(p,ctx,limit,options)=>rpc('call',{provider:p,ctx,limit,options},{timeout:ctx.role==='chat'?135000:290000}),
   // Same interface the engine already uses for the owner's repositories; the server keeps its own checks (owner name, apex/multi-* branches, no workflow or secret files).
-  repo:{catalog:repoCall('catalog',80000),listBranches:repoCall('branches',60000),resolveTarget:repoCall('resolveTarget',80000),list:repoCall('list',60000),read:repoCall('read',60000),write:repoCall('write',90000),review:repoCall('review',90000),resumeWrite:repoCall('resumeWrite',60000),integrate:repoCall('integrate',180000)}};
+  repo:{health:repoCall('health',80000),catalog:repoCall('catalog',80000),listBranches:repoCall('branches',60000),resolveTarget:repoCall('resolveTarget',80000),list:repoCall('list',60000),read:repoCall('read',60000),write:repoCall('write',90000),review:repoCall('review',90000),resumeWrite:repoCall('resumeWrite',60000),integrate:repoCall('integrate',180000)}};
 }

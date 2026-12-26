@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {renderBudgetAllows} from './failover-policy.mjs';
-const orderId=/^order_[A-Za-z0-9_-]{24}$/, kinds=['gmail_metadata','calendar_upcoming','repository_catalog','task_monitor'],runId=()=>randomBytes(18).toString('base64url');
+const orderId=/^order_[A-Za-z0-9_-]{24}$/, kinds=['gmail_metadata','calendar_upcoming','repository_catalog','task_monitor','repo_health','credit_watch','task_finisher'],runId=()=>randomBytes(18).toString('base64url');
 const base=()=>({provider:'cloudflare',until:null,generation:0,assignments:{}}),validSpec=x=>x&&kinds.includes(x.kind)&&typeof x.title==='string'&&x.title.trim().length>=3&&x.title.length<=120&&Number.isInteger(x.everyMinutes)&&x.everyMinutes>=60&&x.everyMinutes<=10080&&(x.kind!=='task_monitor'||/^multi_[A-Za-z0-9_-]{32}$/.test(x.taskId??''));
 const publicRow=r=>structuredClone(r);
 export function createStandingOrders({store,bots,now=Date.now,host='cloudflare',renderBilling=()=>null}){

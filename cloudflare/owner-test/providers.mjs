@@ -17,6 +17,7 @@ const specialistRoles=['writer','test_writer','test','research','review','securi
 // Who is asked first (owner 2026-12-26: "Kimi diğer 3 modeli kullansın"): Kimi leads, Ergo writes, DeepSeek tests, Muse researches
 // and reviews. Behind each stands the next one that may take over, down to the free models, so an order never stops for one of them.
 const order={manager:['kimi','deepseek_v41','cf_gptoss'],writer:['amazon_ergo','deepseek_v41','cf_gptoss'],test_writer:['deepseek_v41','amazon_ergo','cf_gptoss'],test:['deepseek_v41','muse_ember','cf_gptoss'],research:['muse_ember','deepseek_v41','cf_gptoss','cf_gemma'],review:['muse_ember','deepseek_v41','cf_gptoss','cf_gemma'],security:['deepseek_v41','muse_ember','cf_gptoss'],analysis:['muse_ember','deepseek_v41','cf_gptoss','cf_gemma']};order.final=order.manager;
+export const teamOrder=order;
 const rankOf=id=>Object.fromEntries(Object.entries(order).filter(([,l])=>l.includes(id)).map(([role,l])=>[role,l.indexOf(id)]));
 const rolesOf=id=>id==='kimi'?leaderRoles:['deepseek_v41','cf_gptoss'].includes(id)?[...leaderRoles,...specialistRoles]:id==='cf_gemma'?['research','review','analysis']:specialistRoles;
 export function neganModelRegistry(e,adapter,fixtureProviders,ownerFreeOpenRouterKey,freeIds=[]){

@@ -43,3 +43,14 @@ test('basit sohbet tek model çağırır; “sorma” kapalıyken ücretsiz kal�
  const calls=[],t=await team({ai:gemma(calls),ask:true});try{const r=await t.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'cf_gemma');assert.equal(calls.length,1);assert.equal(t.seen.length,0);}finally{t.done();}
  const u=await team({reply:()=>'Ankara.'});try{const r=await u.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'kimi');assert.equal(u.models().length,1);}finally{u.done();}
 });
+test('botlar: ücretsiz ikisi açık gelir ve gerçekten çalışır, para harcatabilecek olan kapalı gelir; sohbette sorulur',async()=>{
+ const kv=new Map(),health=[{repo:'F_TV',run:'Android derleme',ok:false,at:'2026-12-26T14:00:00Z'},{repo:'APEX',run:'Build',ok:true,at:'2026-12-26T15:00:00Z'}],t=await team({repo:{catalog:async()=>[{fullName:'FatihKoc81/F_TV'}],health:async()=>health},reply:()=>'x'});
+ try{const x=t.x,p='/owner-test/team';assert.equal((await x.req(p)).status,401);let v=(await x.req(p,'GET',undefined,x.token)).body;const by=id=>v.bots.find(b=>b.id===id);
+ assert.equal(by('repo_health').on,true);assert.equal(by('credit_watch').on,true);assert.equal(by('task_finisher').on,false);assert.equal(v.lanes.manager,'kimi');assert.equal(v.lanes.writer,'amazon_ergo');assert.equal(v.lanes.review,'muse_ember');
+ t.seen.length=0;for(let i=0;i<4;i++){x.clock.now+=60001;x.state.storage.fire();await x.w.alarm();}v=(await x.req(p,'GET',undefined,x.token)).body;
+ assert.match(by('repo_health').last.text,/bozuk: F_TV/);assert.match(by('credit_watch').last.text,/Krediler yeterli\. Kimi 1\.50 USD/);assert.equal(t.models().length,0,'watching never calls a model');
+ assert.match((await x.say('botlar ne yaptı?')).body.text,/Depo Nöbetçisi \(açık\): Son derlemesi bozuk: F_TV/);
+ assert.equal((await x.req(p,'POST',{id:'repo_health',on:false},x.token)).status,409);v=(await x.req(p,'POST',{id:'repo_health',on:false,approved:true},x.token)).body;assert.equal(by('repo_health').on,false);v=(await x.req(p,'GET',undefined,x.token)).body;assert.equal(by('repo_health').on,false,'stays off');
+ v=(await x.req(p,'POST',{id:'task_finisher',on:true,approved:true},x.token)).body;assert.equal(by('task_finisher').on,true);
+ }finally{t.done();}
+});

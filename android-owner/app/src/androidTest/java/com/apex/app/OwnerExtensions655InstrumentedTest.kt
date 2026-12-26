@@ -1,0 +1,88 @@
+package com.apex.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicIntegerArray
+
+@RunWith(AndroidJUnit4::class)
+class OwnerExtensions655InstrumentedTest {
+    private val inst=InstrumentationRegistry.getInstrumentation()
+    private val c=inst.targetContext
+    private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
+    private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
+    private fun label(n:AccessibilityNodeInfo)=(n.text?:n.contentDescription)?.toString().orEmpty()
+    private fun find(s:String,timeout:Long=20000,exact:Boolean=false):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+timeout;do{all().firstOrNull{if(exact)label(it)==s else label(it).contains(s)}?.let{return it};SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<end);return null}
+    private fun click(s:String,exact:Boolean=false){var n=checkNotNull(find(s,20000,exact)){"Missing "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(50)};repeat(8){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable $s")};error("not clickable $s")}
+    private fun search(value:String){val field=all().firstOrNull{it.className=="android.widget.EditText"}?:error("search missing")
+        assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)}));SystemClock.sleep(250)}
+    private fun shot(name:String){inst.uiAutomation.takeScreenshot()?.let{b->File(c.filesDir,"apex655-$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
+    private fun shell(cmd:String){inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
+    @Test fun actualExtensionGithubOfficialRouteGoogleRouteAndTruthfulCarousel(){
+        assertEquals(655,BuildConfig.VERSION_CODE)
+        shell("settings put global animator_duration_scale 1")
+        val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
+        val session=OwnerTestSession("apxownertest1."+"M".repeat(43),System.currentTimeMillis()+1800000,null)
+        val calls=CopyOnWriteArrayList<String>()
+        val opened=CopyOnWriteArrayList<GithubDeviceFlow655>()
+        val external=CopyOnWriteArrayList<String>()
+        val motion=AtomicIntegerArray(6)
+        val workspace=java.util.concurrent.atomic.AtomicInteger()
+        val ghConnected=java.util.concurrent.atomic.AtomicBoolean(false)
+        val gmailConnected=java.util.concurrent.atomic.AtomicBoolean(false)
+        val pollCount=java.util.concurrent.atomic.AtomicInteger(0)
+        val request:ExtensionRequest655={method,path,body->
+            calls.add("$method $path")
+            when(path){
+                "/owner-test/extensions"->JSONObject().put("revision",1).put("extensions",JSONArray(ownerExtensionCatalog.map{r->val active=when(r.id){"github"->ghConnected.get();"gmail"->gmailConnected.get();else->false};JSONObject().put("id",r.id).put("implemented",r.implemented).put("installed",true).put("enabled",r.implemented).put("available",r.id in setOf("github","gmail")).put("connected",active)}))
+                "/owner-test/github/device/status"->JSONObject().put("catalog",JSONObject().put("available",true).put("connected",ghConnected.get())).put("writer",JSONObject().put("available",false).put("connected",false))
+                "/owner-test/github/device/catalog/begin"->{assertTrue(body!!.getBoolean("approved"));JSONObject().put("status","authorization_pending").put("flowId","F".repeat(32)).put("userCode","AB12-CD34").put("verificationUri",GITHUB_DEVICE_URI_655).put("expiresAt",System.currentTimeMillis()+60000).put("nextPollAt",System.currentTimeMillis()+1500)}
+                "/owner-test/github/device/catalog/poll"->{assertEquals("F".repeat(32),body!!.getString("flowId"));if(pollCount.incrementAndGet()<2)JSONObject().put("status","authorization_pending").put("nextPollAt",System.currentTimeMillis()+1500) else{ghConnected.set(true);JSONObject().put("status","connected")}}
+                "/owner-test/personal/oauth/begin"->{assertTrue(body!!.getBoolean("approved"));assertTrue(body.getBoolean("gmail"));assertFalse(body.getBoolean("calendar"));JSONObject().put("url",Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon().appendQueryParameter("redirect_uri","https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/personal/oauth/callback").appendQueryParameter("code_challenge_method","S256").appendQueryParameter("scope","openid email https://www.googleapis.com/auth/gmail.metadata").build().toString())}
+                else->error("Unexpected fixture route $path")
+            }
+        }
+        val activity=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try{
+            inst.runOnMainSync{activity.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{}, {workspace.incrementAndGet()},request,{f->opened.add(f)},{u->external.add(u.toString())},{row,index,offset->motion.set(row*2,index);motion.set(row*2+1,offset)})}}}
+            assertNotNull(find("Eklentiler",20000,true));assertNotNull(find("0 bağlı",10000));assertNotNull(find("Önerileri duraklat"))
+            fun position(row:Int)=motion.get(row*2)*100000L+motion.get(row*2+1)
+            SystemClock.sleep(500);val before=(0..2).map(::position);shot("initial")
+            SystemClock.sleep(2600);val after=(0..2).map(::position);shot("moving")
+            assertTrue("first moves left",after[0]>before[0]);assertTrue("middle moves right",after[1]<before[1]);assertTrue("third moves left",after[2]>before[2])
+            click("Önerileri duraklat",true);SystemClock.sleep(300);val paused=(0..2).map(::position);SystemClock.sleep(900);assertEquals(paused,(0..2).map(::position));click("Önerileri oynat",true)
+            search("GitHub");assertNotNull(find("GitHub",10000,true));click("Bağla",true)
+            assertNotNull(find("GitHub'a bağlan",10000,true));assertNotNull(find("AB12-CD34",10000));shot("github-code")
+            assertEquals(1,opened.size);assertEquals("catalog",opened[0].kind);val intent=githubDeviceIntent655(opened[0]);assertEquals(Intent.ACTION_VIEW,intent.action);assertEquals("https://github.com/login/device",intent.dataString)
+            assertNull(find("Depo ara",500));assertEquals(0,workspace.get());assertFalse(calls.any{it.contains("/repositories")})
+            assertNotNull(find("GitHub yetkisi doğrulandı",12000));click("Eklentilere dön",true)
+            assertNotNull(find("1 bağlı",10000));click("Bağlı",true);assertNotNull(find("GitHub",10000,true));assertNull(find("Bağla",700,true));assertNotNull(find("Bağlı hizmetler • 1",1000,true));shot("bound")
+            assertEquals(0,workspace.get());click("Yönet",true);assertEquals(1,workspace.get())
+            click("Tümü",true);search("Gmail");click("Bağla",true)
+            val end=SystemClock.elapsedRealtime()+10000;while(external.isEmpty()&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100)
+            assertEquals(1,external.size);assertEquals("accounts.google.com",Uri.parse(external[0]).host)
+            assertNotNull(find("Resmî izin onayı bekleniyor",10000));assertNotNull(find("1 bağlı",10000));gmailConnected.set(true);click("Yenile",true)
+            assertNotNull(find("2 bağlı",12000));search("");click("Bağlı",true);assertNotNull(find("Bağlı hizmetler • 2",10000,true));assertNotNull(find("GitHub",10000,true));assertNotNull(find("Gmail",10000,true));assertFalse(calls.any{it.contains("/repositories")})
+            click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("Aç",true);assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
+        }finally{inst.runOnMainSync{activity.finish()};shell("settings put global animator_duration_scale 0")}
+    }
+    @Test fun invalidGithubUriAndUnverifiedStatusRejected(){
+        val now=System.currentTimeMillis()
+        val body=JSONObject().put("status","authorization_pending").put("flowId","F".repeat(32)).put("userCode","AB12-CD34").put("verificationUri","https://github.com.evil.example/login/device").put("expiresAt",now+60000).put("nextPollAt",now+1000)
+        try{parseGithubDeviceFlow655("catalog",body,now);fail("foreign URI accepted")}catch(_:IllegalArgumentException){}
+        assertFalse(githubVerified655(JSONObject().put("catalog",JSONObject().put("connected",true).put("available",true).put("checkFailed",true)),"catalog"))
+        assertFalse(githubVerified655(JSONObject().put("catalog",JSONObject().put("connected",true).put("available",false)),"catalog"))
+    }
+}
+

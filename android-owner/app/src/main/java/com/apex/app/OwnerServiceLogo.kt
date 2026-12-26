@@ -59,6 +59,17 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                             else->drawRect(Color.White,Offset(7.5f,10f),Size(10f,8f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
                         }
                     }
+                    "whatsapp"->{drawCircle(Color(0xFF25D366),11f,Offset(12f,12f));drawPath(polygon(3f,20f,2f,23f,7f,21f),Color(0xFF25D366));drawArc(Color.White,20f,300f,false,Offset(5f,5f),Size(14f,14f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f));drawLine(Color.White,Offset(8f,8f),Offset(10f,13f),2.6f,StrokeCap.Round);drawLine(Color.White,Offset(10f,13f),Offset(15f,15f),2.6f,StrokeCap.Round)}
+                    "canva"->drawCircle(Color(0xFF13AAB8),11f,Offset(12f,12f))
+                    "spotify"->{drawCircle(Color(0xFF1ED760),11f,Offset(12f,12f));for(y in listOf(8f,12f,16f))drawArc(Color(0xFF151515),205f,130f,false,Offset(4f,y-3f),Size(16f,9f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f,cap=StrokeCap.Round))}
+                    "slack"->{for((idx,col) in listOf(Color(0xFF36C5F0),Color(0xFF2EB67D),Color(0xFFECB22E),Color(0xFFE01E5A)).withIndex()){val x=if(idx%2==0)3f else 13f;val y=if(idx<2)3f else 13f;drawRoundRect(col,Offset(x,y),Size(8f,8f),CornerRadius(2f))}}
+                    "microsoft365"->{drawRect(Color(0xFFF25022),Offset(2f,2f),Size(9f,9f));drawRect(Color(0xFF7FBA00),Offset(13f,2f),Size(9f,9f));drawRect(Color(0xFF00A4EF),Offset(2f,13f),Size(9f,9f));drawRect(Color(0xFFFFB900),Offset(13f,13f),Size(9f,9f))}
+                    "notion"->drawRoundRect(Color.White,Offset(2f,2f),Size(20f,20f),CornerRadius(3f))
+                    "figma"->{drawCircle(Color(0xFFF24E1E),4f,Offset(8f,5f));drawCircle(Color(0xFFFF7262),4f,Offset(16f,5f));drawCircle(Color(0xFFA259FF),4f,Offset(8f,13f));drawCircle(Color(0xFF1ABCFE),4f,Offset(16f,13f));drawCircle(Color(0xFF0ACF83),4f,Offset(8f,21f))}
+                    "stripe"->drawRoundRect(Color(0xFF635BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "upwork"->drawRoundRect(Color(0xFF14A800),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "shop"->drawRoundRect(Color(0xFF5436DC),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "web"->{drawCircle(Color(0xFF6CA3F8),10f,Offset(12f,12f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.7f));drawLine(Color(0xFF6CA3F8),Offset(2f,12f),Offset(22f,12f),1.5f);drawOval(Color(0xFF6CA3F8),Offset(7f,2f),Size(10f,20f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f))}
                     "antigravity"->{
                         // Google Antigravity's recognizable multicolor arch; no fake connected badge.
                         drawLine(googleBlue,Offset(4f,19f),Offset(8f,8f),4f,StrokeCap.Round)
@@ -69,6 +80,13 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                 }
             }
         }
-        if(id=="calendar")Text("31",color=googleBlue,fontSize=13.sp,fontWeight=FontWeight.Bold)
+        when(id){
+            "calendar"->Text("31",color=googleBlue,fontSize=13.sp,fontWeight=FontWeight.Bold)
+            "canva"->Text("C",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)
+            "notion"->Text("N",color=Color.Black,fontSize=17.sp,fontWeight=FontWeight.Bold)
+            "stripe"->Text("S",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)
+            "upwork"->Text("U",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "shop"->Text("S",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+        }
     }
 }

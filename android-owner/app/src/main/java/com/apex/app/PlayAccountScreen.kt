@@ -578,7 +578,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerDispatches by remember(sessionKey){mutableStateOf(owner?.snapshot?.dispatches.orEmpty())}
     var ownerSending by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerRepositoryPicker by remember(sessionKey){mutableStateOf(false)}
-    var ownerGithubAutoStart by remember(sessionKey){mutableStateOf(false)}
     var ownerExtensions by remember(sessionKey){mutableStateOf(false)}
     var ownerRepository by remember(sessionKey){mutableStateOf<OwnerRepositoryTarget?>(null)}
     if(owner!=null)LaunchedEffect(sessionKey,chats,chatId,ownerDispatches){
@@ -1282,7 +1281,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;managerInput=ownerManagerName;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceStudio=true}}else null,
         ownerTasksTitle="Görevler · $ownerManagerName yönetici",
         onOwnerTasks=if(owner!=null){{settings=false;ownerTaskScreen=true;ownerTaskRefresh++}}else null,
-        onGithubWorkspace=if(owner!=null&&!temporary){{settings=false;ownerGithubAutoStart=false;ownerRepositoryPicker=true}}else null,
+        onGithubWorkspace=if(owner!=null&&!temporary){{settings=false;ownerRepositoryPicker=true}}else null,
         onPairDevice=onPairDevice?.let{callback->{settings=false;callback()}})
     if(ownerVoiceStudio&&owner!=null)OwnerVoiceStudio648Dialog(activity,owner.session,{ownerVoiceStudio=false},{ownerVoiceStudio=false;ownerVoiceEnrollment=true})
     if(ownerVoiceEnrollment&&owner!=null)OwnerVoiceEnrollment623Dialog(activity,owner.session,{ownerVoiceEnrollment=false},{ownerVoiceFilterVersion++})
@@ -1316,9 +1315,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         text={Text(pending.approvalText)},
         confirmButton={TextButton(enabled=ownerSending==null,onClick={dispatchOwner(pending,true)}){Text("Bu isteği onayla")}},
         dismissButton={TextButton(onClick={concludeLocal(pending,"Ücretli istek için onay verilmedi.")}){Text("Vazgeç")}})}
-    if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsDialog(owner.api,owner.session,{ownerExtensions=false},{direct->ownerExtensions=false;ownerGithubAutoStart=direct;ownerRepositoryPicker=true})
-    if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false;ownerGithubAutoStart=false},ownerGithubAutoStart){target->
-        ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false;ownerGithubAutoStart=false
+    if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsHost655(owner.api,owner.session,{ownerExtensions=false},{ownerExtensions=false;ownerRepositoryPicker=true})
+    if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
+        ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
     }
     if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTaskNextCursor,ownerTasksLoading,ownerTaskError,
         {ownerTaskScreen=false},{ownerTaskRefresh++},ownerManagerName,{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})

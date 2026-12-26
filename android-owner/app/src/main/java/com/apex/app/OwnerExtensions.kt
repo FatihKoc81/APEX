@@ -3,45 +3,35 @@ package com.apex.app
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
@@ -120,9 +110,9 @@ internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
     }
     else->"Bağlantı denetlenemedi. İnternetini kontrol edip Yenile'ye dokun; önceki bağlantılar hazır sayılmaz."
 }
-private val extensionCategories=listOf("Tümü","Bağlı","Dosyalar ve belgeler","E-posta","Takvim","Geliştirme","İş ve ekip","Tasarım ve medya","Müzik","Mesajlaşma","Yapay zekâ")
+private val extensionCategories=listOf("Tümü","Bağlı","Dosyalar ve belgeler","E-posta","Takvim","Geliştirme","Yapay zekâ","Tasarım","Mesajlaşma","İş","Eğlence","Alışveriş","Web")
 private fun extensionCategory(row:OwnerExtension)=when(row.id){
-    "drive","docs","sheets","slides"->"Dosyalar ve belgeler";"gmail"->"E-posta";"calendar"->"Takvim";"github"->"Geliştirme";"antigravity"->"Yapay zekâ";else->"Tümü"
+    "drive","docs","sheets","slides"->"Dosyalar ve belgeler";"gmail"->"E-posta";"calendar"->"Takvim";"github"->"Geliştirme";"antigravity"->"Yapay zekâ";"web"->"Web";else->"Tümü"
 }
 private fun extensionSetup(id:String)=when(id){
     "github"->"APEX'e ait resmî GitHub App kurulumu ve ayrı cihaz yetkilendirmesi gerekiyor. Metadata izni kod yazma izni değildir."
@@ -134,259 +124,55 @@ private fun extensionSetup(id:String)=when(id){
 private fun extensionSetupLink(id:String)=when(id){
     "github"->"https://github.com/settings/apps"
     "antigravity"->"https://antigravity.google/docs/install/?tab=cli"
-    "gmail","calendar","drive","docs","sheets","slides"->"https://console.cloud.google.com/apis/credentials"
+    "gmail","calendar","drive","docs","sheets","slides"->"https://console.cloud.google.com/auth/overview/personal"
     else->null
 }
-/** Real connectors remain separate from a curated list of requested future services. A planned item
- * has no credential action or installed/connected state and is never added to the server parser. */
-internal data class OwnerPlannedExtension(val id:String,val title:String,val description:String,val categories:Set<String>,val icon:String)
-internal val ownerPlannedExtensions=listOf(
-    OwnerPlannedExtension("slack","Slack","Ekip mesajları, kanallar ve çalışma alanları",setOf("İş ve ekip","Mesajlaşma"),"team"),
-    OwnerPlannedExtension("microsoft365","Microsoft 365","OneDrive, Outlook, Teams ve SharePoint",setOf("İş ve ekip","Dosyalar ve belgeler","E-posta"),"files"),
-    OwnerPlannedExtension("notion","Notion","Notlar, belgeler ve çalışma alanları",setOf("Dosyalar ve belgeler","İş ve ekip"),"document"),
-    OwnerPlannedExtension("linear","Linear","Yazılım görevleri ve proje takibi",setOf("Geliştirme","İş ve ekip"),"code"),
-    OwnerPlannedExtension("jira","Jira","Proje ve iş takibi",setOf("Geliştirme","İş ve ekip"),"team"),
-    OwnerPlannedExtension("confluence","Confluence","Ekip belgeleri ve bilgi bankası",setOf("Dosyalar ve belgeler","İş ve ekip"),"document"),
-    OwnerPlannedExtension("asana","Asana","Görevler, projeler ve planlar",setOf("İş ve ekip"),"team"),
-    OwnerPlannedExtension("canva","Canva","Tasarım, sunum ve içerik",setOf("Tasarım ve medya","Dosyalar ve belgeler"),"design"),
-    OwnerPlannedExtension("figma","Figma","Tasarım ve prototip dosyaları",setOf("Tasarım ve medya"),"design"),
-    OwnerPlannedExtension("adobe","Adobe","Görsel içerik ve belge araçları",setOf("Tasarım ve medya","Dosyalar ve belgeler"),"design"),
-    OwnerPlannedExtension("dropbox","Dropbox","Bulut dosyaları ve klasörler",setOf("Dosyalar ve belgeler"),"files"),
-    OwnerPlannedExtension("box","Box","Ekip dosyaları ve belgeler",setOf("Dosyalar ve belgeler"),"files"),
-    OwnerPlannedExtension("spotify","Spotify","Müzik ve podcast bağlantısı",setOf("Tasarım ve medya","Müzik"),"music"),
-    OwnerPlannedExtension("whatsapp","WhatsApp","Mesajlaşma bağlantısı",setOf("Mesajlaşma"),"chat"),
-    OwnerPlannedExtension("web","Web araştırması","Güvenli arama bağlantısı",setOf("Geliştirme"),"search")
-)
-internal fun ownerExtensionPrimaryLabel(row:OwnerExtension,stale:Boolean):String=when{
-    stale||row.status=="connection_check_failed"->"Yenile"
-    row.connected||row.status=="partial"->"Yönet"
-    !row.implemented->"Kurulum"
-    !row.installed&&!row.available->"Ekle"
-    !row.available->"Kurulum"
-    row.status=="authorization_pending"->"Tamamla"
-    else->"Bağla"
-}
-private data class ExtensionShortcut(val id:String,val title:String,val row:OwnerExtension?=null,val planned:OwnerPlannedExtension?=null)
-private val ExtensionChipFill=Color(0xFF1A1A1A)
-private val ExtensionChipStroke=Color(0xFF353535)
-private val ExtensionCapsule=Color(0xFF2B2B2B)
-private val ExtensionDivider=Color(0xFF242424)
-private fun extensionMatches(title:String,description:String,q:String):Boolean{
-    if(q.isBlank())return true
-    fun n(v:String)=java.text.Normalizer.normalize(v.lowercase(java.util.Locale.forLanguageTag("tr")),java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"),"").replace('ı','i')
-    return n(title+" "+description).contains(n(q.trim()))
-}
-@Composable private fun ExtensionLogo(id:String,planned:OwnerPlannedExtension?=null,modifier:Modifier=Modifier,small:Boolean=false){
-    if(planned==null){
-        Box(modifier.clip(RoundedCornerShape(if(small)7.dp else 13.dp))
-            .background(if(id=="github")ExtensionChipFill else Color(0xFFF4F4F4)),contentAlignment=Alignment.Center){
-            OwnerServiceLogo(id,Modifier.fillMaxSize(if(small)0.84f else 0.72f))
-        }
-    }else{
-        // Category icon only, not an invented or misleading service trademark.
-        val symbol=when(planned.icon){
-            "team"->Icons.Default.Groups;"files"->Icons.Default.Folder;"document"->Icons.Default.Description
-            "code"->Icons.Default.Code;"design"->Icons.Default.DesignServices;"music"->Icons.Default.MusicNote
-            "chat"->Icons.Default.ChatBubbleOutline;else->Icons.Default.Search
-        }
-        Box(modifier.clip(RoundedCornerShape(if(small)7.dp else 13.dp)).background(ExtensionCapsule),contentAlignment=Alignment.Center){
-            Icon(symbol,null,tint=TextMain,modifier=Modifier.fillMaxSize(if(small)0.70f else 0.57f))
-        }
-    }
-}
-@Composable private fun ExtensionPill(label:String,description:String,enabled:Boolean=true,onClick:()->Unit){
-    Box(Modifier.heightIn(min=38.dp).widthIn(min=76.dp).clip(RoundedCornerShape(50))
-        .border(1.dp,ExtensionChipStroke,RoundedCornerShape(50))
-        .semantics{contentDescription=description}
-        .clickable(enabled=enabled,role=Role.Button,onClick=onClick)
-        .padding(horizontal=13.dp,vertical=8.dp),contentAlignment=Alignment.Center){
-        Text(label,color=if(enabled)TextMain else TextMuted.copy(alpha=.60f),fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=1)
-    }
-}
-@Composable private fun ExtensionIconButton(symbol:ImageVector,description:String,enabled:Boolean=true,onClick:()->Unit){
-    Box(Modifier.size(44.dp).clip(CircleShape).background(ExtensionCapsule)
-        .semantics{contentDescription=description}.clickable(enabled=enabled,role=Role.Button,onClick=onClick),
-        contentAlignment=Alignment.Center){Icon(symbol,null,tint=if(enabled)TextMain else TextMuted.copy(alpha=.45f),modifier=Modifier.size(24.dp))}
-}
-@Composable internal fun OwnerExtensionsCatalogScreen(
-    state:OwnerExtensionsState?,stale:Boolean,busy:Boolean,error:String?,
-    onClose:()->Unit,onRefresh:()->Unit,onManage:()->Unit,
-    onPrimary:(OwnerExtension)->Unit,onDetail:(OwnerExtension)->Unit,onPlanned:(OwnerPlannedExtension)->Unit
-){
-    var tab by rememberSaveable{mutableStateOf("Tümü")}
-    var search by rememberSaveable{mutableStateOf("")}
-    var searchFocus by remember{mutableStateOf(false)}
-    val focus=LocalFocusManager.current
-    val rows=(state?.items?:ownerExtensionCatalog).filter{it.id!="web"}
-    val verified=!stale&&state!=null
-    val connectedRows=if(verified)rows.filter{it.connected}else emptyList()
-    val partialCount=if(verified)rows.count{it.status=="partial"}else 0
-    val visible=rows.filter{row->
-        (tab=="Tümü"||tab=="Bağlı"&&verified&&(row.connected||row.status=="partial")||tab==extensionCategory(row))&&extensionMatches(row.title,row.description,search)
-    }
-    val plans=ownerPlannedExtensions.filter{plan->
-        (tab=="Tümü"||tab!="Bağlı"&&tab in plan.categories)&&extensionMatches(plan.title,plan.description,search)
-    }
-    val shortcuts=rows.map{ExtensionShortcut(it.id,it.title,row=it)}+ownerPlannedExtensions.map{ExtensionShortcut(it.id,it.title,planned=it)}
-    val collapsed=searchFocus||search.isNotBlank()
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            ExtensionIconButton(Icons.Default.Close,"Kapat",enabled=!busy,onClick=onClose)
-            Spacer(Modifier.weight(1f))
-            Row(Modifier.clip(RoundedCornerShape(50)).background(ExtensionCapsule)
-                .semantics{contentDescription=if(verified)"${connectedRows.size} bağlı hizmet"else"Bağlı: doğrulanamadı"}
-                .clickable(role=Role.Button){tab="Bağlı";focus.clearFocus()}
-                .heightIn(min=44.dp).padding(horizontal=14.dp,vertical=8.dp),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                connectedRows.take(3).forEach{ExtensionLogo(it.id,modifier=Modifier.size(22.dp),small=true)}
-                if(connectedRows.isEmpty())Icon(Icons.Default.Link,null,tint=TextMuted,modifier=Modifier.size(20.dp))
-                Column{
-                    Text(if(verified)"${connectedRows.size} bağlı"else"Doğrulanamadı",color=TextMain,fontSize=15.sp,fontWeight=FontWeight.Medium,maxLines=1)
-                    if(partialCount>0)Text("$partialCount kısmi bağlantı",color=TextMuted,fontSize=10.sp,maxLines=1)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-            Text("Eklentiler",fontSize=29.sp,fontWeight=FontWeight.SemiBold,color=TextMain,modifier=Modifier.weight(1f))
-            Row(Modifier.clip(RoundedCornerShape(50)).background(ExtensionChipFill)
-                .border(1.dp,ExtensionChipStroke,RoundedCornerShape(50)).height(42.dp).padding(horizontal=3.dp),
-                verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick=onManage,enabled=!busy,modifier=Modifier.size(40.dp)){Icon(Icons.Default.Tune,"Eklenti yönetimi",tint=TextMain,modifier=Modifier.size(20.dp))}
-                Box(Modifier.width(1.dp).height(22.dp).background(ExtensionChipStroke))
-                IconButton(onClick=onRefresh,enabled=!busy,modifier=Modifier.size(40.dp)){Icon(Icons.Default.Refresh,"Yenile",tint=TextMain,modifier=Modifier.size(20.dp))}
-            }
-        }
-        if(!collapsed){
-            Column(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                repeat(3){line->
-                    LazyRow(Modifier.fillMaxWidth(),contentPadding=PaddingValues(horizontal=16.dp),
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        items(shortcuts.filterIndexed{i,_->i%3==line},key={it.id}){item->
-                            Row(Modifier.height(46.dp).clip(RoundedCornerShape(50)).background(ExtensionChipFill)
-                                .border(1.dp,ExtensionChipStroke,RoundedCornerShape(50))
-                                .semantics{contentDescription="${item.title} hızlı ayrıntılar"}
-                                .clickable(role=Role.Button){item.row?.let(onDetail)?:item.planned?.let(onPlanned)}
-                                .padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically,
-                                horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                ExtensionLogo(item.id,item.planned,Modifier.size(25.dp),small=true)
-                                Text(item.title,color=TextMain,fontSize=15.sp,fontWeight=FontWeight.Medium,maxLines=1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=10.dp),
-            horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
-            extensionCategories.forEach{label->
-                val selected=tab==label
-                Box(Modifier.clip(RoundedCornerShape(50)).background(if(selected)Color(0xFFF3F3F3)else Color.Transparent)
-                    .selectable(selected=selected,role=Role.Tab,onClick={tab=label})
-                    .padding(horizontal=14.dp,vertical=10.dp),contentAlignment=Alignment.Center){
-                    Text(label,color=if(selected)Color(0xFF111111)else TextMuted,fontSize=15.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1)
-                }
-            }
-        }
-        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=TextMuted,trackColor=ExtensionDivider)
-        if(error!=null){
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                TextButton(onClick=onRefresh,enabled=!busy){Text("Yenile",color=TextMain,fontSize=12.sp)}
-            }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(horizontal=16.dp,vertical=3.dp)){
-            if(visible.isNotEmpty()){
-                item(key="real-title"){Text(if(tab=="Tümü")"Buradan başlayın"else tab,color=TextMain,fontSize=17.sp,
-                    fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=8.dp,bottom=6.dp))}
-                items(visible,key={"real-"+it.id}){row->
-                    ExtensionCatalogRow(row.id,row.title,row.description,null,ownerExtensionPrimaryLabel(row,!verified),!busy,
-                        onDetail={onDetail(row)},onAction={onPrimary(row)})
-                }
-            }
-            if(plans.isNotEmpty()){
-                item(key="planned-title"){
-                    Column(Modifier.padding(top=if(visible.isNotEmpty())22.dp else 8.dp,bottom=6.dp)){
-                        Text("Öne çıkanlar",color=TextMain,fontSize=17.sp,fontWeight=FontWeight.Medium)
-                        Text("Planlanan hizmetler · henüz bağlanabilir değil",color=TextMuted,fontSize=12.sp,modifier=Modifier.padding(top=3.dp))
-                    }
-                }
-                items(plans,key={"planned-"+it.id}){plan->
-                    ExtensionCatalogRow(plan.id,plan.title,plan.description,plan,"Planlanıyor",true,
-                        onDetail={onPlanned(plan)},onAction={onPlanned(plan)})
-                }
-            }
-            if(visible.isEmpty()&&plans.isEmpty())item(key="empty"){
-                Column(Modifier.fillMaxWidth().padding(vertical=36.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                    Icon(if(tab=="Bağlı")Icons.Default.LinkOff else Icons.Default.Search,null,tint=TextMuted,modifier=Modifier.size(36.dp))
-                    Text(if(tab=="Bağlı"&&!verified)"Bağlantılar henüz doğrulanamadı"else if(tab=="Bağlı")"Henüz bağlı eklenti yok"else"Uygun eklenti bulunamadı",
-                        fontSize=16.sp,color=TextMain,fontWeight=FontWeight.Medium,modifier=Modifier.padding(top=12.dp))
-                    Text(if(tab=="Bağlı"&&!verified)"Durumu yenileyerek gerçek bağlantıları kontrol et."else"Başka bir kategori veya arama deneyebilirsin.",
-                        fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(top=6.dp),textAlign=TextAlign.Center)
-                }
-            }
-            item(key="info"){Text("Bağlantılar yalnızca seçtiğin hizmetin resmî izin ekranı üzerinden açılır.",fontSize=12.sp,color=TextMuted,modifier=Modifier.padding(vertical=14.dp))}
-        }
-        Box(Modifier.fillMaxWidth().background(ApexCanvas).padding(horizontal=16.dp,vertical=10.dp)){
-            BasicTextField(value=search,onValueChange={search=it.take(100)},singleLine=true,
-                textStyle=TextStyle(color=TextMain,fontSize=16.sp),cursorBrush=SolidColor(TextMain),
-                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}),
-                modifier=Modifier.fillMaxWidth().onFocusChanged{searchFocus=it.isFocused}.semantics{contentDescription="Eklenti ara"},
-                decorationBox={inner->
-                    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clip(RoundedCornerShape(50)).background(ExtensionCapsule)
-                        .border(1.dp,ExtensionChipStroke,RoundedCornerShape(50)).padding(horizontal=17.dp,vertical=8.dp),
-                        verticalAlignment=Alignment.CenterVertically){
-                        Icon(Icons.Default.Search,null,tint=TextMuted,modifier=Modifier.size(22.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){
-                            if(search.isBlank())Text("Eklenti ara",fontSize=16.sp,color=TextMuted,maxLines=1)
-                            inner()
-                        }
-                        if(search.isNotBlank())IconButton(onClick={search=""},modifier=Modifier.size(30.dp)){Icon(Icons.Default.Close,"Aramayı temizle",tint=TextMuted,modifier=Modifier.size(18.dp))}
-                    }
-                })
-        }
-    }
-}
-@Composable private fun ExtensionCatalogRow(id:String,title:String,description:String,planned:OwnerPlannedExtension?,label:String,enabled:Boolean,onDetail:()->Unit,onAction:()->Unit){
-    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).semantics{contentDescription="$title ayrıntıları"}
-            .clickable(role=Role.Button,onClick=onDetail),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            ExtensionLogo(id,planned,Modifier.size(44.dp))
-            Column(Modifier.weight(1f)){
-                Text(title,color=TextMain,fontSize=17.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(description,color=TextMuted,fontSize=13.5.sp,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=18.sp,
-                    modifier=Modifier.padding(top=3.dp))
-            }
-        }
-        ExtensionPill(label,"$title $label",enabled,onAction)
-    }
-    HorizontalDivider(Modifier.padding(start=56.dp),color=ExtensionDivider)
-}
-
-@Composable internal fun OwnerExtensionsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:(Boolean)->Unit){
+@Composable internal fun OwnerExtensionsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:(Boolean)->Unit,request:ExtensionRequest655={m,p,b->api.call(m,p,session,b)},externalOpen:((Uri)->Unit)?=null,motionSample:((Int,Int,Int)->Unit)?=null){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var state by remember(session.identityKey){mutableStateOf<OwnerExtensionsState?>(null)}
     var stale by remember(session.identityKey){mutableStateOf(true)}
     var busy by remember{mutableStateOf(true)};var error by remember{mutableStateOf<String?>(null)}
     var permissionsOpen by remember(session.identityKey){mutableStateOf(false)}
     var providersOpen by remember(session.identityKey){mutableStateOf(false)}
-    var managedOpen by remember(session.identityKey){mutableStateOf(false)}
-    var detailId by remember(session.identityKey){mutableStateOf<String?>(null)}
-    var plannedId by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var tab by remember{mutableStateOf("Tümü")};var search by remember{mutableStateOf("")}
+    var selectedId by remember{mutableStateOf<String?>(null)}
+    var carouselPaused by remember{mutableStateOf(false)}
+    var carouselShuffle by remember{mutableIntStateOf(0)}
     var confirmation by remember{mutableStateOf<Pair<String,String>?>(null)}
     var setupId by remember{mutableStateOf<String?>(null)}
     var previewId by remember{mutableStateOf<String?>(null)};var fileInput by remember{mutableStateOf("")};var range by remember{mutableStateOf("A1:F20")};var previewResult by remember{mutableStateOf<JSONObject?>(null)}
     var externalPending by remember{mutableStateOf(false)}
-    suspend fun reload(){state=parseOwnerExtensions(api.call("GET","/owner-test/extensions",session));stale=false}
+    var pendingProvider by remember(session.identityKey){mutableStateOf<String?>(null)}
+    var whatsappShare by remember{mutableStateOf(false)}
+    var whatsappDraft by remember{mutableStateOf("")}
+    fun openExternal(uri:Uri){if(externalOpen!=null)externalOpen(uri)else context.startActivity(Intent(Intent.ACTION_VIEW,uri))}
+    fun openPersonalWhatsApp(){
+        if(externalOpen!=null){externalOpen(externalOfficialUri655("whatsapp"));return}
+        val whatsapp=context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+        if(whatsapp!=null)context.startActivity(whatsapp)else openExternal(externalOfficialUri655("whatsapp"))
+    }
+    fun sharePersonalWhatsApp(){
+        val v=whatsappDraft.trim();if(v.isBlank())return
+        try{val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,v).setPackage("com.whatsapp")
+            context.startActivity(intent);whatsappShare=false;whatsappDraft=""
+        }catch(_:Exception){error="WhatsApp uygulaması açılamadı. Mesaj gönderilmedi."}
+    }
+    suspend fun reload(){state=parseOwnerExtensions(request("GET","/owner-test/extensions",null));stale=false;if(state?.items?.any{it.id==pendingProvider&&it.connected}==true){pendingProvider=null;externalPending=false}}
     fun perform(refresh:Boolean=true,block:suspend ()->Unit){if(busy)return;busy=true;error=null;scope.launch{
         try{block();if(refresh)reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);if(refresh)stale=true}finally{busy=false}
     }}
     LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);stale=true}finally{busy=false}}
     // User returning from official consent refreshes the actual state; no repeated approval prompt.
     val activity=generateSequence(context){(it as? android.content.ContextWrapper)?.baseContext?.takeIf{b->b!==it}}.filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
-    if(activity!=null)DisposableEffect(activity,session.identityKey){val obs=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME&&externalPending&&!busy){externalPending=false;perform{}}};activity.lifecycle.addObserver(obs);onDispose{activity.lifecycle.removeObserver(obs)}}
-    suspend fun modify(id:String,action:String){val current=checkNotNull(state);val r=api.call("POST","/owner-test/extensions/"+id+"/control",session,JSONObject().put("action",action).put("revision",current.revision).put("approved",true));require(r.optBoolean("ok"));reload()}
+    if(activity!=null)DisposableEffect(activity,session.identityKey){val obs=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME&&externalPending&&!busy){externalPending=false;perform(refresh=false){repeat(4){reload();if(pendingProvider==null)return@perform;kotlinx.coroutines.delay(1500L)}}}};activity.lifecycle.addObserver(obs);onDispose{activity.lifecycle.removeObserver(obs)}}
+    LaunchedEffect(externalPending,pendingProvider){
+        if(!externalPending||pendingProvider==null)return@LaunchedEffect
+        repeat(6){kotlinx.coroutines.delay(5000L)
+            if(pendingProvider==null||!externalPending)return@LaunchedEffect
+            if(!busy){busy=true;try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){stale=true;error=ownerConnectorFailureText(e)}finally{busy=false}}
+        }
+    }
+    suspend fun modify(id:String,action:String){val current=checkNotNull(state);val r=request("POST","/owner-test/extensions/"+id+"/control",JSONObject().put("action",action).put("revision",current.revision).put("approved",true));require(r.optBoolean("ok"));reload()}
     fun change(row:OwnerExtension,action:String){if(stale||state==null||!ownerExtensionControl(row,action))return;perform(refresh=false){modify(row.id,action)}}
     fun connect(row:OwnerExtension){
         if(stale){perform{};return}
@@ -400,78 +186,142 @@ private fun extensionMatches(title:String,description:String,q:String):Boolean{
             if(r.connected){return@perform}
             if(r.id=="github"){onOpenGithub(true);return@perform}
             if(r.id in setOf("gmail","calendar")){
-                val g=r.id=="gmail";val c=r.id=="calendar";val x=api.call("POST","/owner-test/personal/oauth/begin",session,JSONObject().put("approved",true).put("gmail",g).put("calendar",c))
-                externalPending=true;context.startActivity(Intent(Intent.ACTION_VIEW,ownerGoogleExtensionUri(x.getString("url"),g,c)))
+                val g=r.id=="gmail";val c=r.id=="calendar";val x=request("POST","/owner-test/personal/oauth/begin",JSONObject().put("approved",true).put("gmail",g).put("calendar",c))
+                pendingProvider=r.id;externalPending=true;openExternal(ownerGoogleExtensionUri(x.getString("url"),g,c))
             }else if(r.id in ownerGoogleFileScopes){
-                val x=api.call("POST","/owner-test/extensions/"+r.id+"/oauth/begin",session,JSONObject().put("approved",true));externalPending=true;context.startActivity(Intent(Intent.ACTION_VIEW,ownerFileExtensionUri(x.getString("url"),r.id)))
+                val x=request("POST","/owner-test/extensions/"+r.id+"/oauth/begin",JSONObject().put("approved",true));pendingProvider=r.id;externalPending=true;openExternal(ownerFileExtensionUri(x.getString("url"),r.id))
             }else setupId=r.id
         }
     }
-    fun primary(row:OwnerExtension){
-        when(ownerExtensionPrimaryLabel(row,stale||state==null)){
-            "Yenile"->perform{}
-            "Yönet"->detailId=row.id
-            "Ekle"->change(row,"install")
-            else->connect(row)
-        }
+    val rows=(state?.items?:ownerExtensionCatalog)
+    val connectedCount=if(stale||state==null)null else rows.count{it.implemented&&(it.connected||it.status=="partial")}
+    val visible=rows.filter{r->(tab=="Tümü"||tab=="Bağlı"&&!stale&&(r.connected||r.status=="partial")||tab==extensionCategory(r))&&(search.isBlank()||(r.title+" "+r.description).contains(search,ignoreCase=true))}
+    val externalVisible=extensionExternal655.filter{e->(tab=="Tümü"||tab==e.category)&&(search.isBlank()||e.title.contains(search,ignoreCase=true))}
+    val recommendations=rows.map{r->ExtensionSuggestion655(r.id,r.title,extensionCategory(r),if(stale)"Durum doğrulanmadı" else ownerExtensionStatus(r))}+extensionExternal655
+    val orderedRecommendations=remember(recommendations,carouselShuffle){if(carouselShuffle==0)recommendations else recommendations.shuffled(kotlin.random.Random(carouselShuffle))}
+    fun rowActionText(row:OwnerExtension)=if(stale||row.status=="connection_check_failed")"Yenile" else if(row.connected||row.status=="partial")"Yönet" else if(!row.available||row.id=="antigravity"||!row.implemented)"Kurulum" else if(row.status=="authorization_pending"||pendingProvider==row.id)"Tamamla" else "Bağla"
+    fun extAction(item:ExtensionSuggestion655){
+        try{if(item.id=="whatsapp")openPersonalWhatsApp()else openExternal(externalOfficialUri655(item.id))}
+        catch(_:Exception){error="Resmî sayfa açılamadı."}
     }
     Dialog(onDismissRequest={if(!busy)onClose()},properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(color=ApexCanvas,modifier=Modifier.fillMaxSize()){
-            OwnerExtensionsCatalogScreen(state,stale,busy,error,onClose,{perform{}},{managedOpen=true},
-                ::primary,{detailId=it.id},{plannedId=it.id})
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=14.dp)){
+                Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
+                    Surface(onClick=onClose,enabled=!busy,color=CardColor,shape=RoundedCornerShape(50),modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Icon(Icons.Default.Close,"Kapat")}}
+                    Spacer(Modifier.weight(1f))
+                    Surface(onClick={tab="Bağlı";search=""},color=CardColor,shape=RoundedCornerShape(50)){
+                        Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            if(!stale)rows.filter{it.connected||it.status=="partial"}.take(3).forEach{OwnerServiceLogo(it.id,Modifier.size(18.dp))}
+                            Text(if(connectedCount==null)"Bağlı: —" else "$connectedCount bağlı",fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=9.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("Eklentiler",fontSize=21.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                    Surface(color=CardColor,shape=RoundedCornerShape(50)){
+                        Row(Modifier.height(36.dp),verticalAlignment=Alignment.CenterVertically){
+                            IconButton(onClick={carouselPaused=!carouselPaused},modifier=Modifier.size(39.dp)){Icon(if(carouselPaused)Icons.Default.PlayArrow else Icons.Default.Pause,if(carouselPaused)"Önerileri oynat" else "Önerileri duraklat",modifier=Modifier.size(18.dp))}
+                            IconButton(onClick={carouselShuffle++},modifier=Modifier.size(39.dp)){Icon(Icons.Default.Shuffle,"Önerileri karıştır",modifier=Modifier.size(18.dp))}
+                        }
+                    }
+                }
+                OwnerExtensionCarousel655(orderedRecommendations,{selectedId=it.id},carouselPaused,motionSample)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    extensionCategories.forEach{label->
+                        Surface(onClick={tab=label},shape=RoundedCornerShape(50),color=if(tab==label)Color.White else Color.Transparent){
+                            Text(label,color=if(tab==label)Color.Black else TextMain,fontSize=12.sp,modifier=Modifier.padding(horizontal=12.dp,vertical=7.dp))
+                        }
+                    }
+                }
+                if(busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(vertical=4.dp))}
+                if(tab=="Bağlı")Text(if(connectedCount==null)"Bağlı hizmetler doğrulanamadı" else "Bağlı hizmetler • $connectedCount",fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(vertical=6.dp))
+                else Text(if(tab=="Tümü")"Buradan başlayın" else "Popüler",fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(vertical=6.dp))
+                LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    items(visible,key={it.id}){row->
+                        Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.weight(1f).clickable{selectedId=row.id},verticalAlignment=Alignment.CenterVertically){
+                                Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(row.id,Modifier.size(27.dp))}}
+                                Spacer(Modifier.width(11.dp))
+                                Column(Modifier.weight(1f)){Text(row.title,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(row.description,fontSize=11.sp,color=TextMuted,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    Text(if(stale)"Durum doğrulanmadı"else if(pendingProvider==row.id&&!row.connected)"Resmî izin onayı bekleniyor"else ownerExtensionStatus(row),fontSize=10.sp,color=if(!stale&&(row.connected||row.status=="partial"))AccentBlue else TextMuted)
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Surface(onClick={connect(row)},enabled=!busy,color=CardColor,shape=RoundedCornerShape(50)){Text(rowActionText(row),fontSize=12.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=13.dp,vertical=8.dp))}
+                        }
+                    }
+                    items(externalVisible,key={it.id}){item->
+                        Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.weight(1f).clickable{selectedId=item.id},verticalAlignment=Alignment.CenterVertically){
+                                Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(item.id,Modifier.size(27.dp))}}
+                                Spacer(Modifier.width(11.dp));Column(Modifier.weight(1f)){Text(item.title,fontSize=14.sp,fontWeight=FontWeight.SemiBold);Text(item.status,fontSize=11.sp,color=TextMuted,maxLines=2)}
+                            }
+                            Surface(onClick={extAction(item)},enabled=!busy,color=CardColor,shape=RoundedCornerShape(50)){Text(if(item.id=="whatsapp")"Aç" else "Resmî site",fontSize=12.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=13.dp,vertical=8.dp))}
+                        }
+                    }
+                    if(visible.isEmpty()&&externalVisible.isEmpty())item{Text(if(tab=="Bağlı")"Doğrulanmış bağlantı yok."else"Bu bölümde uygun eklenti yok.",color=TextMuted)}
+                    item{
+                        Text("Bir hizmet bağlandığında yalnız onayladığın gerçek kapsam kullanılabilir. Diğer hizmetler ayrı entegrasyon gerektirir.",fontSize=11.sp,color=TextMuted,modifier=Modifier.padding(top=5.dp,bottom=4.dp))
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            TextButton(onClick={permissionsOpen=true},enabled=!busy,modifier=Modifier.weight(1f)){Text("Yetkiler ve izinler",fontSize=11.sp)}
+                            TextButton(onClick={providersOpen=true},enabled=!busy,modifier=Modifier.weight(1f)){Text("Yapay zekâ bağlantıları",fontSize=11.sp)}
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                    TextField(value=search,onValueChange={search=it.take(100)},singleLine=true,placeholder={Text("${recommendations.size} eklentide ara",fontSize=13.sp)},leadingIcon={Icon(Icons.Default.Search,null,modifier=Modifier.size(20.dp))},shape=RoundedCornerShape(50),colors=TextFieldDefaults.colors(focusedContainerColor=CardColor,unfocusedContainerColor=CardColor,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent),modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                    IconButton(onClick={perform{}},enabled=!busy){Icon(Icons.Default.Refresh,"Yenile",modifier=Modifier.size(20.dp))}
+                }
+            }
         }
     }
-    if(managedOpen)AlertDialog(onDismissRequest={managedOpen=false},title={Text("Eklenti yönetimi")},text={
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Her hizmetin bağlantısını ve erişim kapsamını ayrı yönetebilirsin.",color=TextMuted,style=MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick={managedOpen=false;permissionsOpen=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Yetkiler ve izinler")}
-            OutlinedButton(onClick={managedOpen=false;providersOpen=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Yapay zekâ bağlantıları")}
-            OutlinedButton(onClick={managedOpen=false;perform{}},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Bağlantı durumunu yenile")}
-        }
-    },confirmButton={TextButton(onClick={managedOpen=false}){Text("Kapat")}})
-    plannedId?.let{id->ownerPlannedExtensions.firstOrNull{it.id==id}?.let{plan->
-        AlertDialog(onDismissRequest={plannedId=null},title={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            ExtensionLogo(plan.id,plan,Modifier.size(42.dp));Text(plan.title)
-        }},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text(plan.description,color=TextMain)
-            Text("Planlanıyor",fontWeight=FontWeight.SemiBold)
-            Text("Bu hizmet şu anda APEX'te bağlı veya etkin değil. Gerçek resmî entegrasyon ve izin akışı hazır olmadan bağlanamaz; herhangi bir hesap bilgisi gönderilmez.",color=TextMuted)
-        }},confirmButton={TextButton(onClick={plannedId=null}){Text("Kapat")}})
-    }}
-    detailId?.let{id->(state?.items?:ownerExtensionCatalog).firstOrNull{it.id==id}?.let{row->
-        val verified=!stale&&state!=null
-        val connected=verified&&(row.connected||row.status=="partial")
-        AlertDialog(onDismissRequest={if(!busy)detailId=null},title={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            ExtensionLogo(row.id,modifier=Modifier.size(44.dp));Text(row.title)
-        }},text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text(row.description,color=TextMain)
-            Text(if(verified)ownerExtensionStatus(row)else"Durum doğrulanmadı",color=if(connected)Color(0xFF58D79B)else TextMuted,fontWeight=FontWeight.Medium)
-            if(!verified||row.status=="connection_check_failed"){
-                OutlinedButton(onClick={perform{}},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Durumu yenile")}
-            }else{
-                if(!connected)OutlinedButton(onClick={val label=ownerExtensionPrimaryLabel(row,false);if(label=="Ekle")change(row,"install")else{detailId=null;connect(row)}},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(ownerExtensionPrimaryLabel(row,false))}
-                if(connected&&row.id=="github")OutlinedButton(onClick={detailId=null;onOpenGithub(false)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("GitHub yönetimi")}
-                if(row.connected&&row.id in ownerGoogleFileScopes)OutlinedButton(onClick={detailId=null;previewId=row.id;fileInput="";range="A1:F20";previewResult=null},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(row.id=="drive")"Dosya ara"else"Önizle")}
-                if(connected)TextButton(onClick={detailId=null;confirmation=row.id to "disconnect"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Bağlantıyı kes",color=MaterialTheme.colorScheme.error)}
-                if(row.installed){
-                    OutlinedButton(onClick={change(row,if(row.enabled)"disable"else"enable")},enabled=!busy&&(row.enabled||row.implemented),modifier=Modifier.fillMaxWidth()){Text(if(row.enabled)"Eklentiyi kapat"else"Eklentiyi aç")}
-                    TextButton(onClick={detailId=null;confirmation=row.id to "remove"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Eklentiyi kaldır",color=MaterialTheme.colorScheme.error)}
-                }
-                if(!row.available)Text(extensionSetup(row.id),color=TextMuted,style=MaterialTheme.typography.bodySmall)
+    selectedId?.let{id->
+        val row=rows.find{it.id==id};val ext=extensionExternal655.find{it.id==id}
+        if(row!=null||ext!=null){
+            val title=row?.title?:checkNotNull(ext).title
+            val status=if(row!=null){if(stale)"Durum doğrulanmadı" else ownerExtensionStatus(row)}else checkNotNull(ext).status
+            val description=row?.description?:if(id=="whatsapp")"Kişisel WhatsApp hesabı APEX'e bağlanmaz, gelen kutusu okunmaz. Uygulamayı açabilir veya kendi seçtiğin metni WhatsApp'ta paylaşabilirsin. Business Platform ayrı resmî entegrasyon gerektirir." else "$title için APEX'in doğrulanmış bağlantısı henüz yok. Resmî siteyi açabilirsin; bu işlem hesabını bağlamaz."
+            val domain=when(id){"github"->"github.com";"gmail","calendar","drive","docs","sheets","slides"->"accounts.google.com";"antigravity"->"antigravity.google";else->ext?.website?.let{Uri.parse(it).host}.orEmpty().ifBlank{"Bağlantı adresi yok"}}
+            Dialog(onDismissRequest={selectedId=null},properties=DialogProperties(usePlatformDefaultWidth=false)){
+                Surface(color=ApexCanvas,modifier=Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(15.dp)){
+                    Surface(onClick={selectedId=null},color=CardColor,shape=RoundedCornerShape(50),modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Icon(Icons.Default.ArrowBack,"Geri")}}
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){
+                        Spacer(Modifier.height(8.dp));Surface(color=CardColor,shape=RoundedCornerShape(16.dp),modifier=Modifier.size(62.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(id,Modifier.size(42.dp))}}
+                        Spacer(Modifier.height(14.dp));Text(title,fontSize=23.sp,fontWeight=FontWeight.SemiBold);Text(status,color=TextMuted,fontSize=13.sp)
+                        Spacer(Modifier.height(20.dp));Surface(color=CardColor,shape=RoundedCornerShape(13.dp),modifier=Modifier.fillMaxWidth()){Text(description,fontSize=14.sp,modifier=Modifier.padding(14.dp))}
+                        Spacer(Modifier.height(12.dp));Text("Ayrıntılar",modifier=Modifier.fillMaxWidth(),color=TextMuted,fontSize=13.sp)
+                        if(row!=null&&!stale&&row.installed){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                                TextButton(enabled=!busy,onClick={change(row,if(row.enabled)"disable" else "enable")}){Text(if(row.enabled)"Kapat" else "Aç")}
+                                TextButton(enabled=!busy,onClick={confirmation=row.id to "remove"}){Text("Kaldır")}
+                                if(row.connected&&row.id in ownerGoogleFileScopes)TextButton(enabled=!busy,onClick={previewId=row.id;fileInput="";range="A1:F20";previewResult=null}){Text(if(row.id=="drive")"Dosya ara" else "Önizle")}
+                            }
+                            if(row.connected||row.status=="partial")TextButton(onClick={confirmation=row.id to "disconnect"},enabled=!busy){Text("Bağlantıyı ayır")}
+                        }
+                        if(id=="whatsapp")TextButton(onClick={whatsappShare=true}){Text("Kendim paylaşacağım")}
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Surface(color=CardColor,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f)){Column(Modifier.padding(10.dp)){Text("Resmî sağlayıcı",color=TextMuted,fontSize=10.sp);Text(domain,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}
+                        Surface(onClick={if(row!=null)connect(row)else ext?.let{extAction(it)}},enabled=!busy,color=Color.White,shape=RoundedCornerShape(50)){Text(if(row!=null)rowActionText(row)else if(id=="whatsapp")"Aç"else"Resmî site",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=19.dp,vertical=11.dp))}
+                    }
+                }}
             }
-            Text("Yerel bağlantıyı kaldırmak hesabını veya dosyalarını silmez.",color=TextMuted,style=MaterialTheme.typography.bodySmall)
-        }},confirmButton={TextButton(onClick={detailId=null},enabled=!busy){Text("Kapat")}})
-    }}
-    setupId?.let{id->AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;extensionSetupLink(id)?.let{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(it)))}}){Text("Resmî kurulum")}},dismissButton={TextButton(onClick={setupId=null}){Text("Kapat")}})}
+        }
+    }
+    if(whatsappShare)AlertDialog(onDismissRequest={whatsappShare=false},title={Text("WhatsApp'ta paylaş")},text={Column{Text("Paylaşım WhatsApp uygulamasında senin kontrolünde açılır; APEX hiçbir mesaj göndermez veya hesabı bağlamaz.");OutlinedTextField(whatsappDraft,{whatsappDraft=it.take(4000)},label={Text("Paylaşacağın metin")},modifier=Modifier.fillMaxWidth())}},confirmButton={TextButton(enabled=whatsappDraft.isNotBlank(),onClick={sharePersonalWhatsApp()}){Text("WhatsApp'ı aç")}},dismissButton={TextButton(onClick={whatsappShare=false}){Text("Vazgeç")}})
+    setupId?.let{id->AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;extensionSetupLink(id)?.let{openExternal(Uri.parse(it))}}){Text("Resmî kurulum")}},dismissButton={TextButton(onClick={setupId=null}){Text("Kapat")}})}
     confirmation?.let{(id,action)->AlertDialog(onDismissRequest={confirmation=null},title={Text(if(action=="remove")"Eklenti kaldırılsın mı?"else"Yerel bağlantı kaldırılsın mı?")},text={
         Text(when{action=="remove"->"Eklenti kapanır ve kurulu listeden çıkar. Hesap verileri veya görevler silinmez. İzinler ayrı yönetilir."
             id=="github"->"Bu Test cihazına ait GitHub katalog ve yazıcı bağlantıları yerel olarak kaldırılır. GitHub hesabı veya depolar silinmez."
             id in ownerGoogleFileScopes->"Yalnız bu eklentinin yerel izin kaydı kaldırılır; Google dosyaları silinmez."
             else->"Yalnız seçilen hizmetin yerel izni kaldırılır; diğer Google kapsamları ve hesap verileri silinmez. Google hesabından uzakta iptal etmek için Google Hesabı bağlantı ayarlarını yönet."})
     },confirmButton={TextButton(onClick={confirmation=null;if(action=="remove")state?.items?.find{it.id==id}?.let{change(it,"remove")}else perform{
-        if(id=="github"){api.call("POST","/owner-test/extensions/github/disconnect",session,JSONObject().put("approved",true))}
-        else if(id in ownerGoogleFileScopes)api.call("POST","/owner-test/extensions/"+id+"/disconnect",session,JSONObject().put("approved",true))
-        else api.call("POST","/owner-test/personal/oauth/disconnect",session,JSONObject().put("approved",true).put("id",id))
+        if(id=="github"){request("POST","/owner-test/extensions/github/disconnect",JSONObject().put("approved",true))}
+        else if(id in ownerGoogleFileScopes)request("POST","/owner-test/extensions/"+id+"/disconnect",JSONObject().put("approved",true))
+        else request("POST","/owner-test/personal/oauth/disconnect",JSONObject().put("approved",true).put("id",id))
     }}){Text("Kaldır")}},dismissButton={TextButton(onClick={confirmation=null}){Text("Vazgeç")}})}
     previewId?.let{id->AlertDialog(onDismissRequest={if(!busy){previewId=null;previewResult=null}},title={Text(if(id=="drive")"Drive dosya ara"else"Salt okunur önizleme")},text={Column(Modifier.heightIn(max=440.dp)){
         Text(if(id=="drive")"Dosya adını yaz. Yalnız dosya bilgileri gösterilir."else"Google dosya bağlantısını veya kimliğini gir. Yalnız seçtiğin dosya önizlenir.")
@@ -490,7 +340,7 @@ private fun extensionMatches(title:String,description:String,q:String):Boolean{
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     }},confirmButton={TextButton(enabled=!busy&&(if(id=="drive")fileInput.length<=80 else ownerFilePreviewId(fileInput,id)!=null),onClick={previewResult=null;perform(refresh=false){
         val body=JSONObject().put("approved",true);if(id=="drive")body.put("query",fileInput)else body.put("fileId",checkNotNull(ownerFilePreviewId(fileInput,id)));if(id=="sheets")body.put("range",range)
-        previewResult=api.call("POST","/owner-test/extensions/"+id+"/preview",session,body)
+        previewResult=request("POST","/owner-test/extensions/"+id+"/preview",body)
     }}){Text(if(id=="drive")"Ara"else"Önizle")}},dismissButton={TextButton(enabled=!busy,onClick={previewId=null;previewResult=null}){Text("Kapat")}})}
     if(permissionsOpen)OwnerPermissionsDialog(api,session,{permissionsOpen=false})
     if(providersOpen)OwnerProviderOnboardingDialog(api,session,{providersOpen=false})

@@ -22,7 +22,7 @@ class OwnerSettings638InstrumentedTest {
     private fun find(label:String,timeout:Long=45000):AccessibilityNodeInfo?{
         val end=SystemClock.elapsedRealtime()+timeout
         do{all().firstOrNull{match(it,label)}?.let{return it};SystemClock.sleep(250)}while(SystemClock.elapsedRealtime()<end)
-        if(timeout>=45000){android.util.Log.e("Apex644Fixture","Missing expected "+label+"; visible fixture nodes: "+all().mapNotNull{(it.text?:it.contentDescription)?.toString()?.take(80)}.take(28));capture("missing-"+label.replace(Regex("[^A-Za-z0-9]"),"").take(30))}
+        if(timeout>=45000){android.util.Log.e("Apex646Fixture","Missing expected "+label+"; visible fixture nodes: "+all().mapNotNull{(it.text?:it.contentDescription)?.toString()?.take(80)}.take(28));capture("missing-"+label.replace(Regex("[^A-Za-z0-9]"),"").take(30))}
         return null
     }
     private fun click(label:String){var n=checkNotNull(find(label)){"UI not found: "+label}
@@ -30,7 +30,7 @@ class OwnerSettings638InstrumentedTest {
         error("Not clickable: "+label)
     }
     private fun capture(label:String){
-        val out=java.io.File(context.filesDir,"apex644-"+label+".png")
+        val out=java.io.File(context.filesDir,"apex646-"+label+".png")
         inst.uiAutomation.takeScreenshot()?.let{bitmap->out.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
     }
     private fun scrollTo(label:String):AccessibilityNodeInfo? {
@@ -52,6 +52,7 @@ class OwnerSettings638InstrumentedTest {
     }
     @Test fun restoredOwnerWorkspaceMovesDrawerItemsAndOpensPairingWithoutLogout(){
         assertEquals("com.fatihkoc.apexassistant.test",context.packageName)
+        assertEquals(646,BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         OwnerWorkspaceStore.clear(context)
         val session=OwnerTestSession("apxownertest1."+"A".repeat(43),System.currentTimeMillis()+1800000,null)
@@ -175,6 +176,33 @@ class OwnerSettings638InstrumentedTest {
             capture("drawer-populated")
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             SystemClock.sleep(750);assertNotNull(find("Sohbet mesajları"));assertNull(find("Özelleştir",600))
+            assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
+        }finally{inst.runOnMainSync{activity.finish()}}
+    }
+
+    @Test fun exactDrawerUsesRealEmptyStateAndCompactReferenceGeometry(){
+        OwnerWorkspaceStore.clear(context)
+        val session=OwnerTestSession("apxownertest1."+"D".repeat(43),System.currentTimeMillis()+1800000,null)
+        assertTrue(OwnerSessionStore.save(context,session))
+        OwnerWorkspaceStore.saveConfig(context,JSONObject("""{"providers":[],"creative":[]}"""))
+        val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun exactBounds(label:String)=android.graphics.Rect().also{rect->
+            checkNotNull(all().firstOrNull{it.text?.toString()==label||it.contentDescription?.toString()==label}){"Exact drawer element missing: "+label}.getBoundsInScreen(rect)
+        }
+        try{
+            click("Menüyü aç")
+            assertNotNull(find("Henüz kayıtlı sohbet yok."));assertNull(find("Korunan sohbet",600));assertNull(find("Eski sohbet korunuyor",600))
+            assertNotNull(find("Fatih KOÇ"));assertNotNull(find("FK"));SystemClock.sleep(500)
+            capture("drawer-empty")
+            val order=listOf("Özelleştir","Eklentiler","Hey APEX","Yapay zekâ sağlayıcıları","Hesap ve güvenlik").map{exactBounds(it)}
+            order.zipWithNext().forEach{(a,b)->assertTrue("Drawer rows in prescribed order",a.centerY()<b.centerY())}
+            val name=exactBounds("Fatih KOÇ");val pill=exactBounds("Sohbet");val search=exactBounds("Sohbetlerde ara")
+            val metrics=context.resources.displayMetrics
+            assertTrue("Footer name and chat button must be on one baseline",kotlin.math.abs(name.centerY()-pill.centerY())<=metrics.density*8)
+            assertTrue("Fatih KOÇ must remain on one line",name.height()<=metrics.density*42)
+            assertTrue("Compact oval search, not overlarge round button",search.width()>search.height()&&search.width()<metrics.widthPixels*.17)
+            assertTrue("Compact five-row menu",order.last().bottom-order.first().top<metrics.heightPixels*.35)
+            assertTrue("Footer in lower part of drawer",name.centerY()>metrics.heightPixels*.80)
             assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
         }finally{inst.runOnMainSync{activity.finish()}}
     }

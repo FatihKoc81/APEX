@@ -65,4 +65,20 @@ class ApexLookTest {
         val s = OwnerTestSession("apxownertest1." + "A".repeat(43), 1000, "Fixture", "dev_" + "B".repeat(43), 9000, "x")
         assertEquals(s.active(500) || s.renewable(500), s.usable(500)); assertFalse(s.usable(9001))
     }
+    @Test fun exactDrawerUsesBundledTypefaceAndRealVectorGeometry() {
+        val visual=sources.single{it.name=="ApexDrawer642.kt"}.readText()
+        val screen=sources.single{it.name=="PlayAccountScreen.kt"}.readText()
+        assertTrue(visual.contains("Font(R.font.siir_sans_600"))
+        assertTrue(visual.contains("fontFamily=Apex646DrawerFont"))
+        assertTrue(visual.contains("strokeLineWidth=1.55f"))
+        assertTrue(visual.contains("Apex646Glyph.PUZZLE"))
+        assertTrue(visual.contains("Apex646Glyph.TUNE"))
+        assertTrue(visual.contains("apex646DrawerBackground"))
+        assertTrue(screen.contains("Apex644Wordmark()"))
+        assertTrue(screen.contains("Apex646Glyph.SEARCH"))
+        assertTrue(screen.contains("Henüz kayıtlı sohbet yok."))
+        assertTrue(screen.contains("ownerDrafts"))
+        assertTrue(screen.contains("messagesScroll.scrollToItem(chat.turns.lastIndex)"))
+    }
+
 }

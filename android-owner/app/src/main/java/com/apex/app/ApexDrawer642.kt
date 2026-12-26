@@ -80,7 +80,7 @@ internal fun Modifier.apex646GroupBackground()=drawBehind{
         .semantics{contentDescription=title}.padding(horizontal=19.dp*scale,vertical=8.dp*scale),
         verticalAlignment=Alignment.CenterVertically){
         Apex646Icon(icon,Modifier.size(25.dp*scale));Spacer(Modifier.width(17.dp*scale))
-        Text(display,style=apex646DrawerTextStyle(18f*scale),modifier=Modifier.weight(1f))
+        Text(display,style=apex646DrawerTextStyle(19f*scale),modifier=Modifier.weight(1f))
     }
 }
 @Composable internal fun Apex642MenuDivider(){
@@ -90,7 +90,7 @@ internal fun Modifier.apex646GroupBackground()=drawBehind{
 /** The original geometric ΛPΞX wordmark; real vector strokes, no device font. */
 @Composable internal fun Apex644Wordmark(modifier:Modifier=Modifier){
     val unit=apex646DrawerScale()
-    Canvas(modifier.width(108.dp*unit).height(28.dp*unit).semantics{contentDescription="APEX"}){
+    Canvas(modifier.width(104.dp*unit).height(28.dp*unit).semantics{contentDescription="APEX"}){
         val scale=minOf(size.width/108f,size.height/28f)
         val y=(size.height-28f*scale)/2
         fun p(x:Float,v:Float)=Offset(x*scale,y+v*scale)
@@ -104,7 +104,7 @@ internal fun Modifier.apex646GroupBackground()=drawBehind{
 }
 
 /** Measure the same bundled font actually drawn. The real full name is never split into two lines. */
-@Composable internal fun Apex644FooterName(name:String,modifier:Modifier=Modifier,targetSp:Float=18f){
+@Composable internal fun Apex644FooterName(name:String,modifier:Modifier=Modifier,targetSp:Float=21f){
     val scale=apex646DrawerScale()
     BoxWithConstraints(modifier){
         val density=LocalDensity.current

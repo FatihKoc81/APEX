@@ -297,7 +297,13 @@ private fun asPlanned(item:ExtensionSuggestion655)=ownerPlannedExtensions.firstO
     val visible=rows.filter{r->(tab=="Tümü"||tab=="Bağlı"&&!stale&&(r.connected||r.status=="partial")||tab==extensionCategory(r))&&(search.isBlank()||(r.title+" "+r.description).contains(search,ignoreCase=true))}
     val externalVisible=extensionExternal655.filter{e->(tab=="Tümü"||tab in e.categories)&&(search.isBlank()||(e.title+" "+e.description).contains(search,ignoreCase=true))}
     val recommendations=rows.map{r->ExtensionSuggestion655(r.id,r.title,extensionCategory(r),if(stale)"Durum doğrulanmadı" else ownerExtensionStatus(r))}+extensionExternal655
-    val orderedRecommendations=remember(recommendations,carouselShuffle){if(carouselShuffle==0)recommendations else recommendations.shuffled(kotlin.random.Random(carouselShuffle))}
+    val orderedRecommendations=remember(recommendations,carouselShuffle){
+        if(carouselShuffle!=0)recommendations.shuffled(kotlin.random.Random(carouselShuffle))
+        else {
+            val linked=recommendations.filter{it.website==null};val sites=recommendations.filter{it.website!=null}
+            buildList{for(i in 0 until maxOf(linked.size,sites.size)){linked.getOrNull(i)?.let{add(it)};sites.getOrNull(i)?.let{add(it)}}}
+        }
+    }
     fun rowActionText(row:OwnerExtension)=if(row.id=="antigravity"&&row.available&&!row.connected&&!stale)"Kurulum" else if(pendingProvider==row.id&&!row.connected&&!stale)"Tamamla" else ownerExtensionPrimaryLabel(row,stale)
     fun onRecommendation(item:ExtensionSuggestion655){rows.firstOrNull{it.id==item.id}?.let(onDetail)?:onPlanned(asPlanned(item))}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=14.dp)){
@@ -329,6 +335,7 @@ private fun asPlanned(item:ExtensionSuggestion655)=ownerPlannedExtensions.firstO
             }
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if(pendingProvider!=null)Text("Resmî izin onayı bekleniyor",color=TextMuted,fontSize=11.sp,modifier=Modifier.fillMaxWidth().padding(vertical=3.dp).semantics{contentDescription="Resmî izin onayı bekleniyor"})
         error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(vertical=4.dp))}
         if(tab=="Bağlı")Text(if(connectedCount==null)"Bağlı hizmetler doğrulanamadı" else "Bağlı hizmetler • $connectedCount",fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(vertical=6.dp))
         else Text(if(tab=="Tümü")"Buradan başlayın" else "Popüler",fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(vertical=6.dp))

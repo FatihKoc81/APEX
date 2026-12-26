@@ -24,7 +24,15 @@ class OwnerExtensions655InstrumentedTest {
     private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
     private fun label(n:AccessibilityNodeInfo)=(n.text?:n.contentDescription)?.toString().orEmpty()
     private fun find(s:String,timeout:Long=20000,exact:Boolean=false):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+timeout;do{all().firstOrNull{if(exact)it.text?.toString()==s||it.contentDescription?.toString()==s else it.text?.toString()?.contains(s)==true||it.contentDescription?.toString()?.contains(s)==true}?.let{return it};SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<end);return null}
-    private fun click(s:String,exact:Boolean=false){var n=checkNotNull(find(s,20000,exact)){"Missing "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(50)};repeat(8){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable $s")};error("not clickable $s")}
+    private fun click(s:String,exact:Boolean=false){
+        val end=SystemClock.elapsedRealtime()+20000
+        do{
+            var n=all().firstOrNull{it.isEnabled&&(if(exact)it.text?.toString()==s||it.contentDescription?.toString()==s else it.text?.toString()?.contains(s)==true||it.contentDescription?.toString()?.contains(s)==true)}
+            repeat(8){val x=n?:return@repeat;if(x.isEnabled&&x.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=x.parent}
+            SystemClock.sleep(150)
+        }while(SystemClock.elapsedRealtime()<end)
+        error("Not clickable "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(50))
+    }
     private fun search(value:String){val field=all().firstOrNull{it.className=="android.widget.EditText"}?:error("search missing")
         assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)}));SystemClock.sleep(250)}
     private fun shot(name:String){inst.uiAutomation.takeScreenshot()?.let{b->File(c.filesDir,"apex655-$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
@@ -72,7 +80,7 @@ class OwnerExtensions655InstrumentedTest {
             click("Tümü",true);search("Gmail");click("Gmail Bağla")
             val end=SystemClock.elapsedRealtime()+10000;while(external.isEmpty()&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100)
             assertEquals(1,external.size);assertEquals("accounts.google.com",Uri.parse(external[0]).host)
-            assertNotNull(find("Resmî izin onayı bekleniyor",10000));assertNotNull(find("1 bağlı",10000));gmailConnected.set(true);click("Yenile",true)
+            assertNotNull("Actual unverified pending status must remain visible",find("Resmî izin onayı bekleniyor",10000));assertNotNull("Unverified Google grant must not increase linked count",find("1 bağlı",10000));shot("google-pending");gmailConnected.set(true);click("Yenile",true)
             assertNotNull(find("2 bağlı",12000));search("");click("Bağlı",true);assertNotNull(find("Bağlı hizmetler • 2",10000,true));assertNotNull(find("GitHub",10000,true));assertNotNull(find("Gmail",10000,true));assertFalse(calls.any{it.contains("/repositories")})
             click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("WhatsApp Aç");assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
         }finally{inst.runOnMainSync{activity.finish()};shell("settings put global animator_duration_scale 0")}

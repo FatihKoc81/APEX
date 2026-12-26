@@ -181,7 +181,7 @@ jobs:
           adb shell input keyevent 82 || true
           adb shell input keyevent 3 || true
           adb shell am instrument -w -e class com.apex.app.OwnerExtensions655InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-655/RESULT.txt
-          for f in initial moving github-code bound whatsapp; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex655-$f.png > media-655/$f.png || true; done
+          for f in initial moving github-code bound google-pending whatsapp; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex655-$f.png > media-655/$f.png || true; done
           if ! grep -F 'OK (2 tests)' media-655/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
           PERMISSIONS
       - name: Verify native extension consent/navigation and carousel motion offline
@@ -207,3 +207,5 @@ jobs:
 # 655 direct Google media: actual native one-time permission label and explicit send, no network in fixture.
 
 # Preserve original 651 planned-service inventory and shared real catalog fixture while validating 655 routing.
+
+# Final visual color gate and explicit pending consent banner after native fixture.

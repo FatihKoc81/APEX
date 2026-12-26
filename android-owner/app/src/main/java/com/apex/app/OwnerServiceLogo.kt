@@ -62,16 +62,16 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                     "whatsapp"->{drawCircle(Color(0xFF25D366),11f,Offset(12f,12f));drawPath(polygon(3f,20f,2f,23f,7f,21f),Color(0xFF25D366));drawArc(Color.White,20f,300f,false,Offset(5f,5f),Size(14f,14f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f));drawLine(Color.White,Offset(8f,8f),Offset(10f,13f),2.6f,StrokeCap.Round);drawLine(Color.White,Offset(10f,13f),Offset(15f,15f),2.6f,StrokeCap.Round)}
                     "canva"->drawCircle(Color(0xFF13AAB8),11f,Offset(12f,12f))
                     "spotify"->{drawCircle(Color(0xFF1ED760),11f,Offset(12f,12f));for(y in listOf(8f,12f,16f))drawArc(Color(0xFF151515),205f,130f,false,Offset(4f,y-3f),Size(16f,9f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f,cap=StrokeCap.Round))}
-                    "slack"->{for((idx,col) in listOf(Color(0xFF36C5F0),Color(0xFF2EB67D),Color(0xFFECB22E),Color(0xFFE01E5A)).withIndex()){val x=if(idx%2==0)3f else 13f;val y=if(idx<2)3f else 13f;drawRoundRect(col,Offset(x,y),Size(8f,8f),CornerRadius(2f))}}
+                    "slack"->{for((idx,col) in listOf(Color(0xFF36C5F0),Color(0xFF2EB67D),Color(0xFFECB22E),Color(0xFFE53935)).withIndex()){val x=if(idx%2==0)3f else 13f;val y=if(idx<2)3f else 13f;drawRoundRect(col,Offset(x,y),Size(8f,8f),CornerRadius(2f))}}
                     "microsoft365"->{drawRect(Color(0xFFF25022),Offset(2f,2f),Size(9f,9f));drawRect(Color(0xFF7FBA00),Offset(13f,2f),Size(9f,9f));drawRect(Color(0xFF00A4EF),Offset(2f,13f),Size(9f,9f));drawRect(Color(0xFFFFB900),Offset(13f,13f),Size(9f,9f))}
                     "notion"->drawRoundRect(Color.White,Offset(2f,2f),Size(20f,20f),CornerRadius(3f))
-                    "figma"->{drawCircle(Color(0xFFF24E1E),4f,Offset(8f,5f));drawCircle(Color(0xFFFF7262),4f,Offset(16f,5f));drawCircle(Color(0xFFA259FF),4f,Offset(8f,13f));drawCircle(Color(0xFF1ABCFE),4f,Offset(16f,13f));drawCircle(Color(0xFF0ACF83),4f,Offset(8f,21f))}
+                    "figma"->{drawCircle(Color(0xFFF24E1E),4f,Offset(8f,5f));drawCircle(Color(0xFFFF7262),4f,Offset(16f,5f));drawCircle(Color(0xFF4285F4),4f,Offset(8f,13f));drawCircle(Color(0xFF1ABCFE),4f,Offset(16f,13f));drawCircle(Color(0xFF0ACF83),4f,Offset(8f,21f))}
                     "stripe"->drawRoundRect(Color(0xFF635BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "upwork"->drawRoundRect(Color(0xFF14A800),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
-                    "shop"->drawRoundRect(Color(0xFF5436DC),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "shop"->drawRoundRect(Color(0xFF2563EB),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "linear"->drawRoundRect(Color(0xFF5E6AD2),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "jira","confluence"->drawRoundRect(Color(0xFF2684FF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
-                    "asana"->{drawCircle(Color(0xFFFF586D),4f,Offset(12f,6f));drawCircle(Color(0xFFFF586D),4f,Offset(6f,17f));drawCircle(Color(0xFFFF586D),4f,Offset(18f,17f))}
+                    "asana"->{drawCircle(Color(0xFFEA4335),4f,Offset(12f,6f));drawCircle(Color(0xFFEA4335),4f,Offset(6f,17f));drawCircle(Color(0xFFEA4335),4f,Offset(18f,17f))}
                     "adobe"->drawRoundRect(Color(0xFFFF0000),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "dropbox"->{drawPath(polygon(2f,7f,7f,3f,12f,7f,7f,11f),Color(0xFF0061FF));drawPath(polygon(12f,7f,17f,3f,22f,7f,17f,11f),Color(0xFF0061FF));drawPath(polygon(2f,15f,7f,11f,12f,15f,7f,19f),Color(0xFF0061FF));drawPath(polygon(12f,15f,17f,11f,22f,15f,17f,19f),Color(0xFF0061FF))}
                     "box"->drawRoundRect(Color(0xFF0061D5),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))

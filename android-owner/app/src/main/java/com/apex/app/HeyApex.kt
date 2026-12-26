@@ -62,17 +62,18 @@ private val heyApexWaves by lazy {
 /** The whole row is the switch: no separate button at the right. */
 @Composable
 internal fun HeyApexRow(look: HeyApexLook, progress: Int, onToggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth()
+    val scale=apex646DrawerScale()
+    Row(Modifier.fillMaxWidth().heightIn(min=47.dp*scale)
         .toggleable(value = look == HeyApexLook.ON, role = Role.Switch, onValueChange = { onToggle() })
         .semantics { stateDescription = look.spoken }
-        .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(25.dp)) {
+        .padding(horizontal=19.dp*scale,vertical=8.dp*scale),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(25.dp*scale)) {
             Icon(heyApexPerson, null, tint = Apex642Lavender, modifier = Modifier.fillMaxSize())
             Icon(heyApexWaves, null, tint = heyApexWaveColor(look), modifier = Modifier.fillMaxSize())
         }
-        Spacer(Modifier.width(15.dp))
-        Text("Hey APEX", color = TextMain, fontSize = 17.sp, fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (look == HeyApexLook.PREPARING) Text("Hazırlanıyor %$progress", color = TextMuted, fontSize = 13.sp)
+        Spacer(Modifier.width(17.dp*scale))
+        Text("Hey APEX",style=apex646DrawerTextStyle(18f*scale),modifier=Modifier.weight(1f))
+        if (look == HeyApexLook.PREPARING) Text("Hazırlanıyor %$progress",style=apex646DrawerTextStyle(12f*scale),color=TextMuted)
     }
 }
 

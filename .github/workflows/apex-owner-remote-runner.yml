@@ -1,0 +1,21 @@
+name: APEX owner-runner candidate offline tests
+on:
+  push:
+    branches: [candidate/apex-owner-remote-runner]
+    paths: ['.github/workflows/apex-owner-remote-runner.yml']
+permissions:
+  contents: read
+jobs:
+  offline-proposal-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bounded mock-provider runner and actual local disposable Git bridge
+        working-directory: owner-runner
+        run: python -m unittest -v test_runner.py test_antigravity_remote_bridge.py

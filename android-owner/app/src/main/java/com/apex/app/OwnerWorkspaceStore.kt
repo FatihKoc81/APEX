@@ -17,7 +17,7 @@ internal const val SAVED_TURNS = 100
 private const val SAVED_TEXT = 12_000
 
 /** What the app shows at once on start: the chats, the open chat and the last known model list. */
-internal data class OwnerWorkspaceSnapshot(val chats: List<MemberChat> = emptyList(), val chatId: String? = null, val config: JSONObject? = null, val dispatches:List<OwnerDispatchEntry> = emptyList())
+internal data class OwnerWorkspaceSnapshot(val chats: List<MemberChat> = emptyList(), val chatId: String? = null, val config: JSONObject? = null, val dispatches:List<OwnerDispatchEntry> = emptyList(), val drafts:Map<String,String> = emptyMap())
 
 internal fun encodeOwnerChats(chats: List<MemberChat>, chatId: String?, dispatches:List<OwnerDispatchEntry> = emptyList()): JSONObject {
     val used = chats.filter { it.turns.isNotEmpty() }; val pending=dispatches.filterNot{it.request.temporary}.map{it.chatId}.toSet()
@@ -80,15 +80,28 @@ internal object OwnerWorkspaceStore {
         val saved=read(context,"chats")
         val (chats,id)=saved?.let{runCatching{decodeOwnerChats(it)}.getOrNull()}?:(emptyList<MemberChat>() to null)
         val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId}}
-        val restored=chats.map{c->c.copy(turns=dispatches.filter{it.chatId==c.id}.fold(c.turns){turns,e->ownerDispatchAppend(turns,e)})}
-        return OwnerWorkspaceSnapshot(restored,id,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches)
+        val drafts=decodeOwnerDrafts(read(context,"drafts"))
+        val restored=chats.map{c->c.copy(turns=dispatches.filter{it.chatId==c.id}.fold(c.turns){turns,e->ownerDispatchAppend(turns,e)})}.let{rows->rows+drafts.keys.filterNot{key->rows.any{it.id==key}}.map{MemberChat(it)}}
+        val selected=read(context,"presence")?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}?:id?:saved?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}
+        return OwnerWorkspaceSnapshot(restored,selected,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches,drafts)
     }
     @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{write(context,"chats",encodeOwnerChats(chats,chatId,dispatches));true}.getOrDefault(false)
     @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }
     @Synchronized fun managerAlias(context:Context):String=normalizeManagerAlias(read(context,"appearance")?.optString("managerAlias").orEmpty())
     @Synchronized fun saveManagerAlias(context:Context,name:String):Boolean=runCatching{write(context,"appearance",JSONObject().put("managerAlias",normalizeManagerAlias(name)));true}.getOrDefault(false)
+    @Synchronized fun saveDrafts(context:Context,drafts:Map<String,String>):Boolean=runCatching{write(context,"drafts",encodeOwnerDrafts(drafts));true}.getOrDefault(false)
+    @Synchronized fun markOwnerAway(context:Context,chatId:String,stamp:OwnerAwayStamp=readOwnerClock(context)):Boolean=runCatching{
+        write(context,"presence",JSONObject().put("chatId",chatId).put("wall",stamp.wall).put("elapsed",stamp.elapsed).put("boot",stamp.boot));true
+    }.getOrDefault(false)
+    /** Atomic consume. A later configuration recreation cannot reuse the same away interval. */
+    @Synchronized fun consumeOwnerAway(context:Context,now:OwnerAwayStamp=readOwnerClock(context)):Boolean{
+        val saved=read(context,"presence")?:return false
+        if(!file(context,"presence").delete())return false
+        val previous=OwnerAwayStamp(saved.optLong("wall",0),saved.optLong("elapsed",-1),saved.optInt("boot",-1))
+        return ownerShouldOpenBlank(previous,now)
+    }
     @Synchronized fun clear(context: Context) {
-        listOf("chats", "config", "appearance").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
+        listOf("chats", "config", "appearance", "drafts", "presence").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
     }
 }

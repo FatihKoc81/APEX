@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
 internal fun OwnerWorkspaceSettings(displayName:String?,close:()->Unit,models:()->Unit,logout:()->Unit,initialPrivacy:Boolean=false){
     var privacy by remember{mutableStateOf(initialPrivacy)};var logOutConfirm by remember{mutableStateOf(false)}
     if(!privacy)AlertDialog(onDismissRequest=close,title={Text("Hesap ve güvenlik")},text={Column{
-        Text(displayName?:"Kişisel Google hesabı",style=MaterialTheme.typography.titleMedium)
+        Text(formatProfileDisplayName(displayName)?:"Kişisel Google hesabı",style=MaterialTheme.typography.titleMedium)
         Text("Hesap · Google ile giriş")
         TextButton(onClick=models){Text("Yapay zekâ sağlayıcıları")}
         TextButton(onClick={privacy=true}){Text("Veri kontrolleri")}

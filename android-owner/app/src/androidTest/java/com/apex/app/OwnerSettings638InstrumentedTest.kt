@@ -28,6 +28,10 @@ class OwnerSettings638InstrumentedTest {
         repeat(6){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("Not clickable: "+label)}
         error("Not clickable: "+label)
     }
+    private fun capture(label:String){
+        val out=java.io.File(context.getExternalFilesDir(null),"apex642-"+label+".png")
+        inst.uiAutomation.takeScreenshot()?.let{bitmap->out.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
+    }
     private fun scrollTo(label:String):AccessibilityNodeInfo? {
         repeat(10){
             find(label,800)?.let{return it}
@@ -48,6 +52,7 @@ class OwnerSettings638InstrumentedTest {
     @Test fun restoredOwnerWorkspaceMovesDrawerItemsAndOpensPairingWithoutLogout(){
         assertEquals("com.fatihkoc.apexassistant.test",context.packageName)
         assertTrue(BuildConfig.PAIRED_OWNER_TEST)
+        OwnerWorkspaceStore.clear(context)
         val session=OwnerTestSession("apxownertest1."+"A".repeat(43),System.currentTimeMillis()+1800000,null)
         assertTrue(OwnerSessionStore.save(context,session))
         val chat=MemberChat("fixture-chat-638",listOf(MemberTurn("user","Korunan sohbet")))
@@ -58,12 +63,12 @@ class OwnerSettings638InstrumentedTest {
         try{
             assertNull("Idle owner should not show a task strip",find("çalışan/sırada",750))
             click("Ekle")
-            assertNotNull(find("Kamera"));assertNotNull(find("Fotoğraflar"));assertNotNull(find("Dosyalar"));assertNotNull(find("en fazla 20"))
+            assertNotNull(find("Sohbete ekle"));assertNotNull(find("Kamera"));assertNotNull(find("Fotoğraflar"));assertNotNull(find("Dosyalar"));assertNotNull(find("en fazla 20"));assertNull(find("Diğer araçlar",400));capture("sheet")
             val bounds=android.graphics.Rect();checkNotNull(find("Kamera")).getBoundsInScreen(bounds)
             assertTrue("Attachment sheet must be lower portion of display",bounds.top>context.resources.displayMetrics.heightPixels*.5)
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             click("Menüyü aç")
-            assertNotNull(find("FK"));assertNotNull(find("Özelleştir"))
+            assertNotNull(find("FK"));assertNotNull(find("Fatih KOÇ"));assertNotNull(find("Sohbet"));assertNotNull(find("Özelleştir"));capture("drawer")
             click("Özelleştir")
             assertNotNull(find("Yönetici adı"));val field=checkNotNull(all().lastOrNull{it.isEditable});assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Yönetici Test")}))
             click("Kaydet")
@@ -74,7 +79,7 @@ class OwnerSettings638InstrumentedTest {
             assertNull(find("GitHub çalışma alanı",750))
             assertNull(find("Görevler · Kimi yönetici",750))
             click("Ayarlar")
-            assertNotNull("FK must open the settings page",find("Hesap değiştir"))
+            assertNotNull("FK must open the settings page",find("Hesap değiştir"));assertNotNull(find("Fatih KOÇ"));assertNotNull(find("FK"));capture("settings")
             assertNotNull("Tasks row must move to bottom settings",scrollTo("Görevleri ve emirleri takip et"));assertNotNull(find("Görevler · Yönetici Test yönetici"))
             assertNotNull("GitHub row must move to bottom settings",scrollTo("Depolar ve dallar"))
             assertNotNull("Independent pairing must be visible",scrollTo("APEX Test cihazını eşleştir"))
@@ -94,6 +99,31 @@ class OwnerSettings638InstrumentedTest {
             assertNotNull(scrollTo("Google Drive"))
             assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
 
+        }finally{inst.runOnMainSync{activity.finish()}}
+    }
+    @Test fun longAbsenceNewBlankAndOldHistoryDraftRemain(){
+        OwnerWorkspaceStore.clear(context)
+        val session=OwnerTestSession("apxownertest1."+"B".repeat(43),System.currentTimeMillis()+1800000,null)
+        assertTrue(OwnerSessionStore.save(context,session))
+        val chat=MemberChat("fixture-old-642",listOf(MemberTurn("user","Eski sohbet korunuyor")))
+        val draft=MemberChat("fixture-draft-642")
+        val queued=OwnerDispatchEntry(chat.id,OwnerIngressRequest("Korunan görev taslağı","text","auto",requestId="00000000-0000-4000-a000-000000000642"),status="retry",attempts=3,error="Beklemede")
+        assertTrue(OwnerWorkspaceStore.saveChats(context,listOf(chat,draft),chat.id,listOf(queued)))
+        assertTrue(OwnerWorkspaceStore.saveDrafts(context,mapOf(chat.id to "Eski taslak korunuyor",draft.id to "Ayrı taslak korunuyor")))
+        OwnerWorkspaceStore.saveConfig(context,JSONObject("""{"providers":[],"creative":[],"manager":"Negan"}"""))
+        val now=readOwnerClock(context)
+        assertTrue(OwnerWorkspaceStore.markOwnerAway(context,chat.id,OwnerAwayStamp(now.wall-900100,0,if(now.boot>=0)now.boot+1 else -1)))
+        val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try{
+            assertNotNull("blank home composer after 15 minutes",find("Emret"));assertNull(find("Nasıl yardımcı olabilirim?",750));assertNull(find("APEX Yapay Zekâ Üssü",750))
+            assertNull(find("Eski sohbet korunuyor",800));assertNull(find("Eski taslak korunuyor",800))
+            capture("home")
+            click("Menüyü aç")
+            assertNotNull(find("Eski sohbet korunuyor"));assertNotNull(find("Taslak · Ayrı taslak korunuyor"))
+            click("Eski sohbet korunuyor")
+            assertNotNull(find("Eski sohbet korunuyor"));assertNotNull(find("Eski taslak korunuyor"))
+            assertEquals("Ayrı taslak korunuyor",OwnerWorkspaceStore.load(context).drafts[draft.id]);assertEquals(queued.id,OwnerWorkspaceStore.load(context).dispatches.single().id);assertEquals("retry",OwnerWorkspaceStore.load(context).dispatches.single().status)
+            assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
         }finally{inst.runOnMainSync{activity.finish()}}
     }
 }

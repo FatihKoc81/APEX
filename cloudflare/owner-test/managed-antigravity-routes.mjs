@@ -6,12 +6,14 @@ export function isManagedAntigravityRoute(method,path){return path.startsWith(BA
 // Caller MUST supply actual owner-authenticated/encrypted multi-store only, never plain KV.
 // `attestation` is operator-managed Worker configuration, NOT from incoming request or app.
 export function buildManagedAntigravityRoutes({storage,env,now,fetchImpl}){
- const staticAttestation=()=>{try{return JSON.parse(env.APEX_CF_TEST_MANAGED_ANTIGRAVITY_ATTESTATION_JSON??'null');}catch{return null;}};
- const verifier=createManagedProjectVerifier({env,now,fetchImpl});
+ const staticAttestation=()=>{try{const a=JSON.parse(env.APEX_CF_TEST_MANAGED_ANTIGRAVITY_ATTESTATION_JSON??'null');return a?.source==='google-ai-studio-projects-verified-owner'?a:null;}catch{return null;}};
+ const verifier=createManagedProjectVerifier({env,now,fetchImpl}),verifierRequired=env.APEX_CF_TEST_MANAGED_VERIFY_APPROVED==='true';
  return async({method,path,body})=>{
   if(!isManagedAntigravityRoute(method,path))throw Object.assign(new Error('route_not_found'),{code:'route_not_found'});
   const name=path.slice(BASE.length), snapshot=await storage.read();
-  let a=verifier?snapshot.managedAntigravity?.verifiedAttestation??null:staticAttestation();
+  // A configured live verifier always wins; its failure must NEVER fall back to operator observation.
+  const operator=env.APEX_CF_TEST_GOOGLE_OPERATOR_TEMPORARY_INFERENCE_APPROVED==='true'?snapshot.managedAntigravity?.operatorAttestation??null:null;
+  let a=verifierRequired?(verifier?snapshot.managedAntigravity?.verifiedAttestation??null:null):staticAttestation()??operator;
   const service=createManagedAntigravity({storage,enabled:env.APEX_CF_TEST_MANAGED_ANTIGRAVITY_ENABLED==='true',attestation:()=>a,now,fetchImpl});
   const refresh=async()=>{
     if(!verifier||env.APEX_CF_TEST_MANAGED_ANTIGRAVITY_ENABLED!=='true')return false;

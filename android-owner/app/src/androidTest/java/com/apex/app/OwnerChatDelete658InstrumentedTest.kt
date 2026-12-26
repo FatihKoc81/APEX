@@ -42,7 +42,9 @@ class OwnerChatDelete658InstrumentedTest {
         val r=Rect();n.getBoundsInScreen(r);assertTrue(r.width()>0&&r.height()>0)
         // Physical Android touch, not direct invocation of the deletion callback.
         shell("input swipe ${r.centerX()} ${r.centerY()} ${r.centerX()} ${r.centerY()} 900")
-        assertNotNull("Long press must show actual confirmation for the selected row",find("Sohbet silinsin mi?",10000,true))
+        assertNotNull("Long press must show the selected row context menu",find("Sil",10000,true))
+        click("Sil",true)
+        assertNotNull("Selected delete action must show actual confirmation",find("Sohbet silinsin mi?",10000,true))
         assertNotNull("Confirmation must identify the selected history title",find(label,10000))
     }
     private fun launch()=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity

@@ -421,10 +421,12 @@ private fun PlayMenuButton(onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlayHistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Text(title,style=apex646DrawerTextStyle(17f*apex646DrawerScale(),FontWeight.Normal),maxLines=2,overflow=TextOverflow.Ellipsis,
-        modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).clip(RoundedCornerShape(10.dp)).background(if(selected)Color(0xFF171B25)else Color.Transparent)
-            .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=12.dp,vertical=10.dp))
+private fun PlayHistoryRow(title: String, selected: Boolean, pinned:Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).clip(RoundedCornerShape(10.dp)).background(if(selected)Color(0xFF171B25)else Color.Transparent)
+        .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(title,style=apex646DrawerTextStyle(17f*apex646DrawerScale(),FontWeight.Normal),maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+        if(pinned){Spacer(Modifier.width(6.dp));Icon(Icons.Outlined.PushPin,"Sabitlendi",tint=TextMuted,modifier=Modifier.size(16.dp))}
+    }
 }
 
 @Composable
@@ -605,6 +607,24 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var pendingDelete by remember(sessionKey) { mutableStateOf<MemberChat?>(null) }
     var deleteSaving by remember(sessionKey){mutableStateOf(false)}
     var deleteError by remember(sessionKey){mutableStateOf<String?>(null)}
+    var chatMetadata by remember(sessionKey){mutableStateOf(owner?.snapshot?.chatMetadata.orEmpty())}
+    var historyMenuId by remember(sessionKey){mutableStateOf<String?>(null)}
+    var renameTarget by remember(sessionKey){mutableStateOf<MemberChat?>(null)}
+    var renameInput by remember(sessionKey){mutableStateOf("")}
+    var metaSaving by remember(sessionKey){mutableStateOf(false)}
+    var renameError by remember(sessionKey){mutableStateOf<String?>(null)}
+    fun applyChatMeta(id:String,meta:OwnerChatMeta659,onResult:(Boolean)->Unit={}){
+        if(metaSaving||chats.none{it.id==id})return
+        metaSaving=true
+        scope.launch{
+            try{
+                val ok=if(owner==null)true else withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChatMeta659(activity,id,meta)}
+                if(ok&&sessionActive()){chatMetadata=if(meta.title==null&&!meta.pinned)chatMetadata-id else chatMetadata-id+(id to meta)}
+                onResult(ok)
+            }catch(e:CancellationException){throw e}catch(_:Exception){onResult(false)}
+            finally{metaSaving=false}
+        }
+    }
     var nickname by remember(sessionKey) { mutableStateOf("") }
     var nicknameInput by remember { mutableStateOf("") }
     var managerAlias by remember(sessionKey){mutableStateOf(if(owner!=null)OwnerWorkspaceStore.managerAlias(activity) else "")}
@@ -938,8 +958,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     }
     // Serial request transport, not serial tasks: after a real task receipt, the composer and queue
     // continue whilst the encrypted server-side Kimi workers run independently.
-    LaunchedEffect(sessionKey,ownerSending,ownerDispatches){
-        if(ownerSending==null&&sessionActive())ownerDispatches.firstOrNull{it.status=="queued"}?.let{dispatchOwner(it)}
+    LaunchedEffect(sessionKey,ownerSending,ownerDispatches,pendingDelete?.id,historyMenuId){
+        // A selected never-sent queue must not race the explicit local delete confirmation.
+        if(ownerSending==null&&sessionActive())ownerDispatches.firstOrNull{it.status=="queued"&&it.chatId!=pendingDelete?.id&&it.chatId!=historyMenuId}?.let{dispatchOwner(it)}
     }
     fun sendMedia650(route:MediaRoute650,grantGoogle:Boolean=false){
         val o=owner?:return;val r=mediaRecord?:return
@@ -1083,7 +1104,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Apex646Icon(if(searching)Apex646Glyph.CLOSE else Apex646Glyph.SEARCH,Modifier.size(22.dp*unit),tint=TextMain) }
                     }
                 }
-                val filtered = (if(temporary)emptyList()else chats).filter { (it.turns.isNotEmpty()||!ownerDrafts[it.id].isNullOrBlank()) && (query.isBlank() || ownerHistoryTitle(it,ownerDrafts).contains(query.trim(), ignoreCase = true)) }
+                val filtered = (if(temporary)emptyList()else chats).filter { (it.turns.isNotEmpty()||!ownerDrafts[it.id].isNullOrBlank()) && (query.isBlank() || ownerChatTitle659(it,ownerDrafts,chatMetadata).contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if(query.isBlank()){
                         item("menu-group"){
@@ -1103,11 +1124,24 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         item("div"){HorizontalDivider(color=Apex642Lavender.copy(alpha=.72f),modifier=Modifier.padding(horizontal=24.dp*unit,vertical=7.dp*unit))}
                     }
                     if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted,modifier=Modifier.padding(horizontal=28.dp*unit,vertical=12.dp*unit)) }
-                    val sorted = filtered.asReversed().sortedByDescending { it.id == chatId }
+                    val sorted = ownerChatSort659(filtered,chatId,chatMetadata)
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
-                    items(visible, key = { it.id }) { item -> PlayHistoryRow(ownerHistoryTitle(item,ownerDrafts), item.id == chatId, onClick = {
-                        if (!busy&&ownerDispatches.none{it.request.temporary}) { chooseSavedChat(item.id); notice = null; closeDrawer() }
-                    }, onLongClick = { if(!deleteSaving){deleteError=null;pendingDelete=item} }) }
+                    items(visible, key = { it.id }) { item ->
+                        val meta=chatMetadata[item.id]?:OwnerChatMeta659()
+                        Box(Modifier.fillMaxWidth()){
+                            PlayHistoryRow(ownerChatTitle659(item,ownerDrafts,chatMetadata),item.id==chatId,meta.pinned,onClick={
+                                if(!busy&&ownerDispatches.none{it.request.temporary}){chooseSavedChat(item.id);notice=null;closeDrawer()}
+                            },onLongClick={if(!deleteSaving&&!metaSaving)historyMenuId=item.id})
+                            ApexChatContextMenu659(historyMenuId==item.id,meta.pinned,{historyMenuId=null},{
+                                historyMenuId=null;deleteError=null;pendingDelete=item
+                            },{
+                                historyMenuId=null
+                                applyChatMeta(item.id,meta.copy(pinned=!meta.pinned)){ok->if(!ok)android.widget.Toast.makeText(activity,"Sabitleme kaydedilemedi.",android.widget.Toast.LENGTH_SHORT).show()}
+                            },{
+                                historyMenuId=null;renameError=null;renameInput=ownerChatTitle659(item,ownerDrafts,chatMetadata);renameTarget=item
+                            })
+                        }
+                    }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted,modifier=Modifier.fillMaxWidth().clickable{showAll=true}.padding(horizontal=24.dp*unit,vertical=12.dp*unit)) }
                 }
                 Row(Modifier.fillMaxWidth().padding(start=19.dp*unit,end=8.dp*unit,top=6.dp*unit,bottom=5.dp*unit),verticalAlignment=Alignment.CenterVertically){
@@ -1249,9 +1283,25 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
 
+    renameTarget?.let{selected->
+        AlertDialog(onDismissRequest={if(!metaSaving){renameTarget=null;renameError=null}},title={Text("Sohbeti yeniden adlandır")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedTextField(renameInput,{renameInput=it.take(80)},singleLine=true,label={Text("Sohbet adı")},enabled=!metaSaving)
+                renameError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            }
+        },confirmButton={TextButton(enabled=!metaSaving&&normalizeChatTitle659(renameInput)!=null,onClick={
+            val title=normalizeChatTitle659(renameInput)?:return@TextButton
+            applyChatMeta(selected.id,(chatMetadata[selected.id]?:OwnerChatMeta659()).copy(title=title)){ok->
+                if(ok){renameTarget=null;renameError=null}else renameError="Sohbet adı kaydedilemedi. Tekrar dene."
+            }
+        }){Text("Kaydet")}},dismissButton={TextButton(enabled=!metaSaving,onClick={renameTarget=null;renameError=null}){Text("Vazgeç")}})
+    }
     pendingDelete?.let { selected ->
+        val selectedQueue=ownerDispatches.filter{it.chatId==selected.id}
+        val clearLocalQueue=selectedQueue.isNotEmpty()&&selectedQueue.all(::localChatDeleteSafe659)
         val blocked=when {
-            ownerDispatches.any{it.chatId==selected.id}->"Bu sohbetin bekleyen isteğini önce sonuçlandır veya vazgeç."
+            selectedQueue.any{it.status=="sending"||it.id==ownerSending}->"Bu sohbetin gönderimi sürüyor. Sonucunu bekle; çalışan görev iptal edilmez."
+            selectedQueue.isNotEmpty()&&!clearLocalQueue->"Gönderim sonucu doğrulanmadı. Önce sohbette Kuyruktan kaldır veya Görevler ekranından isteği denetle; sonra sohbeti sil."
             owner!=null&&(mediaRecord?.chatId==selected.id||mediaSource653?.chatId==selected.id)->"Bu sohbette bekleyen ek var. Önce eki kaldır veya gönder."
             owner!=null&&mediaSourceLoading653->"Ekler kontrol ediliyor. Biraz sonra tekrar dene."
             busy->"Bir işlem devam ediyor. Bitince tekrar dene."
@@ -1260,8 +1310,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         fun dismissDelete(){if(!deleteSaving){pendingDelete=null;deleteError=null}}
         AlertDialog(onDismissRequest={dismissDelete()}, title={Text("Sohbet silinsin mi?")},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(ownerHistoryTitle(chats.firstOrNull{it.id==selected.id}?:selected,ownerDrafts),fontWeight=FontWeight.SemiBold)
+                Text(ownerChatTitle659(chats.firstOrNull{it.id==selected.id}?:selected,ownerDrafts,chatMetadata),fontWeight=FontWeight.SemiBold)
                 Text("Yalnız seçili sohbet ve bu cihazdaki taslağı silinecek.")
+                if(clearLocalQueue)Text("Bu sohbetteki gönderilmemiş yerel istek de kaldırılacak. Sunucudaki görevler iptal edilmez.")
                 blocked?.let{Text(it,color=MaterialTheme.colorScheme.error)}
                 deleteError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
                 if(deleteSaving)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -1281,11 +1332,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 scope.launch {
                     try{
                         val ok=if(owner==null)true else withContext(Dispatchers.IO){
-                            OwnerWorkspaceStore.deleteChat(activity,selected.id,snapshotChats,targetId,snapshotDispatches,snapshotDrafts)
+                            OwnerWorkspaceStore.deleteChat(activity,selected.id,snapshotChats,targetId,snapshotDispatches,snapshotDrafts,clearLocalUnsent=clearLocalQueue)
                         }
                         if(!ok){deleteError="Sohbet silinemedi. Tekrar dene.";return@launch}
                         if(!sessionActive())return@launch
                         ownerDrafts=ownerDrafts-selected.id
+                        chatMetadata=chatMetadata-selected.id
+                        if(clearLocalQueue)ownerDispatches=ownerDispatches.filterNot{it.chatId==selected.id&&localChatDeleteSafe659(it)}
                         val remaining=chats.filterNot{it.id==selected.id}
                         if(chatId==selected.id){
                             val next=remaining.lastOrNull()?:replacement?:MemberChat()

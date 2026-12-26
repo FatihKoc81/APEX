@@ -1,4 +1,4 @@
-name: APEX Test 659 full profile welcome and chat regressions (unsigned only)
+name: APEX Test 659 welcome and persistent contextual chat actions (unsigned only)
 on:
   push:
     branches: [candidate/apex-test-659-welcome]
@@ -188,10 +188,11 @@ jobs:
           adb shell wm dismiss-keyguard || true
           adb shell input keyevent 82 || true
           adb shell input keyevent 3 || true
-          adb shell am instrument -w -e class com.apex.app.OwnerWelcome659InstrumentedTest,com.apex.app.OwnerChatDelete658InstrumentedTest,com.apex.app.OwnerSettings638InstrumentedTest#longAbsenceNewBlankAndOldHistoryDraftRemain com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-659/RESULT.txt
+          adb shell am instrument -w -e class com.apex.app.OwnerWelcome659InstrumentedTest,com.apex.app.OwnerChatMenu659InstrumentedTest,com.apex.app.OwnerChatDelete658InstrumentedTest,com.apex.app.OwnerSettings638InstrumentedTest#longAbsenceNewBlankAndOldHistoryDraftRemain com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-659/RESULT.txt
           for f in initial-profile new-first new-second after-send history restart-new; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex659-$f.png > media-659/$f.png || true; done
           for f in confirm-cancel inactive-deleted restart-preserved active-confirm active-deleted final-restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex658-$f.png > media-659/delete-$f.png || true; done
-          if ! grep -F 'OK (5 tests)' media-659/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
+          for f in ordered pinned renamed unpin local-confirm unknown-protected restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex659-menu-$f.png > media-659/menu-$f.png || true; done
+          if ! grep -F 'OK (6 tests)' media-659/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
           PERMISSIONS
       - name: Verify native welcome, repeated new chat, prior histories, deletion and restart offline
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d

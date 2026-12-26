@@ -589,7 +589,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var input by remember(sessionKey) { mutableStateOf(ownerDrafts[chatId].orEmpty()) }
     fun stashDraft(){if(owner!=null&&!temporary)ownerDrafts=ownerDraftsWith(ownerDrafts,chatId,input)}
     fun chooseSavedChat(id:String){stashDraft();temporary=false;tempChat=MemberChat();chatId=id;input=if(owner!=null)ownerDrafts[id].orEmpty() else ""}
-    if(owner!=null)LaunchedEffect(sessionKey,input,chatId,temporary){if(!temporary){stashDraft();val saved=ownerDrafts;kotlinx.coroutines.delay(200);if(sessionActive())withContext(Dispatchers.IO){OwnerWorkspaceStore.saveDrafts(activity,saved)}}}
+    if(owner!=null)LaunchedEffect(sessionKey,input,chatId,temporary){if(!temporary)stashDraft()}
+    // A non-active draft deletion changes ownerDrafts without changing the composer or selected chat.
+    if(owner!=null)LaunchedEffect(sessionKey,ownerDrafts){val saved=ownerDrafts;kotlinx.coroutines.delay(200);if(sessionActive())withContext(Dispatchers.IO){OwnerWorkspaceStore.saveDrafts(activity,saved)}}
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var reportTarget by remember { mutableStateOf<MemberTurn?>(null) }
@@ -597,7 +599,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<MemberChat?>(null) }
+    var pendingDelete by remember(sessionKey) { mutableStateOf<MemberChat?>(null) }
+    var deleteSaving by remember(sessionKey){mutableStateOf(false)}
+    var deleteError by remember(sessionKey){mutableStateOf<String?>(null)}
     var nickname by remember(sessionKey) { mutableStateOf("") }
     var nicknameInput by remember { mutableStateOf("") }
     var managerAlias by remember(sessionKey){mutableStateOf(if(owner!=null)OwnerWorkspaceStore.managerAlias(activity) else "")}
@@ -1100,7 +1104,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
                     items(visible, key = { it.id }) { item -> PlayHistoryRow(ownerHistoryTitle(item,ownerDrafts), item.id == chatId, onClick = {
                         if (!busy&&ownerDispatches.none{it.request.temporary}) { chooseSavedChat(item.id); notice = null; closeDrawer() }
-                    }, onLongClick = { if (!busy) {if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır." else pendingDelete=item} }) }
+                    }, onLongClick = { if(!deleteSaving){deleteError=null;pendingDelete=item} }) }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted,modifier=Modifier.fillMaxWidth().clickable{showAll=true}.padding(horizontal=24.dp*unit,vertical=12.dp*unit)) }
                 }
                 Row(Modifier.fillMaxWidth().padding(start=19.dp*unit,end=8.dp*unit,top=6.dp*unit,bottom=5.dp*unit),verticalAlignment=Alignment.CenterVertically){
@@ -1240,7 +1244,57 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
 
-    pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { ownerDrafts=ownerDrafts-selected.id;chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = ownerDrafts[chatId].orEmpty() }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
+    pendingDelete?.let { selected ->
+        val blocked=when {
+            ownerDispatches.any{it.chatId==selected.id}->"Bu sohbetin bekleyen isteğini önce sonuçlandır veya vazgeç."
+            owner!=null&&(mediaRecord?.chatId==selected.id||mediaSource653?.chatId==selected.id)->"Bu sohbette bekleyen ek var. Önce eki kaldır veya gönder."
+            owner!=null&&mediaSourceLoading653->"Ekler kontrol ediliyor. Biraz sonra tekrar dene."
+            busy->"Bir işlem devam ediyor. Bitince tekrar dene."
+            else->null
+        }
+        fun dismissDelete(){if(!deleteSaving){pendingDelete=null;deleteError=null}}
+        AlertDialog(onDismissRequest={dismissDelete()}, title={Text("Sohbet silinsin mi?")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(ownerHistoryTitle(chats.firstOrNull{it.id==selected.id}?:selected,ownerDrafts),fontWeight=FontWeight.SemiBold)
+                Text("Yalnız seçili sohbet ve bu cihazdaki taslağı silinecek.")
+                blocked?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                deleteError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                if(deleteSaving)LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },confirmButton={
+            if(blocked!=null)TextButton(onClick={dismissDelete()},enabled=!deleteSaving){Text("Kapat")}
+            else TextButton(enabled=!deleteSaving,onClick={
+                if(chats.none{it.id==selected.id}){dismissDelete();return@TextButton}
+                deleteSaving=true;deleteError=null
+                // Commit the exact row and its draft before reporting success. Never delete unrelated chats.
+                stashDraft()
+                val snapshotChats=chats
+                val snapshotDrafts=ownerDrafts
+                val snapshotDispatches=ownerDispatches
+                val replacement=if(chatId==selected.id)snapshotChats.filterNot{it.id==selected.id}.lastOrNull()?:MemberChat() else null
+                val targetId=replacement?.id?:chatId
+                scope.launch {
+                    try{
+                        val ok=if(owner==null)true else withContext(Dispatchers.IO){
+                            OwnerWorkspaceStore.deleteChat(activity,selected.id,snapshotChats,targetId,snapshotDispatches,snapshotDrafts)
+                        }
+                        if(!ok){deleteError="Sohbet silinemedi. Tekrar dene.";return@launch}
+                        if(!sessionActive())return@launch
+                        ownerDrafts=ownerDrafts-selected.id
+                        val remaining=chats.filterNot{it.id==selected.id}
+                        if(chatId==selected.id){
+                            val next=remaining.lastOrNull()?:replacement?:MemberChat()
+                            chats=remaining.ifEmpty{listOf(next)}
+                            chatId=next.id;input=ownerDrafts[next.id].orEmpty()
+                            ownerTaskMode=false;ownerRepository=null;clearAttachments()
+                        }else chats=remaining.ifEmpty{listOf(MemberChat())}
+                        pendingDelete=null;notice=null
+                    }catch(e:CancellationException){throw e}catch(_:Exception){deleteError="Sohbet silinemedi. Tekrar dene."}
+                    finally{deleteSaving=false}
+                }
+            }){Text(if(deleteSaving)"Siliniyor…" else "Sil")}
+        },dismissButton={TextButton(enabled=!deleteSaving,onClick={dismissDelete()}){Text("Vazgeç")}})
+    }
     if(additions)OwnerAttachmentSheet(onClose={additions=false},onCamera={additions=false;runCatching{camera.launch(null)}.onFailure{notice="Kamera açılamadı."}},onPhotos={additions=false;runCatching{photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))}.onFailure{notice="Fotoğraflar açılamadı."}},onFiles={additions=false;runCatching{documents.launch(arrayOf("*/*"))}.onFailure{notice="Dosyalar açılamadı."}})
 
     if(attachmentTools)AlertDialog(onDismissRequest={attachmentTools=false},title={Text("Diğer araçlar")},text={Column{

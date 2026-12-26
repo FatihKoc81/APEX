@@ -76,20 +76,42 @@ internal object OwnerWorkspaceStore {
         JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
     }.getOrNull()
 
+    /** A durable encrypted tombstone prevents a queued draft/chat write from resurrecting a deleted row. */
+    private fun deletedChatIds(context:Context):Set<String> {
+        val saved=read(context,"deleted-chats")?.optJSONArray("ids")?:return emptySet()
+        return (0 until minOf(saved.length(),50000)).mapNotNull{saved.optString(it).takeIf{v->v.matches(Regex("[A-Za-z0-9-]{8,64}"))}}.toSet()
+    }
+    @Synchronized fun deleteChat(context:Context,id:String,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry>,drafts:Map<String,String>):Boolean=runCatching {
+        require(id.matches(Regex("[A-Za-z0-9-]{8,64}"))&&dispatches.none{it.chatId==id})
+        val ids=deletedChatIds(context)+id
+        require(ids.size<=50000)
+        // This atomic encrypted commit is the deletion point; old async snapshots are filtered below.
+        write(context,"deleted-chats",JSONObject().put("ids",JSONArray(ids.toList())))
+        // Even if a later compaction fails, load/save always respect the already durable tombstone.
+        saveChats(context,chats.filterNot{it.id==id},chatId?.takeUnless{it==id},dispatches)
+        saveDrafts(context,drafts-id)
+        true
+    }.getOrDefault(false)
+
     @Synchronized fun load(context: Context): OwnerWorkspaceSnapshot {
         val saved=read(context,"chats")
-        val (chats,id)=saved?.let{runCatching{decodeOwnerChats(it)}.getOrNull()}?:(emptyList<MemberChat>() to null)
+        val (decoded,id)=saved?.let{runCatching{decodeOwnerChats(it)}.getOrNull()}?:(emptyList<MemberChat>() to null)
+        val deleted=deletedChatIds(context)
+        val chats=decoded.filterNot{it.id in deleted}
         val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId}}
-        val drafts=decodeOwnerDrafts(read(context,"drafts"))
+        val drafts=decodeOwnerDrafts(read(context,"drafts")).filterKeys{it !in deleted}
         val restored=chats.map{c->c.copy(turns=dispatches.filter{it.chatId==c.id}.fold(c.turns){turns,e->ownerDispatchAppend(turns,e)})}.let{rows->rows+drafts.keys.filterNot{key->rows.any{it.id==key}}.map{MemberChat(it)}}
-        val selected=read(context,"presence")?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}?:id?:saved?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}
+        val selected=read(context,"presence")?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}?:id?.takeIf{v->restored.any{it.id==v}}?:saved?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}
         return OwnerWorkspaceSnapshot(restored,selected,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches,drafts)
     }
-    @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{write(context,"chats",encodeOwnerChats(chats,chatId,dispatches));true}.getOrDefault(false)
+    @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{
+        val deleted=deletedChatIds(context)
+        write(context,"chats",encodeOwnerChats(chats.filterNot{it.id in deleted},chatId?.takeUnless{it in deleted},dispatches.filterNot{it.chatId in deleted}));true
+    }.getOrDefault(false)
     @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }
     @Synchronized fun managerAlias(context:Context):String=normalizeManagerAlias(read(context,"appearance")?.optString("managerAlias").orEmpty())
     @Synchronized fun saveManagerAlias(context:Context,name:String):Boolean=runCatching{write(context,"appearance",JSONObject().put("managerAlias",normalizeManagerAlias(name)));true}.getOrDefault(false)
-    @Synchronized fun saveDrafts(context:Context,drafts:Map<String,String>):Boolean=runCatching{write(context,"drafts",encodeOwnerDrafts(drafts));true}.getOrDefault(false)
+    @Synchronized fun saveDrafts(context:Context,drafts:Map<String,String>):Boolean=runCatching{val deleted=deletedChatIds(context);write(context,"drafts",encodeOwnerDrafts(drafts.filterKeys{it !in deleted}));true}.getOrDefault(false)
     @Synchronized fun markOwnerAway(context:Context,chatId:String,stamp:OwnerAwayStamp=readOwnerClock(context)):Boolean=runCatching{
         write(context,"presence",JSONObject().put("chatId",chatId).put("wall",stamp.wall).put("elapsed",stamp.elapsed).put("boot",stamp.boot));true
     }.getOrDefault(false)
@@ -120,7 +142,7 @@ internal object OwnerWorkspaceStore {
         true
     }.getOrDefault(false)
     @Synchronized fun clear(context: Context) {
-        listOf("chats", "config", "appearance", "drafts", "presence", "remote-manual").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
+        listOf("chats", "config", "appearance", "drafts", "presence", "remote-manual", "deleted-chats").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
     }
 }

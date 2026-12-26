@@ -74,12 +74,16 @@ class PlayModern645InstrumentedTest {
         SystemClock.sleep(500)
         repeat(24){
             if(find("GEOMETRİ İLK MESAJ",350)!=null)return
-            val scroll=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
-            if(scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=true){
+            fun visibleMessages()=all().mapNotNull{it.text?.toString()?.takeIf{s->s.startsWith("GEOMETRİ")}}.joinToString("/")
+            val before=visibleMessages()
+            val scroll=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD}&&Rect().also{r->it.getBoundsInScreen(r)}.let{r->r.top>=viewport.top&&r.bottom<=viewport.bottom}}
+            scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            SystemClock.sleep(500)
+            if(visibleMessages()==before){
                 val x=viewport.centerX();val y1=(viewport.top+viewport.height()*.20f).toInt();val y2=(viewport.top+viewport.height()*.82f).toInt()
-                inst.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450").close()
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450")).use{it.readBytes()}
+                SystemClock.sleep(500)
             }
-            SystemClock.sleep(550)
         }
         assertNotNull("Could not scroll to first message",find("GEOMETRİ İLK MESAJ"))
     }

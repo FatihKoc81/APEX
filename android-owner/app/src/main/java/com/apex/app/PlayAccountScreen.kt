@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -420,9 +422,9 @@ private fun PlayMenuButton(onClick: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlayHistoryRow(title: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Text(title, color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().background(if (selected) PlayDrawerSelected else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 24.dp, vertical = 16.dp))
+    Text(title,style=apex646DrawerTextStyle(17f*apex646DrawerScale(),FontWeight.Normal),maxLines=2,overflow=TextOverflow.Ellipsis,
+        modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).clip(RoundedCornerShape(10.dp)).background(if(selected)Color(0xFF171B25)else Color.Transparent)
+            .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=12.dp,vertical=10.dp))
 }
 
 @Composable
@@ -923,69 +925,74 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     // Back closes the open menu first; dialogs and screens close themselves.
     BackHandler(enabled=drawer.isOpen){closeDrawer()}
     ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
+        val deviceDensity=LocalDensity.current
+        // Drawer is a compact reference-matched surface; very large system font scales still adapt to measured labels.
+        CompositionLocalProvider(LocalDensity provides Density(deviceDensity.density,deviceDensity.fontScale.coerceIn(.9f,1.2f))) {
+        val unit=apex646DrawerScale()
         ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.width(drawerWidth)) {
-            Column(Modifier.fillMaxHeight().background(Brush.verticalGradient(listOf(PlayDrawerColor,Color(0xFF0C0E16),PlayDrawerColor))).statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxHeight().apex646DrawerBackground().statusBarsPadding().navigationBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(start=28.dp*unit,end=16.dp*unit,top=14.dp*unit,bottom=9.dp*unit), verticalAlignment = Alignment.CenterVertically) {
                     if (searching) {
-                        Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(48.dp)) {
+                        Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(38.dp*unit)) {
                             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text("Sohbetlerde ara", color = TextMuted, fontSize = 16.sp)
-                                BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = TextMain, fontSize = 16.sp),
+                                if (query.isEmpty()) Text("Sohbetlerde ara",style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted)
+                                BasicTextField(query, { query = it }, singleLine = true, textStyle=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),
                                     cursorBrush = SolidColor(TextMain), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Sohbetlerde ara" })
                             }
                         }
                     } else Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){Apex644Wordmark()}
                     Spacer(Modifier.width(10.dp))
-                    Surface(color = Color(0xFF11141C), shape = CircleShape, border = BorderStroke(1.dp, Color(0xFF303749)),
-                        onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(46.dp)) {
-                        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
+                    Surface(color=Color(0xFF10131B),shape=RoundedCornerShape(50),border=BorderStroke(1.dp,Color(0xFF292E3C)),
+                        onClick = { searching = !searching; if (!searching) query = "" }, modifier=Modifier.width(46.dp*unit).height(38.dp*unit)) {
+                        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Apex646Icon(if(searching)Apex646Glyph.CLOSE else Apex646Glyph.SEARCH,Modifier.size(22.dp*unit),tint=TextMain,description="Sohbetlerde ara") }
                     }
                 }
                 val filtered = (if(temporary)emptyList()else chats).filter { (it.turns.isNotEmpty()||!ownerDrafts[it.id].isNullOrBlank()) && (query.isBlank() || ownerHistoryTitle(it,ownerDrafts).contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if(query.isBlank()){
                         item("menu-group"){
-                            Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),color=Color(0xFF101219),shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,Color(0xFF202431))){
-                                Column{
-                                    if(owner!=null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Icons.Outlined.Extension,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
+                            Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp*unit,vertical=7.dp*unit),color=Color.Transparent,shape=RoundedCornerShape(22.dp*unit),border=BorderStroke(.85.dp,Color(0xFF202431))){
+                                Column(Modifier.fillMaxWidth().apex646GroupBackground().padding(vertical=3.dp*unit)){
+                                    if(owner!=null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
+                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
-                                    Apex642DrawerRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
-                                    if(owner==null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    Apex642DrawerRow(Icons.Outlined.VerifiedUser,"Hesap ve güvenlik"){openSettings()}
-                                    if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Icons.Outlined.Lock,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
+                                    Apex642DrawerRow(Apex646Glyph.TUNE,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
+                                    if(owner==null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
+                                    Apex642DrawerRow(Apex646Glyph.SHIELD,"Hesap ve güvenlik"){openSettings()}
+                                    if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.LOCK,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.UPDATE,"Güncellemeleri denetle"){startUpdate()}}
                                 }
                             }
                         }
-                        item("div"){HorizontalDivider(color=Apex642Lavender.copy(alpha=.72f),modifier=Modifier.padding(horizontal=24.dp,vertical=8.dp))}
+                        item("div"){HorizontalDivider(color=Apex642Lavender.copy(alpha=.72f),modifier=Modifier.padding(horizontal=24.dp*unit,vertical=7.dp*unit))}
                     }
-                    if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", color = TextMuted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) }
+                    if (filtered.isEmpty()) item("empty") { Text(if (query.isBlank()) "Henüz kayıtlı sohbet yok." else "Eşleşen sohbet yok.", style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted,modifier=Modifier.padding(horizontal=28.dp*unit,vertical=12.dp*unit)) }
                     val sorted = filtered.asReversed().sortedByDescending { it.id == chatId }
                     val visible = if (showAll || query.isNotBlank()) sorted else sorted.take(8)
                     items(visible, key = { it.id }) { item -> PlayHistoryRow(ownerHistoryTitle(item,ownerDrafts), item.id == chatId, onClick = {
                         if (!busy&&ownerDispatches.none{it.request.temporary}) { chooseSavedChat(item.id); notice = null; closeDrawer() }
                     }, onLongClick = { if (!busy) {if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır." else pendingDelete=item} }) }
-                    if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
+                    if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", style=apex646DrawerTextStyle(16f*unit,FontWeight.Normal),color=TextMuted,modifier=Modifier.fillMaxWidth().clickable{showAll=true}.padding(horizontal=24.dp*unit,vertical=12.dp*unit)) }
                 }
-                Row(Modifier.fillMaxWidth().padding(start=18.dp,end=8.dp,top=8.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth().padding(start=19.dp*unit,end=8.dp*unit,top=6.dp*unit,bottom=5.dp*unit),verticalAlignment=Alignment.CenterVertically){
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).clickable{openSettings()}.semantics{contentDescription="Ayarlar"}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                         val initials=playInitials(displayName)
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF404B83)),contentAlignment=Alignment.Center){
-                            if(initials.isNotEmpty())Text(initials,color=Color.White,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
-                            else Icon(Icons.Outlined.Person,null,tint=Color.White,modifier=Modifier.size(26.dp))
+                        Box(Modifier.size(36.dp*unit).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFF46568F),Color(0xFF333C72)))),contentAlignment=Alignment.Center){
+                            if(initials.isNotEmpty())Text(initials,style=apex646DrawerTextStyle(15f*unit),color=Color.White)
+                            else Apex646Icon(Apex646Glyph.PERSON,Modifier.size(23.dp*unit),tint=Color.White)
                         }
-                        Spacer(Modifier.width(9.dp))
+                        Spacer(Modifier.width(11.dp*unit))
                         Apex644FooterName(displayName?:"Hesabım",Modifier.weight(1f))
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.3.dp,Apex642Lavender.copy(alpha=.55f)),onClick={newChat()},modifier=Modifier.height(42.dp).width(117.dp)){
-                        Row(Modifier.fillMaxSize().padding(horizontal=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                            Icon(Icons.Outlined.Edit,null,tint=Apex642Lavender,modifier=Modifier.size(20.dp));Spacer(Modifier.width(7.dp));Apex644FooterName("Sohbet",Modifier.weight(1f),targetSp=15f)
+                    Spacer(Modifier.width(5.dp*unit))
+                    Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.2.dp,Apex642Lavender.copy(alpha=.5f)),onClick={newChat()},modifier=Modifier.height(40.dp*unit).width(117.dp*unit)){
+                        Row(Modifier.fillMaxSize().padding(horizontal=10.dp*unit),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                            Apex646Icon(Apex646Glyph.PENCIL,Modifier.size(20.dp*unit));Spacer(Modifier.width(7.dp*unit));Apex644FooterName("Sohbet",Modifier.weight(1f),targetSp=17f)
                         }
                     }
                 }
             }
+        }
         }
     }) {
         Column(Modifier.fillMaxSize().background(ApexCanvas).imePadding().navigationBarsPadding()) {

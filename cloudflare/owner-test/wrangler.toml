@@ -9,6 +9,11 @@ preview_urls = false
 APEX_CF_TEST_ENABLED = "false"
 APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD = "0"
 
+# F TV gece bakımının sonucu ve aç/kapa anahtarı (F_TV deposu tools/gece). Kaldırılırsa Görevler'deki satır kaybolur.
+[[kv_namespaces]]
+binding = "FTV_GECE"
+id = "3f694b9886e0409d84439931b475f8c1"
+
 [[durable_objects.bindings]]
 name = "OWNER_TEST"
 class_name = "ApexOwnerTest"

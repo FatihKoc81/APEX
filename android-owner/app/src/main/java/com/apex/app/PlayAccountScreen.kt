@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -543,7 +544,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     val scope = rememberCoroutineScope()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     // Nearly the same menu width in both orientations: with a much wider one the closed menu would read as "open" after rotating.
-    val drawerWidth = minOf(LocalConfiguration.current.screenWidthDp * .8f, 340f).dp
+    val drawerWidth = minOf(LocalConfiguration.current.screenWidthDp * .815f, 346f).dp
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     var settings by remember { mutableStateOf(false) }
@@ -664,7 +665,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     val chat = if(temporary)tempChat else chats.first { it.id == chatId }
     LaunchedEffect(chat.id,temporary){clearAttachments()}
     val messagesScroll=rememberLazyListState()
-    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(chat.turns.lastIndex)}
+    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(0)}
     val active = if(owner!=null) {
         if(chosen=="auto")providers.firstOrNull{it.configured&&it.free}
         else providers.firstOrNull{it.configured&&it.id==chosen}
@@ -913,7 +914,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     ModalNavigationDrawer(drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f), drawerContent = {
         ModalDrawerSheet(drawerContainerColor = PlayDrawerColor, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.width(drawerWidth)) {
             Column(Modifier.fillMaxHeight().background(Brush.verticalGradient(listOf(PlayDrawerColor,Color(0xFF0C0E16),PlayDrawerColor))).statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (searching) {
                         Surface(color = CardColor, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(48.dp)) {
                             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
@@ -922,24 +923,24 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                                     cursorBrush = SolidColor(TextMain), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Sohbetlerde ara" })
                             }
                         }
-                    } else Text("APEX", color = TextMain, fontSize = 32.sp, fontWeight = FontWeight.Bold,letterSpacing=4.sp, modifier = Modifier.weight(1f))
+                    } else Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){Apex644Wordmark()}
                     Spacer(Modifier.width(10.dp))
-                    Surface(color = Color.Transparent, shape = CircleShape, border = BorderStroke(1.dp, CardBorder),
-                        onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(52.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
+                    Surface(color = Color(0xFF11141C), shape = CircleShape, border = BorderStroke(1.dp, Color(0xFF303749)),
+                        onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(46.dp)) {
+                        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "Sohbetlerde ara", tint = TextMain, modifier = Modifier.size(24.dp)) }
                     }
                 }
                 val filtered = (if(temporary)emptyList()else chats).filter { (it.turns.isNotEmpty()||!ownerDrafts[it.id].isNullOrBlank()) && (query.isBlank() || ownerHistoryTitle(it,ownerDrafts).contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if(query.isBlank()){
                         item("menu-group"){
-                            Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),color=Color(0xFF13151D),shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,Color(0xFF202431))){
+                            Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),color=Color(0xFF101219),shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,Color(0xFF202431))){
                                 Column{
                                     if(owner!=null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Icons.Default.Extension,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
+                                    if(owner!=null&&!temporary){Apex642DrawerRow(Icons.Outlined.Extension,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
-                                    Apex642DrawerRow(Icons.Default.Tune,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
+                                    Apex642DrawerRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
                                     if(owner==null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
                                     Apex642DrawerRow(Icons.Outlined.VerifiedUser,"Hesap ve güvenlik"){openSettings()}
                                     if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Icons.Outlined.Lock,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Icons.Outlined.SystemUpdate,"Güncellemeleri denetle"){startUpdate()}}
@@ -956,37 +957,55 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     }, onLongClick = { if (!busy) {if(ownerDispatches.any{it.chatId==item.id})notice="Önce bu sohbetin bekleyen isteğini sonuçlandır." else pendingDelete=item} }) }
                     if (!showAll && query.isBlank() && sorted.size > 8) item("all") { Text("Tümünü gör…", color = TextMuted, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { showAll = true }.padding(horizontal = 24.dp, vertical = 14.dp)) }
                 }
-                Row(Modifier.fillMaxWidth().padding(start=14.dp,end=12.dp,top=8.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth().padding(start=18.dp,end=8.dp,top=8.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically){
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).clickable{openSettings()}.semantics{contentDescription="Ayarlar"}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                         val initials=playInitials(displayName)
-                        Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF404B83)),contentAlignment=Alignment.Center){
-                            if(initials.isNotEmpty())Text(initials,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF404B83)),contentAlignment=Alignment.Center){
+                            if(initials.isNotEmpty())Text(initials,color=Color.White,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                             else Icon(Icons.Outlined.Person,null,tint=Color.White,modifier=Modifier.size(26.dp))
                         }
                         Spacer(Modifier.width(9.dp))
-                        Text(displayName?:"Hesabım",color=TextMain,fontSize=18.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Apex644FooterName(displayName?:"Hesabım",Modifier.weight(1f))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.3.dp,Apex642Lavender.copy(alpha=.55f)),onClick={newChat()},modifier=Modifier.height(57.dp)){
-                        Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-                            Icon(Icons.Outlined.Edit,null,tint=Apex642Lavender,modifier=Modifier.size(24.dp));Spacer(Modifier.width(7.dp));Text("Sohbet",color=TextMain,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                    Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.3.dp,Apex642Lavender.copy(alpha=.55f)),onClick={newChat()},modifier=Modifier.height(42.dp).width(117.dp)){
+                        Row(Modifier.fillMaxSize().padding(horizontal=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                            Icon(Icons.Outlined.Edit,null,tint=Apex642Lavender,modifier=Modifier.size(20.dp));Spacer(Modifier.width(7.dp));Apex644FooterName("Sohbet",Modifier.weight(1f,fill=false))
                         }
                     }
                 }
             }
         }
     }) {
-        Box(Modifier.fillMaxSize().background(ApexCanvas).imePadding()) {
-            val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
-            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize().background(ApexCanvas).imePadding().navigationBarsPadding()) {
+            Box(Modifier.fillMaxWidth().background(ApexCanvas)) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(56.dp).semantics{contentDescription="Sohbet üst çubuğu"}, verticalAlignment = Alignment.CenterVertically) {
+                    PlayMenuButton { openDrawer() }
+                    Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
+                        Text(" " + (if(ownerTaskMode) "$ownerManagerName yönetici" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Surface(onClick={toggleTemporary()},enabled=!busy&&ownerDispatches.none{it.request.temporary},color=if(temporary)AccentBlue else Color.Transparent,
+                        shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,if(temporary)AccentBlue else CardBorder),
+                        modifier=Modifier.height(41.dp).width(49.dp).align(Alignment.CenterVertically).semantics{
+                            contentDescription=if(temporary)"Gizli sohbeti kapat"else "Gizli sohbet"
+                            stateDescription=if(temporary)"Açık"else "Kapalı"
+                            selected=temporary
+                        }){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ApexPrivateChatGlyph(Color.White,Modifier.size(28.dp).offset(y=(-1).dp))}}
+                    Spacer(Modifier.width(8.dp))
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().semantics{contentDescription="Sohbet mesajları"}) {
                     if(chat.turns.isEmpty()){
-                        if(temporary)Column(Modifier.align(Alignment.Center).padding(horizontal=24.dp).padding(top=topInset),horizontalAlignment=Alignment.CenterHorizontally){
+                        if(temporary)Column(Modifier.align(Alignment.Center).padding(horizontal=24.dp),horizontalAlignment=Alignment.CenterHorizontally){
                             Text("Gizli oturum",color=TextMain,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                             Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp))
                         }
-                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = topInset, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        items(chat.turns) { t ->
+                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, reverseLayout=true, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
+                        items(chat.turns.asReversed()) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
                                 Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
                                 ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->
@@ -1020,7 +1039,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 }
                 if(draftAttachments.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){Text("${draftAttachments.size} seçili ek · gönderim desteklenmiyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={clearAttachments();notice=null}){Text("Ekleri kaldır")}}
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
-                Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
+                Surface(modifier = Modifier.fillMaxWidth().semantics{contentDescription="Sohbet yazma alanı"}, color = CardColor, shape = RoundedCornerShape(28.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { keyboard?.hide();focus.clearFocus(force=true);additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
                         Spacer(Modifier.width(4.dp))
@@ -1041,25 +1060,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ApexCanvas, .6f to ApexCanvas.copy(alpha = .85f), 1f to Color.Transparent)).padding(bottom = 18.dp)) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlayMenuButton { openDrawer() }
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "$ownerManagerName yönetici" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
-                        Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
-                    }
-                    Spacer(Modifier.width(5.dp))
-                    Surface(onClick={toggleTemporary()},enabled=!busy&&ownerDispatches.none{it.request.temporary},color=if(temporary)AccentBlue else Color.Transparent,
-                        shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,if(temporary)AccentBlue else CardBorder),
-                        modifier=Modifier.height(41.dp).width(49.dp).semantics{
-                            contentDescription=if(temporary)"Gizli sohbeti kapat"else "Gizli sohbet"
-                            stateDescription=if(temporary)"Açık"else "Kapalı"
-                            selected=temporary
-                        }){Box(contentAlignment=Alignment.Center){ApexPrivateChatGlyph(Color.White,Modifier.size(28.dp))}}
-                    Spacer(Modifier.width(8.dp))
-                }
-            }
+
         }
     }
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
@@ -1071,7 +1072,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(attachmentTools)AlertDialog(onDismissRequest={attachmentTools=false},title={Text("Diğer araçlar")},text={Column{
         PlayDrawerIconRow(Icons.Outlined.Edit,"Yeni sohbet"){attachmentTools=false;newChat()}
         PlayDrawerIconRow(Icons.Outlined.InsertDriveFile,"Metin dosyası"){attachmentTools=false;importText.launch("text/plain")}
-        PlayDrawerIconRow(Icons.Default.Tune,"Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
+        PlayDrawerIconRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
         if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){attachmentTools=false;ownerCreative=true}
             PlayDrawerIconRow(Icons.Default.Tune,"$ownerManagerName ile görev yürüt"){attachmentTools=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."}
             if(ownerCodexReady)PlayDrawerIconRow(Icons.Default.Tune,"Codex uzmanına görev ver"){attachmentTools=false;ownerTaskMode=true;chosen="auto";if(!input.startsWith("Codex ile ",ignoreCase=true))input="Codex ile "+input;notice="Codex görevini yaz; ücretli çağrı için ayrıca onay gerekir."}

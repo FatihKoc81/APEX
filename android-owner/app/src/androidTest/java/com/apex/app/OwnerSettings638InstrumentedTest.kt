@@ -22,7 +22,7 @@ class OwnerSettings638InstrumentedTest {
     private fun find(label:String,timeout:Long=45000):AccessibilityNodeInfo?{
         val end=SystemClock.elapsedRealtime()+timeout
         do{all().firstOrNull{match(it,label)}?.let{return it};SystemClock.sleep(250)}while(SystemClock.elapsedRealtime()<end)
-        if(timeout>=45000){android.util.Log.e("Apex642Fixture","Missing expected "+label+"; visible fixture nodes: "+all().mapNotNull{(it.text?:it.contentDescription)?.toString()?.take(80)}.take(28));capture("missing-"+label.replace(Regex("[^A-Za-z0-9]"),"").take(30))}
+        if(timeout>=45000){android.util.Log.e("Apex644Fixture","Missing expected "+label+"; visible fixture nodes: "+all().mapNotNull{(it.text?:it.contentDescription)?.toString()?.take(80)}.take(28));capture("missing-"+label.replace(Regex("[^A-Za-z0-9]"),"").take(30))}
         return null
     }
     private fun click(label:String){var n=checkNotNull(find(label)){"UI not found: "+label}
@@ -30,7 +30,7 @@ class OwnerSettings638InstrumentedTest {
         error("Not clickable: "+label)
     }
     private fun capture(label:String){
-        val out=java.io.File(context.filesDir,"apex642-"+label+".png")
+        val out=java.io.File(context.filesDir,"apex644-"+label+".png")
         inst.uiAutomation.takeScreenshot()?.let{bitmap->out.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
     }
     private fun scrollTo(label:String):AccessibilityNodeInfo? {
@@ -128,4 +128,49 @@ class OwnerSettings638InstrumentedTest {
             assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
         }finally{inst.runOnMainSync{activity.finish()}}
     }
+    @Test fun populatedChatChromeNeverOverlapsAtLargeFont(){
+        OwnerWorkspaceStore.clear(context)
+        val session=OwnerTestSession("apxownertest1."+"C".repeat(43),System.currentTimeMillis()+1800000,null)
+        assertTrue(OwnerSessionStore.save(context,session))
+        val turns=(0..18).map{n->MemberTurn(if(n%2==0)"user" else "assistant","Fixture mesaj $n: "+"Bu örnek sohbet uzun mesajları ve kenar boşluklarını doğrular. ".repeat(2))}+MemberTurn("assistant","SON BALON TAM GÖRÜNÜR")
+        val chat=MemberChat("fixture-chrome-644",turns)
+        assertTrue(OwnerWorkspaceStore.saveChats(context,listOf(chat),chat.id))
+        OwnerWorkspaceStore.saveConfig(context,JSONObject("""{"providers":[],"creative":[]}"""))
+        val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun bounds(label:String)=android.graphics.Rect().also{checkNotNull(find(label)).getBoundsInScreen(it)}
+        try{
+            val header=bounds("Sohbet üst çubuğu")
+            val viewport=bounds("Sohbet mesajları")
+            val composer=bounds("Sohbet yazma alanı")
+            val menu=bounds("Menüyü aç")
+            val ghost=bounds("Gizli sohbet")
+            val tail=bounds("SON BALON TAM GÖRÜNÜR")
+            assertTrue("header must finish before viewport starts",header.bottom<=viewport.top)
+            assertTrue("viewport must finish before composer starts",viewport.bottom<=composer.top)
+            assertTrue("real menu and privacy buttons aligned",kotlin.math.abs(menu.centerY()-ghost.centerY())<=context.resources.displayMetrics.density*2)
+            assertTrue("last message fully above composer",tail.top>=viewport.top&&tail.bottom<=viewport.bottom)
+            capture("populated-chat")
+            click("Menüyü aç");val name=bounds("Fatih KOÇ");val sohbet=bounds("Sohbet")
+            assertTrue("footer full name is on one line",name.height()<=context.resources.displayMetrics.density*49)
+            assertTrue("name and Sohbet baseline",kotlin.math.abs(name.centerY()-sohbet.centerY())<=context.resources.displayMetrics.density*8)
+            capture("drawer-populated")
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            // Scroll older toward top using semantic scroll actions; bounds stay fixed.
+            val dm=context.resources.displayMetrics
+            repeat(15){
+                if(find("Fixture mesaj 0:",350)!=null)return@repeat
+                val start=SystemClock.uptimeMillis()
+                val x=dm.widthPixels*.53f;val y1=viewport.top+viewport.height()*.21f;val y2=viewport.top+viewport.height()*.82f
+                fun motion(action:Int,y:Float,dt:Long){val event=android.view.MotionEvent.obtain(start,start+dt,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}
+                motion(android.view.MotionEvent.ACTION_DOWN,y1,0)
+                for(i in 1..6){motion(android.view.MotionEvent.ACTION_MOVE,y1+(y2-y1)*i/6f,i*40L);SystemClock.sleep(40)}
+                motion(android.view.MotionEvent.ACTION_UP,y2,280);SystemClock.sleep(400)
+            }
+            val first=bounds("Fixture mesaj 0:")
+            assertTrue("oldest bubble can scroll clear of fixed header",first.top>=header.bottom)
+            capture("oldest-chat")
+            assertEquals(session.token,OwnerSessionStore.restore(context).session?.token)
+        }finally{inst.runOnMainSync{activity.finish()}}
+    }
+
 }

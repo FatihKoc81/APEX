@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.Role
@@ -43,19 +45,18 @@ internal fun heyApexLook(serviceState: String): HeyApexLook = when (serviceState
 }
 
 /** Only the sound waves ever change color; the person keeps the menu's icon color. */
-internal fun heyApexWaveColor(look: HeyApexLook): Color = if (look == HeyApexLook.ON) AccentBlue else TextMain
+internal fun heyApexWaveColor(look: HeyApexLook): Color = if (look == HeyApexLook.ON) AccentBlue else Apex642Lavender
 
 private fun part(name: String, vararg paths: String): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        paths.forEach { addPath(addPathNodes(it), fill = SolidColor(Color.Black)) }
+        paths.forEach { addPath(addPathNodes(it), stroke = SolidColor(Color.Black), strokeLineWidth = 1.55f, strokeLineCap=StrokeCap.Round, strokeLineJoin=StrokeJoin.Round) }
     }.build()
 
 private val heyApexPerson by lazy {
-    part("HeyApexPerson", "M9,5a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z", "M9,15c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z")
+    part("HeyApexPerson", "M8.3,4a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7z", "M1.2,21v-1.6c0,-3 3.8,-5.3 7.1,-5.3s7.1,2.3 7.1,5.3V21z")
 }
 private val heyApexWaves by lazy {
-    part("HeyApexWaves", "M16.76,5.36l-1.68,1.69c0.84,1.18 0.84,2.71 0,3.89l1.68,1.69c2.02,-2.02 2.02,-5.07 0,-7.27z",
-        "M20.07,2l-1.63,1.63c2.77,3.02 2.77,7.56 0,10.74L20.07,16c3.9,-3.89 3.91,-9.95 0,-14z")
+    part("HeyApexWaves", "M16,6q3,3.5 0,7", "M19.5,3.5q5,6 0,12")
 }
 
 /** The whole row is the switch: no separate button at the right. */
@@ -64,13 +65,13 @@ internal fun HeyApexRow(look: HeyApexLook, progress: Int, onToggle: () -> Unit) 
     Row(Modifier.fillMaxWidth()
         .toggleable(value = look == HeyApexLook.ON, role = Role.Switch, onValueChange = { onToggle() })
         .semantics { stateDescription = look.spoken }
-        .padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(25.dp)) {
-            Icon(heyApexPerson, null, tint = TextMain, modifier = Modifier.fillMaxSize())
+            Icon(heyApexPerson, null, tint = Apex642Lavender, modifier = Modifier.fillMaxSize())
             Icon(heyApexWaves, null, tint = heyApexWaveColor(look), modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(15.dp))
-        Text("Hey APEX", color = TextMain, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Text("Hey APEX", color = TextMain, fontSize = 17.sp, fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (look == HeyApexLook.PREPARING) Text("Hazırlanıyor %$progress", color = TextMuted, fontSize = 13.sp)
     }
 }

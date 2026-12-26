@@ -236,7 +236,7 @@ class PlayWelcome660InstrumentedTest {
             assertEquals("korunan taslak",stored.drafts[second.id]);assertEquals("İkinci yanıt",stored.chats.first{it.id==second.id}.turns.last().text)
             inst.runOnMainSync{activity.finish()};inst.waitForIdleSync();activity=launch()
             assertNotNull(find("Birinci yanıt"));click("Menüyü aç");assertNotNull(history("Değişen başlık"))
-            assertEquals("Sabitlenmiş sohbet",checkNotNull(history("Değişen başlık")).stateDescription?.toString());longClickExact("Değişen başlık");clickExact("Sil")
+            longClickExact("Değişen başlık");assertNotNull(findExact("Sabitlemeyi kaldır"));clickExact("Sil")
             assertNotNull(find("Sohbet silinsin mi?"));screenshot("12-delete-confirm")
             clickExact("Vazgeç");assertNotNull(history("Değişen başlık"));longClickExact("Değişen başlık");clickExact("Sil");assertNotNull(find("Sohbet silinsin mi?"));clickExact("Sil")
             assertNull(history("Değişen başlık",1000));assertNotNull(history("İkinci sohbet"));screenshot("13-deleted")

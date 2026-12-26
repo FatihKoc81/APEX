@@ -31,7 +31,7 @@ jobs:
           test "$(gh api repos/$repo/actions/runs/51883120268 --jq .head_sha)" = 873645dc86f39c5f59465148515ce6ef6ece5355
           test "$(gh api repos/$repo/actions/runs/51883120268 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/51883120268/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
-          test "$(gh api repos/$repo/actions/runs/51883284174 --jq .head_sha)" = 7a93c86a4c93e80826427fe033b9d4c6883d555f
+          test "$(gh api repos/$repo/actions/runs/51883284174 --jq .head_sha)" = 20a14127414fc579b457f26d020f5d14de8a2b84
           test "$(gh api repos/$repo/actions/runs/51883284174 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/51883284174/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
           gh api repos/$repo/actions/runs/51883120268/artifacts --jq '.artifacts[] | select(.id==17885889941 and .name=="apex-test-642-signed" and .expired==false and .digest=="sha256:c475002206ef99d40528c6344ac4590f9e6fef7a1dbc310906a8838f49cdbf1e") | .id' | grep -Fx 17885889941

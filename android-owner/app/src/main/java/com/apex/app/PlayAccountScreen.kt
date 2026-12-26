@@ -906,6 +906,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                                 Column{
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
+                                    if(session!=null&&!session.review)PlayGeceRow(session)
                                     Apex642DrawerRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
                                     if(owner==null){Apex642DrawerRow(Icons.Outlined.Person,"Özelleştir"){closeDrawer();nicknameInput=nickname;customize=true};Apex642MenuDivider()}
                                     Apex642DrawerRow(Icons.Outlined.VerifiedUser,"Hesap ve güvenlik"){openSettings()}

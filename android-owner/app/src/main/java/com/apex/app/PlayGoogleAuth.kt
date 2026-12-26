@@ -240,6 +240,12 @@ internal object PlayAccountApi {
         return PlayChatReply(response.getString("text"), response.optString("reportId").takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) })
     }
 
+    /** Yalnız sahibin hesabında cevap verir; öteki hesaplarda 404 gelir ve satır görünmez. */
+    suspend fun gece(session: PlaySession, islem: String? = null): PlayGece {
+        require(session.active() && !session.review && (islem == null || islem in setOf("durdur", "baslat")))
+        return parsePlayGece(if (islem == null) call("GET", "/play/ftv-gece", session.token) else call("POST", "/play/ftv-gece", session.token, JSONObject().put("islem", islem)))
+    }
+
     suspend fun report(session: PlaySession, reportId: String) {
         require(reportId.matches(Regex("[A-Za-z0-9_-]{43}")))
         check(call("POST", "/play/report", session.token, JSONObject().put("reportId", reportId).put("confirm", true)).optBoolean("ok"))

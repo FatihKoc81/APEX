@@ -26,6 +26,7 @@ jobs:
           node --test $files
   worker:
     if: github.ref == 'refs/heads/claude/apex-son-hal'
+    permissions: {contents: write}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,3 +39,7 @@ jobs:
           bash qa/655/worker-smoke.sh /tmp/w/node_modules/.bin/wrangler
       - uses: actions/upload-artifact@v4
         with: {name: worker-655, path: /tmp/bundle, retention-days: 7}
+      - name: The exact bundle to this work's own branch
+        run: |
+          mkdir -p /tmp/paket; f=$(find /tmp/bundle -name '*.js' | head -1); cp "$f" /tmp/paket/worker.js; gzip -9 -n -c "$f" | base64 -w0 > /tmp/paket/worker.txt; echo "$GITHUB_SHA" > /tmp/paket/kaynak.txt; (cd /tmp/paket && sha256sum worker.js worker.txt | tee SHA256SUMS; ls -la)
+          bash qa/655/branch.sh claude/apex-655-paket /tmp/paket

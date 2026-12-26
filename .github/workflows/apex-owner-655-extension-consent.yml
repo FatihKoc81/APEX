@@ -181,7 +181,7 @@ jobs:
           adb shell input keyevent 82 || true
           adb shell input keyevent 3 || true
           adb shell am instrument -w -e class com.apex.app.OwnerExtensions655InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-655/RESULT.txt
-          for f in initial-before-assert initial moving missing-google github-code bound google-pending verified-google whatsapp; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex655-$f.png > media-655/$f.png || true; done
+          for f in initial-before-assert initial moving missing-google github-code bound google-pending bound-two-before-filter verified-google whatsapp; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex655-$f.png > media-655/$f.png || true; done
           if ! grep -F 'OK (2 tests)' media-655/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
           PERMISSIONS
       - name: Verify native extension consent/navigation and carousel motion offline
@@ -215,3 +215,5 @@ jobs:
 # Keep exact product source; only native fixture startup and verified-row assertion diagnostics.
 
 # Re-run exact product and modal-resume accessibility wait
+
+# Verify bound services through visible search; no product changes

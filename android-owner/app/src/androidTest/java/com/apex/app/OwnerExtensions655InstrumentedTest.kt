@@ -89,8 +89,8 @@ class OwnerExtensions655InstrumentedTest {
             click("Aramayı temizle",true);click("Bağlı",true)
             assertNotNull("Verified-only two-service heading",find("Bağlı hizmetler • 2",10000,true))
             assertNotNull("Verified GitHub management row",find("GitHub Yönet",10000))
-            assertNotNull("Verified Gmail management row",find("Gmail Yönet",10000))
-            assertNull("Unbound Calendar action must not appear",find("Google Takvim Kurulum",500))
+            shot("bound-two-before-filter");search("Gmail");assertNotNull("Verified Gmail management row in the bound-only filter",find("Gmail Yönet",10000))
+            search("Google Takvim");assertNotNull("Bound tab excludes unverified Calendar",find("Bu bölümde uygun eklenti yok.",500)?:find("Doğrulanmış bağlantı yok.",5000));assertNull("Unbound Calendar action must not appear",find("Google Takvim Kurulum",500));search("")
             shot("verified-google");assertFalse(calls.any{it.contains("/repositories")})
             click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("WhatsApp Aç");assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
         }finally{inst.runOnMainSync{activity.finish()};shell("settings put global animator_duration_scale 0")}

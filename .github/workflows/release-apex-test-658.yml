@@ -1,0 +1,75 @@
+name: Publish verified independent APEX Test658 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-658-chat-delete]
+    paths: ['.github/workflows/release-apex-test-658.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-658
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-658-chat-delete' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/6202df6866814e15598c086bddeaeaf19c545765...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/release-apex-test-658.yml' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/52000401924 --jq .head_sha)" = 6202df6866814e15598c086bddeaeaf19c545765
+          test "$(gh api repos/$repo/actions/runs/52000401924 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/52000401924/jobs --jq '.jobs[]|select(.name=="chat-delete-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/52000401924/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/52000401924/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/52000401924/jobs --jq '.jobs[]|select(.name=="owner-runner")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/52001228263 --jq .head_sha)" = d655432221b0fa2018b6bf7f165153345a28b8d7
+          test "$(gh api repos/$repo/actions/runs/52001228263 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/52001228263/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/52001387252 --jq .head_sha)" = 9f689789773bcc1c496d4c5c8c32e8db2f63a978
+          test "$(gh api repos/$repo/actions/runs/52001387252 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/52001387252/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/52001228263/artifacts --jq '.artifacts[] | select(.id==17931519225 and .name=="apex-test-658-signed" and .expired==false and .digest=="sha256:d01572548b41a83a03344ad30413ef1afccc04a8c2a7c6bec07b85c17aa69969") | .id' | grep -Fx 17931519225
+          if gh api repos/$repo/git/ref/tags/apex-test-658 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '52001228263'
+          github-token: ${{ github.token }}
+          name: apex-test-658-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '0d621c2b00c97de774b4d52c0150889f772a9882f4c2fe145940f8e4ccd2c58f  verified-test/APEX-Test-658.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-658.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-658.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='658'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-658.apk APEX-Test.apk
+          echo '0d621c2b00c97de774b4d52c0150889f772a9882f4c2fe145940f8e4ccd2c58f  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-658 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 658 - Negan' --notes 'APEX Test658: sol sohbet listesindeki uzun basma, seçilen sohbeti ve cihazdaki taslağı silme doğrulaması, iptal, kalıcı şifreli kayıt ve yeniden başlatma düzeltildi. Bekleyen ek/istekler korunur ve açık uyarı gösterilir. Antigravity ve Google bağlantılarının otomatik canlı servis kurulumu henüz etkin değildir. Test sürümüdür; Play ve canlı Worker değiştirilmedi.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-658 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-658 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .state=="uploaded" and .size==174544037 and .digest=="sha256:0d621c2b00c97de774b4d52c0150889f772a9882f4c2fe145940f8e4ccd2c58f") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-658/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-658/APEX-Test.apk)
+          test "$status" = 200
+          echo '0d621c2b00c97de774b4d52c0150889f772a9882f4c2fe145940f8e4ccd2c58f  released.apk' | sha256sum --check --strict

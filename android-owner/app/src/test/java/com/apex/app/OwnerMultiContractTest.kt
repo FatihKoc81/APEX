@@ -14,8 +14,8 @@ class OwnerMultiContractTest {
     }
 
     @Test fun idleOwnerTaskPollingAvoidsNetworkWasteButActiveTasksStayResponsive(){
-        assertEquals(5000L,ownerTaskPollDelay(true,true,false))
-        assertEquals(12000L,ownerTaskPollDelay(false,true,false))
+        assertEquals(3000L,ownerTaskPollDelay(true,true,false))
+        assertEquals(3000L,ownerTaskPollDelay(false,true,false))
         assertEquals(30000L,ownerTaskPollDelay(true,false,false))
         assertEquals(60000L,ownerTaskPollDelay(false,false,false))
         assertEquals(60000L,ownerTaskPollDelay(true,true,true))

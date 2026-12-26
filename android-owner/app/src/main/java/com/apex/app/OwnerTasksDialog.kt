@@ -72,7 +72,7 @@ internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,
 internal fun OwnerTasksDialog(
     activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,
     initialTasks:List<OwnerTaskView>,initialNextCursor:String?,loading:Boolean,error:String?,onClose:()->Unit,onRefresh:()->Unit,
-    onTaskUpdated:(OwnerTaskView)->Unit
+    managerName:String="Negan",onTaskUpdated:(OwnerTaskView)->Unit
 ){
     val scope=rememberCoroutineScope()
     var selectedId by remember(session.identityKey){mutableStateOf<String?>(null)}
@@ -162,7 +162,7 @@ internal fun OwnerTasksDialog(
                 IconButton(onClick={if(selectedId!=null)detailRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
                 IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
             }
-            if(selectedId==null)TextButton(onClick={standingDialog=true},enabled=!controlBusy){Text("Kalıcı emirler · Negan",color=TasksAccent)}
+            if(selectedId==null)TextButton(onClick={standingDialog=true},enabled=!controlBusy){Text("Kalıcı emirler · $managerName",color=TasksAccent)}
             if(loading||controlBusy||archiveBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
             (localError?:error)?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))}
             if(selectedId==null){
@@ -209,7 +209,7 @@ internal fun OwnerTasksDialog(
                 else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     item("summary"){TaskBox{
                         Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                        task.manager?.let{Text("Yönetim: $it · gerçek uzman durumu aşağıda",color=TasksMuted,fontSize=12.sp)}
+                        task.manager?.let{Text("Yönetim: $managerName · gerçek uzman durumu aşağıda",color=TasksMuted,fontSize=12.sp)}
     task.repository?.let{Text(it+(task.sourceBranch?.let{" · "+it}?:""),color=TasksMuted,fontSize=12.sp)}
                         Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontWeight=FontWeight.Medium)
                         TaskProgress(task)
@@ -272,8 +272,8 @@ internal fun OwnerTasksDialog(
             }
         }
     }
-    if(standingDialog)OwnerStandingOrdersDialog(api,session,{standingDialog=false})
-    if(settingsDialog)OwnerTaskSettingsDialog(api,session,{settingsDialog=false},onRefresh)
+    if(standingDialog)OwnerStandingOrdersDialog(api,session,{standingDialog=false},managerName)
+    if(settingsDialog)OwnerTaskSettingsDialog(api,session,{settingsDialog=false},onRefresh,managerName)
     approvalDialog?.let{task->
         val approval=task.approval
         if(approval==null){LaunchedEffect(task.id){approvalDialog=null}}
@@ -320,7 +320,7 @@ internal fun OwnerTasksDialog(
     }else Text("İlerleme yüzdesi henüz bildirilmedi.",fontSize=12.sp,color=TasksMuted)
 }
 @Composable
-private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onSaved:()->Unit){
+private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onSaved:()->Unit,managerName:String){
     val scope=rememberCoroutineScope()
     var loaded by remember(session.identityKey){mutableStateOf<OwnerTaskSettings?>(null)}
     var connections by remember(session.identityKey){mutableStateOf(emptyList<OwnerProviderConnection>())}
@@ -343,9 +343,9 @@ private fun OwnerTaskSettingsDialog(api:OwnerTestApi,session:OwnerTestSession,on
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            Text("Negan · sağlayıcı bağlantıları",fontWeight=FontWeight.SemiBold)
+            Text("$managerName · sağlayıcı bağlantıları",fontWeight=FontWeight.SemiBold)
             if(connections.isEmpty()){
-                Text("Ayrı Negan Test sunucusu veya bağlantı durumu henüz doğrulanmadı.",fontSize=12.sp)
+                Text("Ayrı Test sunucusu veya bağlantı durumu henüz doğrulanmadı.",fontSize=12.sp)
             }else{
                 connections.forEach{connection->
                     Text(connection.title(),fontWeight=FontWeight.SemiBold)

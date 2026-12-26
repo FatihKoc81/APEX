@@ -26,7 +26,7 @@ internal fun parseStandingOrder(j:JSONObject):OwnerStandingOrder? {
     return OwnerStandingOrder(id,kind,title,interval,revision,status,last)
 }
 
-@Composable internal fun OwnerStandingOrdersDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit){
+@Composable internal fun OwnerStandingOrdersDialog(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,managerName:String="Negan"){
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     var oauthAvailable by remember(session.identityKey){mutableStateOf(false)}
@@ -60,10 +60,10 @@ internal fun parseStandingOrder(j:JSONObject):OwnerStandingOrder? {
         busy=true;error=null
         scope.launch{try{action();reload()}catch(e:CancellationException){throw e}catch(_:Exception){error="Bağlantı kurulamadı. Durumu yenile ve tekrar dene."}finally{busy=false}}
     }
-    LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){error="Ayrılmış Negan kalıcı emir sunucusu henüz doğrulanmadı."}finally{busy=false}}
+    LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){error="Ayrılmış kalıcı emir sunucusu henüz doğrulanmadı."}finally{busy=false}}
     val minutes=interval.toIntOrNull()
     val valid=title.trim().length in 3..120&&minutes!=null&&minutes in 60..10080&&kind in ready&&(kind!="task_monitor"||editing!=null||taskId.matches(Regex("multi_[A-Za-z0-9_-]{32}")))
-    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Kalıcı emirler · Negan")},text={
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Kalıcı emirler · $managerName")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}

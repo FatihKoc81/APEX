@@ -85,8 +85,10 @@ internal object OwnerWorkspaceStore {
     }
     @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{write(context,"chats",encodeOwnerChats(chats,chatId,dispatches));true}.getOrDefault(false)
     @Synchronized fun saveConfig(context: Context, config: JSONObject) { runCatching { write(context, "config", ownerConfigForCache(config)) } }
+    @Synchronized fun managerAlias(context:Context):String=normalizeManagerAlias(read(context,"appearance")?.optString("managerAlias").orEmpty())
+    @Synchronized fun saveManagerAlias(context:Context,name:String):Boolean=runCatching{write(context,"appearance",JSONObject().put("managerAlias",normalizeManagerAlias(name)));true}.getOrDefault(false)
     @Synchronized fun clear(context: Context) {
-        listOf("chats", "config").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
+        listOf("chats", "config", "appearance").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
     }
 }

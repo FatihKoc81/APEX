@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -542,7 +543,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null) {
     check((session!=null)!=(owner!=null))
     val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
-    val displayName=session?.displayName?:owner?.session?.displayName
+    val displayName=ownerDisplayName(session?.displayName?:owner?.session?.displayName,owner!=null&&BuildConfig.PAIRED_OWNER_TEST)
     // A renewable owner session is usable: every server call renews it first.
     fun sessionActive()=session?.active()?:owner?.session?.let{it.usable()}==true
     val scope = rememberCoroutineScope()
@@ -593,8 +594,28 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var pendingDelete by remember { mutableStateOf<MemberChat?>(null) }
     var nickname by remember(sessionKey) { mutableStateOf("") }
     var nicknameInput by remember { mutableStateOf("") }
+    var managerAlias by remember(sessionKey){mutableStateOf(if(owner!=null)OwnerWorkspaceStore.managerAlias(activity) else "")}
+    var managerInput by remember(sessionKey){mutableStateOf("")}
+    var draftAttachments by remember(sessionKey){mutableStateOf(emptyList<Uri>())}
+    var cameraDraft by remember(sessionKey){mutableStateOf<java.io.File?>(null)}
+    fun clearAttachments(){cameraDraft?.delete();cameraDraft=null;draftAttachments=emptyList()}
+    DisposableEffect(sessionKey){onDispose{cameraDraft?.delete()}}
+    val photos=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)){uris->
+        if(sessionActive()&&uris.isNotEmpty()){clearAttachments();draftAttachments=uris.distinct().take(20);notice="${draftAttachments.size} medya seçildi. Bu Test sunucusu henüz medya gönderimini desteklemiyor."}
+    }
+    val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+        if(sessionActive()&&uris.isNotEmpty())scope.launch{
+            clearAttachments();val distinct=uris.distinct().take(20)
+            val text=if(distinct.size==1)withContext(Dispatchers.IO){runCatching{val u=distinct.single();if(activity.contentResolver.getType(u)?.startsWith("text/")!=true)return@runCatching null;activity.contentResolver.openInputStream(u)?.bufferedReader()?.use{r->val chars=CharArray(4001);var n=0;while(n<chars.size){val z=r.read(chars,n,chars.size-n);if(z<=0)break;n+=z};String(chars,0,n).take(4000)}}.getOrNull()}else null
+            if(sessionActive()){if(text!=null){input=(input+if(input.isNotBlank())"\n"+text else text).take(4000);notice="Metin taslağa eklendi."}else{draftAttachments=distinct;notice="${distinct.size} dosya seçildi. Bu Test sunucusu henüz dosya gönderimini desteklemiyor."}}
+        }
+    }
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()){bitmap->
+        if(sessionActive()&&bitmap!=null){clearAttachments();runCatching{val f=java.io.File.createTempFile("apex-camera-",".jpg",activity.cacheDir);f.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,88,it)};cameraDraft=f;draftAttachments=listOf(Uri.fromFile(f));notice="Kamera görüntüsü seçildi. Bu Test sunucusu henüz medya gönderimini desteklemiyor."}.onFailure{notice="Kamera görüntüsü saklanamadı."}}
+    }
     var customize by remember { mutableStateOf(false) }
     var additions by remember { mutableStateOf(false) }
+    var attachmentTools by remember{mutableStateOf(false)}
     var dictationConsent by remember { mutableStateOf(false) }
     var testUpdateDialog by remember { mutableStateOf(false) }
     val ownerTaskNotifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -640,6 +661,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     val chat = if(temporary)tempChat else chats.first { it.id == chatId }
+    LaunchedEffect(chat.id,temporary){clearAttachments()}
     val messagesScroll=rememberLazyListState()
     LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(chat.turns.lastIndex)}
     val active = if(owner!=null) {
@@ -647,7 +669,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         else providers.firstOrNull{it.configured&&it.id==chosen}
     } else selectReadyProvider(providers, chosen)
     var ownerTaskMode by remember(sessionKey){mutableStateOf(false)}
-    var ownerManagerName by remember(sessionKey){mutableStateOf(if((owner?.initialConfig?:owner?.snapshot?.config)?.optString("manager")=="Negan")"Negan"else"Kimi")}
+    var ownerManagerIdentity by remember(sessionKey){mutableStateOf(if((owner?.initialConfig?:owner?.snapshot?.config)?.optString("manager")=="Negan")"Negan"else"Kimi")}
+    val ownerManagerName=managerAlias.ifBlank{if(BuildConfig.PAIRED_OWNER_TEST)"Negan" else ownerManagerIdentity}
     var ownerCodexReady by remember(sessionKey){mutableStateOf(false)}
     var ownerTaskScreen by remember(sessionKey){mutableStateOf(false)}
     val ownerAg=remember(sessionKey){owner?.let{OwnerAgDesk(activity.applicationContext,it.api,it.session,scope)}}
@@ -697,9 +720,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             val data=initialConfig?:owner.api.configuration(owner.session);val rows=data.getJSONArray("providers");val media=data.optJSONArray("creative");ownerMediaReady=media!=null&&(0 until media.length()).any{media.getJSONObject(it).let{r->r.optString("id")=="image"&&r.optBoolean("ready")}}
             val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1","muse_ember" to "Muse Ember 1.1")
             val mapped=(0 until minOf(rows.length(),24)).mapNotNull{rows.optJSONObject(it)}.associateBy{it.optString("id")}
-            ownerManagerName=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
-            ownerCodexReady=ownerManagerName=="Negan"&&mapped["codex"]?.optBoolean("configured")==true
-            if(ownerManagerName=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
+            ownerManagerIdentity=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
+            ownerCodexReady=ownerManagerIdentity=="Negan"&&mapped["codex"]?.optBoolean("configured")==true
+            if(ownerManagerIdentity=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
             providers=labels.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
             return
@@ -779,13 +802,14 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     }
     fun sendOwner(source:String="text"){
         if(owner==null||!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return}
+        if(draftAttachments.isNotEmpty()){notice="Seçili medya/dosya bu sunucuda gönderilemez. Önce ekleri kaldır.";return}
         val submitted=input.trim();if(submitted.isBlank())return
         if(ownerDispatches.size>=OWNER_OUTBOX_LIMIT){notice="Yerel gönderim kuyruğu dolu. Bekleyen bir isteği sonuçlandır.";return}
         if(temporary&&ownerDispatches.any{it.request.temporary}){notice="Gizli oturumun yanıtını bekle.";return}
         val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
         val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
             history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
-            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerName=="Negan"&&providers.any{it.id==chosen&&it.configured})
+            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerIdentity=="Negan"&&providers.any{it.id==chosen&&it.configured})
         if(!req.valid()||((target?.name?.length?:0)+submitted.length>3960&&target!=null)){notice="İstek çok uzun veya depo seçimi geçersiz.";return}
         val item=OwnerDispatchEntry(chat.id,req)
         // Critical latency fix: visible bubble and empty editable composer, without network wait.
@@ -824,6 +848,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     fun send() {
+        if(draftAttachments.isNotEmpty()){notice="Seçili medya/dosya bu sunucuda gönderilemez. Metni göndermek için önce ekleri kaldır.";return}
         if(owner!=null){sendOwner();return}
         val provider = active ?: return
         val submitted = input.trim(); if (submitted.isBlank() || busy || !sessionActive()) return
@@ -881,11 +906,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 val filtered = (if(temporary)emptyList()else chats).filter { it.turns.isNotEmpty() && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (query.isBlank()) {
-                        if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+                        if(owner!=null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; managerInput=ownerManagerName; customize = true } }
                         if(owner!=null&&!temporary)item("extensions"){PlayDrawerIconRow(Icons.Default.Extension,"Eklentiler"){closeDrawer();ownerExtensions=true}}
                         if (session!=null&&session.scopedVoice()) item("wake") { ReviewVoiceControls(activity, session) } else if(owner!=null)item("wake"){OwnerWakeRow(activity)}
                         item("models") { PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { closeDrawer(); configure = true } }
-                        if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; customize = true } }
+                        if(owner==null)item("customize") { PlayDrawerIconRow(Icons.Outlined.Person, "Özelleştir") { closeDrawer(); nicknameInput = nickname; managerInput=ownerManagerName; customize = true } }
                         item("account") { PlayDrawerIconRow(Icons.Outlined.VerifiedUser, "Hesap ve güvenlik") { openSettings() } }
                         // The owner's data controls live in the settings behind the profile picture; Antigravity takes this row.
                         if(owner!=null)item("antigravity"){PlayDrawerIconRow(Icons.Default.Tune,"Google Antigravity"){closeDrawer();openAntigravity()}}
@@ -938,8 +963,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         }
                     }
                 }
-                if(owner!=null&&!temporary)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    val activeCount=ownerTaskRows.count{it.status=="running"||it.status=="queued"}
+                if(owner!=null&&!temporary&&ownerTaskError==null&&ownerActiveTaskCount(ownerTaskRows)>0)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    val activeCount=ownerActiveTaskCount(ownerTaskRows)
                     val approvalCount=ownerTaskRows.count{it.status=="waiting_approval"}
                     Text("${ownerManagerName} yönetici · $activeCount çalışan/sırada"+(if(approvalCount>0)" · $approvalCount onay bekliyor"else "")+(if(ownerDispatches.isNotEmpty())" · "+ownerDispatches.size+" gönderim"else ""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
                     TextButton(onClick={ownerTaskScreen=true;ownerTaskRefresh++}){Text("Görevler")}
@@ -952,10 +977,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Text(ownerRepository!!.name+(ownerRepository!!.branch?.let{" · "+it}?:""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     TextButton(onClick={ownerRepository=null}){Text("Kaldır")}
                 }
+                if(draftAttachments.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){Text("${draftAttachments.size} seçili ek · gönderim desteklenmiyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={clearAttachments();notice=null}){Text("Ekleri kaldır")}}
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
                 Surface(modifier = Modifier.fillMaxWidth(), color = CardColor, shape = RoundedCornerShape(28.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
+                        IconButton(onClick = { keyboard?.hide();focus.clearFocus(force=true);additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                             if (input.isEmpty()) Text(if (busy&&owner==null) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
@@ -996,9 +1022,20 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
-    if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") }) } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
+    if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
+
     pendingDelete?.let { selected -> AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Sohbet silinsin mi?") }, text = { Text(selected.title) }, confirmButton = { TextButton(onClick = { chats = chats.filterNot { it.id == selected.id }.ifEmpty { listOf(MemberChat()) }; if (chatId == selected.id) { chatId = chats.first().id; input = "" }; pendingDelete = null }) { Text("Sil") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Vazgeç") } }) }
-    if (additions) AlertDialog(onDismissRequest = { additions = false }, title = { Text("Ekle") }, text = { Column { PlayDrawerIconRow(Icons.Outlined.InsertDriveFile, "Metin dosyası") { additions = false; importText.launch("text/plain") }; PlayDrawerIconRow(Icons.Outlined.Edit, "Yeni sohbet") { additions = false; newChat() }; PlayDrawerIconRow(Icons.Default.Tune, "Yapay zekâ sağlayıcıları") { additions = false; configure = true };if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){additions=false;ownerCreative=true};PlayDrawerIconRow(Icons.Default.Tune,"$ownerManagerName ile görev yürüt"){additions=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."};if(ownerCodexReady)PlayDrawerIconRow(Icons.Default.Tune,"Codex uzmanına görev ver"){additions=false;ownerTaskMode=true;chosen="auto";if(!input.startsWith("Codex ile ",ignoreCase=true))input="Codex ile "+input;notice="Codex görevini yaz; ücretli çağrı için ayrıca onay gerekir."};PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){additions=false;ownerSocial=true}} } }, confirmButton = { TextButton(onClick = { additions = false }) { Text("Kapat") } })
+    if(additions)OwnerAttachmentSheet(onClose={additions=false},onCamera={additions=false;runCatching{camera.launch(null)}.onFailure{notice="Kamera açılamadı."}},onPhotos={additions=false;runCatching{photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))}.onFailure{notice="Fotoğraflar açılamadı."}},onFiles={additions=false;runCatching{documents.launch(arrayOf("*/*"))}.onFailure{notice="Dosyalar açılamadı."}},onText={additions=false;importText.launch("text/plain")},onExtensions=if(owner!=null&&!temporary){{additions=false;ownerExtensions=true}}else null,onTools={additions=false;attachmentTools=true},managerName=ownerManagerName)
+
+    if(attachmentTools)AlertDialog(onDismissRequest={attachmentTools=false},title={Text("Diğer araçlar")},text={Column{
+        PlayDrawerIconRow(Icons.Outlined.Edit,"Yeni sohbet"){attachmentTools=false;newChat()}
+        PlayDrawerIconRow(Icons.Default.Tune,"Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
+        if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){attachmentTools=false;ownerCreative=true}
+            PlayDrawerIconRow(Icons.Default.Tune,"$ownerManagerName ile görev yürüt"){attachmentTools=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."}
+            if(ownerCodexReady)PlayDrawerIconRow(Icons.Default.Tune,"Codex uzmanına görev ver"){attachmentTools=false;ownerTaskMode=true;chosen="auto";if(!input.startsWith("Codex ile ",ignoreCase=true))input="Codex ile "+input;notice="Codex görevini yaz; ücretli çağrı için ayrıca onay gerekir."}
+            PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){attachmentTools=false;ownerSocial=true}
+        }
+    }},confirmButton={TextButton(onClick={attachmentTools=false}){Text("Kapat")}})
     if (dictationConsent) AlertDialog(onDismissRequest = { dictationConsent = false }, title = { Text("Dikte et") }, text = { Text(if(owner!=null)"Ses filtresi açıksa yalnız kayıtlı ses çevrimdışı olarak doğrulanır ve yazıya çevrilir. Diğer durumda Android ses tanıma kullanılır. Sessizlikten sonra boş olmayan sonuç otomatik gönderilir. Ücretli isteklerde mevcut onay gerekir. Android hizmeti ağ bağlantısı kullanabilir."else"Android ses tanıma özelliği konuşmanı yazıya çevirir. Android hizmeti kendi ağ bağlantısını kullanabilir. Metni APEX'e yalnız Gönder'e bastığında iletirsin.") }, confirmButton = { TextButton(onClick = { dictationConsent = false; if(owner!=null)autoDictation=true else runCatching { dictation.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()).putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { notice = "Android ses tanıma kullanılamıyor." } }) { Text("Devam") } }, dismissButton = { TextButton(onClick = { dictationConsent = false }) { Text("Vazgeç") } })
     if(autoDictation&&owner!=null){
         val submit:(String)->Unit={spoken->
@@ -1024,7 +1061,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             dismissButton = { TextButton(enabled = !busy, onClick = { reportTarget = null }) { Text("Vazgeç") } },
         )
     }
-    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null,
+    if(settings)Apex619Settings(displayName,if(owner!=null)"Kişisel Google hesabı"else if(session?.review==true)"İnceleme hesabı"else "Google hesabı",(if(testPackageName(activity))"Test " else "")+BuildConfig.VERSION_CODE,{settings=false},{settings=false;onSessionEnd(true)},{settings=false;nicknameInput=nickname;managerInput=ownerManagerName;customize=true},{settings=false;configure=true},{openLegacy(true)},{openLegacy(false)},{settings=false;startUpdate()},{settings=false;openVoice()},onVoiceProfile=if(owner!=null){{settings=false;ownerVoiceEnrollment=true}}else null,
         ownerTasksTitle="Görevler · $ownerManagerName yönetici",
         onOwnerTasks=if(owner!=null){{settings=false;ownerTaskScreen=true;ownerTaskRefresh++}}else null,
         onGithubWorkspace=if(owner!=null&&!temporary){{settings=false;ownerRepositoryPicker=true}}else null,
@@ -1065,7 +1102,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
     }
     if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTaskNextCursor,ownerTasksLoading,ownerTaskError,
-        {ownerTaskScreen=false},{ownerTaskRefresh++},{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
+        {ownerTaskScreen=false},{ownerTaskRefresh++},ownerManagerName,{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
 
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
     if(ownerAg!=null&&ownerAg.open&&!temporary)OwnerAntigravityScreen(ownerAg)

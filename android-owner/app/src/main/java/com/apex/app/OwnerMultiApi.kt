@@ -56,7 +56,7 @@ internal fun ownerMultiTaskPath(id:String):String{
 }
 internal fun ownerTaskPollDelay(screenOpen:Boolean,active:Boolean,error:Boolean):Long = when {
     error -> 60000L
-    active -> if(screenOpen)5000L else 12000L
+    active -> 3000L
     screenOpen -> 30000L
     else -> 60000L
 }

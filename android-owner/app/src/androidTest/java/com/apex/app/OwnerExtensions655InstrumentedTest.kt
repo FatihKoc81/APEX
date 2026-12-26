@@ -33,8 +33,8 @@ class OwnerExtensions655InstrumentedTest {
         }while(SystemClock.elapsedRealtime()<end)
         error("Not clickable "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(50))
     }
-    private fun search(value:String){val field=all().firstOrNull{it.className=="android.widget.EditText"}?:error("search missing")
-        assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)}));SystemClock.sleep(250)}
+    private fun search(value:String){val deadline=SystemClock.elapsedRealtime()+20000;var field:AccessibilityNodeInfo?=null;do{field=all().firstOrNull{it.className=="android.widget.EditText"};if(field!=null)break;SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<deadline);val input=field?:error("search missing: "+all().map(::label).filter{it.isNotBlank()}.take(40))
+        assertTrue(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)}));SystemClock.sleep(250)}
     private fun shot(name:String){inst.uiAutomation.takeScreenshot()?.let{b->File(c.filesDir,"apex655-$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
     private fun shell(cmd:String){inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
     @Test fun actualExtensionGithubOfficialRouteGoogleRouteAndTruthfulCarousel(){

@@ -27,7 +27,7 @@ jobs:
           test "$changes" = "$expected"
           test "$(gh api repos/$repo/actions/runs/51956181132 --jq .head_sha)" = 63b0eb4d0d957f403fd2063371b2153f4d991105
           test "$(gh api repos/$repo/actions/runs/51956181132 --jq .conclusion)" = success
-          test "$(gh api repos/$repo/actions/runs/51956181132/jobs --jq '.jobs[]|select(.name=="permissions-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51956181132/jobs --jq '.jobs[]|select(.name=="media-test")|.conclusion')" = success
           test "$(gh api repos/$repo/actions/runs/51956935988 --jq .head_sha)" = 830cf823ce91ade128ee016ec34843393d53a2d3
           test "$(gh api repos/$repo/actions/runs/51956935988 --jq .conclusion)" = success
           test "$(gh api repos/$repo/actions/runs/51956935988/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success

@@ -72,7 +72,7 @@ internal fun HeyApexRow(look: HeyApexLook, progress: Int, onToggle: () -> Unit) 
             Icon(heyApexWaves, null, tint = heyApexWaveColor(look), modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(17.dp*scale))
-        Text("Hey APEX",style=apex646DrawerTextStyle(18f*scale),modifier=Modifier.weight(1f))
+        Text("Hey APEX",style=apex646DrawerTextStyle(19f*scale),modifier=Modifier.weight(1f))
         if (look == HeyApexLook.PREPARING) Text("Hazırlanıyor %$progress",style=apex646DrawerTextStyle(12f*scale),color=TextMuted)
     }
 }

@@ -39,9 +39,9 @@ class ApexLookTest {
     @Test fun heyApexRowHasNoSwitchAndOnlyRealListeningTurnsTheWavesBlue() {
         for (state in listOf("ready", "listening", "screen_paused", "paused", "woke")) assertEquals(state, HeyApexLook.ON, heyApexLook(state))
         assertEquals(HeyApexLook.OFF, heyApexLook("off")); assertEquals(HeyApexLook.OFF, heyApexLook("error")); assertEquals(HeyApexLook.PREPARING, heyApexLook("preparing"))
-        assertEquals(AccentBlue, heyApexWaveColor(HeyApexLook.ON)); assertEquals(TextMain, heyApexWaveColor(HeyApexLook.OFF)); assertEquals(TextMain, heyApexWaveColor(HeyApexLook.PREPARING))
+        assertEquals(AccentBlue, heyApexWaveColor(HeyApexLook.ON)); assertEquals(Apex642Lavender, heyApexWaveColor(HeyApexLook.OFF)); assertEquals(Apex642Lavender, heyApexWaveColor(HeyApexLook.PREPARING))
         val row = sources.single { it.name == "HeyApex.kt" }.readText()
-        assertFalse(Regex("""\bSwitch\(""").containsMatchIn(row)); assertTrue(row.contains("heyApexPerson, null, tint = TextMain"))
+        assertFalse(Regex("""\bSwitch\(""").containsMatchIn(row)); assertTrue(row.contains("heyApexPerson, null, tint = Apex642Lavender"))
     }
     /** Owner, 2026-12-24: "kayan ekran değil de ekranın belli yerlerinde butonlar olsun". */
     @Test fun antigravityIsItsOwnScreenAndNeverEndsTheSession() {

@@ -218,3 +218,5 @@ jobs:
           path: ui-646/**
           if-no-files-found: error
           retention-days: 7
+
+# Retest real oval control semantics and reference-proportional bundled font sizes.

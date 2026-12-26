@@ -1,6 +1,7 @@
 // Kimi'nin altındaki botlar (sahip 2026-12-26: "Ve botlar kur"). Az ve gerçek: her birinin tek işi var, kendi saatinde çalışır,
 // sonucunu yazar. Okuyanlar ücretsizdir, model çağırmaz ve açık gelir; para harcatabilecek olan kapalı gelir, sahibi açar.
 // Zamanlama, kilit ve hata bekleme standing-orders.mjs'te; burada yalnız ne yaptıkları var.
+import {sade} from './ftv-gece.mjs';
 import {teamOrder} from './providers.mjs';
 /** Standing orders kept in this Worker's own encrypted store when no shared coordinator is set up. */
 export const localOrderStore=storage=>({tx:fn=>storage.tx(s=>{const r=fn(s.standing??null);s.standing=r.state;return r.value??null;})});
@@ -30,13 +31,13 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
  const request=id=>'team_'+id+'_v1',find=async()=>{const rows=await orders.list();return Object.fromEntries(Object.keys(TEAM).map(id=>[id,rows.find(r=>r.kind===id&&r.status!=='cancelled')??null]));};
  async function seed(rows){for(const [id,d] of Object.entries(TEAM))if(d.on&&!rows[id]&&bots[id].ready())rows[id]=await orders.create({requestId:request(id),kind:id,title:d.title,everyMinutes:d.every,approvedReadOnly:true});return rows;}
  async function view(){
-  const rows=await seed(await find()),active=(await engine.list()).tasks.filter(t=>['queued','running','waiting_approval'].includes(t.status)).slice(0,4);
+  const rows=await seed(await find()),all=(await engine.list()).tasks,live=t=>['queued','running','waiting_approval'].includes(t.status),shown=[...all.filter(live).slice(0,4),...all.filter(t=>['completed','failed'].includes(t.status)&&now()-t.updated<21600000).slice(0,2)];
   const night=gece?await gece.detail().catch(()=>null):null;
   return {bots:[...Object.entries(TEAM).map(([id,d])=>{const r=rows[id];return {id,title:d.title,job:d.job,money:d.money,ready:bots[id].ready(),on:r?.status==='active',state:r?.status==='blocked'?'blocked':r?.status==='active'?'on':'off',everyMinutes:r?.everyMinutes??d.every,nextAt:r?.status==='active'?r.nextAt:null,last:r?.last?{at:r.last.at,ok:r.last.status==='completed',count:r.last.count??0,text:r.last.summary??'Bakılamadı, kendisi yeniden deneyecek.'}:null};}),
    ...(night?[{id:'ftv_gece',title:'F TV Gece Bakımı',job:'Her gece 03:00’te F TV hatalarını düzeltir, denemelerden geçerse yayınlar.',money:false,ready:true,on:night.status!=='paused',state:night.status==='paused'?'off':'on',everyMinutes:1440,nextAt:null,last:{at:night.updated||null,ok:true,count:0,text:night.result.split('\n\n')[0]}}]:[])],
    // Who does what right now: the first connected model of every role, and the running steps.
    lanes:Object.fromEntries(['manager','writer','test_writer','review','research'].map(role=>[role,teamOrder[role].find(p=>adapter.configured(p))??null])),
-   work:active.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status})=>({id,role,provider,status})),events:(t.events??[]).slice(-3)}))};
+   work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status})=>({id,role,provider,status})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
  }
  async function control({id,on,approved}={}){
   if(approved!==true||typeof on!=='boolean')return null;
@@ -47,8 +48,8 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
  }
  /** "Botlar ne yaptı?" in chat: their last written results, no model. */
  async function sohbet(metin){
-  const s=typeof metin==='string'&&metin.length<70?metin.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü ]+/g,' ').replace(/\s+/g,' ').trim():'';
-  if(!/^(?:(?:hey )?apex )?bot(?:lar|larım|ların)?(?: (?:ne yaptı|ne yapıyor|ne durumda|ne buldu|durumu|sonucu|raporu|göster))$/.test(s))return null;
+  const s=typeof metin==='string'&&metin.length<70?sade(metin):'';
+  if(!/^(?:(?:hey )?apex )?bot(?:lar|larim|larin)?(?: (?:ne yapti|ne yapiyor|ne durumda|ne buldu|durumu|sonucu|raporu|goster))$/.test(s))return null;
   const v=await view();return v.bots.map(b=>b.title+' ('+(b.on?'açık':'kapalı')+'): '+(b.last?.text??'Henüz çalışmadı.')).join('\n\n');
  }
  return {bots,view,control,sohbet,use:o=>{orders=o;}};

@@ -32,6 +32,11 @@ def tap(p,t=30):
     x=wait(p,t);a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(1.2)
 def back():adb('shell','input','keyevent','4');time.sleep(1.2)
 def swipe(up=True):adb('shell','input','swipe','540','1800' if up else '700','540','700' if up else '1800','350');time.sleep(1)
+def scroll_to(p,n=7):
+    for _ in range(n):
+        if find(p,False) is not None:return
+        adb('shell','input','swipe','540','1500','540','900','400');time.sleep(.8)
+    wait(p,3,False)
 def shot(name):
     n[0]+=1;f=f'{OUT}/{n[0]:02d}-{name}.png';open(f,'wb').write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=40).stdout)
     print(f'   [{n[0]:02d}-{name}] '+' / '.join(v.replace('\n',' ')[:90] for v in labels()[:45]),flush=True)
@@ -65,13 +70,13 @@ def walk(tag):
     def drawer():home();tap('^Menüyü aç$');shot(tag+'-menu');back()
     def ext():home();menu('^Eklentiler$');wait('Eklenti ara',30,False);time.sleep(2);shot(tag+'-eklentiler')
     def tasks():
-        home();menu('Hesap ve güvenlik');time.sleep(1);shot(tag+'-ayarlar');tap('görevleri|Görevler ve emirler|takip et');time.sleep(3);shot(tag+'-gorevler')
+        home();menu('Hesap ve güvenlik');time.sleep(1);shot(tag+'-ayarlar');scroll_to('emirleri takip et');tap('emirleri takip et');time.sleep(3);shot(tag+'-gorevler')
     def attach():home();tap('^Ekle$');wait('Dosyalar',20,False);shot(tag+'-ek');back()
     def model():home();tap('^Model seç$|^Otomatik|^APEX$');time.sleep(2);shot(tag+'-model-sec')
     def ag():
-        home();tap('^Model seç$|^Otomatik|^APEX$');swipe();tap('Google Antigravity');time.sleep(4);shot(tag+'-antigravity')
+        home();tap('^Model seç$|^Otomatik|^APEX$');scroll_to('Google Antigravity');tap('Google Antigravity');time.sleep(4);shot(tag+'-antigravity')
     def github():
-        home();menu('Hesap ve güvenlik');swipe();tap('GitHub çalışma alanı');time.sleep(5);shot(tag+'-github')
+        home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');time.sleep(5);shot(tag+'-github')
     def voice():
         home();tap('Sesli|Ses modu|Canlı ses|Sesle');time.sleep(3);shot(tag+'-ses');back()
     for name,f in [('menü',drawer),('eklentiler',ext),('ayarlar ve görevler',tasks),('ek',attach),('model seçimi',model),('Antigravity',ag),('GitHub çalışma alanı',github),('ses ekranı',voice)]:step(tag+' '+name,f)
@@ -115,12 +120,18 @@ def work():
         if 'son' in seen:break
         time.sleep(1)
     assert {'yaz','son'}<=seen,'görülen aşamalar: '+str(seen)
+    wait('Kumanda düğmesi düzeldi',15,False)
     home();wait('Kumanda düğmesi düzeldi',40,False);shot('655-is-bitti')
 step('655 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
 def repo():
-    home();menu('Hesap ve güvenlik');swipe();tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('655-github-bagli')
+    home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('655-github-bagli')
 step('655 GitHub bağlı ve depolar listeleniyor',repo)
 walk('655')
-def zipped():assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
+def zipped():
+    home();tap('^Model seç$|^Otomatik|^APEX$');scroll_to('Google Antigravity');tap('Google Antigravity');wait('Emri gönder',30,False);write('Basit bir top oyunu yap');back() if find('^Emri gönder$') is None else None
+    tap("Emrim Google'a gidebilir");tap('^Emri gönder$');time.sleep(3);shot('655-antigravity-calisiyor')
+    end=time.time()+60
+    while time.time()<end and 'zip' not in adb('shell','ls','-R','/sdcard/Download'):time.sleep(3)
+    shot('655-antigravity-bitti');assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
 step('655 Antigravity dosyası İndirilenler’e indi',zipped)
 print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)

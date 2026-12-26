@@ -36,7 +36,9 @@ import org.json.JSONObject
 internal data class TeamBot(val id:String,val title:String,val job:String,val money:Boolean,val ready:Boolean,val on:Boolean,val blocked:Boolean,val lastText:String?,val lastAt:Long?,val alarm:Boolean)
 internal data class TeamStep(val id:String,val role:String,val provider:String,val status:String)
 internal data class TeamEvent(val type:String,val role:String,val from:String,val to:String,val by:String,val reason:String)
-internal data class TeamWork(val id:String,val prompt:String,val status:String,val progress:Int,val spentUsd:Double,val steps:List<TeamStep>,val events:List<TeamEvent>)
+internal data class TeamWork(val id:String,val prompt:String,val status:String,val progress:Int,val spentUsd:Double,val steps:List<TeamStep>,val events:List<TeamEvent>,val result:String?=null){
+    val live get()=status in setOf("queued","running","waiting_approval")
+}
 internal data class TeamView(val bots:List<TeamBot>,val lanes:Map<String,String?>,val work:List<TeamWork>)
 private fun JSONArray?.rows(max:Int)=(0 until minOf(this?.length()?:0,max)).mapNotNull{this!!.optJSONObject(it)}
 internal fun parseTeamEvents(a:JSONArray?)=a.rows(20).map{TeamEvent(it.optString("type"),it.optString("role"),it.optString("from"),it.optString("to"),it.optString("by"),it.optString("reason"))}
@@ -46,8 +48,10 @@ internal fun parseTeam(j:JSONObject):TeamView{
         listOf("manager","writer","test_writer","review","research").associateWith{lanes?.optString(it)?.takeIf{v->v.isNotBlank()&&v!="null"}},
         j.optJSONArray("work").rows(4).map{w->TeamWork(w.getString("id"),w.optString("prompt").take(160),w.optString("status"),w.optInt("progress").coerceIn(0,100),w.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,
             w.optJSONArray("steps").rows(14).map{TeamStep(it.optString("id"),it.optString("role"),it.optString("provider"),it.optString("status"))},
-            parseTeamEvents(w.optJSONArray("events")))})
+            parseTeamEvents(w.optJSONArray("events")),w.optString("result").takeIf{it.isNotBlank()&&it!="null"}?.take(700))})
 }
+internal val ownerFreeModelNames=mapOf("cf_gemma" to "Gemma 4","cf_gptoss" to "GPT-OSS 120B")
+internal fun ownerModelJob(id:String)=when(id){"kimi"->"Bağlı · yönetir ve denetler";"amazon_ergo"->"Bağlı · kod yazar";"deepseek_v41"->"Bağlı · test yazar ve dener";"muse_ember"->"Bağlı · araştırır ve inceler";"openai"->"Bağlı · yedek";"cf_gemma","cf_gptoss","openrouter_free"->"Ücretsiz";else->null}
 internal fun ownerModelTitle(id:String?)=when(id){"kimi"->"Kimi";"amazon_ergo"->"Ergo";"deepseek_v41"->"DeepSeek";"muse_ember"->"Muse";"openai"->"OpenAI";"cf_gptoss"->"GPT-OSS (ücretsiz)";"cf_gemma"->"Gemma (ücretsiz)";"antigravity"->"Antigravity";"codex"->"Codex";"openrouter_free"->"OpenRouter (ücretsiz)";null,"","null"->"Bağlı değil";else->id.take(30)}
 internal fun teamEventText(e:TeamEvent):String{
     val why=when(e.reason){"provider_balance"->"kredisi bitti";"provider_auth"->"anahtarı geçmedi";"provider_rate_limit"->"yoğundu";"invalid_plan"->"planı tutmadı";"invalid_patch"->"yazdığı kod oturmadı";else->"cevap vermedi"}
@@ -79,13 +83,13 @@ private fun nodeText(state:String)=when(state){"running"->"Çalışıyor";"done"
     for(a in 0 until from)for(b in 0 until to){val s=x(a,from);val e=x(b,to);val mid=size.height/2;drawLine(c,Offset(s,0f),Offset(s,mid),w,StrokeCap.Round);drawLine(c,Offset(s,mid),Offset(e,mid),w,StrokeCap.Round);drawLine(c,Offset(e,mid),Offset(e,size.height),w,StrokeCap.Round)}
 }
 @Composable internal fun TeamScheme(v:TeamView){
-    val n=teamNodes(v);val working=v.work.isNotEmpty()
+    val n=teamNodes(v);val first=v.work.firstOrNull{it.status=="running"}?:v.work.firstOrNull();val working=first!=null
     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.fillMaxWidth()){
         NodeBox(TeamNode("Sen","tek cümle yazarsın",if(working)"done" else "idle"),Modifier.widthIn(min=150.dp).fillMaxWidth(.5f));Links(1,1,n[0].state=="running")
         NodeBox(n[0],Modifier.fillMaxWidth(.5f));Links(1,3,n.subList(1,4).any{it.state=="running"})
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth().height(IntrinsicSize.Max)){n.subList(1,4).forEach{NodeBox(it,Modifier.weight(1f).fillMaxHeight())}}
         Links(3,1,n[4].state=="running");NodeBox(n[4],Modifier.fillMaxWidth(.5f));Links(1,1,false)
-        NodeBox(TeamNode("Sonuç","tek ve kısa cevap","idle"),Modifier.fillMaxWidth(.5f))
+        NodeBox(TeamNode("Sonuç","tek ve kısa cevap",if(first?.status=="completed")"done" else "idle"),Modifier.fillMaxWidth(.5f))
     }
 }
 internal fun teamAgo(at:Long,now:Long=System.currentTimeMillis()):String{val m=((now-at)/60000).coerceAtLeast(0);return when{m<2->"az önce";m<60->"$m dakika önce";m<48*60->"${m/60} saat önce";else->"${m/1440} gün önce"}}
@@ -114,12 +118,13 @@ internal fun teamAgo(at:Long,now:Long=System.currentTimeMillis()):String{val m=(
         val v=view?:return@Column
         TeamScheme(v)
         if(v.lanes["manager"]!="kimi")Panel(accent=true){Text(if(v.lanes["manager"]==null)"Yönetecek model bağlı değil." else "Kimi bağlı değil; işleri şimdilik ${ownerModelTitle(v.lanes["manager"])} yönetiyor.",color=TextMain,fontSize=14.sp,lineHeight=20.sp);Main655("Modelleri bağla",modifier=Modifier.fillMaxWidth(),onClick=onConnections)}
-        if(v.work.isEmpty())Text("Şu an süren iş yok. Sohbete bir iş yazınca burada kimin ne yaptığını görürsün.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(horizontal=6.dp))
+        if(v.work.none{it.live})Text("Şu an süren iş yok. Sohbete bir iş yazınca burada kimin ne yaptığını görürsün.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(horizontal=6.dp))
         v.work.forEach{w->Panel(accent=w.status=="running"){
             Text(w.prompt,color=TextMain,fontSize=15.sp,maxLines=3,overflow=TextOverflow.Ellipsis,lineHeight=20.sp)
             LinearProgressIndicator(progress={w.progress/100f},modifier=Modifier.fillMaxWidth().height(5.dp),color=Glow655,trackColor=Line655)
             Text("${ownerTaskStateTitle(w.status)} · şu ana kadar ${ownerDollar(w.spentUsd)}",color=if(w.status=="waiting_approval")Warn655 else TextMuted,fontSize=13.sp)
             w.events.map(::teamEventText).filter{it.isNotBlank()}.distinct().takeLast(3).forEach{Text(it,color=Glow655,fontSize=13.sp,lineHeight=18.sp)}
+            w.result?.let{ApexAnswer(it)}
             Quiet655(if(w.status=="waiting_approval")"Onayla ya da durdur" else "Ayrıntı",modifier=Modifier.fillMaxWidth(),onClick=onTasks)
         }}
         Text("Kendi başına çalışanlar",color=TextMain,fontSize=18.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=6.dp,top=4.dp))

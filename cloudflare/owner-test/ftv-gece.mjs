@@ -20,15 +20,17 @@ export function geceGorevi({acik,durum},{ayrinti=false,now=Date.now()}={}){
  return {id:GECE_ID,prompt:'F TV gece bakımı'+(acik?'':' kapalı')+(ayrinti||!son?'':': '+ozet),manager:null,status,priority:0,progress:suruyor?undefined:100,spentUsd:0,reservedUsd:0,budgetUsd:0,estimatedSpend:false,steps,result:satirlar.join('\n\n'),created:zaman,updated:zaman,repository:'FatihKoc81/F_TV',sourceBranch:'main',apks:[],mode:'ftv_gece'};
 }
 /** Sohbette yalnız bu konuyu soran kısa cümleler (Play sunucusundaki playGece.ts ile aynı); geri kalan her şey modele gider. */
+/** Küçük harf ve Türkçe harfsiz yazım aynı sayılır: “gece isi ne oldu” da anlaşılır. */
+export const sade=s=>s.toLocaleLowerCase('tr-TR').replace(/[çğıöşü]/g,h=>({ç:'c',ğ:'g',ı:'i',ö:'o',ş:'s',ü:'u'})[h]).replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
 export function geceEmri(metin){
  if(typeof metin!=='string'||metin.length>90)return null;
- const s=metin.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
- const m=/^(?:(?:hey )?apex )?(f ?tv ?(?:nin|yi)? )?(?:her )?gece (?:3 )?(iş|bakım|düzeltme)(?:i|ı|si|ini|ını|sini|inin|ının|sinin)?(?: (.+))?$/.exec(s);if(!m)return null;
- const son=(m[3]??'').replace(/(^| )lütfen( |$)/g,' ').trim();
- if(/^(durdur|dursun|kapat|kapansın|iptal et)$/.test(son))return 'pause';
- if(/^(başlat|başlasın|aç|açılsın|devam et|devam etsin|çalıştır|yeniden başlat)$/.test(son))return 'resume';
- if(/^(ne oldu|ne yaptı|ne durumda|nasıl|nasıl geçti|sonucu|sonucu ne|sonuç|sonuç ne|durumu|durumu ne|göster|çalıştı mı|çalışıyor mu|açık mı)$/.test(son))return 'durum';
- return !son&&(m[1]||m[2]==='iş')?'durum':null;
+ const s=sade(metin);
+ const m=/^(?:(?:hey )?apex )?(f ?tv ?(?:nin|yi)? )?(?:her )?gece (?:3 )?(is|bakim|duzeltme)(?:i|si|ini|sini|inin|sinin)?(?: (.+))?$/.exec(s);if(!m)return null;
+ const son=(m[3]??'').replace(/(^| )lutfen( |$)/g,' ').trim();
+ if(/^(durdur|dursun|kapat|kapansin|iptal et)$/.test(son))return 'pause';
+ if(/^(baslat|baslasin|ac|acilsin|devam et|devam etsin|calistir|yeniden baslat)$/.test(son))return 'resume';
+ if(/^(ne oldu|ne yapti|ne durumda|nasil|nasil gecti|sonucu|sonucu ne|sonuc|sonuc ne|durumu|durumu ne|goster|calisti mi|calisiyor mu|acik mi)$/.test(son))return 'durum';
+ return !son&&(m[1]||m[2]==='is')?'durum':null;
 }
 export function createFtvGece({kv,now=Date.now}){
  const oku=async()=>{const [acik,durum]=await Promise.all([kv.get('acik'),kv.get('durum')]);let v=null;try{v=durum?JSON.parse(durum):null;}catch{}return {acik:acik!=='hayir',durum:v};};

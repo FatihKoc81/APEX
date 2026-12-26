@@ -11,7 +11,7 @@ internal data class OwnerDispatchEntry(
     val approvalText:String="",val error:String=""
 ){
     val id get()=request.requestId
-    fun recover()=if(status=="sending")copy(status="retry",error="Son gönderimin sonucu doğrulanmadı. Aynı istekle yeniden denetleyebilirsin.") else this
+    fun recover()=if(status=="sending")copy(status="retry",error="Son mesajın gidip gitmediği belli değil. Yeniden dene’ye dokun, iki kez işlenmez.") else this
     fun retryable()=status=="retry"&&attempts<OWNER_OUTBOX_ATTEMPTS
 }
 internal fun ownerDispatchReplace(items:List<OwnerDispatchEntry>,value:OwnerDispatchEntry)=items.map{if(it.id==value.id)value else it}

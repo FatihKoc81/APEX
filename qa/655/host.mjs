@@ -33,7 +33,7 @@ async function start(){
  const env={APEX_CF_TEST_ENABLED:'true',APEX_CF_TEST_AUTH_MODE:'paired-device',APEX_CF_TEST_KEY_B64:key.toString('base64'),APEX_CF_TEST_PAIRED_SUB:'paired_'+'q'.repeat(32),...pairing,APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD:'0',APEX_CF_TEST_BRIDGE_ENABLED:'true',APEX_CF_TEST_GITHUB_DEVICE_MODE:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_CLIENT_ID:'Iv23li'+'A'.repeat(14),FTV_GECE:kv};
  const fixture={};
  if(current==='new'){
-  fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content;log('FREE '+m);return /başkent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);
+  fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content;log('FREE '+m);return /ba[sş]kent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);
  }
  worker=new ApexOwnerTest({storage},env,fixture);
  if(current==='new'){await worker.ownerServices().catch(e=>log('SERVICES '+e.message));}

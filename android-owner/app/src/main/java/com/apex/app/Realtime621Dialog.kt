@@ -223,6 +223,8 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
         status=response?.let{parseStatus621(it)}
         status?.let{if(voice !in it.voices)voice=it.voices.first()}
         checked=true
+        // No Gemini Live on this server: open the working free voice chat at once instead of a screen that cannot start.
+        if(status==null){controller.destroy();onUseFree(true)}
     }
     LaunchedEffect(controller.handover){if(controller.handover){controller.destroy();onUseFree(true)}}
     fun end(){controller.destroy();onClose()}

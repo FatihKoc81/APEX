@@ -150,9 +150,11 @@ class OwnerSettings638InstrumentedTest {
             assertTrue("real menu and privacy buttons aligned",kotlin.math.abs(menu.centerY()-ghost.centerY())<=context.resources.displayMetrics.density*2)
             assertTrue("last message fully above composer",tail.top>=viewport.top&&tail.bottom<=viewport.bottom)
             capture("populated-chat")
-            click("Menüyü aç");val name=bounds("Fatih KOÇ");val sohbet=bounds("Sohbet")
+            click("Menüyü aç");assertNotNull(find("Fatih KOÇ"));SystemClock.sleep(350);capture("drawer-populated")
+            fun exactBounds(label:String)=android.graphics.Rect().also{rect->checkNotNull(all().firstOrNull{it.text?.toString()==label||it.contentDescription?.toString()==label}){"Exact footer node unavailable: "+label}.getBoundsInScreen(rect)}
+            val name=exactBounds("Fatih KOÇ");val sohbet=exactBounds("Sohbet")
             assertTrue("footer full name is on one line",name.height()<=context.resources.displayMetrics.density*49)
-            assertTrue("name and Sohbet baseline",kotlin.math.abs(name.centerY()-sohbet.centerY())<=context.resources.displayMetrics.density*8)
+            assertTrue("name and Sohbet baseline: $name / $sohbet",kotlin.math.abs(name.centerY()-sohbet.centerY())<=context.resources.displayMetrics.density*8)
             capture("drawer-populated")
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             // Scroll older toward top using semantic scroll actions; bounds stay fixed.

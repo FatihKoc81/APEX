@@ -189,6 +189,7 @@ jobs:
             adb shell am instrument -w -e class com.apex.app.OwnerSettings638InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/nav644-$config-result.txt"
             if ! grep -F 'OK (3 tests)' "$RUNNER_TEMP/nav644-$config-result.txt"; then
               adb exec-out screencap -p > "ui-644/$config/failure.png" || true
+              for shot in home drawer sheet settings populated-chat oldest-chat drawer-populated; do adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex644-$shot.png" > "ui-644/$config/$shot.png" || true; done
               adb logcat -d -s Apex644Fixture AndroidRuntime | tail -80
               exit 1
             fi
@@ -198,7 +199,7 @@ jobs:
             done
           done
           NAV
-      - name: Verify restored owner drawer, FK settings and pairing without logout
+      - name: Verify fixed chrome, restored owner drawer and pairing without logout
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30

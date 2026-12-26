@@ -1,0 +1,40 @@
+name: APEX 655 server and Worker checks
+on:
+  push:
+    branches: [claude/apex-son-hal, claude/apex-kopru]
+    paths: ['server/**', 'cloudflare/owner-test/**', '.github/workflows/apex-655-server.yml']
+permissions: {contents: read}
+concurrency: {group: 'apex-655-server-${{ github.ref }}', cancel-in-progress: true}
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install --no-audit --no-fund
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: npm test
+        working-directory: server
+      - name: Owner modules
+        run: |
+          ln -s ../server/node_modules cloudflare/node_modules || true
+          files="server/src/ownerTest/*.test.mjs"; [ -f cloudflare/owner-test/team-655.test.mjs ] && files="$files cloudflare/owner-test/*.test.mjs"
+          node --test $files
+  worker:
+    if: github.ref == 'refs/heads/claude/apex-son-hal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Real Workers runtime, no account and no outside service
+        run: |
+          mkdir /tmp/w && cd /tmp/w && npm init -y >/dev/null && npm i --silent wrangler@latest >/dev/null 2>&1; cd -
+          bash qa/655/worker-smoke.sh /tmp/w/node_modules/.bin/wrangler
+      - uses: actions/upload-artifact@v4
+        with: {name: worker-655, path: /tmp/bundle, retention-days: 7}

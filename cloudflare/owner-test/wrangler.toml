@@ -8,6 +8,12 @@ preview_urls = false
 [vars]
 APEX_CF_TEST_ENABLED = "false"
 APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD = "0"
+# Eski sunucuya imzalı köprü (render-bridge.mjs): Antigravity, "çek", GitHub ve oradaki model hesapları. Anahtar taşımaz.
+APEX_CF_TEST_BRIDGE_ENABLED = "true"
+
+# Ücretsiz sohbet modelleri (free-models.mjs). Günlük ücretsiz payın altında durur, ücret oluşturmaz.
+[ai]
+binding = "AI"
 
 # F TV gece bakımının sonucu ve aç/kapa anahtarı (F_TV deposu tools/gece). Kaldırılırsa Görevler'deki satır kaybolur.
 [[kv_namespaces]]

@@ -541,7 +541,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null) {
     check((session!=null)!=(owner!=null))
     val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
-    val displayName=formatProfileDisplayName(ownerDisplayName(session?.displayName?:owner?.session?.displayName,owner!=null&&BuildConfig.PAIRED_OWNER_TEST))
+    val actualProfileName=session?.displayName?:owner?.session?.displayName
+    val displayName=formatProfileDisplayName(ownerDisplayName(actualProfileName,owner!=null&&BuildConfig.PAIRED_OWNER_TEST))
     // A renewable owner session is usable: every server call renews it first.
     fun sessionActive()=session?.active()?:owner?.session?.let{it.usable()}==true
     val scope = rememberCoroutineScope()
@@ -587,8 +588,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     }
     var ownerDrafts by remember(sessionKey){mutableStateOf(owner?.snapshot?.drafts.orEmpty())}
     var input by remember(sessionKey) { mutableStateOf(ownerDrafts[chatId].orEmpty()) }
+    // Show the welcome only on the current ordinary new/empty conversation, not when opening a saved draft.
+    var welcomeChatId by remember(sessionKey){mutableStateOf(chatId.takeIf{id->chats.firstOrNull{it.id==id}?.turns?.isEmpty()==true&&ownerDrafts[id].isNullOrBlank()})}
     fun stashDraft(){if(owner!=null&&!temporary)ownerDrafts=ownerDraftsWith(ownerDrafts,chatId,input)}
-    fun chooseSavedChat(id:String){stashDraft();temporary=false;tempChat=MemberChat();chatId=id;input=if(owner!=null)ownerDrafts[id].orEmpty() else ""}
+    fun chooseSavedChat(id:String,welcome:Boolean=false){stashDraft();temporary=false;tempChat=MemberChat();chatId=id;input=if(owner!=null)ownerDrafts[id].orEmpty() else "";welcomeChatId=id.takeIf{welcome&&chats.firstOrNull{c->c.id==id}?.turns?.isEmpty()==true}}
     if(owner!=null)LaunchedEffect(sessionKey,input,chatId,temporary){if(!temporary)stashDraft()}
     // A non-active draft deletion changes ownerDrafts without changing the composer or selected chat.
     if(owner!=null)LaunchedEffect(sessionKey,ownerDrafts){val saved=ownerDrafts;kotlinx.coroutines.delay(200);if(sessionActive())withContext(Dispatchers.IO){OwnerWorkspaceStore.saveDrafts(activity,saved)}}
@@ -832,14 +835,14 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         stashDraft()
         val empty=ownerBlankChat(chats,ownerDrafts)
         if(chats.none{it.id==empty.id})chats=chats+empty
-        chooseSavedChat(empty.id);notice=null;closeDrawer()
+        chooseSavedChat(empty.id,welcome=true);notice=null;closeDrawer()
     }
     fun openBlankAfterAway(){
         if(owner==null||!sessionActive()||ownerDispatches.any{it.request.temporary})return
         stashDraft()
         val empty=ownerBlankChat(chats,ownerDrafts)
         if(chats.none{it.id==empty.id})chats=chats+empty
-        chooseSavedChat(empty.id);notice=null;ownerTaskMode=false;ownerRepository=null;clearAttachments();closeDrawer();settings=false;legacySettings=false;additions=false;attachmentTools=false;customize=false;chooseModel=false
+        chooseSavedChat(empty.id,welcome=true);notice=null;ownerTaskMode=false;ownerRepository=null;clearAttachments();closeDrawer();settings=false;legacySettings=false;additions=false;attachmentTools=false;customize=false;chooseModel=false
         keyboard?.hide();focus.clearFocus(force=true)
     }
     if(owner!=null)DisposableEffect(sessionKey){
@@ -1154,6 +1157,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         if(temporary)Column(Modifier.align(Alignment.Center).padding(horizontal=24.dp),horizontalAlignment=Alignment.CenterHorizontally){
                             Text("Gizli oturum",color=TextMain,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                             Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp))
+                        } else if(welcomeChatId==chat.id){
+                            ApexWelcome659(actualProfileName,Modifier.align(Alignment.Center).padding(horizontal=24.dp).offset(y=(-10).dp))
                         }
                     } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
                         items(chat.turns) { t ->
@@ -1286,6 +1291,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                             val next=remaining.lastOrNull()?:replacement?:MemberChat()
                             chats=remaining.ifEmpty{listOf(next)}
                             chatId=next.id;input=ownerDrafts[next.id].orEmpty()
+                            welcomeChatId=next.id.takeIf{next.turns.isEmpty()&&ownerDrafts[next.id].isNullOrBlank()}
                             ownerTaskMode=false;ownerRepository=null;clearAttachments()
                         }else chats=remaining.ifEmpty{listOf(MemberChat())}
                         pendingDelete=null;notice=null

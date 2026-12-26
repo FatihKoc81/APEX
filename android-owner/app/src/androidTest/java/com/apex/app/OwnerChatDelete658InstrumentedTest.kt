@@ -53,7 +53,7 @@ class OwnerChatDelete658InstrumentedTest {
         error("Encrypted local history was not updated")
     }
     @Test fun longPressCancelDeleteInactiveDraftAndActiveChatPersistAcrossRestart(){
-        assertEquals(658,BuildConfig.VERSION_CODE)
+        assertEquals(659,BuildConfig.VERSION_CODE)
         assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
         assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")

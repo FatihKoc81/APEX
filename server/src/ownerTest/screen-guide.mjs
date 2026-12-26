@@ -13,6 +13,8 @@ const reply=(status,body)=>({status,body});
 const codeOf=s=>s===401||s===403?'provider_auth':s===429?'provider_rate_limit':s===404?'provider_model_unavailable':s>=500?'provider_upstream':'provider_request_rejected';
 const jpeg=v=>{if(typeof v!=='string'||v.length<200||v.length>SCREEN_MAX_IMAGE||!/^[A-Za-z0-9+/]+={0,2}$/.test(v))return false;const b=Buffer.from(v.slice(0,8),'base64');return b[0]===0xff&&b[1]===0xd8&&b[2]===0xff;};
 const turnsOf=v=>(Array.isArray(v)?v:[]).filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string'&&x.content.trim()).slice(-6).map(x=>({role:x.role,content:x.content.trim().slice(0,600)}));
+/** The checked question, picture and short history, or null. Shared with the isolated Worker. */
+export function screenRequest(body){const question=typeof body?.question==='string'?body.question.trim():'';return !question||question.length>1200||!jpeg(body?.image)?null:{question,image:body.image,history:turnsOf(body.history)};}
 export function createScreenGuide({freeGeminiKey,fetchImpl=fetch,now=Date.now,diagnostic=v=>console.warn('[owner-test/screen]',v)}){
  let busy=false,day=null,used=0;
  return {async answer(body){

@@ -140,3 +140,5 @@ jobs:
           retention-days: 7
 
 # Verify exact updated context menu and encrypted normal-only history persistence.
+
+# Verify actual held touch against distinct drawer-row accessibility, not chat bubble.

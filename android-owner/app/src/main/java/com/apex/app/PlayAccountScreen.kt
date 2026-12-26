@@ -399,9 +399,9 @@ private fun PlayMenuButton(onClick: () -> Unit) {
 private fun PlayHistoryRow(title:String,selected:Boolean,pinned:Boolean,menuExpanded:Boolean,onDismiss:()->Unit,onClick:()->Unit,onLongClick:()->Unit,onDelete:()->Unit,onPin:()->Unit,onRename:()->Unit) {
     Box(Modifier.fillMaxWidth()){
         Row(Modifier.fillMaxWidth().background(if(selected)PlayDrawerSelected else Color.Transparent)
-            .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=24.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
+            .combinedClickable(onClick=onClick,onLongClick=onLongClick).semantics { contentDescription="Sohbet: $title";stateDescription=if(pinned)"Sabitlenmiş sohbet"else"Sabitlenmemiş sohbet" }.padding(horizontal=24.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
             Text(title,color=TextMain,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-            if(pinned){Spacer(Modifier.width(8.dp));Icon(Icons.Outlined.PushPin,contentDescription="Sabitlenmiş sohbet",tint=TextMuted,modifier=Modifier.size(17.dp))}
+            if(pinned){Spacer(Modifier.width(8.dp));Icon(Icons.Outlined.PushPin,contentDescription=null,tint=TextMuted,modifier=Modifier.size(17.dp))}
         }
         DropdownMenu(expanded=menuExpanded,onDismissRequest=onDismiss,modifier=Modifier.width(240.dp),
             shape=RoundedCornerShape(20.dp),containerColor=Color(0xFF2D2D2D),border=BorderStroke(.75.dp,Color(0xFF484848))){

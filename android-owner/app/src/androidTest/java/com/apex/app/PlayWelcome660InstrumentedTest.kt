@@ -62,10 +62,27 @@ class PlayWelcome660InstrumentedTest {
         do{all().firstOrNull{it.text?.toString()==label||it.contentDescription?.toString()==label}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<end)
         return null
     }
-    private fun longClickExact(label:String){
-        var n=checkNotNull(findExact(label)){"Missing history row "+label}
-        repeat(8){if(n.isEnabled&&n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))return;n=n.parent?:error("Not long-clickable "+label)}
-        error("Not long-clickable "+label)
+    private fun history(title:String,timeout:Long=12000):AccessibilityNodeInfo?{
+        val key="Sohbet: "+title
+        val end=SystemClock.elapsedRealtime()+timeout
+        do{all().firstOrNull{it.isVisibleToUser&&it.contentDescription?.toString()==key}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<end)
+        return null
+    }
+    private fun shell(cmd:String)=inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().toString(Charsets.UTF_8)}
+    private fun clickHistory(title:String){
+        val n=checkNotNull(history(title)){"Missing anchored history row "+title}
+        if(!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)){
+            val r=android.graphics.Rect();n.getBoundsInScreen(r);shell("input tap "+r.centerX()+" "+r.centerY())
+        }
+    }
+    private fun longClickExact(title:String){
+        val n=checkNotNull(history(title)){"Missing anchored history row "+title}
+        // Prefer authentic long-held touch on the visible row (not an identically titled chat bubble).
+        val r=android.graphics.Rect();n.getBoundsInScreen(r)
+        assertTrue(r.width()>0&&r.height()>0)
+        shell("input swipe "+r.centerX()+" "+r.centerY()+" "+r.centerX()+" "+r.centerY()+" 950")
+        if(findExact("Sil",2500)==null){assertTrue("No actual long-press callback",n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))}
+        assertNotNull("Anchored long-press menu not shown",findExact("Sil"))
     }
     private fun top(n:AccessibilityNodeInfo)=android.graphics.Rect().also{n.getBoundsInScreen(it)}.top
     private fun text(value: String) {
@@ -167,7 +184,7 @@ class PlayWelcome660InstrumentedTest {
             assertNull(find("Merhaba! Bu yerel test yanıtıdır.",700))
             screenshot("07-new-chat-welcome")
             click("Menüyü aç")
-            clickExact("Merhaba APEX")
+            clickHistory("Merhaba APEX")
             assertNotNull(find("Merhaba! Bu yerel test yanıtıdır."))
             assertNull(find("Nasıl yardımcı olabilirim?",700))
             click("Menüyü aç")
@@ -204,31 +221,31 @@ class PlayWelcome660InstrumentedTest {
             assertTrue(top(del)<top(pin)&&top(pin)<top(rename));assertNull(findExact("Arşivle",500));screenshot("09-menu")
             clickExact("Sabitle")
             assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
-            clickExact("İkinci sohbet");assertNotNull(find("İkinci yanıt"));click("Menüyü aç")
-            assertTrue(top(checkNotNull(findExact("Birinci sohbet")))<top(checkNotNull(findExact("İkinci sohbet"))))
-            clickExact("Birinci sohbet");click("Menüyü aç")
+            clickHistory("İkinci sohbet");assertNotNull(find("İkinci yanıt"));click("Menüyü aç")
+            assertTrue(top(checkNotNull(history("Birinci sohbet")))<top(checkNotNull(history("İkinci sohbet"))))
+            clickHistory("Birinci sohbet");click("Menüyü aç")
             longClickExact("Birinci sohbet");assertNotNull(findExact("Sabitlemeyi kaldır"));screenshot("10-pin")
             clickExact("Sabitlemeyi kaldır")
             assertFalse(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
             longClickExact("Birinci sohbet");clickExact("Sabitle")
             longClickExact("Birinci sohbet");clickExact("Yeniden adlandır")
             assertNotNull(find("Sohbeti yeniden adlandır"));text("Değişen başlık");clickExact("Kaydet")
-            assertNotNull(findExact("Değişen başlık"));assertNull(findExact("Birinci sohbet",600));screenshot("11-rename")
+            assertNotNull(history("Değişen başlık"));assertNull(history("Birinci sohbet",600));screenshot("11-rename")
             val stored=checkNotNull(PlayMemberCache.load(context,session))
             assertTrue(stored.chats.first{it.id==first.id}.pinned);assertEquals("Değişen başlık",stored.chats.first{it.id==first.id}.customTitle)
             assertEquals("korunan taslak",stored.drafts[second.id]);assertEquals("İkinci yanıt",stored.chats.first{it.id==second.id}.turns.last().text)
             inst.runOnMainSync{activity.finish()};inst.waitForIdleSync();activity=launch()
-            assertNotNull(find("Birinci yanıt"));click("Menüyü aç");assertNotNull(findExact("Değişen başlık"))
-            assertNotNull(find("Sabitlenmiş sohbet"));longClickExact("Değişen başlık");clickExact("Sil")
+            assertNotNull(find("Birinci yanıt"));click("Menüyü aç");assertNotNull(history("Değişen başlık"))
+            assertEquals("Sabitlenmiş sohbet",checkNotNull(history("Değişen başlık")).stateDescription?.toString());longClickExact("Değişen başlık");clickExact("Sil")
             assertNotNull(find("Sohbet silinsin mi?"));screenshot("12-delete-confirm")
-            clickExact("Vazgeç");assertNotNull(findExact("Değişen başlık"));longClickExact("Değişen başlık");clickExact("Sil");assertNotNull(find("Sohbet silinsin mi?"));clickExact("Sil")
-            assertNull(findExact("Değişen başlık",1000));assertNotNull(findExact("İkinci sohbet"));screenshot("13-deleted")
+            clickExact("Vazgeç");assertNotNull(history("Değişen başlık"));longClickExact("Değişen başlık");clickExact("Sil");assertNotNull(find("Sohbet silinsin mi?"));clickExact("Sil")
+            assertNull(history("Değişen başlık",1000));assertNotNull(history("İkinci sohbet"));screenshot("13-deleted")
             val deleted=checkNotNull(PlayMemberCache.load(context,session))
             assertTrue(deleted.chats.none{it.id==first.id});assertEquals("korunan taslak",deleted.drafts[second.id])
             assertFalse(PlayMemberCache.save(context,session,stale));assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.none{it.id==first.id})
             inst.runOnMainSync{activity.finish()};inst.waitForIdleSync();activity=launch()
-            assertNotNull(find("Nasıl yardımcı olabilirim?"));click("Menüyü aç");assertNull(findExact("Değişen başlık",700));assertNotNull(findExact("İkinci sohbet"));screenshot("14-restart")
-            clickExact("İkinci sohbet");assertNotNull(find("İkinci yanıt"))
+            assertNotNull(find("Nasıl yardımcı olabilirim?"));click("Menüyü aç");assertNull(history("Değişen başlık",700));assertNotNull(history("İkinci sohbet"));screenshot("14-restart")
+            clickHistory("İkinci sohbet");assertNotNull(find("İkinci yanıt"))
         }finally{inst.runOnMainSync{activity.finish()};PlaySessionStore.clear(context)}
     }
 

@@ -1,6 +1,6 @@
 // GitHub Actions'ın imzalı iş kimliği (OIDC). Gizli anahtar taşımadan "bu istek F_TV deposunun main dalındaki gece işinden
 // geliyor" kanıtı. Aynı dosya iki yerde durur: F_TV tools/gece/ (ftv-rapor Worker'ı) ve APEX server/src/ownerTest/ (sunucu).
-// Node 22 ve Cloudflare Workers'ta ortak: yalnız WebCrypto ve fetch kullanır.
+// Node 22 ve Cloudflare Workers'ta ortak: yalnız WebCrypto ve fetch kullanır (Workers redirect:'error' bilmez; 'manual' yönlendirmeyi ok saymaz).
 const YAYINCI='https://token.actions.githubusercontent.com', ANAHTARLAR=YAYINCI+'/.well-known/jwks';
 export const GECE={kitle:'apex-ftv-gece',depo:'FatihKoc81/F_TV',depoNo:'1477236508',dal:'refs/heads/main',is:'FatihKoc81/F_TV/.github/workflows/apex-gece.yml@refs/heads/main',olaylar:['schedule','workflow_dispatch']};
 const coz=s=>{const b=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0));};
@@ -10,7 +10,7 @@ export function githubKimlik({beklenen=GECE,fetchImpl=fetch,now=Date.now}={}){
  async function anahtar(kid){
   // Bilinmeyen anahtar numarası listeyi en çok dakikada bir yeniler; yabancı jetonla sürekli istek yaptırılamaz.
   if(!kayit||now()-alindi>3600000||(!kayit.some(k=>k.kid===kid)&&now()-alindi>60000)){
-   const r=await fetchImpl(ANAHTARLAR,{redirect:'error',signal:AbortSignal.timeout(10000)});
+   const r=await fetchImpl(ANAHTARLAR,{redirect:'manual',signal:AbortSignal.timeout(10000)});
    if(!r.ok)throw Error('kimlik_anahtari');
    const v=await r.json();if(!Array.isArray(v?.keys))throw Error('kimlik_anahtari');kayit=v.keys;alindi=now();
   }

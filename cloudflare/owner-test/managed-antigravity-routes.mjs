@@ -19,9 +19,9 @@ export function buildManagedAntigravityRoutes({storage,env,now,fetchImpl}){
     if(!before)return false;
     try{a=await verifier(before.value);}catch{a=null;}
     // Save only if the exact same encrypted key still exists. No cross-key attestation.
-    return storage.tx(s=>{const m=s.managedAntigravity;if(!m?.key||m.key.fingerprint!==before.fingerprint){a=null;return false;}m.verifiedAttestation=a;return !!a;});
+    return storage.tx(s=>{const m=s.managedAntigravity;if(!m?.key||m.key.fingerprint!==before.fingerprint){a=null;return false;}m.verifiedAttestation=a;m.lastVerificationAttempt=(now??Date.now)();return !!a;});
   };
-  if(name==='status')return {json:await service.status()};
+  if(name==='status'){const t=(now??Date.now)(),m=snapshot.managedAntigravity;if(verifier&&m?.key&&(!a||t-a.verifiedAt>=23*3600000)&&t-(m.lastVerificationAttempt??0)>=5*60000)await refresh();return {json:await service.status()};}
   if(name==='list')return {json:await service.list()};
   if(name==='verify'){
     if(body?.provider!=='antigravity_managed'||body?.approved!==true)throw Object.assign(new Error('verification_not_approved'),{code:'verification_not_approved'});

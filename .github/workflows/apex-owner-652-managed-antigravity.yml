@@ -200,3 +200,5 @@ jobs:
           path: media-652/**
           if-no-files-found: warn
           retention-days: 7
+
+# 652 native retry: activate fresh visible password-consent save control, and verify exact project number.

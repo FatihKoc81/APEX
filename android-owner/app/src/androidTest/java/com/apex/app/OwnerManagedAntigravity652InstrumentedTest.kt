@@ -4,6 +4,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
+import android.view.MotionEvent
+import android.graphics.Rect
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Surface
@@ -23,6 +26,18 @@ class OwnerManagedAntigravity652InstrumentedTest {
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
     private fun find(f:(AccessibilityNodeInfo)->Boolean):AccessibilityNodeInfo{val until=SystemClock.elapsedRealtime()+30000;while(SystemClock.elapsedRealtime()<until){all().firstOrNull(f)?.let{return it};SystemClock.sleep(150)};error("missing native node")}
+    private fun clickText(label:String){
+        val until=SystemClock.elapsedRealtime()+30000
+        while(SystemClock.elapsedRealtime()<until){
+            val match=all().firstOrNull{it.isVisibleToUser&&it.isEnabled&&(it.text?.toString()==label||it.contentDescription?.toString()?.split(", ")?.contains(label)==true)}
+            var n:AccessibilityNodeInfo?=match
+            repeat(8){val x=n;if(x!=null&&x.isVisibleToUser&&x.isEnabled&&x.isClickable&&x.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=x?.parent}
+            if(match!=null){val b=Rect();match.getBoundsInScreen(b);if(b.width()>4&&b.height()>4){val now=SystemClock.uptimeMillis();val down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,b.exactCenterX(),b.exactCenterY(),0);val up=MotionEvent.obtain(now,now+80,MotionEvent.ACTION_UP,b.exactCenterX(),b.exactCenterY(),0);val a=inst.uiAutomation.injectInputEvent(down,true);val z=inst.uiAutomation.injectInputEvent(up,true);down.recycle();up.recycle();if(a&&z)return}}
+            all().firstOrNull{it.isScrollable}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            SystemClock.sleep(250)
+        }
+        error("Enabled visible save button could not be activated")
+    }
     @Test fun secureSetupMasksTransientKeyAndRequiresExplicitConsent(){
         assertEquals(652,BuildConfig.VERSION_CODE);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         val captured=AtomicReference<JSONObject?>();val submitted=AtomicReference<Boolean>(false)
@@ -40,7 +55,7 @@ class OwnerManagedAntigravity652InstrumentedTest {
             SystemClock.sleep(400);assertFalse(all().any{it.text?.toString()?.contains(fake)==true});assertFalse(submitted.get())
             val checkboxes=all().filter{it.isCheckable&&it.isEnabled};assertTrue(checkboxes.size>=2)
             for(n in checkboxes.take(2))assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            val button=find{(it.text?.toString()=="Güvenli bağlantıyı kaydet"||it.contentDescription?.toString()=="Güvenli bağlantıyı kaydet")&&it.isEnabled};var n:AccessibilityNodeInfo?=button;var clicked=false;repeat(6){if(!clicked){clicked=n?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true;n=n?.parent}};assertTrue(clicked)
+            inst.runOnMainSync{activity.window.decorView.windowInsetsController?.hide(WindowInsets.Type.ime())};SystemClock.sleep(500);clickText("Güvenli bağlantıyı kaydet")
             val until=SystemClock.elapsedRealtime()+10000;while(!submitted.get()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100);assertTrue(submitted.get());val b=captured.get()!!;assertEquals(fake,b.getString("key"));assertTrue(b.getBoolean("approved"));assertTrue(b.getBoolean("acknowledgeGoogleData"));assertEquals(MANAGED_AG_PROJECT,b.getString("projectId"));assertFalse(all().any{it.text?.toString()?.contains(fake)==true})
         }finally{captured.set(null);inst.runOnMainSync{activity.finish()}}
     }

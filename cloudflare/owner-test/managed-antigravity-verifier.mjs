@@ -15,6 +15,8 @@ export function createManagedProjectVerifier({env,fetchImpl=fetch,now=Date.now})
   const auth=await fetchJson('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}).toString()});
   if(typeof auth.access_token!=='string'||auth.access_token.length<20||auth.token_type?.toLowerCase()!=='bearer')throw fail();
   const opts={method:'GET',headers:{Authorization:'Bearer '+auth.access_token}};
+  const project=await fetchJson('https://cloudresourcemanager.googleapis.com/v1/projects/'+MANAGED_PROJECT,opts);
+  if(project.projectId!==MANAGED_PROJECT||String(project.projectNumber)!==number||project.lifecycleState!=='ACTIVE')throw fail();
   const result=await fetchJson('https://apikeys.googleapis.com/v2/keys:lookupKey?keyString='+encodeURIComponent(key),opts);
   if(result.parent!==`projects/${number}/locations/global`||!new RegExp(`^projects/${number}/locations/global/keys/[A-Za-z0-9_-]{8,100}$`).test(result.name??''))throw fail();
   const billing=await fetchJson('https://cloudbilling.googleapis.com/v1/projects/'+MANAGED_PROJECT+'/billingInfo',opts);

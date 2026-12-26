@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           # Published 653 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
-          - {name: '653', ref: 5ab14cf, code: '653'}
+          - {name: '653', ref: 5ab14cf9bb2ceab782af6e4b9757fd92c593364a, code: '653'}
           - {name: '655', ref: '', code: '655'}
           - {name: 'telefon', ref: '', code: '655'}
     runs-on: ubuntu-24.04

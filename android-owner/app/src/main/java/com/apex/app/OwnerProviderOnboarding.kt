@@ -1,25 +1,6 @@
 package com.apex.app
 
-import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal data class OwnerProviderReadiness(val id:String,val title:String,val model:String,val status:String,val setup:String,val free:Boolean)
@@ -41,12 +22,3 @@ internal fun ownerOpenRouterManageUri(raw:String):Uri {
     val u=Uri.parse(raw);require(u.scheme=="https"&&u.host=="openrouter.ai"&&u.port in setOf(-1,443)&&u.userInfo.isNullOrEmpty()&&u.path.orEmpty().matches(Regex("/keys/[a-f0-9]{64}"))&&u.query.isNullOrEmpty()&&u.fragment.isNullOrEmpty())
     return u
 }
-private val officialOnboarding=mapOf(
-    "kimi" to "https://platform.kimi.ai/console/projects/api-keys",
-    "openai" to "https://platform.openai.com/api-keys",
-    "deepseek_v41" to "https://platform.deepseek.com/api_keys",
-    "amazon_ergo" to "https://openrouter.ai/settings/keys",
-    "muse_ember" to "https://openrouter.ai/collections/free-models",
-    "codex" to "https://platform.openai.com/api-keys",
-    "antigravity" to "https://antigravity.google/docs/install/?tab=cli"
-)

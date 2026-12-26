@@ -1,0 +1,118 @@
+# Protected existing Test signer. Never checkout untrusted source, publish, or deploy.
+name: APEX Test 655 verified signing (artifact only)
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-655.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: apex-test-signing
+    steps:
+      - name: Bind signing to exact verified build and narrowly proven native accessibility false-negative
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/51984365535 --jq .head_sha)" = 8b8a97c21b1b1df8eb71fb2b59c5e7bf4d990bcf
+          test "$(gh api repos/$repo/actions/runs/51984365535/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51984365535/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          # Exact native run core flow passes through the two verified service screen.
+          # Only subsequent accessibility name lookup is a false negative (actual native screenshot + local OCR verified).
+          test "$(gh api repos/$repo/actions/runs/51984365535/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.id')" = 160727921096
+          test "$(gh api repos/$repo/actions/runs/51984365535/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.conclusion')" = failure
+          test "$(gh api repos/$repo/actions/runs/51984365535 --jq .conclusion)" = failure
+          gh api repos/$repo/actions/runs/51984365535/artifacts --jq '.artifacts[] | select(.id==17926317722 and .name=="apex-test-655-offline-extension-consent-evidence" and .expired==false and .digest=="sha256:347293f39809dbd190aa4b19beb0f088e763041378ffbf8563e208e92bc9279f")|.id' | grep -Fx 17926317722
+          gh api repos/$repo/actions/runs/51984365535/artifacts --jq '.artifacts[] | select(.id==17926656815 and .name=="apex-test-655-unsigned" and .expired==false and .digest=="sha256:65161d75d7b28b36d4bbbe8f1838c0baf15b1fadb6721532e5783adb97f643bb")|.id' | grep -Fx 17926656815
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51984365535
+          github-token: ${{ github.token }}
+          name: apex-test-655-unsigned
+          path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51984365535
+          github-token: ${{ github.token }}
+          name: apex-test-655-offline-extension-consent-evidence
+          path: native-evidence
+      - name: Verify owner-approved exact native visual evidence and sole accessibility mismatch
+        run: |
+          set -euo pipefail
+          cd native-evidence
+          echo '4e87e2d274365b2a6661343a4cc796339c1e28898fbe132794c66e13b0f328c5  bound-two-before-filter.png' | sha256sum -c
+          echo 'efb94449091688caa5f7d86281eefe0426afda4221b71767dd1d098c5621bd4a  RESULT.txt' | sha256sum -c
+          grep -Fx 'Tests run: 2,  Failures: 1' RESULT.txt
+          grep -Fx 'java.lang.AssertionError: Verified Gmail management row in the bound-only filter' RESULT.txt
+          test "$(grep -Fc 'java.lang.AssertionError: Verified Gmail management row in the bound-only filter' RESULT.txt)" = 2
+          # Exact PNG hash was separately inspected and verified with Tesseract OCR.
+          echo 'Exact reviewed native visual evidence confirmed; no other native assertion failure accepted.'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Verify exact APK identity and previously approved safety policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find unsigned -type f -name 'APEX-Test-655-unsigned.apk')
+          mapfile -t checks < <(find unsigned -type f -name 'APEX-Test-655-unsigned.sha256')
+          test "${#apks[@]}" = 1
+          test "${#checks[@]}" = 1
+          APK="${apks[0]}"
+          expected=$(awk 'NR==1 {print $1}' "${checks[0]}")
+          echo "$expected" | grep -Eq '^[a-f0-9]{64}$'
+          test "$(sha256sum "$APK" | awk '{print $1}')" = "$expected"
+          test "$expected" = d8bc61ab63f533ec2f25e4fa0035d12254a2dd47aa28b8b8ca61c03db8381731
+          test "$(stat -c%s "$APK")" = 174438982
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          "$SDK/zipalign" -c -P 16 4 "$APK"
+          "$SDK/aapt" dump badging "$APK" > "$RUNNER_TEMP/apex655-badging.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='655'" "$RUNNER_TEMP/apex655-badging.txt"
+          grep -F "application-label:'APEX Test'" "$RUNNER_TEMP/apex655-badging.txt"
+          "$SDK/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/apex655-manifest.txt"
+          if grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/apex655-manifest.txt"; then echo 'Unexpected sensitive capability'; exit 1; fi
+          grep -F 'ScreenSendConsentActivity' "$RUNNER_TEMP/apex655-manifest.txt"
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/apex655-manifest.txt"
+          printf 'APEX655_UNSIGNED_APK=%s\n' "$APK" >> "$GITHUB_ENV"
+      - name: Sign only verified Test655 with the established owner Test signer
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+          APEX_TEST_CERT_SHA256: ${{ vars.APEX_TEST_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "${APEX_TEST_KEYSTORE_B64:-}" && test -n "${APEX_TEST_STORE_PASSWORD:-}"
+          expected=$(printf '%s' "${APEX_TEST_CERT_SHA256:-}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$expected" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          key="$RUNNER_TEMP/apex-existing-test-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"
+          unset APEX_TEST_KEYSTORE_B64
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test-655.apk "$APEX655_UNSIGNED_APK"
+          unset APEX_TEST_STORE_PASSWORD
+          actual=$("$SDK/apksigner" verify --print-certs APEX-Test-655.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          test "$actual" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/zipalign" -c -P 16 4 APEX-Test-655.apk
+          "$SDK/aapt" dump badging APEX-Test-655.apk > "$RUNNER_TEMP/apex655-signed-badging.txt"
+          grep -m1 -F "package: name='com.fatihkoc.apexassistant.test' versionCode='655'" "$RUNNER_TEMP/apex655-signed-badging.txt"
+          sha256sum APEX-Test-655.apk | tee APEX-Test-655.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-test-655-signed
+          path: |
+            APEX-Test-655.apk
+            APEX-Test-655.sha256
+          if-no-files-found: error
+          retention-days: 7

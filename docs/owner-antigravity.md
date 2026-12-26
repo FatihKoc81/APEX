@@ -25,6 +25,14 @@ kotasından her tur ayrı düşer. Durdurulan ya da cevabı kaybolan iş kendili
 429/402'de ücretli yola geçilmez, kendiliğinden tekrar gönderilmez. Kayıtlar 24 saat tutulur (Google ücretsiz katmanda 1 gün);
 emrin ilk 80 karakteri başlık olarak şifreli saklanır, tamamı saklanmaz. Ücretsiz katmanda Google içeriği inceleyebilir.
 
+## F TV gece bakımı (sahip isteği, 2026-12-26)
+F_TV deposundaki `apex-gece.yml` her gece 03:00'te (İstanbul) hatayı bu sunucuya düzelttirir: `POST /owner-test/ftv-gece/emir`, `GET …/emir/:id`,
+`GET …/emir/:id/dosya`, `POST /owner-test/ftv-gece/denetim` (`ftv-gece.mjs`). Giriş yalnız o işin GitHub'daki imzalı kimliğiyledir (`github-kimlik.mjs`);
+gizli anahtar yoktur, telefon oturumu bu yolları açmaz. Rapordan yalnız biçimi denetlenmiş yığın satırları kabul edilir, serbest yazı ajana gitmez.
+Gece emirleri ayrı sayılır (gecede en çok 5), günlük 10 emirden düşmez ve İşlerim'de görünmez. Denetimi ayrı bir ücretsiz Gemini modeli yapar;
+cevap veremezse düzeltme geçmez. Yazma ve yayın yetkisi bu sunucuda değildir, F_TV'nin kendi iş akışındadır (F_TV `tools/gece/README.md`).
+Sonuç ve aç/kapa düğmesi APEX Test'te Görevler ekranındadır (`cloudflare/owner-test/ftv-gece.mjs`, KV `FTV_GECE`).
+
 ## Doğrulama
 `node --test src/ownerTest/antigravity.test.mjs` sahte Google yanıtlarıyla çalışır; canlı Google isteği bu testlerde yapılmaz.
 

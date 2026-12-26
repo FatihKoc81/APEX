@@ -1,4 +1,4 @@
-name: APEX Test 642 exact owner release build (unsigned, corrected fixture)
+name: APEX Test 642 exact owner release build (unsigned, debug fixture screenshots)
 on:
   push:
     branches: [candidate/apex-test-642-approved-ui]
@@ -180,7 +180,7 @@ jobs:
             adb shell am instrument -w -e class com.apex.app.OwnerSettings638InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/nav642-$config-result.txt"
             grep -F 'OK (2 tests)' "$RUNNER_TEMP/nav642-$config-result.txt"
             for shot in home drawer sheet settings; do
-              adb pull "/sdcard/Android/data/com.fatihkoc.apexassistant.test/files/apex642-$shot.png" "ui-642/$config/$shot.png"
+              adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex642-$shot.png" > "ui-642/$config/$shot.png"
               test -s "ui-642/$config/$shot.png"
             done
           done

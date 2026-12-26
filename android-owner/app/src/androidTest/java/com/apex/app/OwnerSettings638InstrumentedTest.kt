@@ -29,7 +29,7 @@ class OwnerSettings638InstrumentedTest {
         error("Not clickable: "+label)
     }
     private fun capture(label:String){
-        val out=java.io.File(context.getExternalFilesDir(null),"apex642-"+label+".png")
+        val out=java.io.File(context.filesDir,"apex642-"+label+".png")
         inst.uiAutomation.takeScreenshot()?.let{bitmap->out.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
     }
     private fun scrollTo(label:String):AccessibilityNodeInfo? {

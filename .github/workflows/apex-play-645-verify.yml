@@ -117,17 +117,18 @@ jobs:
           capture() {
             local name="$1" scale="$2"
             adb shell settings put system font_scale "$scale"
-            adb shell am force-stop com.fatihkoc.apexassistant
-            adb shell pm clear com.fatihkoc.apexassistant
+            if [ "$name" != normal ]; then adb shell am force-stop com.fatihkoc.apexassistant; fi
             local out="$RUNNER_TEMP/play645-screens/$name"
             mkdir -p "$out"
             adb shell am instrument -w -e class com.apex.app.PlayModern645InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/RESULT.txt"
-            grep -F 'OK (2 tests)' "$out/RESULT.txt"
-            for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-three-tiles 08-populated-bottom 09-populated-top; do
+            for s in 00-startup 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-three-tiles 08-populated-bottom 09-populated-top 99-fixture-failure; do
+              if ! adb shell run-as com.fatihkoc.apexassistant ls "files/play645-screens/$s.png" >/dev/null 2>&1; then continue; fi
               adb exec-out run-as com.fatihkoc.apexassistant cat "files/play645-screens/$s.png" > "$out/$s.png"
               test -s "$out/$s.png"
               file "$out/$s.png" | grep -F 'PNG image data'
             done
+            grep -F 'OK (2 tests)' "$out/RESULT.txt"
+            for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-three-tiles 08-populated-bottom 09-populated-top; do test -s "$out/$s.png"; done
           }
           capture normal 1.0
           capture large-font 1.3

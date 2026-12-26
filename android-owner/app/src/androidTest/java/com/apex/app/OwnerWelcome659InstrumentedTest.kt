@@ -29,7 +29,7 @@ class OwnerWelcome659InstrumentedTest {
         error("Not clickable: "+s+" "+labels().take(25))
     }
     private fun shell(cmd:String){inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
-    private fun shot(s:String){inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(c.filesDir,"apex659-"+s+".png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
+    private fun shot(s:String){inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(c.filesDir,"apex661-"+s+".png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
     private fun session(name:String?) {
         OwnerWorkspaceStore.clear(c)
         val s=OwnerTestSession("apxownertest1."+"W".repeat(43),System.currentTimeMillis()+1800000,name)
@@ -66,7 +66,7 @@ class OwnerWelcome659InstrumentedTest {
         error("Local chat history missing from encrypted store")
     }
     @Test fun repeatedNewChatSameWelcomeProfileNoPeriodAndHistoryRetained(){
-        assertEquals(659,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
+        assertEquals(661,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")
         session("Deniz Örnek.")
         val original=MemberChat("fixture-welcome-659-old",listOf(MemberTurn("user","Eski korunan konuşma"),MemberTurn("assistant","Önceki yanıt")))
@@ -106,4 +106,39 @@ class OwnerWelcome659InstrumentedTest {
             assertNull(find("Fatih KOÇ.\nNasıl yardımcı olabilirim?",500,true))
         }finally{close(a);OwnerWorkspaceStore.clear(c)}
     }
+    @Test fun restoredPairedOwnerWithoutRawNameUsesSameVerifiedDrawerProfileAndKeepsOldHistory(){
+        // Mirrors the real paired login return shape: renewable device, no raw displayName.
+        OwnerWorkspaceStore.clear(c)
+        val proof=OwnerDeviceProof.create()
+        val now=System.currentTimeMillis()
+        val paired=OwnerTestSession("apxownertest1."+"P".repeat(43),now+1800000,null,"dev_"+"D".repeat(43),now+86400000,proof.alias)
+        try{
+            assertTrue(OwnerRoutingMarkerStore.save(c,"a".repeat(64)));assertTrue(OwnerSessionStore.save(c,paired));OwnerMediaStore650.clear(c,paired)
+            val restored=checkNotNull(OwnerSessionStore.restore(c).session)
+            assertNull("Real paired owner may have no raw profile name",restored.displayName)
+            assertEquals(paired.deviceId,restored.deviceId);assertTrue(restored.renewable());assertTrue(OwnerDeviceProof.exists(proof.alias))
+            val existing=MemberChat("fixture-paired-661-old",listOf(MemberTurn("user","Eski eşleşmiş cihaz sohbeti"),MemberTurn("assistant","Saklanan yanıt")))
+            assertTrue(OwnerWorkspaceStore.saveChats(c,listOf(existing),existing.id))
+            assertTrue(OwnerWorkspaceStore.saveChatMeta659(c,existing.id,OwnerChatMeta659("Önceki özel başlık",true)))
+            OwnerWorkspaceStore.saveConfig(c,JSONObject("""{"providers":[],"creative":[],"manager":"Negan"}"""))
+            val expected=checkNotNull(formatProfileDisplayName(ownerDisplayName(restored.displayName,true)))
+            val expectedWelcome=apexWelcomeText659(expected)
+            assertTrue("Verified drawer profile resolves a name rather than an email",expected.isNotBlank()&&!expected.contains("@"))
+            var a=launch()
+            try{
+                assertNotNull(find("Saklanan yanıt"))
+                click("Menüyü aç",true);assertNotNull("Actual drawer profile must be present",find(expected,10000,true))
+                assertNotNull(find("Önceki özel başlık",5000,true));shot("paired-drawer")
+                click("Sohbet",true);welcome(expectedWelcome,"paired-first")
+                newChat();welcome(expectedWelcome,"paired-repeat")
+                assertTrue(OwnerWorkspaceStore.load(c).chats.any{it.id==existing.id&&it.turns==existing.turns})
+                assertEquals(OwnerChatMeta659("Önceki özel başlık",true),OwnerWorkspaceStore.load(c).chatMetadata[existing.id])
+                close(a);a=launch()
+                click("Menüyü aç",true);assertNotNull(find(expected,10000,true));click("Sohbet",true)
+                welcome(expectedWelcome,"paired-after-restart")
+                assertTrue(OwnerWorkspaceStore.load(c).chats.any{it.id==existing.id})
+            }finally{runCatching{close(a)}}
+        }finally{OwnerWorkspaceStore.clear(c);OwnerSessionStore.clear(c);OwnerDeviceProof.clear(proof.alias)}
+    }
+
 }

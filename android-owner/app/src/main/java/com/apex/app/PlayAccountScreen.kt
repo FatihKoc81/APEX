@@ -1192,7 +1192,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                             Text("Gizli oturum",color=TextMain,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                             Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp))
                         } else if(welcomeChatId==chat.id){
-                            ApexWelcome659(actualProfileName,Modifier.align(Alignment.Center).padding(horizontal=24.dp).offset(y=(-10).dp))
+                            // Use the same resolved profile displayed in the drawer; paired-owner sessions may omit raw name.
+                            ApexWelcome659(displayName,Modifier.align(Alignment.Center).padding(horizontal=24.dp).offset(y=(-10).dp))
                         }
                     } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
                         items(chat.turns) { t ->

@@ -11,4 +11,11 @@ class ApexWelcome659Test {
         assertEquals("Nasıl yardımcı olabilirim?",apexWelcomeText659(null))
         assertEquals("Nasıl yardımcı olabilirim?",apexWelcomeText659("   "))
     }
+    @Test fun pairedOwnerAndAnonymousUseSameResolvedDrawerProfileWithoutGuessing(){
+        val drawer=checkNotNull(formatProfileDisplayName(ownerDisplayName(null,true)))
+        assertEquals(drawer+"\nNasıl yardımcı olabilirim?",apexWelcomeText659(drawer))
+        assertEquals("Nasıl yardımcı olabilirim?",apexWelcomeText659(formatProfileDisplayName(ownerDisplayName(null,false))))
+        assertEquals("Ayşe IŞIK\nNasıl yardımcı olabilirim?",apexWelcomeText659(formatProfileDisplayName(ownerDisplayName("Ayşe Işık.",true))))
+    }
+
 }

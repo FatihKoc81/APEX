@@ -50,7 +50,7 @@ class OwnerChatMenu659InstrumentedTest {
     private fun launch()=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
     private fun close(a:MainActivity){inst.runOnMainSync{a.finish()};SystemClock.sleep(500)}
     @Test fun anchoredMenuPinRenameUnpinAndSelectedLocalRetryDeletePersist(){
-        assertEquals(659,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
+        assertEquals(661,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")
         OwnerWorkspaceStore.clear(c)
         val session=OwnerTestSession("apxownertest1."+"M".repeat(43),System.currentTimeMillis()+1800000,"Deniz Örnek")

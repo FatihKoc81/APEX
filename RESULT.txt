@@ -1,0 +1,8 @@
+
+com.apex.app.PlayExtensionsInstrumentedTest:.
+
+Time: 22.859
+
+OK (1 test)
+
+

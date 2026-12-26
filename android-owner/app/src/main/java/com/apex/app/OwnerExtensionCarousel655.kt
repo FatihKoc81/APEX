@@ -25,18 +25,46 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 
-internal data class ExtensionSuggestion655(val id:String,val title:String,val category:String,val status:String,val website:String?=null)
-internal val extensionExternal655=listOf(
-    ExtensionSuggestion655("canva","Canva","Tasarım","Ayrı entegrasyon gerekli","https://www.canva.com/"),
-    ExtensionSuggestion655("whatsapp","WhatsApp","Mesajlaşma","Kişisel: yalnız aç/paylaş","https://www.whatsapp.com/"),
-    ExtensionSuggestion655("spotify","Spotify","Eğlence","Ayrı entegrasyon gerekli","https://open.spotify.com/"),
-    ExtensionSuggestion655("slack","Slack","Mesajlaşma","Ayrı entegrasyon gerekli","https://slack.com/signin"),
-    ExtensionSuggestion655("microsoft365","Microsoft 365","Dosyalar ve belgeler","Ayrı entegrasyon gerekli","https://www.microsoft365.com/"),
-    ExtensionSuggestion655("notion","Notion","Dosyalar ve belgeler","Ayrı entegrasyon gerekli","https://www.notion.so/"),
-    ExtensionSuggestion655("figma","Figma","Tasarım","Ayrı entegrasyon gerekli","https://www.figma.com/"),
-    ExtensionSuggestion655("stripe","Stripe","İş","Ayrı entegrasyon gerekli","https://dashboard.stripe.com/"),
-    ExtensionSuggestion655("upwork","Upwork","İş","Ayrı entegrasyon gerekli","https://www.upwork.com/"),
-    ExtensionSuggestion655("shop","Shop","Alışveriş","Ayrı entegrasyon gerekli","https://shop.app/")
+internal data class ExtensionSuggestion655(val id:String,val title:String,val category:String,val status:String,val website:String?=null,val categories:Set<String> = setOf(category),val description:String="")
+internal data class OwnerPlannedExtension(val id:String,val title:String,val description:String,val categories:Set<String>,val icon:String)
+internal val ownerPlannedExtensions=listOf(
+    OwnerPlannedExtension("slack","Slack","Ekip mesajları, kanallar ve çalışma alanları",setOf("İş ve ekip","Mesajlaşma"),"team"),
+    OwnerPlannedExtension("microsoft365","Microsoft 365","OneDrive, Outlook, Teams ve SharePoint",setOf("İş ve ekip","Dosyalar ve belgeler","E-posta"),"files"),
+    OwnerPlannedExtension("notion","Notion","Notlar, belgeler ve çalışma alanları",setOf("Dosyalar ve belgeler","İş ve ekip"),"document"),
+    OwnerPlannedExtension("linear","Linear","Yazılım görevleri ve proje takibi",setOf("Geliştirme","İş ve ekip"),"code"),
+    OwnerPlannedExtension("jira","Jira","Proje ve iş takibi",setOf("Geliştirme","İş ve ekip"),"team"),
+    OwnerPlannedExtension("confluence","Confluence","Ekip belgeleri ve bilgi bankası",setOf("Dosyalar ve belgeler","İş ve ekip"),"document"),
+    OwnerPlannedExtension("asana","Asana","Görevler, projeler ve planlar",setOf("İş ve ekip"),"team"),
+    OwnerPlannedExtension("canva","Canva","Tasarım, sunum ve içerik",setOf("Tasarım ve medya","Dosyalar ve belgeler"),"design"),
+    OwnerPlannedExtension("figma","Figma","Tasarım ve prototip dosyaları",setOf("Tasarım ve medya"),"design"),
+    OwnerPlannedExtension("adobe","Adobe","Görsel içerik ve belge araçları",setOf("Tasarım ve medya","Dosyalar ve belgeler"),"design"),
+    OwnerPlannedExtension("dropbox","Dropbox","Bulut dosyaları ve klasörler",setOf("Dosyalar ve belgeler"),"files"),
+    OwnerPlannedExtension("box","Box","Ekip dosyaları ve belgeler",setOf("Dosyalar ve belgeler"),"files"),
+    OwnerPlannedExtension("spotify","Spotify","Müzik ve podcast bağlantısı",setOf("Tasarım ve medya","Müzik"),"music"),
+    OwnerPlannedExtension("whatsapp","WhatsApp","Mesajlaşma bağlantısı",setOf("Mesajlaşma"),"chat"),
+    OwnerPlannedExtension("web","Web araştırması","Güvenli arama bağlantısı",setOf("Geliştirme"),"search")
+)
+internal fun ownerExtensionPrimaryLabel(row:OwnerExtension,stale:Boolean):String=when{
+    stale||row.status=="connection_check_failed"->"Yenile"
+    row.connected||row.status=="partial"->"Yönet"
+    !row.implemented->"Kurulum"
+    !row.installed&&!row.available->"Ekle"
+    !row.available->"Kurulum"
+    row.status=="authorization_pending"->"Tamamla"
+    else->"Bağla"
+}
+private val officialExternal655=mapOf(
+    "slack" to "https://slack.com/signin", "microsoft365" to "https://www.microsoft365.com/", "notion" to "https://www.notion.so/",
+    "linear" to "https://linear.app/", "jira" to "https://www.atlassian.com/software/jira", "confluence" to "https://www.atlassian.com/software/confluence",
+    "asana" to "https://asana.com/", "canva" to "https://www.canva.com/", "figma" to "https://www.figma.com/", "adobe" to "https://www.adobe.com/",
+    "dropbox" to "https://www.dropbox.com/", "box" to "https://www.box.com/", "spotify" to "https://open.spotify.com/", "whatsapp" to "https://www.whatsapp.com/"
+)
+internal val extensionExternal655=ownerPlannedExtensions.filter{it.id!="web"}.map{p->
+    ExtensionSuggestion655(p.id,p.title,p.categories.first(),if(p.id=="whatsapp")"Kişisel: yalnız aç/paylaş" else "Ayrı entegrasyon gerekli",checkNotNull(officialExternal655[p.id]),p.categories,p.description)
+}+listOf(
+    ExtensionSuggestion655("stripe","Stripe","İş ve ekip","Ayrı entegrasyon gerekli","https://dashboard.stripe.com/",description="Ödeme ve iş hesapları"),
+    ExtensionSuggestion655("upwork","Upwork","İş ve ekip","Ayrı entegrasyon gerekli","https://www.upwork.com/",description="Serbest çalışma ve iş fırsatları"),
+    ExtensionSuggestion655("shop","Shop","Alışveriş","Ayrı entegrasyon gerekli","https://shop.app/",description="Mağazalar ve alışveriş")
 )
 internal fun externalOfficialUri655(id:String):Uri {
     val s=checkNotNull(extensionExternal655.find{it.id==id});val u=Uri.parse(checkNotNull(s.website))
@@ -58,7 +86,7 @@ internal fun extensionMotionAllowed655(c:Context):Boolean=runCatching{Settings.G
                 val center=count*500
                 val state=rememberLazyListState(center)
                 var touching by remember{mutableStateOf(false)}
-                val direction=if(row==1)-1f else 1f
+                val direction=(if(row==1)-1f else 1f)*androidx.compose.ui.platform.LocalDensity.current.density
                 LaunchedEffect(state,motion,paused,row,count){
                     while(true){
                         delay(30)
@@ -79,7 +107,7 @@ internal fun extensionMotionAllowed655(c:Context):Boolean=runCatching{Settings.G
                 }){
                     items(repeated,key={index->"suggestion-$row-$index"}){index->
                         val item=suggestions[index%count]
-                        Surface(onClick={onSelect(item)},modifier=Modifier.height(34.dp).semantics{contentDescription=item.title+", "+item.status},color=CardColor,shape=RoundedCornerShape(50)){
+                        Surface(onClick={onSelect(item)},modifier=Modifier.height(34.dp).semantics{contentDescription=item.title+", "+item.status+", "+item.title+" hızlı ayrıntılar"},color=CardColor,shape=RoundedCornerShape(50)){
                             Row(Modifier.fillMaxHeight().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
                                 OwnerServiceLogo(item.id,Modifier.size(19.dp));Spacer(Modifier.width(6.dp))
                                 Text(item.title,color=TextMain,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

@@ -23,7 +23,7 @@ class OwnerExtensions655InstrumentedTest {
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
     private fun label(n:AccessibilityNodeInfo)=(n.text?:n.contentDescription)?.toString().orEmpty()
-    private fun find(s:String,timeout:Long=20000,exact:Boolean=false):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+timeout;do{all().firstOrNull{if(exact)label(it)==s else label(it).contains(s)}?.let{return it};SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<end);return null}
+    private fun find(s:String,timeout:Long=20000,exact:Boolean=false):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+timeout;do{all().firstOrNull{if(exact)it.text?.toString()==s||it.contentDescription?.toString()==s else it.text?.toString()?.contains(s)==true||it.contentDescription?.toString()?.contains(s)==true}?.let{return it};SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<end);return null}
     private fun click(s:String,exact:Boolean=false){var n=checkNotNull(find(s,20000,exact)){"Missing "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(50)};repeat(8){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable $s")};error("not clickable $s")}
     private fun search(value:String){val field=all().firstOrNull{it.className=="android.widget.EditText"}?:error("search missing")
         assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)}));SystemClock.sleep(250)}
@@ -62,19 +62,19 @@ class OwnerExtensions655InstrumentedTest {
             SystemClock.sleep(2600);val after=(0..2).map(::position);shot("moving")
             assertTrue("first moves left",after[0]>before[0]);assertTrue("middle moves right",after[1]<before[1]);assertTrue("third moves left",after[2]>before[2])
             click("Önerileri duraklat",true);SystemClock.sleep(300);val paused=(0..2).map(::position);SystemClock.sleep(900);assertEquals(paused,(0..2).map(::position));click("Önerileri oynat",true)
-            search("GitHub");assertNotNull(find("GitHub",10000,true));click("Bağla",true)
+            search("GitHub");assertNotNull(find("GitHub",10000,true));click("GitHub Bağla")
             assertNotNull(find("GitHub'a bağlan",10000,true));assertNotNull(find("AB12-CD34",10000));shot("github-code")
             assertEquals(1,opened.size);assertEquals("catalog",opened[0].kind);val intent=githubDeviceIntent655(opened[0]);assertEquals(Intent.ACTION_VIEW,intent.action);assertEquals("https://github.com/login/device",intent.dataString)
             assertNull(find("Depo ara",500));assertEquals(0,workspace.get());assertFalse(calls.any{it.contains("/repositories")})
             assertNotNull(find("GitHub yetkisi doğrulandı",12000));click("Eklentilere dön",true)
-            assertNotNull(find("1 bağlı",10000));click("Bağlı",true);assertNotNull(find("GitHub",10000,true));assertNull(find("Bağla",700,true));assertNotNull(find("Bağlı hizmetler • 1",1000,true));shot("bound")
-            assertEquals(0,workspace.get());click("Yönet",true);assertEquals(1,workspace.get())
-            click("Tümü",true);search("Gmail");click("Bağla",true)
+            assertNotNull(find("1 bağlı",10000));click("Bağlı",true);assertNotNull(find("GitHub",10000,true));assertNull(find("Gmail Bağla",700));assertNotNull(find("Bağlı hizmetler • 1",1000,true));shot("bound")
+            assertEquals(0,workspace.get());click("GitHub Yönet");assertNotNull(find("Çalışma alanını aç"));assertEquals(0,workspace.get());click("Çalışma alanını aç",true);assertEquals(1,workspace.get());click("Geri",true)
+            click("Tümü",true);search("Gmail");click("Gmail Bağla")
             val end=SystemClock.elapsedRealtime()+10000;while(external.isEmpty()&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100)
             assertEquals(1,external.size);assertEquals("accounts.google.com",Uri.parse(external[0]).host)
             assertNotNull(find("Resmî izin onayı bekleniyor",10000));assertNotNull(find("1 bağlı",10000));gmailConnected.set(true);click("Yenile",true)
             assertNotNull(find("2 bağlı",12000));search("");click("Bağlı",true);assertNotNull(find("Bağlı hizmetler • 2",10000,true));assertNotNull(find("GitHub",10000,true));assertNotNull(find("Gmail",10000,true));assertFalse(calls.any{it.contains("/repositories")})
-            click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("Aç",true);assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
+            click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("WhatsApp Aç");assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
         }finally{inst.runOnMainSync{activity.finish()};shell("settings put global animator_duration_scale 0")}
     }
     @Test fun invalidGithubUriAndUnverifiedStatusRejected(){

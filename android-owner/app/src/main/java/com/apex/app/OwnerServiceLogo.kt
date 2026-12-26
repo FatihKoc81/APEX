@@ -69,6 +69,12 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                     "stripe"->drawRoundRect(Color(0xFF635BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "upwork"->drawRoundRect(Color(0xFF14A800),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "shop"->drawRoundRect(Color(0xFF5436DC),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "linear"->drawRoundRect(Color(0xFF5E6AD2),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "jira","confluence"->drawRoundRect(Color(0xFF2684FF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "asana"->{drawCircle(Color(0xFFFF586D),4f,Offset(12f,6f));drawCircle(Color(0xFFFF586D),4f,Offset(6f,17f));drawCircle(Color(0xFFFF586D),4f,Offset(18f,17f))}
+                    "adobe"->drawRoundRect(Color(0xFFFF0000),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "dropbox"->{drawPath(polygon(2f,7f,7f,3f,12f,7f,7f,11f),Color(0xFF0061FF));drawPath(polygon(12f,7f,17f,3f,22f,7f,17f,11f),Color(0xFF0061FF));drawPath(polygon(2f,15f,7f,11f,12f,15f,7f,19f),Color(0xFF0061FF));drawPath(polygon(12f,15f,17f,11f,22f,15f,17f,19f),Color(0xFF0061FF))}
+                    "box"->drawRoundRect(Color(0xFF0061D5),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "web"->{drawCircle(Color(0xFF6CA3F8),10f,Offset(12f,12f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.7f));drawLine(Color(0xFF6CA3F8),Offset(2f,12f),Offset(22f,12f),1.5f);drawOval(Color(0xFF6CA3F8),Offset(7f,2f),Size(10f,20f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f))}
                     "antigravity"->{
                         // Google Antigravity's recognizable multicolor arch; no fake connected badge.
@@ -87,6 +93,11 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
             "stripe"->Text("S",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)
             "upwork"->Text("U",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
             "shop"->Text("S",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "linear"->Text("L",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "jira"->Text("J",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "confluence"->Text("C",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "adobe"->Text("A",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "box"->Text("B",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
         }
     }
 }

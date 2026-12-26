@@ -19,9 +19,10 @@ class OwnerSettings638InstrumentedTest {
         if(node==null)emptyList() else listOf(node)+(0 until node.childCount).flatMap{nodes(node.getChild(it))}
     private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
     private fun match(node:AccessibilityNodeInfo,label:String)=node.text?.toString()?.contains(label)==true||node.contentDescription?.toString()?.contains(label)==true
-    private fun find(label:String,timeout:Long=15000):AccessibilityNodeInfo?{
+    private fun find(label:String,timeout:Long=45000):AccessibilityNodeInfo?{
         val end=SystemClock.elapsedRealtime()+timeout
         do{all().firstOrNull{match(it,label)}?.let{return it};SystemClock.sleep(250)}while(SystemClock.elapsedRealtime()<end)
+        if(timeout>=45000){android.util.Log.e("Apex642Fixture","Missing expected "+label+"; visible fixture nodes: "+all().mapNotNull{(it.text?:it.contentDescription)?.toString()?.take(80)}.take(28));capture("missing-"+label.replace(Regex("[^A-Za-z0-9]"),"").take(30))}
         return null
     }
     private fun click(label:String){var n=checkNotNull(find(label)){"UI not found: "+label}

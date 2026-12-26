@@ -1,4 +1,4 @@
-name: APEX Test 642 exact owner release build (unsigned, debug fixture screenshots)
+name: APEX Test 642 exact owner release build (unsigned, stable emulator startup)
 on:
   push:
     branches: [candidate/apex-test-642-approved-ui]
@@ -177,8 +177,20 @@ jobs:
             if [ "$config" = narrow ]; then adb shell wm size 720x1600; adb shell wm density 320; else adb shell wm size 1080x2400; adb shell wm density 420; fi
             adb shell am force-stop com.fatihkoc.apexassistant.test
             adb shell pm clear com.fatihkoc.apexassistant.test
+            adb shell settings put global stay_on_while_plugged_in 3
+            adb shell settings put system screen_off_timeout 600000
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input keyevent 82 || true
+            adb shell input keyevent 3 || true
+            sleep 3
+            adb logcat -c
             adb shell am instrument -w -e class com.apex.app.OwnerSettings638InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/nav642-$config-result.txt"
-            grep -F 'OK (2 tests)' "$RUNNER_TEMP/nav642-$config-result.txt"
+            if ! grep -F 'OK (2 tests)' "$RUNNER_TEMP/nav642-$config-result.txt"; then
+              adb exec-out screencap -p > "ui-642/$config/failure.png" || true
+              adb logcat -d -s Apex642Fixture AndroidRuntime | tail -80
+              exit 1
+            fi
             for shot in home drawer sheet settings; do
               adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex642-$shot.png" > "ui-642/$config/$shot.png"
               test -s "ui-642/$config/$shot.png"
@@ -197,6 +209,7 @@ jobs:
           script: bash "$RUNNER_TEMP/nav642.sh"
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: apex-test-642-offline-ui-screenshots
           path: ui-642/**

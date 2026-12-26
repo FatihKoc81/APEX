@@ -199,16 +199,44 @@ jobs:
               test -s "ui-646/$config/$shot.png"
             done
             python3 - "ui-646/$config/drawer-empty.png" <<'PIXEL'
-          import sys
-          from PIL import Image
-          im=Image.open(sys.argv[1]).convert("RGB")
-          w,h=im.size
-          target=(41,46,60)
-          pts=[(x,y) for y in range(int(h*.035),int(h*.13)) for x in range(int(w*.60),int(w*.80)) if max(abs(a-b) for a,b in zip(im.getpixel((x,y)),target))<=3]
+          import sys,struct,zlib
+          from pathlib import Path
+          data=Path(sys.argv[1]).read_bytes()
+          assert data[:8]==b"\x89PNG\r\n\x1a\n"
+          offset=8; compressed=[]
+          while offset+12<=len(data):
+              length=struct.unpack_from(">I",data,offset)[0]
+              kind=data[offset+4:offset+8];chunk=data[offset+8:offset+8+length]
+              if kind==b"IHDR":
+                  w,h,depth,color,comp,filt,interlace=struct.unpack(">IIBBBBB",chunk)
+                  assert depth==8 and color in (2,6) and comp==filt==interlace==0
+              elif kind==b"IDAT":compressed.append(chunk)
+              elif kind==b"IEND":break
+              offset+=length+12
+          bpp=3 if color==2 else 4;stride=w*bpp
+          raw=zlib.decompress(b"".join(compressed));assert len(raw)==h*(stride+1)
+          prev=bytearray(stride);pts=[];target=(41,46,60)
+          for y in range(int(h*.13)):
+              base=y*(stride+1);f=raw[base];row=bytearray(raw[base+1:base+1+stride])
+              for i in range(stride):
+                  a=row[i-bpp] if i>=bpp else 0;b=prev[i];c=prev[i-bpp] if i>=bpp else 0
+                  if f==1: value=a
+                  elif f==2:value=b
+                  elif f==3:value=(a+b)//2
+                  elif f==4:
+                      p=a+b-c;pa=abs(p-a);pb=abs(p-b);pc=abs(p-c)
+                      value=a if pa<=pb and pa<=pc else b if pb<=pc else c
+                  else:assert f==0;value=0
+                  row[i]=(row[i]+value)&255
+              if y>=int(h*.035):
+                  for x in range(int(w*.60),int(w*.80)):
+                      p=x*bpp
+                      if max(abs(row[p+j]-target[j]) for j in range(3))<=3:pts.append((x,y))
+              prev=row
           assert len(pts)>20,"real oval border not found"
           bw=max(x for x,y in pts)-min(x for x,y in pts)+1
           bh=max(y for x,y in pts)-min(y for x,y in pts)+1
-          assert bw>bh*1.12 and bw<w*.16, f"real search oval wrong: {bw}x{bh}, screen {w}x{h}"
+          assert bw>bh*1.12 and bw<w*.16,f"real search oval wrong: {bw}x{bh}, screen {w}x{h}"
           print(f"Verified visible search oval {bw}x{bh} pixels on {w}x{h} actual screenshot")
           PIXEL
           done

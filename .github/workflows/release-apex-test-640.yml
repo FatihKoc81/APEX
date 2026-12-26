@@ -1,0 +1,72 @@
+name: Publish verified independent APEX Test640 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-negan-640-extensions]
+    paths: ['.github/workflows/release-apex-test-640.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-640
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-negan-640-extensions' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/7b3dd2468c3ea7ac96e2dcbbdc3435d7126ea000...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/apex-owner-640-release-build.yml' '.github/workflows/release-apex-test-640.yml' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/51867377635 --jq .head_sha)" = d993fdb13ef64d4f472ce50b516a43af4c88bd0e
+          test "$(gh api repos/$repo/actions/runs/51867377635 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51867377635/jobs --jq '.jobs[]|select(.name=="navigation-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51867996280 --jq .head_sha)" = 216a085a5d555189fe3c102562de0b5de8ea185f
+          test "$(gh api repos/$repo/actions/runs/51867996280 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51867996280/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51868128099 --jq .head_sha)" = 86e15231fb7681a9995cb0c79d44087cb676e7e1
+          test "$(gh api repos/$repo/actions/runs/51868128099 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51868128099/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51867996280/artifacts --jq '.artifacts[] | select(.id==17880896293 and .name=="apex-test-640-signed" and .expired==false and .digest=="sha256:4097ebd280f95b7f2b659cff609420fa5f9fa68a8d088a1c899bf5720a361de3") | .id' | grep -Fx 17880896293
+          if gh api repos/$repo/git/ref/tags/apex-test-640 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51867996280'
+          github-token: ${{ github.token }}
+          name: apex-test-640-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '9cc761f37e70ffbe0cca4cfeb08674c1a5697cd0e9b8dcfd259fa522d98ea0e1  verified-test/APEX-Test-640.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-640.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-640.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='640'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-640.apk APEX-Test.apk
+          echo '9cc761f37e70ffbe0cca4cfeb08674c1a5697cd0e9b8dcfd259fa522d98ea0e1  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-640 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 640 - Negan' --notes 'APEX Test 640: Eklentiler sol menüde Özelleştir ile Hey APEX arasına eklendi. Kurulu ve Katalog bölümleri, etkinleştir/kapat, ekle/kaldır ve gerçek bağlantı yönetimi mevcut. GitHub, Gmail, Takvim, doğrulanmış Antigravity ve bağımsız Google Drive metadata, Dokümanlar, E-Tablolar, Slaytlar salt okunur bağlayıcıları hazır. Web araştırması henüz entegrasyon kataloğunda. Google bağımsız proje ve kullanıcı OAuth izinleri, Negan Test cihazı eşleştirmesi ve sunucu kurulumu henüz gerekli; bağlı gibi gösterilmez. Eklenti kapalıysa yeni sağlayıcı çağrısı yapılmaz. Android gerçek çevrimdışı menü navigasyonu, veri koruma, unit testler ve aynı Test imzasıyla 638 üzerine 640 kurulum doğrulandı. Play veya ücretli model çağrısı yapılmadı. Derlenen kaynak: 7b3dd2468c3ea7ac96e2dcbbdc3435d7126ea000. SHA256: 9cc761f37e70ffbe0cca4cfeb08674c1a5697cd0e9b8dcfd259fa522d98ea0e1.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-640 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-640 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:9cc761f37e70ffbe0cca4cfeb08674c1a5697cd0e9b8dcfd259fa522d98ea0e1") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-640/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-640/APEX-Test.apk)
+          test "$status" = 200
+          echo '9cc761f37e70ffbe0cca4cfeb08674c1a5697cd0e9b8dcfd259fa522d98ea0e1  released.apk' | sha256sum --check --strict

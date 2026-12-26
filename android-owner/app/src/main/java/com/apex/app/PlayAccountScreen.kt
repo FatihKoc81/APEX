@@ -640,7 +640,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     }
     val chat = if(temporary)tempChat else chats.first { it.id == chatId }
     val messagesScroll=rememberLazyListState()
-    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(0)}
+    LaunchedEffect(chat.id,chat.turns.size){if(chat.turns.isNotEmpty())messagesScroll.scrollToItem(chat.turns.lastIndex)}
     val active = if(owner!=null) {
         if(chosen=="auto")providers.firstOrNull{it.configured&&it.free}
         else providers.firstOrNull{it.configured&&it.id==chosen}
@@ -970,8 +970,8 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                             Text("Gizli oturum",color=TextMain,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                             Text("Geçici sohbet geçmişe eklenmez; sağlayıcının veri politikaları geçerlidir.",color=TextMuted,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.padding(top=12.dp))
                         }
-                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, reverseLayout=true, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
-                        items(chat.turns.asReversed()) { t ->
+                    } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
+                        items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
                                 Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
                                 ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->

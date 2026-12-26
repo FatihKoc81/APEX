@@ -20,6 +20,7 @@ import {mountSocialStudio} from './social/mount.mjs';
 import {createOwnerAntigravity,verifiedFreeGeminiKey,mountOwnerAntigravity} from './antigravity.mjs';
 import {createScreenGuide,mountScreenGuide} from './screen-guide.mjs';
 import {createFtvGece,mountFtvGece} from './ftv-gece.mjs';
+import {createBridgeRpc,mountOwnerBridge} from './bridge.mjs';
 export function ownerTestRouterFromEnv(providerConfigs,env=process.env,multiDeps={}){
  if(env.APEX_OWNER_TEST_GATEWAY_ENABLED!=='true'&&env.APEX_OWNER_TEST_ENROLL_ENABLED!=='true')return null;
  // Explicit separate identities, not public Play PROJECT or old legacy storage.
@@ -83,7 +84,10 @@ function makeOwnerRouter({db,key,clientId,ownerSub,ownerEmail,providerConfigs,en
  const antigravity=createOwnerAntigravity({storage:createEncryptedMultiStore({db,key,ownerSub}),env});
  mountOwnerAntigravity({router:r,parser,ownerStore:store,agent:antigravity});antigravity.startMonitor();
  mountFtvGece({router:r,parser:express.json({limit:'64kb'}),gece:createFtvGece({agent:antigravity,freeGeminiKey:()=>verifiedFreeGeminiKey(env)})});
- mountScreenGuide({router:r,parser:express.json({limit:'1mb'}),ownerStore:store,guide:createScreenGuide({freeGeminiKey:()=>verifiedFreeGeminiKey(env)})});
+ const guide=createScreenGuide({freeGeminiKey:()=>verifiedFreeGeminiKey(env)});
+ mountScreenGuide({router:r,parser:express.json({limit:'1mb'}),ownerStore:store,guide});
+ // APEX Test 637 and later talk to the isolated Worker; it reaches the parts that only this server has through here.
+ mountOwnerBridge({router:r,run:createBridgeRpc({providerConfigs,repoAdapter:multiDeps.repoAdapter,antigravity,screen:guide})});
  if(env.APEX_OWNER_MULTI_ENABLED==='true'&&multiDeps.repoAdapter){
    const engine=multiEngine=createOwnerMultiEngine({storage:createEncryptedMultiStore({db,key,ownerSub}),adapter:createOwnerMultiAdapter({providerConfigs,freeGeminiKey:()=>verifiedFreeGeminiKey(env)}),receiptSecret:Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-multi'),Buffer.from(ownerSub),32)),...multiDeps,monthlyBudgetUsd:Number(env.APEX_OWNER_TEST_MONTHLY_MODEL_BUDGET_USD??0),receiptAllowed:identity=>store.familyReceiptAllowed(identity)});
    engine.start();

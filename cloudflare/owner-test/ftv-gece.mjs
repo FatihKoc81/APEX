@@ -19,9 +19,28 @@ export function geceGorevi({acik,durum},{ayrinti=false,now=Date.now()}={}){
  const zaman=Number.isFinite(bitti)?bitti:Number.isFinite(basladi)?basladi:0;
  return {id:GECE_ID,prompt:'F TV gece bakımı'+(acik?'':' kapalı')+(ayrinti||!son?'':': '+ozet),manager:null,status,priority:0,progress:suruyor?undefined:100,spentUsd:0,reservedUsd:0,budgetUsd:0,estimatedSpend:false,steps,result:satirlar.join('\n\n'),created:zaman,updated:zaman,repository:'FatihKoc81/F_TV',sourceBranch:'main',apks:[],mode:'ftv_gece'};
 }
+/** Sohbette yalnız bu konuyu soran kısa cümleler (Play sunucusundaki playGece.ts ile aynı); geri kalan her şey modele gider. */
+export function geceEmri(metin){
+ if(typeof metin!=='string'||metin.length>90)return null;
+ const s=metin.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+ const m=/^(?:(?:hey )?apex )?(f ?tv ?(?:nin|yi)? )?(?:her )?gece (?:3 )?(iş|bakım|düzeltme)(?:i|ı|si|ini|ını|sini|inin|ının|sinin)?(?: (.+))?$/.exec(s);if(!m)return null;
+ const son=(m[3]??'').replace(/(^| )lütfen( |$)/g,' ').trim();
+ if(/^(durdur|dursun|kapat|kapansın|iptal et)$/.test(son))return 'pause';
+ if(/^(başlat|başlasın|aç|açılsın|devam et|devam etsin|çalıştır|yeniden başlat)$/.test(son))return 'resume';
+ if(/^(ne oldu|ne yaptı|ne durumda|nasıl|nasıl geçti|sonucu|sonucu ne|sonuç|sonuç ne|durumu|durumu ne|göster|çalıştı mı|çalışıyor mu|açık mı)$/.test(son))return 'durum';
+ return !son&&(m[1]||m[2]==='iş')?'durum':null;
+}
 export function createFtvGece({kv,now=Date.now}){
  const oku=async()=>{const [acik,durum]=await Promise.all([kv.get('acik'),kv.get('durum')]);let v=null;try{v=durum?JSON.parse(durum):null;}catch{}return {acik:acik!=='hayir',durum:v};};
  return {
+  /** Modelsiz cevap: sohbette "gece işi ne oldu / durdur / başlat". Bu konu değilse null. */
+  async sohbet(metin){
+   const is=geceEmri(metin);if(!is)return null;
+   try{const v=await oku();if(is==='pause'&&v.acik){await kv.put('acik','hayir');v.acik=false;}if(is==='resume'&&!v.acik){await kv.put('acik','evet');v.acik=true;}
+    const [ilk]=geceGorevi(v,{now:now()}).result.split('\n\n');
+    return 'F TV gece bakımı '+(v.acik?'açık':'kapalı')+'.\n\n'+ilk+'\n\n'+(v.acik?'Her gece 03:00’te çalışır. Durdurmak için “gece işini durdur” yaz.':'Yeniden açmak için “gece işini başlat” yaz.');}
+   catch{return 'F TV gece bakımına şu an ulaşamadım, hiçbir şey değişmedi. Biraz sonra yeniden dene.';}
+  },
   detail:async()=>geceGorevi(await oku(),{ayrinti:true,now:now()}),
   /** Liste hiçbir zaman bu satır yüzünden düşmez: KV okunamazsa görevler satırsız gelir. */
   ekle:async liste=>{try{return {...liste,tasks:[geceGorevi(await oku(),{now:now()}),...liste.tasks]};}catch{return liste;}},

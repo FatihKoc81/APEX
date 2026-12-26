@@ -115,10 +115,9 @@ jobs:
           adb install "$app"
           adb install "$testapk"
           adb shell am instrument -w -e class com.apex.app.PlayModern643InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play643-screens/RESULT.txt"
-          adb pull /sdcard/Android/data/com.fatihkoc.apexassistant/files/play643-screens/. "$RUNNER_TEMP/play643-screens/" || true
           grep -F 'OK (2 tests)' "$RUNNER_TEMP/play643-screens/RESULT.txt"
           for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-three-tiles; do
-            if ! test -s "$RUNNER_TEMP/play643-screens/$s.png"; then adb exec-out run-as com.fatihkoc.apexassistant cat /sdcard/Android/data/com.fatihkoc.apexassistant/files/play643-screens/$s.png > "$RUNNER_TEMP/play643-screens/$s.png"; fi
+            adb exec-out run-as com.fatihkoc.apexassistant cat "files/play643-screens/$s.png" > "$RUNNER_TEMP/play643-screens/$s.png"
             test -s "$RUNNER_TEMP/play643-screens/$s.png"
             file "$RUNNER_TEMP/play643-screens/$s.png" | grep -F 'PNG image data'
           done

@@ -179,9 +179,9 @@ jobs:
           adb shell input keyevent 82 || true
           adb shell input keyevent 3 || true
           adb shell am instrument -w -e class com.apex.app.OwnerVoice648InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee voice-648/RESULT.txt
-          for shot in dictation-first dictation-second preview saved; do adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex648-$shot.png" > "voice-648/$shot.png" || true; done
+          for shot in dictation-first dictation-second settings voice-studio preview saved missing-Sesim; do adb exec-out run-as com.fatihkoc.apexassistant.test cat "files/apex648-$shot.png" > "voice-648/$shot.png" || true; done
           if ! grep -F 'OK (2 tests)' voice-648/RESULT.txt; then adb exec-out screencap -p > voice-648/failure.png || true; adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
-          for shot in dictation-first dictation-second preview saved; do test -s "voice-648/$shot.png"; done
+          for shot in dictation-first dictation-second settings voice-studio preview saved; do test -s "voice-648/$shot.png"; done
           VOICE
       - name: Verify actual Android local voice controls and save picker
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
@@ -200,3 +200,4 @@ jobs:
           path: voice-648/**
           if-no-files-found: warn
           retention-days: 7
+# QA: verify owner settings and bidirectional scroll after preview save; sample copied before asynchronous encryption.

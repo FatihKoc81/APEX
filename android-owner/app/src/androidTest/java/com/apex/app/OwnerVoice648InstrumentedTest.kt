@@ -30,7 +30,19 @@ class OwnerVoice648InstrumentedTest {
    repeat(7){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable "+s)}
    error("not clickable "+s)
  }
- private fun scrollTo(s:String):Boolean{repeat(12){if(find(s,350)!=null)return true;all().firstOrNull{it.isScrollable}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);SystemClock.sleep(350)};return false}
+ private fun scrollTo(s:String):Boolean{
+   if(find(s,4000)!=null)return true
+   for(action in listOf(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+     repeat(10){
+       val list=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==action}}
+       list?.performAction(action);SystemClock.sleep(350)
+       if(find(s,400)!=null)return true
+     }
+   }
+   shot("missing-"+s.replace(Regex("[^a-zA-Z0-9]"),"").take(25))
+   android.util.Log.e("Apex648Fixture","Missing "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(35))
+   return false
+ }
  private fun shot(s:String){inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(context.filesDir,"apex648-$s.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
  private fun fixture():OwnerTestSession{
     assertEquals("com.fatihkoc.apexassistant.test",context.packageName);assertEquals(648,BuildConfig.VERSION_CODE)
@@ -63,13 +75,14 @@ class OwnerVoice648InstrumentedTest {
    assertNull(OwnerVoiceSampleStore648.load(context,session.copy(expiresAt=0)))
    val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
    try{
-      click("Menüyü aç");click("Ayarlar");assertTrue(scrollTo("Sesim"));click("Sesim",true)
-      assertTrue(scrollTo("Örneği dinle"));click("Örneği dinle",true);assertTrue(scrollTo("Oynat"));click("Oynat",true);assertNotNull(find("Duraklat",3000,true));shot("preview")
+      click("Menüyü aç");assertNotNull("owner drawer disappeared",find("Ayarlar",15000));click("Ayarlar");assertNotNull("expected real settings",find("Hesap değiştir",15000));shot("settings")
+      assertTrue("Sesim row unavailable in owner settings",scrollTo("Sesim"));click("Sesim");assertNotNull("Sesim dialog missing",find("Ses örneğin yalnız",10000));shot("voice-studio")
+      assertTrue(scrollTo("Örneği dinle"));click("Örneği dinle",true);assertTrue(scrollTo("Önizleme"));assertTrue(scrollTo("Oynat"));click("Oynat",true);assertNotNull(find("Duraklat",3000,true));shot("preview")
       click("Duraklat",true)
       assertTrue(scrollTo("Kaydet (WAV)"));click("Kaydet (WAV)",true)
       assertNotNull(find("Save",10000,true)?:find("Kaydet",4000,true));if(find("Save",1000,true)!=null)click("Save",true)else click("Kaydet",true)
       assertNotNull(find("WAV dosyası seçtiğin konuma kaydedildi.",15000));shot("saved")
-      assertTrue(scrollTo("Örneği sil"));click("Örneği sil",true);click("Sil",true);assertNotNull(find("Ses örneği silindi.",15000));assertFalse(f.exists())
+      assertTrue(scrollTo("Örneği sil"));click("Örneği sil",true);click("Sil",true);assertTrue(scrollTo("Ses örneği silindi."));assertFalse(f.exists())
    }finally{sample.zero();inst.runOnMainSync{activity.finish()};OwnerVoiceSampleStore648.remove(context,session)}
  }
 }

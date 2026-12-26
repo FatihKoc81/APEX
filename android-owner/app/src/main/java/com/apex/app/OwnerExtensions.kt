@@ -452,10 +452,10 @@ private fun extensionMatches(title:String,description:String,q:String):Boolean{
                 if(!connected)OutlinedButton(onClick={val label=ownerExtensionPrimaryLabel(row,false);if(label=="Ekle")change(row,"install")else{detailId=null;connect(row)}},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(ownerExtensionPrimaryLabel(row,false))}
                 if(connected&&row.id=="github")OutlinedButton(onClick={detailId=null;onOpenGithub(false)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("GitHub yönetimi")}
                 if(row.connected&&row.id in ownerGoogleFileScopes)OutlinedButton(onClick={detailId=null;previewId=row.id;fileInput="";range="A1:F20";previewResult=null},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(row.id=="drive")"Dosya ara"else"Önizle")}
-                if(connected)TextButton(onClick={detailId=null;confirmation=row.id to "disconnect"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Bağlantıyı kes",color=ErrorRed)}
+                if(connected)TextButton(onClick={detailId=null;confirmation=row.id to "disconnect"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Bağlantıyı kes",color=MaterialTheme.colorScheme.error)}
                 if(row.installed){
                     OutlinedButton(onClick={change(row,if(row.enabled)"disable"else"enable")},enabled=!busy&&(row.enabled||row.implemented),modifier=Modifier.fillMaxWidth()){Text(if(row.enabled)"Eklentiyi kapat"else"Eklentiyi aç")}
-                    TextButton(onClick={detailId=null;confirmation=row.id to "remove"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Eklentiyi kaldır",color=ErrorRed)}
+                    TextButton(onClick={detailId=null;confirmation=row.id to "remove"},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Eklentiyi kaldır",color=MaterialTheme.colorScheme.error)}
                 }
                 if(!row.available)Text(extensionSetup(row.id),color=TextMuted,style=MaterialTheme.typography.bodySmall)
             }

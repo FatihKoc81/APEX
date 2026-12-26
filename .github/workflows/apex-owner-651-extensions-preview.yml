@@ -2,7 +2,7 @@ name: APEX Test651 native Eklentiler catalog preview (isolated no release)
 on:
   push:
     branches: [candidate/apex-extensions-651-preview]
-    paths: ['.github/workflows/apex-owner-651-extensions-preview.yml']
+    paths: ['.github/workflows/apex-owner-651-extensions-preview.yml','android-owner/app/src/main/java/com/apex/app/OwnerExtensions.kt','android-owner/app/src/androidTest/java/com/apex/app/OwnerExtensions651InstrumentedTest.kt']
 permissions:
   contents: read
 jobs:

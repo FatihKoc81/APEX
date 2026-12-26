@@ -148,3 +148,14 @@ test('legacy partial month ledger fails closed; invalid or absent ceiling denies
  let engine=createOwnerMultiEngine({storage,adapter,now:()=>now,monthlyBudgetUsd:10});const req=id=>engine.ingress({text:'Fotosentez nedir?',source:'text',provider:'openai',approvePaid:true,requestId:id});
  try{await engine.settings({taskBudgetUsd:1,dailyBudgetUsd:1});assert.equal((await engine.settings()).monthlyLedgerComplete,false);assert.equal((await req('month_legacy_first')).body.kind,'approval');now=Date.parse('2027-01-01T10:00:00Z');assert.equal((await req('month_legacy_next')).body.kind,'chat');engine.close();engine=createOwnerMultiEngine({storage,adapter,now:()=>now,monthlyBudgetUsd:11});assert.equal((await engine.settings()).monthlyBudgetUsd,0);assert.equal((await req('month_invalid_cap')).body.kind,'approval');assert.equal(calls,1);}finally{engine.close();}
 });
+
+test('old Antigravity failure explains real scope; retry only verified same-provider read-only task',async()=>{
+ const db=database(),storage=createEncryptedMultiStore({db,key:Buffer.alloc(32,8),ownerSub:'antigravity-retry-fixture'});let enabled=false,calls=[];const oldId='multi_'+'A'.repeat(32),safeId='multi_'+'B'.repeat(32),now=Date.now();
+ const common={status:'failed',priority:5,budget:0,spent:0,reserved:0,created:now,updated:now,apks:[],override:'antigravity',steps:[{id:'antigravity',role:'research',override:'antigravity',status:'failed',attempts:1,prompt:'Araştır',dependsOn:[],files:[]}],error:'provider_model_unavailable'};
+ await storage.tx(s=>{s.tasks.push({...common,id:oldId,prompt:'Antigravity ile oyun yaptır'},{...common,id:safeId,prompt:'Antigravity ile araştır',antigravityOnly:true});return null});
+ const adapter={repo:()=>undefined,configured:p=>p==='antigravity'?enabled:true,estimate:()=>0,call:async(p,c)=>{calls.push(p);return {text:'synthetic verified result',cost:0}}};
+ const engine=createOwnerMultiEngine({storage,adapter,autoSchedule:false,modelRegistry:()=>enabled?[{id:'antigravity',roles:['research','analysis']}]:[]});
+ assert.match((await engine.detail(oldId)).error,/kapsamı doğrulanamadı/);assert.match((await engine.detail(safeId)).error,/Antigravity bağlantısı/);
+ assert.equal((await engine.control(safeId,{action:'retry'})).status,'failed');assert.equal(calls.length,0);
+ enabled=true;assert.equal((await engine.control(oldId,{action:'retry'})).status,'failed');assert.equal(calls.length,0);assert.equal((await engine.control(safeId,{action:'retry'})).status,'queued');await drain(engine);assert.equal((await engine.detail(safeId)).status,'completed');assert.deepEqual(calls,['antigravity']);engine.close();
+});

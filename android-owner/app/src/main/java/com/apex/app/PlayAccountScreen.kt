@@ -603,22 +603,72 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var nicknameInput by remember { mutableStateOf("") }
     var managerAlias by remember(sessionKey){mutableStateOf(if(owner!=null)OwnerWorkspaceStore.managerAlias(activity) else "")}
     var managerInput by remember(sessionKey){mutableStateOf("")}
-    var draftAttachments by remember(sessionKey){mutableStateOf(emptyList<Uri>())}
+    // The independent owner keeps bounded media in encrypted device storage until the exact provider receipt.
+    var draftAttachments by remember(sessionKey){mutableStateOf(emptyList<Uri>())} // normal account remains unchanged
     var cameraDraft by remember(sessionKey){mutableStateOf<java.io.File?>(null)}
     fun clearAttachments(){cameraDraft?.delete();cameraDraft=null;draftAttachments=emptyList()}
     DisposableEffect(sessionKey){onDispose{cameraDraft?.delete()}}
-    val photos=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)){uris->
-        if(sessionActive()&&uris.isNotEmpty()){clearAttachments();draftAttachments=uris.distinct().take(20);notice="${draftAttachments.size} medya seçildi. Bu Test sunucusu henüz medya gönderimini desteklemiyor."}
+    var mediaRecord by remember(sessionKey){mutableStateOf(owner?.session?.let{OwnerMediaStore650.load(activity,it)})}
+    var mediaBusy by remember(sessionKey){mutableStateOf(false)}
+    var mediaPreview by remember(sessionKey){mutableStateOf(false)}
+    var mediaDiscard by remember(sessionKey){mutableStateOf(false)}
+    var mediaRouteDialog by remember(sessionKey){mutableStateOf(false)}
+    var mediaReadiness by remember(sessionKey){mutableStateOf<MediaReadiness650?>(null)}
+    var mediaLoading by remember(sessionKey){mutableStateOf(false)}
+    val mediaHere=mediaRecord?.takeIf{it.chatId==chatId&&!temporary}
+    LaunchedEffect(sessionKey){mediaRecord?.takeIf{it.chatId==chatId&&!temporary}?.let{if(it.route!=null||input.isBlank())input=it.text}}
+    fun attach650(work:()->List<MediaPart650>){
+        val o=owner?:return
+        if(temporary){notice="Gizli sohbette bu sürümde dosya saklanmaz. Normal sohbet kullanabilirsin.";return}
+        if(mediaBusy||!sessionActive())return
+        val current=mediaRecord
+        if(current!=null&&(current.chatId!=chatId||current.route!=null)){notice="Önce bekleyen ekli mesajı tamamla veya vazgeç.";return}
+        val id=chatId;val original=input
+        mediaBusy=true
+        scope.launch{try{
+            val result=withContext(Dispatchers.IO){work()}
+            if(!sessionActive())return@launch
+            val parts=current?.parts.orEmpty()+result
+            if(parts.size>MEDIA650_MAX_PARTS||parts.sumOf{it.bytes}>MEDIA650_MAX_BYTES)throw Media650Error("size")
+            val record=MediaRecord650(id,parts,if(chatId==id)input else original,createdAt=current?.createdAt?:System.currentTimeMillis())
+            if(!withContext(Dispatchers.IO){OwnerMediaStore650.save(activity,o.session,record)})error("media_save")
+            if(sessionActive()){mediaRecord=record;notice="Ekler şifreli olarak cihazda hazır. Önizleyebilir veya gönderebilirsin."}
+        }catch(e:CancellationException){throw e}catch(e:Exception){if(sessionActive())notice=mediaError650(e)}finally{mediaBusy=false}}
     }
-    val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
-        if(sessionActive()&&uris.isNotEmpty())scope.launch{
-            clearAttachments();val distinct=uris.distinct().take(20)
-            val text=if(distinct.size==1)withContext(Dispatchers.IO){runCatching{val u=distinct.single();if(activity.contentResolver.getType(u)?.startsWith("text/")!=true)return@runCatching null;activity.contentResolver.openInputStream(u)?.bufferedReader()?.use{r->val chars=CharArray(4001);var n=0;while(n<chars.size){val z=r.read(chars,n,chars.size-n);if(z<=0)break;n+=z};String(chars,0,n).take(4000)}}.getOrNull()}else null
-            if(sessionActive()){if(text!=null){input=(input+if(input.isNotBlank())"\n"+text else text).take(4000);notice="Metin taslağa eklendi."}else{draftAttachments=distinct;notice="${distinct.size} dosya seçildi. Bu Test sunucusu henüz dosya gönderimini desteklemiyor."}}
+    fun removeMedia650(index:Int?=null){
+        val o=owner?:return;val r=mediaRecord?:return
+        if(mediaBusy)return
+        if(r.route!=null&&index!=null){mediaDiscard=true;return}
+        val next=if(index==null)null else r.copy(parts=r.parts.filterIndexed{i,_->i!=index}).takeIf{it.parts.isNotEmpty()}
+        mediaBusy=true
+        scope.launch{try{val ok=withContext(Dispatchers.IO){if(next==null)OwnerMediaStore650.clear(activity,o.session)else OwnerMediaStore650.save(activity,o.session,next)};if(ok&&sessionActive()){mediaRecord=next;if(next==null)mediaPreview=false;notice=null}else notice="Ekler silinemedi."}finally{mediaBusy=false;mediaDiscard=false}}
+    }
+    fun refreshMedia650(){
+        val o=owner?:return;if(mediaLoading||!sessionActive())return
+        mediaLoading=true;scope.launch{try{mediaReadiness=o.api.mediaReadiness650(o.session)}catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(ownerWorkspaceAuthRejected(e))onSessionEnd(false);mediaReadiness=null}catch(_:Exception){mediaReadiness=null}finally{mediaLoading=false}}
+    }
+    // Preserve draft text across process restart as well as the selected bytes; pending requests are immutable.
+    LaunchedEffect(sessionKey,input,chatId,temporary,mediaRecord?.requestId){
+        val o=owner?:return@LaunchedEffect;val r=mediaRecord?:return@LaunchedEffect
+        if(r.chatId==chatId&&!temporary&&r.route==null&&r.text!=input){
+            kotlinx.coroutines.delay(220);val next=r.copy(text=input)
+            if(mediaRecord?.requestId==r.requestId&&mediaRecord?.route==null&&!mediaBusy&&sessionActive()){
+                if(withContext(Dispatchers.IO){OwnerMediaStore650.saveDraftText(activity,o.session,next)}&&mediaRecord?.requestId==r.requestId&&mediaRecord?.route==null)mediaRecord=next
+            }
         }
     }
+    val photos=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)){uris->
+        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)attach650{readMediaSelection650(activity,uris)}else{clearAttachments();draftAttachments=uris.distinct().take(20);notice="Bu hesapta medya gönderimi desteklenmiyor."}}
+    }
+    val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+        if(sessionActive()&&uris.isNotEmpty()){if(owner!=null)attach650{readMediaSelection650(activity,uris)}else scope.launch{
+            clearAttachments();val distinct=uris.distinct().take(20)
+            val text=if(distinct.size==1)withContext(Dispatchers.IO){runCatching{val u=distinct.single();if(activity.contentResolver.getType(u)?.startsWith("text/")!=true)return@runCatching null;activity.contentResolver.openInputStream(u)?.bufferedReader()?.use{r->val chars=CharArray(4001);var n=0;while(n<chars.size){val z=r.read(chars,n,chars.size-n);if(z<=0)break;n+=z};String(chars,0,n).take(4000)}}.getOrNull()}else null
+            if(sessionActive()){if(text!=null){input=(input+if(input.isNotBlank())"\n"+text else text).take(4000);notice="Metin taslağa eklendi."}else{draftAttachments=distinct;notice="Bu hesapta dosya gönderimi desteklenmiyor."}}
+        }}
+    }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()){bitmap->
-        if(sessionActive()&&bitmap!=null){clearAttachments();runCatching{val f=java.io.File.createTempFile("apex-camera-",".jpg",activity.cacheDir);f.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,88,it)};cameraDraft=f;draftAttachments=listOf(Uri.fromFile(f));notice="Kamera görüntüsü seçildi. Bu Test sunucusu henüz medya gönderimini desteklemiyor."}.onFailure{notice="Kamera görüntüsü saklanamadı."}}
+        if(sessionActive()&&bitmap!=null){if(owner!=null)attach650{listOf(cameraMedia650(bitmap))}else{clearAttachments();runCatching{val f=java.io.File.createTempFile("apex-camera-",".jpg",activity.cacheDir);f.outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,88,it)};cameraDraft=f;draftAttachments=listOf(Uri.fromFile(f));notice="Bu hesapta kamera gönderimi desteklenmiyor."}.onFailure{notice="Kamera görüntüsü saklanamadı."}}}
     }
     var customize by remember { mutableStateOf(false) }
     var additions by remember { mutableStateOf(false) }
@@ -842,9 +892,40 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     LaunchedEffect(sessionKey,ownerSending,ownerDispatches){
         if(ownerSending==null&&sessionActive())ownerDispatches.firstOrNull{it.status=="queued"}?.let{dispatchOwner(it)}
     }
+    fun sendMedia650(route:MediaRoute650){
+        val o=owner?:return;val r=mediaRecord?:return
+        if(mediaBusy||!sessionActive()||temporary||r.chatId!=chatId||ownerTaskMode){notice="Ekli mesaj normal sohbet modunda gönderilebilir.";return}
+        if(r.route!=null&&System.currentTimeMillis()-r.createdAt>24*3600000L){notice="Önceki medya işleminin makbuz süresi doldu. Dosyalar silinmedi; yeniden göndermek için açıkça vazgeçip tekrar seç.";return}
+        if(r.route!=null&&r.route!=route){notice="Bekleyen ekli mesaj başka modele yönlendirilemez.";return}
+        val pending=if(r.route==null)r.copy(text=input.trim(),route=route,createdAt=System.currentTimeMillis())else r
+        mediaBusy=true;mediaRouteDialog=false;keyboard?.hide();focus.clearFocus(force=true)
+        scope.launch{try{
+            if(!withContext(Dispatchers.IO){OwnerMediaStore650.save(activity,o.session,pending)})error("media_local_save_failed")
+            mediaRecord=pending;notice="Ekli mesaj işleniyor · "+route.model
+            val answer=o.api.sendMedia650(o.session,pending)
+            if(!sessionActive())return@launch
+            val text=pending.text.ifBlank{"["+pending.parts.size+" ek]"}+if(pending.text.isBlank())"" else "\n["+pending.parts.size+" ek]"
+            val rows=chats.let{if(it.none{c->c.id==pending.chatId})it+MemberChat(pending.chatId)else it}.map{c->
+                if(c.id!=pending.chatId)c else{val turns=if(c.turns.any{it.requestId==pending.requestId&&it.role=="user"})c.turns else c.turns+MemberTurn("user",text,requestId=pending.requestId);c.copy(turns=ownerDispatchComplete(turns,pending.requestId,"OpenRouter · "+route.model+" · "+route.provider+"\n"+answer))}
+            }
+            if(!withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,rows,chatId,ownerDispatches)})error("media_chat_save_failed")
+            if(!sessionActive())return@launch
+            chats=rows;if(chatId==pending.chatId){input="";ownerDrafts=ownerDrafts-pending.chatId}
+            withContext(Dispatchers.IO){OwnerWorkspaceStore.saveDrafts(activity,ownerDrafts)}
+            if(withContext(Dispatchers.IO){OwnerMediaStore650.clear(activity,o.session)}){mediaRecord=null;notice=null}else{notice="Yanıt alındı. Cihazdaki şifreli ekleri temizlemek için aynı isteği denetle."}
+        }catch(e:CancellationException){throw e}catch(e:OwnerHttpError){if(ownerWorkspaceAuthRejected(e))onSessionEnd(false)else notice=mediaTransportError650(e)}catch(e:Exception){notice=mediaTransportError650(e)}finally{mediaBusy=false}}
+    }
+    fun beginMedia650(){
+        val r=mediaRecord?:return
+        if(mediaBusy||temporary||r.chatId!=chatId)return
+        if(ownerTaskMode){notice="Ekleri göndermek için normal sohbet moduna dön. Görev dosya yetkisi ayrı tutulur.";return}
+        if(r.route!=null){sendMedia650(r.route);return}
+        mediaRouteDialog=true;mediaReadiness=null;refreshMedia650()
+    }
     fun sendOwner(source:String="text"){
         if(owner==null||!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return}
-        if(draftAttachments.isNotEmpty()){notice="Seçili medya/dosya bu sunucuda gönderilemez. Önce ekleri kaldır.";return}
+        if(mediaHere!=null){beginMedia650();return}
+        if(draftAttachments.isNotEmpty()){notice="Bu hesapta dosya gönderimi desteklenmiyor. Ekleri kaldır.";return}
         val submitted=input.trim();if(submitted.isBlank())return
         if(ownerDispatches.size>=OWNER_OUTBOX_LIMIT){notice="Yerel gönderim kuyruğu dolu. Bekleyen bir isteği sonuçlandır.";return}
         if(temporary&&ownerDispatches.any{it.request.temporary}){notice="Gizli oturumun yanıtını bekle.";return}
@@ -890,7 +971,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     fun send() {
-        if(draftAttachments.isNotEmpty()){notice="Seçili medya/dosya bu sunucuda gönderilemez. Metni göndermek için önce ekleri kaldır.";return}
+        if(owner!=null&&mediaHere!=null){beginMedia650();return}
+        if(draftAttachments.isNotEmpty()){notice="Bu hesapta dosya gönderimi desteklenmiyor. Ekleri kaldır.";return}
         if(owner!=null){sendOwner();return}
         val provider = active ?: return
         val submitted = input.trim(); if (submitted.isBlank() || busy || !sessionActive()) return
@@ -1057,6 +1139,16 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Text(ownerRepository!!.name+(ownerRepository!!.branch?.let{" · "+it}?:""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     TextButton(onClick={ownerRepository=null}){Text("Kaldır")}
                 }
+                if(owner!=null&&mediaRecord!=null&&!temporary){
+                    val record=mediaRecord!!
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        if(record.chatId==chatId){
+                            Text(record.parts.size.toString()+" ek · "+if(mediaBusy)"İşleniyor…"else if(record.route!=null)"Şifreli, sonuç bekleniyor"else "Cihazda hazır",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!mediaBusy,onClick={mediaPreview=true}){Text("Önizle")}
+                            TextButton(enabled=!mediaBusy,onClick={if(record.route!=null)mediaDiscard=true else removeMedia650()}){Text("Kaldır")}
+                        }else{Text("Önceki sohbette şifreli ek bekliyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(chats.none{it.id==record.chatId})chats=chats+MemberChat(record.chatId);chooseSavedChat(record.chatId);input=record.text}){Text("Eke dön")}}
+                    }
+                }
                 if(draftAttachments.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){Text("${draftAttachments.size} seçili ek · gönderim desteklenmiyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={clearAttachments();notice=null}){Text("Ekleri kaldır")}}
                 notice?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
                 Surface(modifier = Modifier.fillMaxWidth().semantics{contentDescription="Sohbet yazma alanı"}, color = CardColor, shape = RoundedCornerShape(28.dp)) {
@@ -1065,16 +1157,16 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                             if (input.isEmpty()) Text(if (busy&&owner==null) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
-                            BasicTextField(input, { input = it.take(4_000) }, enabled = acceptsInput && (owner!=null||!busy),
+                            BasicTextField(input, { input = it.take(4_000) }, enabled = (acceptsInput||mediaHere!=null) && (owner!=null||!busy) && mediaHere?.route==null && !mediaBusy,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
                                 textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
                         }
-                        if (input.isBlank() && !busy) IconButton(onClick = { if(owner!=null&&OwnerVoiceConsent648.dictationAllowed(activity,owner.session))autoDictation=true else dictationConsent=true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
+                        if (input.isBlank() && !busy && mediaHere==null) IconButton(onClick = { if(owner!=null&&OwnerVoiceConsent648.dictationAllowed(activity,owner.session))autoDictation=true else dictationConsent=true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(4.dp))
-                        Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy) Color.White else AccentBlue)
-                            .clickable(enabled = (owner!=null||!busy) && (input.isBlank() || acceptsInput)) { if(input.isBlank())openVoice()else send() }, contentAlignment = Alignment.Center) {
-                            when { busy&&owner==null -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
-                                input.isNotBlank() -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
+                        Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy || mediaHere!=null) Color.White else AccentBlue)
+                            .clickable(enabled = !mediaBusy && (owner!=null||!busy) && (input.isBlank() || acceptsInput || mediaHere!=null)) { if(input.isBlank()&&mediaHere==null)openVoice()else send() }, contentAlignment = Alignment.Center) {
+                            when { mediaBusy || busy&&owner==null -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
+                                input.isNotBlank() || mediaHere!=null -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }
                         }
                     }
@@ -1083,6 +1175,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
 
         }
     }
+    if(owner!=null&&mediaPreview&&mediaHere!=null)OwnerMediaPreview650(mediaHere,mediaHere.route!=null,{removeMedia650(it)},{mediaPreview=false})
+    if(owner!=null&&mediaRouteDialog&&mediaHere!=null)OwnerMediaRouteDialog650(mediaReadiness,mediaLoading,mediaHere,{refreshMedia650()},{sendMedia650(it)},{mediaRouteDialog=false})
+    if(mediaDiscard)AlertDialog(onDismissRequest={mediaDiscard=false},title={Text("Bekleyen eklerden vazgeçilsin mi?")},text={Text("Cihazdaki şifreli dosyalar silinecek. Daha önce sağlayıcıya ulaşan bir isteği geri çekemez; aynı istek otomatik yeniden gönderilmez.")},confirmButton={TextButton(onClick={removeMedia650()}){Text("Sil")}},dismissButton={TextButton(onClick={mediaDiscard=false}){Text("Vazgeç")}})
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
 

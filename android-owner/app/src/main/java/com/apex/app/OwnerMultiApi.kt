@@ -194,8 +194,8 @@ internal fun ownerMultiFailureText(e:Throwable):String=when(e){
     is OwnerHttpError->when(e.code){
         "owner_auth_required"->"Kişisel oturum sona erdi. Yeniden giriş yap."
         "budget_exceeded","daily_budget_exceeded","task_budget_exceeded"->"Harcama sınırına ulaşıldı. Görev ayarlarını ve gerekli onayı kontrol et."
-        "antigravity_not_ready"->"Antigravity bağlantısı hazır değil. Resmî kişisel Free oturumu ve çalışan doğrulanmış Antigravity sunucusu gerekiyor. İstek kuyrukta duruyor; başka model kullanılmadı."
-        "antigravity_scope_unsupported"->"Antigravity bağlantısı şu anda yalnızca salt okunur araştırma/analiz yapabilir. Ayrı oyun üretme/yazma görevi için yetkili uzak çalışma ortamı gerekir. İstek kuyrukta duruyor."
+        "antigravity_not_ready"->"Antigravity bağlantısı hazır değil. Resmî kişisel Free oturumu ve çalışan doğrulanmış Antigravity sunucusu gerekiyor. İstek başka modele gönderilmedi; bağlantı hazır olduğunda aynı isteği yeniden denetle."
+        "antigravity_scope_unsupported"->"Antigravity bağlantısı şu anda yalnızca salt okunur araştırma/analiz yapabilir. Ayrı oyun üretme/yazma görevi için yetkili uzak çalışma ortamı gerekir. İstek çalıştırılmadı."
         "antigravity_temporary_forbidden"->"Antigravity uzak görevi için gizli oturumu kapatıp yeniden gönder."
         "approval_required"->"Bu işlem için açık onay gerekli."
         "task_conflict","invalid_state"->"Görev durumu değişti; yeniden denetle."

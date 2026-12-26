@@ -48,7 +48,7 @@ import java.util.UUID
  * Everything the Antigravity screen shows. It lives beside the chat, not inside the screen: closing the
  * screen neither stops a running send nor loses a half-written order, and the chat below stays untouched.
  */
-internal class OwnerAgDesk(private val context: Context, private val api: OwnerTestApi, private val session: OwnerTestSession, private val scope: CoroutineScope) {
+internal class OwnerAgDesk(private val context: Context, internal val api: OwnerTestApi, internal val session: OwnerTestSession, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("apex_owner_antigravity", Context.MODE_PRIVATE)
     var open by mutableStateOf(false)
     var jobsTab by mutableStateOf(false)
@@ -220,6 +220,9 @@ private fun AgTabs(desk: OwnerAgDesk) {
 /** Full-screen Antigravity area above the chat. Nothing here can leave the app: back always goes one step back. */
 @Composable
 internal fun OwnerAntigravityScreen(desk: OwnerAgDesk) {
+    var managedOpen by remember { mutableStateOf(false) }
+    if(managedOpen){OwnerManagedAntigravityScreen(desk.api,desk.session){managedOpen=false};return}
+
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -238,6 +241,7 @@ internal fun OwnerAntigravityScreen(desk: OwnerAgDesk) {
                 AgHeader(if (LocalDensity.current.fontScale > 1.25f) "Antigravity" else "Google Antigravity", desk.status?.takeIf { it.available }?.let { "Bugün kalan ${it.remainingToday}/${it.dailyLimit}" }, desk::back) {
                     AgIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Antigravity uygulamasını aç") { openAntigravityApp(context, ownerAgHandoff(desk.order, desk.following?.repo ?: desk.repo)) }
                 }
+                TextButton(onClick={managedOpen=true}){Text("Antigravity (Google AI Studio)")}
                 if (desk.jobsTab) AgJobs(desk, Modifier.weight(1f)) else AgOrder(desk, typing, context, Modifier.weight(1f))
                 if (!typing) { AgTabs(desk); Spacer(Modifier.height(10.dp)) }
             }

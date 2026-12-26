@@ -142,6 +142,27 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             }
         }finally{if(temp.exists())temp.delete()}
     }
+    /** Explicit managed Google AI Studio artifact, exact owner route and independently compared transport SHA. */
+    suspend fun downloadManagedAntigravityZip(context:android.content.Context,session:OwnerTestSession,operation:String):OutFile = withContext(Dispatchers.IO){
+        require(operation.matches(Regex("[A-Za-z0-9_-]{16,90}(:[A-Za-z0-9_-]{1,40})?")));ensureFresh(session);check(session.active())
+        val url=checkNotNull(origin.resolve("$MANAGED_AG_ROOT/artifact"));require(url.host==origin.host&&url.isHttps&&url.port==origin.port)
+        val dir=java.io.File(context.filesDir,"apex-files/antigravity").apply{mkdirs()}
+        val temp=java.io.File.createTempFile("managed-",".partial",dir)
+        try{
+            val request=JSONObject().put("provider",MANAGED_AG_ID).put("operation",operation).put("approved",true)
+            http.newCall(Request.Builder().url(url).header("Authorization","Bearer "+session.token).post(request.toString().toRequestBody(jsonType)).build()).execute().use{response->
+                require(response.isSuccessful&&response.header("Content-Type")?.startsWith("application/zip")==true)
+                val sha=response.header("X-Content-SHA256").orEmpty();require(sha.matches(Regex("[a-f0-9]{64}")))
+                val digest=java.security.MessageDigest.getInstance("SHA-256");var total=0L
+                checkNotNull(response.body).byteStream().use{input->temp.outputStream().use{output->val buf=ByteArray(65536);while(true){val n=input.read(buf);if(n<0)break;total+=n;require(total<=20L*1024*1024);digest.update(buf,0,n);output.write(buf,0,n)}}}
+                require(total>=22&&digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==sha)
+                java.io.FileInputStream(temp).use{require(it.read()==80&&it.read()==75&&it.read()==3&&it.read()==4)}
+                require(session.active())
+            }
+            val name="APEX-Antigravity-"+operation.replace(":","-").take(36)+".zip";val file=java.io.File(dir,name)
+            if(file.exists())require(file.delete());require(temp.renameTo(file));OutFile(name,"application/zip",file.absolutePath,file.length())
+        }finally{if(temp.exists())temp.delete()}
+    }
     /** The zip an Antigravity job left in Google's sandbox, relayed by the owner server (max 20 MB). */
     suspend fun downloadAntigravityZip(context:android.content.Context,session:OwnerTestSession,id:String,name:String):OutFile = withContext(Dispatchers.IO){
         ensureFresh(session);check(session.active())

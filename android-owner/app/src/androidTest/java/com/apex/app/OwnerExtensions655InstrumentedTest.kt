@@ -39,7 +39,7 @@ class OwnerExtensions655InstrumentedTest {
     private fun shell(cmd:String){inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
     @Test fun actualExtensionGithubOfficialRouteGoogleRouteAndTruthfulCarousel(){
         assertEquals(655,BuildConfig.VERSION_CODE)
-        shell("settings put global animator_duration_scale 1")
+        shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82");shell("settings put global animator_duration_scale 1")
         val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
         val session=OwnerTestSession("apxownertest1."+"M".repeat(43),System.currentTimeMillis()+1800000,null)
         val calls=CopyOnWriteArrayList<String>()
@@ -64,13 +64,16 @@ class OwnerExtensions655InstrumentedTest {
         val activity=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try{
             inst.runOnMainSync{activity.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{}, {workspace.incrementAndGet()},request,{f->opened.add(f)},{u->external.add(u.toString())},{row,index,offset->motion.set(row*2,index);motion.set(row*2+1,offset)})}}}
-            assertNotNull(find("Eklentiler",20000,true));assertNotNull(find("0 bağlı",10000));assertNotNull(find("Önerileri duraklat"))
+            SystemClock.sleep(1200);shot("initial-before-assert")
+            assertNotNull("Visible catalog title: "+all().map(::label).filter{it.isNotBlank()}.take(30),find("Eklentiler",25000))
+            assertNotNull("Initial unverified connected count must be zero: "+all().map(::label).filter{it.isNotBlank()}.take(30),find("0 bağlı",15000))
+            assertNotNull("Carousel motion action available",find("Önerileri duraklat"))
             fun position(row:Int)=motion.get(row*2)*100000L+motion.get(row*2+1)
             SystemClock.sleep(500);val before=(0..2).map(::position);shot("initial")
             SystemClock.sleep(2600);val after=(0..2).map(::position);shot("moving")
             assertTrue("first moves left",after[0]>before[0]);assertTrue("middle moves right",after[1]<before[1]);assertTrue("third moves left",after[2]>before[2])
             click("Önerileri duraklat",true);SystemClock.sleep(300);val paused=(0..2).map(::position);SystemClock.sleep(900);assertEquals(paused,(0..2).map(::position));click("Önerileri oynat",true)
-            search("Google Takvim");click("Google Takvim Kurulum");assertNotNull(find("Google bağlantısı henüz hazır değil"));assertNotNull(find("Hesabın bağlı değil"));shot("missing-google");click("Kapat",true)
+            search("Google Takvim");click("Google Takvim Kurulum");assertNotNull("Google setup must be truthful",find("Google bağlantısı henüz hazır değil"));assertNotNull("No false linked status",find("Hesabın bağlı değil"));shot("missing-google");click("Kapat",true)
             search("GitHub");assertNotNull(find("GitHub",10000,true));click("GitHub Bağla")
             assertNotNull(find("GitHub'a bağlan",10000,true));assertNotNull(find("AB12-CD34",10000));shot("github-code")
             assertEquals(1,opened.size);assertEquals("catalog",opened[0].kind);val intent=githubDeviceIntent655(opened[0]);assertEquals(Intent.ACTION_VIEW,intent.action);assertEquals("https://github.com/login/device",intent.dataString)
@@ -82,7 +85,13 @@ class OwnerExtensions655InstrumentedTest {
             val end=SystemClock.elapsedRealtime()+10000;while(external.isEmpty()&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100)
             assertEquals(1,external.size);assertEquals("accounts.google.com",Uri.parse(external[0]).host)
             assertNotNull("Actual unverified pending status must remain visible",find("Resmî izin onayı bekleniyor",10000));assertNotNull("Unverified Google grant must not increase linked count",find("1 bağlı",10000));shot("google-pending");gmailConnected.set(true);click("Yenile",true)
-            assertNotNull(find("2 bağlı",12000));search("");click("Bağlı",true);assertNotNull(find("Bağlı hizmetler • 2",10000,true));assertNotNull(find("GitHub",10000,true));assertNotNull(find("Gmail",10000,true));assertFalse(calls.any{it.contains("/repositories")})
+            assertNotNull("Google linked count after actual verified reload",find("2 bağlı",12000))
+            click("Aramayı temizle",true);click("Bağlı",true)
+            assertNotNull("Verified-only two-service heading",find("Bağlı hizmetler • 2",10000,true))
+            assertNotNull("Verified GitHub management row",find("GitHub Yönet",10000))
+            assertNotNull("Verified Gmail management row",find("Gmail Yönet",10000))
+            assertNull("Unbound Calendar action must not appear",find("Google Takvim Kurulum",500))
+            shot("verified-google");assertFalse(calls.any{it.contains("/repositories")})
             click("Tümü",true);search("WhatsApp");assertNotNull(find("WhatsApp",10000,true));assertNotNull(find("Kişisel: yalnız aç/paylaş"));click("WhatsApp Aç");assertEquals("www.whatsapp.com",Uri.parse(external.last()).host);assertNotNull(find("2 bağlı",10000));shot("whatsapp")
         }finally{inst.runOnMainSync{activity.finish()};shell("settings put global animator_duration_scale 0")}
     }

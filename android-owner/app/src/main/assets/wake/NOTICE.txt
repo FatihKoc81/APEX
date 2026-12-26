@@ -1,7 +1,0 @@
-Vosk model: vosk-model-small-en-us-0.15 (US English model for mobile Vosk applications).
-Copyright 2020 Alpha Cephei Inc. Licensed under the Apache License, Version 2.0.
-Original unmodified archive and official license listing:
-https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-https://alphacephei.com/vosk/models
-Publisher archive SHA-256 pinned by APEX: 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498.
-No model network request is needed at run time.

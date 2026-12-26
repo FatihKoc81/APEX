@@ -27,10 +27,20 @@ const followup=/^(?:yap|devam et|başla|tamam|olur|uygula|düzelt|bitir)[.! ]*$/
 // "çıkar" is also "comes out", "yaz" summer, "kur" exchange rate, "aç" hungry: inside a question they are not orders.
 const question=/(?<![\p{L}\p{N}_])(?:hangi(?:si|leri)?|ne|neyi|neye|neler|neden|niye|niçin|nasıl|kaç|kim(?:in|e|i)?|nere(?:de|den|ye|si)|m[ıiuü])(?![\p{L}\p{N}_])/u;
 const ambiguousVerb=/(?<![\p{L}\p{N}_])(?:çıkar|(?:yaz|kur|aç)(?=\s+\p{L}))(?![\p{L}\p{N}_])/gu;
+// Preserve an explicitly named Antigravity action even before its connection is configured.
+const antigravityName=/(?<![\p{L}\p{N}_])(?:ant[iı]grav[iı]ty|agy)(?![\p{L}\p{N}_])/iu;
+const delegatedAction=/(?<![\p{L}\p{N}_])(?:yaptır|yapsın|yazdır|yazsın|oluşturt|oluştursun|geliştirsin|hazırlasın|düzeltmesini|inceletsin|incelet|incelesin|araştırsın|araştırtsın|analiz etsin|görevlendir|görev ver|çalıştırsın|kurmasını|yapmasını)(?![\p{L}\p{N}_])/iu;
+const antigravityRead=/(?<![\p{L}\p{N}_])(?:incele|incelet|incelesin|araştır|araştırsın|araştırtsın|analiz et|analiz etsin|açıkla|açıklasın)(?![\p{L}\p{N}_])/iu;
+const antigravityWrite=/(?<![\p{L}\p{N}_])(?:yap|yaptır|yapsın|yapmasını|yaz|yazdır|yazsın|oluştur|oluşturt|oluştursun|geliştir|geliştirsin|hazırla|hazırlasın|düzelt|düzeltsin|düzeltmesini|uygula|kur|kurmasını|ekle|çıkar|kaldır|değiştir|güncelle|tasarla|çalıştır|çalıştırsın|derle|indir|yükle)(?![\p{L}\p{N}_])/iu;
+export function explicitAntigravity(text,selected){
+ const t=normalize(str(text,MAX_PROMPT)).replace(/[’‘`´]/g,"'");
+ return selected==='antigravity'||antigravityName.test(t)&&(command.test(t)||politeCommand.test(t)||delegatedAction.test(t));
+}
 export function classifyMessage(text,history=[],legacy){
  const t=normalize(str(text,MAX_PROMPT)).replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
  const actionable=command.test(t)||politeCommand.test(t);
+ if(explicitAntigravity(t))return {kind:'command',prompt:text};
  if(!actionable&&!unsafe.test(t)&&turkishDialogue(text,history)!==null)return {kind:'chat'};
  // Short followups refer only to the latest user turn, not an unrelated older command.
  if(followup.test(t)){
@@ -136,7 +146,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  const settle=(s,t,x,cost,estimated)=>{if(x.reservation===undefined)return;const d=s.daily[x.reservationDay]??(s.daily[x.reservationDay]={spent:0,reserved:0}),r=x.reservation;const realized=Number.isSafeInteger(cost)&&cost>=0?cost:r;t.reserved=Math.max(0,t.reserved-r);d.reserved=Math.max(0,d.reserved-r);t.spent+=realized;d.spent+=realized;if(estimated||cost===undefined||cost>r)t.estimated=true;delete x.reservation;delete x.reservationDay;};
  function requeueExpired(s){for(const [rid,x] of Object.entries(s.chats)){if(x.exp<=now()){if(x.state==='running'){const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=x.cost;}delete s.chats[rid];}}for(const t of s.tasks){for(const x of t.steps??[])if(x.status==='running'&&x.lease<=now()){settle(s,t,x,undefined,true);x.status='queued';x.error='restart_recovered';delete x.lease;delete x.worker;delete x.runId;}
  if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
- const candidates=(x,t)=>{if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')&&(!modelRegistry||roleProviders(x.role).includes('codex'))?['codex']:[];const assigned=(x.override??x.preferred);const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...roleProviders(x.role)])].filter(p=>p!=='codex'&&(!modelRegistry||roleProviders(x.role).includes(p))&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
+ const candidates=(x,t)=>{if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')&&(!modelRegistry||roleProviders(x.role).includes('codex'))?['codex']:[];const assigned=(x.override??x.preferred);if(t.antigravityOnly||x.override==='antigravity')return ['analysis','research'].includes(x.role)&&adapter.configured('antigravity')&&roleProviders(x.role).includes('antigravity')?['antigravity']:[];const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...roleProviders(x.role)])].filter(p=>p!=='codex'&&(!modelRegistry||roleProviders(x.role).includes(p))&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
  async function archiveOne(s,io){
   requeueExpired(s);
   const rows=s.tasks.filter(t=>FINAL.has(t.status)&&![t.planning,t.finalizing,...(t.steps??[])].some(x=>x?.status==='running')).sort((a,b)=>a.updated-b.updated||a.created-b.created);
@@ -149,23 +159,23 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
   s.tasks=s.tasks.filter(x=>x.id!==t.id);return true;
  }
  const waitApproval=(t,action,description)=>{t.status='waiting_approval';t.approval={id:uid(),action,description};t.updated=now();};
- const prepTask=(t,s)=>{if(FINAL.has(t.status)||t.status==='paused'||t.status==='waiting_approval')return;if(t.approval)return;t.status='running';
+ const prepTask=(t,s)=>{if(FINAL.has(t.status)||t.status==='paused'||t.status==='waiting_approval')return;if(t.approval)return;if(t.override==='antigravity'&&!t.antigravityOnly){t.status='failed';t.error='Eski Antigravity görevinin kapsamı doğrulanamadı. Başka model kullanılmadı; yeni Antigravity isteği oluştur.';t.updated=now();return;}t.status='running';
    if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
-   if(t.steps?.length&&t.steps.every(x=>x.status==='completed')&&!t.finalizing)t.finalizing={id:'final',role:'final',dependsOn:[],status:'queued',attempts:0};};
+   if(!t.antigravityOnly&&t.steps?.length&&t.steps.every(x=>x.status==='completed')&&!t.finalizing)t.finalizing={id:'final',role:'final',dependsOn:[],status:'queued',attempts:0};};
  function jobs(t){if(t.planning&&t.planning.status!=='completed')return [t.planning];if(t.steps?.some(x=>x.status!=='completed'))return t.steps;if(t.finalizing)return [t.finalizing];return [];}
  function context(t,x){const prior=(t.steps??[]).filter(y=>x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,...(x.role==='manager'&&modelRegistry?{availableAgents:registry()}:{}),instruction:x.prompt,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof})),needRevision:x.needRevision===true,winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
  async function claim(){
    return storage.tx(s=>{
      requeueExpired(s);const eligible=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval'),busy=s.tasks.filter(t=>jobs(t).some(j=>j.status==='running'));const active=[...eligible.filter(t=>busy.includes(t)),...eligible.filter(t=>!busy.includes(t)).sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,Math.max(0,s.settings.maxTasks-busy.length))];
      let count=s.tasks.reduce((n,t)=>n+jobs(t).filter(x=>x.status==='running').length,0);if(count>=s.settings.maxAgents)return null;
-     for(const t of active){prepTask(t,s);for(const x of jobs(t)){
+     for(const t of active){prepTask(t,s);if(FINAL.has(t.status))continue;for(const x of jobs(t)){
        if(x.status!=='queued'||(x.retryAt??0)>now()||!x.dependsOn.every(id=>t.steps?.find(y=>y.id===id)?.status==='completed'))continue;
        // Durable ownership: no two writers can hold overlapping file locks across tasks.
        const overlap=isWriter(x.role)&&s.tasks.some(other=>other.repo===t.repo&&jobs(other).some(y=>y!==x&&y.status==='running'&&isWriter(y.role)&&y.files.some(f=>x.files.includes(f))));
        if(overlap)continue;
        if(x.attempts>=MAX_ATTEMPTS){t.status='failed';t.error='Aynı hata için yöntem değişikliği de sonuç vermedi.';t.updated=now();continue;}
        if(x.attempts===3&&!x.changedStrategy){x.failed=[];x.changedStrategy=true;}
-       const options=candidates(x,t);if(!options.length&&x.attempts<MAX_ATTEMPTS){x.failed=[];x.attempts++;x.retryAt=now()+1500;continue;}if(!options.length){t.status='failed';t.error='Kullanılabilir uygun sağlayıcı kalmadı.';t.updated=now();continue;}
+       const options=candidates(x,t);if(!options.length&&t.antigravityOnly){x.status='failed';x.error='antigravity_not_ready';t.status='failed';t.error='Antigravity bağlantısı kapalı veya doğrulanmamış. Başka modele geçilmedi.';t.updated=now();continue;}if(!options.length&&x.attempts<MAX_ATTEMPTS){x.failed=[];x.attempts++;x.retryAt=now()+1500;continue;}if(!options.length){t.status='failed';t.error='Kullanılabilir uygun sağlayıcı kalmadı.';t.updated=now();continue;}
        // First choice only if budget permits, otherwise stop rather than silently spending/overriding.
        const p=options[0],ctx=context(t,x),cost=p==='codex'&&x.codexReserved===true?0:adapter.estimate(p,ctx,isWriter(x.role)?2048:1024);
        if(cost===null){x.failed??=[];x.failed.push(p);x.attempts++;continue;}
@@ -225,6 +235,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      if(failed){
        const code=errorCode(failed);x.error=code;
        if(j.provider==='antigravity'&&code==='antigravity_pending'){x.waitSince??=now();if(now()-x.waitSince<900000){x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+15000;return null;}x.status='failed';t.status='failed';t.error='Antigravity işi zamanında doğrulanamadı; uzak iş tekrar başlatılmadı.';return null;}
+       if(t.antigravityOnly){x.status='failed';t.status='failed';t.error='Antigravity işi doğrulanamadı; başka model kullanılmadı: '+code;return null;}
        if(j.provider==='codex'){if(['codex_session_pending','codex_creation_uncertain','codex_api_unavailable'].includes(code)){x.waitSince??=now();if(now()-x.waitSince<900000){x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+15000;return null;}}x.status='failed';t.status='failed';t.error='Codex görevi doğrulanamadı; ikinci uzak oturum oluşturulmadı: '+code;return null;}
        if(['negan_shared_budget_unavailable','negan_monthly_budget_reached','negan_paid_repeat_denied'].includes(code)){x.status='failed';t.status='failed';t.error='Ortak model bütçesi veya güvenli görev yetkisi doğrulanamadı.';return null;}
        if(['owner_multi_github_unconfigured','owner_multi_github_identity_unverified'].includes(code)){x.status='failed';t.status='failed';t.error='GitHub sahibi doğrulanmadı. FatihKoc81 hesabını güvenli şekilde bağladıktan sonra yeniden dene; hiçbir kod değişikliği yapılmadı.';return null;}
@@ -236,6 +247,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      }
      if(j.role==='manager'){try{const p=planFor(result.data,t.prompt,t.override,t.repo,registered());if(t.repo&&/(?:apk|kod|arayüz|test yaz|geliştir|düzelt|uygula|ekle|güncelle)/iu.test(t.prompt)&&!p.steps.some(y=>isWriter(y.role)))throw Error('execution_plan_missing_writer');t.mode=p.mode;t.steps=p.steps;x.status='completed';x.text=str(result.text,MAX_RESULT);}catch{x.status=x.attempts>=MAX_ATTEMPTS?'failed':'queued';x.error='invalid_plan';(x.failed??=[]).push(j.provider);if(x.status==='failed'){t.status='failed';t.error='Yönetici geçerli bağımlılık veya dosya kapsamı içeren plan oluşturamadı.';}}return null;}
      x.status='completed';x.text=str(result.text,MAX_RESULT);x.proof=result.proof;delete x.needRevision;
+     if(t.antigravityOnly){t.status='completed';t.result=str(result.text,MAX_RESULT);return null;}
      if(j.role==='final'){t.status='completed';t.result=str(result.text,MAX_RESULT);t.apks=(result.proof?.apks??[]).filter(y=>y?.verified===true&&/^[a-f0-9]{64}$/i.test(y.sha256??'')&&(Number.isSafeInteger(y.artifactId)||typeof y.url==='string'&&/^https:\/\/github\.com\/FatihKoc81\//i.test(y.url))).slice(0,5);delete t.approval;}
      return null;
    });
@@ -246,6 +258,26 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  const cleanedHistory=h=>Array.isArray(h)?h.filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string').slice(-5).map(x=>({role:x.role,content:str(x.content,1000)})):[];
  const reqKey=b=>typeof b.requestId==='string'&&/^[a-zA-Z0-9_-]{8,90}$/.test(b.requestId)?b.requestId:null;
  async function ingress(b,sessionHash){const text=str(b.text,MAX_PROMPT),rid=reqKey(b),history=b.temporary?[]:cleanedHistory(b.history);if(!text||!rid||!['text','microphone','realtime'].includes(b.source))return {status:400,body:{error:'invalid_request'}};
+   const receipt=receiptSecret&&sessionHash?createHmac('sha256',receiptSecret).update(sessionHash+':'+rid).digest('base64url'):randomBytes(32).toString('base64url'),receiptDigest=sha(receipt);const attach=t=>{if(!sessionHash)return; t.receipts??=[];t.receipts=t.receipts.filter(r=>r.exp>now()&&r.digest!==receiptDigest).slice(-4);t.receipts.push({digest:receiptDigest,sessionHash,exp:now()+48*3600000});};
+   const findAccepted=async(s,io)=>{
+     const archivedRequest=s.requests[rid]?null:await io.getRequest(rid),previousId=s.requests[rid]??archivedRequest?.id;
+     if(!previousId)return null;
+     let t=s.tasks.find(x=>x.id===previousId),archived=null;if(!t){archived=await io.getArchive(previousId);if(archived&&!archived.active)t=archived.task;}if(t){attach(t);if(archived)io.putArchive(previousId,archived);}return t?{kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum',...(sessionHash?{receipt}:{})}:{kind:'clarify',text:'Bu istek daha önce alındı.'};
+   };
+   if(!b.temporary){const accepted=await storage.tx(findAccepted);if(accepted){start();return {status:accepted.kind==='command'?202:200,body:accepted};}}
+   const antigravity=explicitAntigravity(text,b.provider);
+   if(antigravity){
+     if(b.temporary)return {status:409,body:{error:'antigravity_temporary_forbidden'}};
+     if(!adapter.configured('antigravity')||!roleProviders('research').includes('antigravity'))return {status:503,body:{error:'antigravity_not_ready'}};
+     const q=normalize(text);
+     if(unsafe.test(q)||antigravityWrite.test(q)||!antigravityRead.test(q)||b.repository||b.sourceBranch)return {status:409,body:{error:'antigravity_scope_unsupported'}};
+     const answer=await storage.tx(async(s,io)=>{
+       const accepted=await findAccepted(s,io);if(accepted)return accepted;
+       if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};
+       const t={id:'multi_'+uid(),prompt:text,override:'antigravity',antigravityOnly:true,manager:managerName??undefined,mode:'single',steps:[{id:'antigravity',role:'research',prompt:text,dependsOn:[],files:[],override:'antigravity',status:'queued',attempts:0}],priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};
+       attach(t);s.tasks.push(t);s.requests[rid]=t.id;return {kind:'command',id:t.id,status:t.status,text:'Antigravity araştırma görevi sıraya alındı; uzak sonuç henüz doğrulanmadı.',...(sessionHash?{receipt}:{})};
+     });start();return {status:answer.kind==='command'?202:200,body:answer};
+   }
  if(!b.temporary&&repoAdapter?.catalog&&!unsafe.test(normalize(text))&&/github/iu.test(text)&&/(?:depolar|depo[\s-]+envanter|repo list|repository)/iu.test(text)&&/(?:bağla|listele|göster|senkron|envanter)/iu.test(text)&&!/(?:geliştir|kod|düzelt|güncelle|yaz)/iu.test(text)){
    try{const catalog=await repoAdapter.catalog();return {status:200,body:{kind:'chat',provider:'apex_local',text:catalog.length+' erişilebilir GitHub depon doğrulandı. Depo ve dalları GitHub çalışma alanından seçebilirsin. Hiçbir dala kod yazılmadı.'}};}
    catch{return {status:200,body:{kind:'clarify',text:'GitHub depo envanteri doğrulanamadı. Hesap yetkisi veya bağlantı gerekiyor.'}};}
@@ -265,10 +297,8 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
      catch{target={kind:'unavailable'};}
    }
 
-   const receipt=receiptSecret&&sessionHash?createHmac('sha256',receiptSecret).update(sessionHash+':'+rid).digest('base64url'):randomBytes(32).toString('base64url'),receiptDigest=sha(receipt);const attach=t=>{if(!sessionHash)return; t.receipts??=[];t.receipts=t.receipts.filter(r=>r.exp>now()&&r.digest!==receiptDigest).slice(-4);t.receipts.push({digest:receiptDigest,sessionHash,exp:now()+48*3600000});};
    const answer=await storage.tx(async(s,io)=>{
-     const archivedRequest=s.requests[rid]?null:await io.getRequest(rid),previousId=s.requests[rid]??archivedRequest?.id;
-     if(previousId){let t=s.tasks.find(x=>x.id===previousId),archived=null;if(!t){archived=await io.getArchive(previousId);if(archived&&!archived.active)t=archived.task;}if(t){attach(t);if(archived)io.putArchive(previousId,archived);}return t?{kind:'command',id:t.id,status:t.status,text:'Aldım, başlıyorum',...(sessionHash?{receipt}:{})}:{kind:'clarify',text:'Bu istek daha önce alındı.'};}
+     const accepted=await findAccepted(s,io);if(accepted)return accepted;
      if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};
      if(target?.kind==='unavailable')return {kind:'clarify',text:'GitHub sahibi veya depo envanteri doğrulanamadı. Hiçbir kod değişikliği yapılmadı.'};
      if(target&&target.kind!=='matched'&&target.kind!=='none')return {kind:'clarify',text:target.kind==='ambiguous'?'Birden fazla depo eşleşti. GitHub çalışma alanından birini seç.':target.kind==='readonly'?'Eşleşen depo yazmaya açık değil. Hiçbir kod değişikliği yapılmadı.':'Depo veya kaynak dalı doğrulanamadı. GitHub çalışma alanından seç.'};

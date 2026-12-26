@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerAntigravityContractTest {
+    @Test fun explicitRoutingFailuresAreActionableAndKeepRetry(){
+        val missing=ownerMultiFailureText(OwnerHttpError(503,"antigravity_not_ready"))
+        assertTrue(missing.contains("Free") && missing.contains("kuyrukta") && missing.contains("başka model kullanılmadı"))
+        val scope=ownerMultiFailureText(OwnerHttpError(409,"antigravity_scope_unsupported"))
+        assertTrue(scope.contains("salt okunur") && scope.contains("uzak çalışma ortamı"))
+        assertTrue(ownerMultiFailureText(OwnerHttpError(409,"antigravity_temporary_forbidden")).contains("gizli oturumu kapat"))
+    }
+
     @Test fun pathRejectsRawRemoteIdsAndTraversal(){
         val id="ag_"+"a".repeat(32)
         assertEquals("/owner-test/antigravity/jobs/$id",ownerAgJobPath(id))

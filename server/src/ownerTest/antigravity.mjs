@@ -5,7 +5,7 @@ const HOST='https://generativelanguage.googleapis.com', ROOT=HOST+'/v1beta/inter
 export const ANTIGRAVITY_AGENT='antigravity-preview-09-2026', ANTIGRAVITY_MODEL='gemini-4-hydrogen';
 // Google documents coding runs of 300k-3M tokens (5M for the largest). A round that hits its budget is continued in
 // the same sandbox with a fresh budget, as Google documents for "incomplete", at most MAX_ROUNDS rounds per order.
-const TOKENS=1000000, MAX_ROUNDS=3, DAY=86400000, MAX_DAILY=10, MAX_RECORDS=10, MAX_RUN_MS=30*60000, MAX_PROMPT=6000, MAX_RESULT=12000, MAX_BODY=8*1024*1024, MAX_FILE=20*1024*1024, OUTPUT_FILE='workspace/cikti/sonuc.zip', POLL_MS=15000, LEASE_MS=70000;
+const TOKENS=1000000, MAX_ROUNDS=3, DAY=86400000, MAX_DAILY=10, MAX_NIGHTLY=5, MAX_RECORDS=10, MAX_RUN_MS=30*60000, MAX_PROMPT=6000, MAX_RESULT=12000, MAX_BODY=8*1024*1024, MAX_FILE=20*1024*1024, OUTPUT_FILE='workspace/cikti/sonuc.zip', POLL_MS=15000, LEASE_MS=70000;
 const terminal=new Set(['completed','failed','cancelled','incomplete']);
 const statuses=new Set(['in_progress','requires_action','completed','failed','cancelled','incomplete','requires_continuation']);
 const idRe=/^ag_[A-Za-z0-9_-]{32}$/, reqRe=/^[A-Za-z0-9_-]{16,90}$/, remoteRe=/^[A-Za-z0-9_-]{8,500}$/, repoRe=/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
@@ -78,7 +78,9 @@ export function createOwnerAntigravity({storage,env=process.env,fetchImpl=fetch,
   return bodyBounded(res);
  };
  const status=async()=>{const c=config(env),s=await read();return {provider:'antigravity',agent:ANTIGRAVITY_AGENT,model:ANTIGRAVITY_MODEL,available:c.ready,reason:c.reason,freeOnly:true,tokenTarget:TOKENS,dailyLimit:MAX_DAILY,remainingToday:Math.max(0,MAX_DAILY-(s.daily?.day===day(now())?s.daily.count:0)),googleRetentionDays:1,googleMayReview:true};};
- async function start(input){
+ // "gece" is set only inside this server, by the signed F TV night job (ftv-gece.mjs): own daily limit, never in the owner's list,
+ // so its files are not saved to the phone and the owner's ten orders a day stay untouched.
+ async function start(input,{gece=false}={}){
   const t=now(),c=config(env);
   if(!c.ready)return response(503,{error:'antigravity_not_ready'});
   if(!input||Object.keys(input).some(k=>!['provider','requestId','prompt','repo','continueId','acknowledgeGoogleStorage'].includes(k))||input.provider!=='antigravity'||!reqRe.test(input.requestId||'')||typeof input.prompt!=='string'||!input.prompt.trim()||input.prompt.length>MAX_PROMPT)return response(400,{error:'antigravity_invalid_request'});
@@ -94,13 +96,14 @@ export function createOwnerAntigravity({storage,env=process.env,fetchImpl=fetch,
    if(s.jobs.some(j=>!terminal.has(j.state)&&((j.state!=='unknown_start'&&j.state!=='starting')||t-j.createdAt<MAX_RUN_MS)))return {blocked:'antigravity_active_job'};
    s.jobs=s.jobs.filter(j=>!(terminal.has(j.state)||j.state==='unknown_start'||j.state==='starting')||t-j.createdAt<DAY); // explicit 24h connector retention, documented to owner
    const parent=continueId?s.jobs.find(j=>j.id===continueId):null;
-   if(continueId&&!(parent&&view(parent).continuable&&parent.binding===c.binding))return {blocked:'antigravity_cannot_continue'};
+   if(continueId&&!(parent&&view(parent).continuable&&parent.binding===c.binding&&!!parent.gece===gece))return {blocked:'antigravity_cannot_continue'};
    // Finished jobs make room for new ones; the job being continued stays.
    while(s.jobs.length>=MAX_RECORDS){const old=s.jobs.findLastIndex(j=>(terminal.has(j.state)||j.state==='unknown_start'||j.state==='starting')&&j!==parent);if(old<0)return {blocked:'antigravity_history_limit'};s.jobs.splice(old,1);}
-   if(s.daily?.day!==day(t))s.daily={day:day(t),count:0};
-   if(s.daily.count>=MAX_DAILY)return {blocked:'antigravity_daily_limit'};
-   const j={id:localId(),title:prompt.replace(/\s+/g,' ').slice(0,80),repo:repo??parent?.repo??null,requestHash,digest,binding:c.binding,state:'starting',createdAt:t,updatedAt:t,deadline:t+MAX_RUN_MS,lastPoll:0,totalTokens:null};
-   s.daily.count++;s.jobs.unshift(j);return {id:j.id,previous:parent?{id:parent.remoteId,environment:parent.environmentId}:null};
+   const counter=gece?'nightly':'daily';
+   if(s[counter]?.day!==day(t))s[counter]={day:day(t),count:0};
+   if(s[counter].count>=(gece?MAX_NIGHTLY:MAX_DAILY))return {blocked:'antigravity_daily_limit'};
+   const j={id:localId(),title:prompt.replace(/\s+/g,' ').slice(0,80),repo:repo??parent?.repo??null,requestHash,digest,binding:c.binding,state:'starting',createdAt:t,updatedAt:t,deadline:t+MAX_RUN_MS,lastPoll:0,totalTokens:null,...(gece?{gece:true}:{})};
+   s[counter].count++;s.jobs.unshift(j);return {id:j.id,previous:parent?{id:parent.remoteId,environment:parent.environmentId}:null};
   });
   if(reserved.conflict)return response(409,{error:'antigravity_request_conflict'});
   if(reserved.existing)return response(200,reserved.existing);
@@ -218,7 +221,7 @@ export function createOwnerAntigravity({storage,env=process.env,fetchImpl=fetch,
   if(pending)scheduleMonitor();
  }
  function scheduleMonitor(){if(timer||stopped||!config(env).binding)return;timer=setTimeout(()=>{timer=null;void monitor();},POLL_MS);timer.unref?.();}
- return {status,start,list:async()=>({jobs:(await read()).jobs.slice(0,MAX_RECORDS).map(view)}),detail,file,cancel:id=>detail(id,true),
+ return {status,start,list:async()=>({jobs:(await read()).jobs.filter(j=>!j.gece).slice(0,MAX_RECORDS).map(view)}),isNight:async id=>(await read()).jobs.some(j=>j.id===id&&j.gece===true),detail,file,cancel:id=>detail(id,true),
   async tick(){await monitor();},
   startMonitor(){stopped=false;if(config(env).binding)void monitor();},
   stopMonitor(){stopped=true;if(timer)clearTimeout(timer);timer=null;}

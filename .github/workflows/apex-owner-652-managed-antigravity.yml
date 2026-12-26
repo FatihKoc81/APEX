@@ -181,7 +181,7 @@ jobs:
           adb shell input keyevent 82 || true
           adb shell input keyevent 3 || true
           adb shell am instrument -w -e class com.apex.app.OwnerManagedAntigravity652InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-652/RESULT.txt
-          if ! grep -F 'OK (1 test)' media-652/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
+          if ! grep -F 'OK (2 tests)' media-652/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
           PERMISSIONS
       - name: Verify native secure credential field offline
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
@@ -202,3 +202,5 @@ jobs:
           retention-days: 7
 
 # 652 native retry: activate fresh visible password-consent save control, and verify exact project number.
+
+# 652 direct Google media: actual native one-time permission label and explicit send, no network in fixture.

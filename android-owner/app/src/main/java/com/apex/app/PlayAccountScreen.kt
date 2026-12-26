@@ -892,7 +892,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     LaunchedEffect(sessionKey,ownerSending,ownerDispatches){
         if(ownerSending==null&&sessionActive())ownerDispatches.firstOrNull{it.status=="queued"}?.let{dispatchOwner(it)}
     }
-    fun sendMedia650(route:MediaRoute650){
+    fun sendMedia650(route:MediaRoute650,grantGoogle:Boolean=false){
         val o=owner?:return;val r=mediaRecord?:return
         if(mediaBusy||!sessionActive()||temporary||r.chatId!=chatId||ownerTaskMode){notice="Ekli mesaj normal sohbet modunda gönderilebilir.";return}
         if(r.route!=null&&System.currentTimeMillis()-r.createdAt>24*3600000L){notice="Önceki medya işleminin makbuz süresi doldu. Dosyalar silinmedi; yeniden göndermek için açıkça vazgeçip tekrar seç.";return}
@@ -900,6 +900,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val pending=if(r.route==null)r.copy(text=input.trim(),route=route,createdAt=System.currentTimeMillis())else r
         mediaBusy=true;mediaRouteDialog=false;keyboard?.hide();focus.clearFocus(force=true)
         scope.launch{try{
+            if(grantGoogle&&route.endpoint=="google-ai-studio-direct")o.api.googleMediaPermission650(o.session,true)
             if(!withContext(Dispatchers.IO){OwnerMediaStore650.save(activity,o.session,pending)})error("media_local_save_failed")
             mediaRecord=pending;notice="Ekli mesaj işleniyor · "+route.model
             val answer=o.api.sendMedia650(o.session,pending)
@@ -920,7 +921,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         if(mediaBusy||temporary||r.chatId!=chatId)return
         if(ownerTaskMode){notice="Ekleri göndermek için normal sohbet moduna dön. Görev dosya yetkisi ayrı tutulur.";return}
         if(r.route!=null){sendMedia650(r.route);return}
-        mediaRouteDialog=true;mediaReadiness=null;refreshMedia650()
+        val o=owner?:return;if(mediaLoading)return;val draftAtPress=input
+        mediaLoading=true;mediaReadiness=null
+        scope.launch{try{val status=o.api.mediaReadiness650(o.session);mediaReadiness=status;val direct=status.routes.firstOrNull{it.endpoint=="google-ai-studio-direct"};if(mediaRecord==r&&input==draftAtPress&&chatId==r.chatId&&sessionActive()&&!temporary&&status.ready&&status.consentGranted&&direct!=null)sendMedia650(direct)else if(mediaRecord?.requestId==r.requestId&&chatId==r.chatId)mediaRouteDialog=true}catch(e:CancellationException){throw e}catch(e:Exception){if(mediaRecord?.requestId==r.requestId&&chatId==r.chatId)mediaRouteDialog=true}finally{mediaLoading=false}}
     }
     fun sendOwner(source:String="text"){
         if(owner==null||!sessionActive()){notice="Kişisel oturum sona erdi. Google ile yeniden giriş yap.";return}
@@ -1143,7 +1146,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     val record=mediaRecord!!
                     Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                         if(record.chatId==chatId){
-                            Text(record.parts.size.toString()+" ek · "+if(mediaBusy)"İşleniyor…"else if(record.route!=null)"Şifreli, sonuç bekleniyor"else "Cihazda hazır",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            Text(record.parts.size.toString()+" ek · "+if(mediaBusy)"İşleniyor…"else if(record.route!=null)"Şifreli, sonuç bekleniyor"else "Google Gemini · ücretsiz",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f))
                             TextButton(enabled=!mediaBusy,onClick={mediaPreview=true}){Text("Önizle")}
                             TextButton(enabled=!mediaBusy,onClick={if(record.route!=null)mediaDiscard=true else removeMedia650()}){Text("Kaldır")}
                         }else{Text("Önceki sohbette şifreli ek bekliyor",color=TextMuted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={if(chats.none{it.id==record.chatId})chats=chats+MemberChat(record.chatId);chooseSavedChat(record.chatId);input=record.text}){Text("Eke dön")}}
@@ -1176,7 +1179,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
     }
     if(owner!=null&&mediaPreview&&mediaHere!=null)OwnerMediaPreview650(mediaHere,mediaHere.route!=null,{removeMedia650(it)},{mediaPreview=false})
-    if(owner!=null&&mediaRouteDialog&&mediaHere!=null)OwnerMediaRouteDialog650(mediaReadiness,mediaLoading,mediaHere,{refreshMedia650()},{sendMedia650(it)},{mediaRouteDialog=false})
+    if(owner!=null&&mediaRouteDialog&&mediaHere!=null)OwnerMediaRouteDialog650(mediaReadiness,mediaLoading,mediaHere,{refreshMedia650()},{sendMedia650(it,it.endpoint=="google-ai-studio-direct"&&mediaReadiness?.consentGranted!=true)},{mediaRouteDialog=false},{mediaRouteDialog=false;ownerAg?.showManaged()})
     if(mediaDiscard)AlertDialog(onDismissRequest={mediaDiscard=false},title={Text("Bekleyen eklerden vazgeçilsin mi?")},text={Text("Cihazdaki şifreli dosyalar silinecek. Daha önce sağlayıcıya ulaşan bir isteği geri çekemez; aynı istek otomatik yeniden gönderilmez.")},confirmButton={TextButton(onClick={removeMedia650()}){Text("Sil")}},dismissButton={TextButton(onClick={mediaDiscard=false}){Text("Vazgeç")}})
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })

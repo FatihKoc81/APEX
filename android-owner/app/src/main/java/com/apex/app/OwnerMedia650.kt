@@ -38,12 +38,12 @@ internal const val MEDIA650_MAX_PARTS=4
 internal const val MEDIA650_MAX_INPUT=12_000_000
 internal data class MediaPart650(val mime:String,val data:String,val label:String,val bytes:Int)
 internal data class MediaRoute650(val model:String,val endpoint:String,val provider:String,val zdr:Boolean=true){
-    fun valid()=model.matches(Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:free"))&&model.length<=140&&endpoint.matches(Regex("[a-zA-Z0-9._/-]{1,90}"))&&provider.isNotBlank()&&provider.length<=100
+    fun valid()=if(endpoint=="google-ai-studio-direct")model=="gemini-3.8-flash"&&provider=="Google AI Studio"&&!zdr else model.matches(Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:free"))&&model.length<=140&&endpoint.matches(Regex("[a-zA-Z0-9._/-]{1,90}"))&&provider.isNotBlank()&&provider.length<=100
 }
 internal data class MediaRecord650(val chatId:String,val parts:List<MediaPart650>,val text:String="",val requestId:String=UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis(),val route:MediaRoute650?=null){
     fun valid()=createdAt>0&&chatId.matches(Regex("[A-Za-z0-9-]{8,64}"))&&ownerMultiUuid(requestId)&&text.length<=4000&&parts.size in 1..MEDIA650_MAX_PARTS&&parts.sumOf{it.bytes}<=MEDIA650_MAX_BYTES&&parts.all{it.mime in setOf("image/jpeg","image/png","image/webp","text/plain")&&it.bytes>0&&it.data.length<=((it.bytes+2)/3)*4&&it.label.length<=60}&&(route==null||route.valid())
 }
-internal data class MediaReadiness650(val ready:Boolean,val configured:Boolean,val routes:List<MediaRoute650>,val reason:String)
+internal data class MediaReadiness650(val ready:Boolean,val configured:Boolean,val routes:List<MediaRoute650>,val reason:String,val consentGranted:Boolean=false,val setupAvailable:Boolean=false)
 internal class Media650Error(val reason:String):Exception(reason)
 private fun MediaPart650.json()=JSONObject().put("mime",mime).put("data",data).put("label",label).put("bytes",bytes)
 private fun MediaRoute650.json()=JSONObject().put("model",model).put("endpoint",endpoint).put("provider",provider).put("zdr",zdr)
@@ -133,7 +133,11 @@ internal fun mediaError650(e:Throwable)=when((e as? Media650Error)?.reason){
 internal suspend fun OwnerTestApi.mediaReadiness650(session:OwnerTestSession):MediaReadiness650{
     val j=call("GET","/owner-test/media/readiness",session);require(j.getBoolean("supported"))
     val rows=j.optJSONArray("routes")?:JSONArray();val routes=(0 until minOf(rows.length(),12)).mapNotNull{i->rows.optJSONObject(i)?.let{MediaRoute650(it.optString("model"),it.optString("endpoint"),it.optString("provider"),it.optBoolean("zdr",false)).takeIf{r->r.valid()}}}
-    return MediaReadiness650(j.optBoolean("ready")&&routes.isNotEmpty(),j.optBoolean("configured"),routes,j.optString("reason"))
+    return MediaReadiness650(j.optBoolean("ready")&&routes.isNotEmpty(),j.optBoolean("configured"),routes,j.optString("reason"),j.optBoolean("consentGranted"),j.optBoolean("setupAvailable"))
+}
+internal suspend fun OwnerTestApi.googleMediaPermission650(session:OwnerTestSession,grant:Boolean){
+    val b=JSONObject().put("provider","Google AI Studio").put("action",if(grant)"grant" else "revoke").put("approved",true).apply{if(grant)put("acknowledgeGoogleData",true)}
+    val j=call("POST","/owner-test/media/google/control",session,b);require(j.getBoolean("ok")&&j.getBoolean("consentGranted")==grant)
 }
 internal suspend fun OwnerTestApi.sendMedia650(session:OwnerTestSession,r:MediaRecord650):String{
     require(r.valid());val route=checkNotNull(r.route);val payload=JSONObject().put("requestId",r.requestId).put("text",r.text).put("model",route.model).put("endpoint",route.endpoint).put("consent",true).put("freeOnly",true).put("retentionAccepted",!route.zdr).put("parts",JSONArray(r.parts.map{JSONObject().put("mime",it.mime).put("data",it.data)}))
@@ -143,6 +147,7 @@ internal suspend fun OwnerTestApi.sendMedia650(session:OwnerTestSession,r:MediaR
 internal fun mediaTransportError650(e:Throwable)=when((e as? OwnerHttpError)?.code){
     "media_uncertain"->"Önceki sağlayıcı işlemi doğrulanamadı. Aynı istek ikinci kez çalıştırılmayacak; ekleri silmeden önce sonucu kontrol et."
     "media_processing"->"Ek işleniyor. Aynı istek numarasıyla biraz sonra denetle."
+    "google_free_project_verification_required"->"Google ücretsiz projesi ve anahtar eşleşmesi henüz doğrulanmadı. Ekler cihazda korunuyor."
     "media_provider_not_connected"->"Yetkilendirilmiş medya modeli hazır değil; ekler cihazda korunuyor."
     "media_free_route_unavailable"->"Seçili ücretsiz görsel model şu anda doğrulanamadı. Ekler cihazda; başka modele gönderilmedi."
     "media_request_conflict"->"İstek içeriği değişmiş; güvenlik nedeniyle gönderilmedi."
@@ -159,13 +164,14 @@ internal fun mediaTransportError650(e:Throwable)=when((e as? OwnerHttpError)?.co
         if(!locked)TextButton(onClick={onRemove(i)}){Text("Bu eki kaldır")}
     }}},confirmButton={TextButton(onClick=onClose){Text("Tamam")}})
 }
-@Composable internal fun OwnerMediaRouteDialog650(readiness:MediaReadiness650?,loading:Boolean,record:MediaRecord650,onRefresh:()->Unit,onSend:(MediaRoute650)->Unit,onClose:()->Unit){
+@Composable internal fun OwnerMediaRouteDialog650(readiness:MediaReadiness650?,loading:Boolean,record:MediaRecord650,onRefresh:()->Unit,onSend:(MediaRoute650)->Unit,onClose:()->Unit,onSetup:()->Unit={}){
     AlertDialog(onDismissRequest=onClose,title={Text("Ekleri gönder")},text={Column(Modifier.heightIn(max=470.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Ekler önce yalnız cihazda şifreli saklanır. Yalnız açıkça yetkilendirdiğin hazır medya modeli dosyaları işleyebilir. Ücretli ya da başka modele geçilmez. PDF seçtiysen tüm sayfaları yerel görsele dönüştürdük; belgeye ait metaveriler gönderilmez.")
         if(loading)CircularProgressIndicator(Modifier.size(26.dp))
-        else if(readiness?.ready!=true){Text(if(readiness?.configured==false)"Yetkilendirilmiş medya modeli yok. Ekler cihazda bekliyor."else"Doğrulanmış ücretsiz görsel model hazır değil veya medya sunucusu henüz güncellenmedi. Ekler cihazda bekliyor.");TextButton(onClick=onRefresh){Text("Bağlantıyı yenile")}}
+        else if(readiness?.ready!=true){Text(if(readiness?.configured==false)"Yetkilendirilmiş medya modeli yok. Ekler cihazda bekliyor."else"Doğrulanmış ücretsiz görsel model hazır değil veya medya sunucusu henüz güncellenmedi. Ekler cihazda bekliyor.");TextButton(onClick=onRefresh){Text("Bağlantıyı yenile")};if(readiness?.setupAvailable==true)TextButton(onClick=onSetup){Text("Google bağlantısını kur")}}
         else readiness.routes.forEach{r->
-            if(r.zdr)OutlinedButton(onClick={onSend(r)},modifier=Modifier.fillMaxWidth()){Text("OpenRouter → "+r.model+" · "+r.provider+" · Ücretsiz, sıfır saklama")}
+            if(r.endpoint=="google-ai-studio-direct"){Text("Google Gemini 3.8 Flash · Google AI Studio · Ücretsiz, doğrudan. Seçtiğin ekler Google’a gider; ücretsiz hizmet verileri ürün geliştirme veya insan incelemesi için kullanabilir. Gizli veya hassas dosya gönderme. İzin Google bağlantı ayarlarından geri alınabilir.");OutlinedButton(onClick={onSend(r)},modifier=Modifier.fillMaxWidth()){Text(if(readiness.consentGranted)"Google Gemini ile gönder" else "Google medya iznini ver ve gönder")}}
+            else if(r.zdr)OutlinedButton(onClick={onSend(r)},modifier=Modifier.fillMaxWidth()){Text("OpenRouter → "+r.model+" · "+r.provider+" · Ücretsiz, sıfır saklama")}
             else{Text("OpenRouter → "+r.model+" · "+r.provider+" · Ücretsiz. Bu uç noktanın sıfır saklama güvencesi yok. Google ücretsiz hizmetlerinde içerik işlenebilir, saklanabilir, ürün geliştirmede kullanılabilir ve insan incelemesine konu olabilir. Kişisel, gizli veya hassas dosya gönderme. Koşullar: aistudio.google.com/docs/terms")
                 OutlinedButton(onClick={onSend(r)},modifier=Modifier.fillMaxWidth()){Text("Yalnız hassas olmayan dosyalar; koşulları kabul et ve ücretsiz gönder")}}
         }

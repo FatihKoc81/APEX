@@ -74,6 +74,7 @@ private fun managedStateText(s:String)=when(s){"ready"->"Ücretsiz proje doğrul
                     if(state in setOf("completed","incomplete"))OutlinedButton(enabled=!busy,onClick={action{val file=api.downloadManagedAntigravityZip(context,session,op);val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".paylas",java.io.File(file.path));context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"ZIP"))}}){Text("ZIP doğrula ve paylaş")}
                 }
             }}
+            OutlinedButton(enabled=!busy,onClick={action{api.googleMediaPermission650(session,false);message="Google medya gönderme izni kaldırıldı."}}){Text("Google medya iznini kaldır")}
             if(status?.optString("state") in setOf("ready","pending_verification","blocked"))OutlinedButton(enabled=!busy,onClick={action{api.call("POST","$MANAGED_AG_ROOT/disconnect",session,managedBody().put("approved",true))}}){Text("Bağlantıyı kaldır")}
         }
     }

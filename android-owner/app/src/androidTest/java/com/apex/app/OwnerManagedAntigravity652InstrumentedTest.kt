@@ -59,4 +59,16 @@ class OwnerManagedAntigravity652InstrumentedTest {
             val until=SystemClock.elapsedRealtime()+10000;while(!submitted.get()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100);assertTrue(submitted.get());val b=captured.get()!!;assertEquals(fake,b.getString("key"));assertTrue(b.getBoolean("approved"));assertTrue(b.getBoolean("acknowledgeGoogleData"));assertEquals(MANAGED_AG_PROJECT,b.getString("projectId"));assertFalse(all().any{it.text?.toString()?.contains(fake)==true})
         }finally{captured.set(null);inst.runOnMainSync{activity.finish()}}
     }
+    @Test fun directGoogleMediaShowsOneTimePermissionAndExplicitSend(){
+        val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val route=MediaRoute650("gemini-3.8-flash","google-ai-studio-direct","Google AI Studio",false)
+        val captured=AtomicReference<MediaRoute650?>();val part=MediaPart650("text/plain",android.util.Base64.encodeToString("Fixture".toByteArray(),android.util.Base64.NO_WRAP),"Fixture",7);val rec=MediaRecord650("fixture-chat-652",listOf(part))
+        try{
+            inst.runOnMainSync{a.setContent{Surface{OwnerMediaRouteDialog650(MediaReadiness650(true,true,listOf(route),"ready",false,true),false,rec,{}, {captured.set(it)}, {})}}}
+            find{it.text?.toString()?.contains("Google Gemini 3.8 Flash")==true};assertNull(captured.get());assertFalse(all().any{it.text?.toString()?.contains("OpenRouter")==true});clickText("Google medya iznini ver ve gönder");val end=SystemClock.elapsedRealtime()+5000;while(captured.get()==null&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);assertEquals(route,captured.get())
+            captured.set(null);inst.runOnMainSync{a.setContent{Surface{OwnerMediaRouteDialog650(MediaReadiness650(true,true,listOf(route),"ready",true,true),false,rec,{}, {captured.set(it)}, {})}}}
+            find{it.text?.toString()=="Google Gemini ile gönder"||it.contentDescription?.toString()=="Google Gemini ile gönder"};assertNull(captured.get());assertFalse(all().any{it.text?.toString()?.contains("Google medya iznini ver")==true})
+            clickText("Google Gemini ile gönder");val end2=SystemClock.elapsedRealtime()+5000;while(captured.get()==null&&SystemClock.elapsedRealtime()<end2)SystemClock.sleep(100);assertEquals(route,captured.get())
+        }finally{inst.runOnMainSync{a.finish()}}
+    }
 }

@@ -906,7 +906,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if(!sessionActive())return@launch
             val text=pending.text.ifBlank{"["+pending.parts.size+" ek]"}+if(pending.text.isBlank())"" else "\n["+pending.parts.size+" ek]"
             val rows=chats.let{if(it.none{c->c.id==pending.chatId})it+MemberChat(pending.chatId)else it}.map{c->
-                if(c.id!=pending.chatId)c else{val turns=if(c.turns.any{it.requestId==pending.requestId&&it.role=="user"})c.turns else c.turns+MemberTurn("user",text,requestId=pending.requestId);c.copy(turns=ownerDispatchComplete(turns,pending.requestId,"OpenRouter · "+route.model+" · "+route.provider+"\n"+answer))}
+                if(c.id!=pending.chatId)c else{val turns=if(c.turns.any{it.requestId==pending.requestId&&it.role=="user"})c.turns else c.turns+MemberTurn("user",text,requestId=pending.requestId);c.copy(turns=ownerDispatchComplete(turns,pending.requestId,route.model+" · "+route.provider+"\n"+answer))}
             }
             if(!withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,rows,chatId,ownerDispatches)})error("media_chat_save_failed")
             if(!sessionActive())return@launch

@@ -6,7 +6,7 @@ import org.junit.Test
 class OwnerAntigravityContractTest {
     @Test fun explicitRoutingFailuresAreActionableAndKeepRetry(){
         val missing=ownerMultiFailureText(OwnerHttpError(503,"antigravity_not_ready"))
-        assertTrue(missing.contains("Free") && missing.contains("kuyrukta") && missing.contains("başka model kullanılmadı"))
+        assertTrue(missing.contains("Free") && missing.contains("yeniden denetle") && missing.contains("başka modele gönderilmedi") && !missing.contains("kuyrukta"))
         val scope=ownerMultiFailureText(OwnerHttpError(409,"antigravity_scope_unsupported"))
         assertTrue(scope.contains("salt okunur") && scope.contains("uzak çalışma ortamı"))
         assertTrue(ownerMultiFailureText(OwnerHttpError(409,"antigravity_temporary_forbidden")).contains("gizli oturumu kapat"))

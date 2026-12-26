@@ -25,6 +25,7 @@ class OwnerMedia650InstrumentedTest {
     private fun label(n:AccessibilityNodeInfo)=(n.text?:n.contentDescription)?.toString().orEmpty()
     private fun find(s:String,timeout:Long=15000,exact:Boolean=false):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+timeout;do{all().firstOrNull{if(exact)label(it)==s else label(it).contains(s)}?.let{return it};SystemClock.sleep(180)}while(SystemClock.elapsedRealtime()<end);return null}
     private fun click(s:String,exact:Boolean=false){var n=checkNotNull(find(s,15000,exact)){"Missing "+s+" nodes "+all().map(::label).filter{it.isNotBlank()}.take(35)};repeat(7){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable "+s)};error("not clickable "+s)}
+    private fun gone(s:String,timeout:Long=10000):Boolean{val end=SystemClock.elapsedRealtime()+timeout;do{if(all().none{label(it).contains(s)})return true;SystemClock.sleep(200)}while(SystemClock.elapsedRealtime()<end);return false}
     private fun shot(s:String){inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(context.filesDir,"apex650-$s.png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
     private fun insert(name:String,mime:String,bytes:ByteArray):android.net.Uri{
         val u=checkNotNull(context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,mime);put(MediaStore.MediaColumns.RELATIVE_PATH,"Download")}));checkNotNull(context.contentResolver.openOutputStream(u)).use{it.write(bytes)};return u
@@ -53,7 +54,7 @@ class OwnerMedia650InstrumentedTest {
             assertTrue(OwnerWorkspaceStore.load(context).chats.single().turns.none{it.requestId==r.requestId})
             inst.runOnMainSync{activity.finish()};SystemClock.sleep(800)
             val restored=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            try{assertNotNull(find("1 ek",20000));assertEquals(r.requestId,OwnerMediaStore650.load(context,session)?.requestId);click("Kaldır",true);assertNull(find("1 ek",3000));assertNull(OwnerMediaStore650.load(context,session));assertFalse(enc.exists());shot("removed")}finally{inst.runOnMainSync{restored.finish()}}
+            try{assertNotNull(find("1 ek",20000));assertEquals(r.requestId,OwnerMediaStore650.load(context,session)?.requestId);click("Kaldır",true);assertTrue("attachment must disappear after asynchronous encrypted removal",gone("1 ek"));assertNull(OwnerMediaStore650.load(context,session));assertFalse(enc.exists());shot("removed")}finally{inst.runOnMainSync{restored.finish()}}
         }finally{runCatching{inst.runOnMainSync{activity.finish()}};OwnerMediaStore650.clear(context,session);for(u in listOf(image,text,pdf))context.contentResolver.delete(u,null,null)}
     }
 }

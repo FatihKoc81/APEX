@@ -115,7 +115,7 @@ jobs:
           ! grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$manifest"
 
 
-  permissions-test:
+  media-test:
     if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-650-media'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -147,7 +147,7 @@ jobs:
           echo "APEX_SPEAKER_MODEL=$p/speaker.onnx" >> "$GITHUB_ENV"
           echo "APEX_TURKISH_ASR_MODEL=$p/tr.zip" >> "$GITHUB_ENV"
           echo "APEX_WAKE_MODEL_ARCHIVE=$p/wake.zip" >> "$GITHUB_ENV"
-      - name: Compile debug-only offline permissions fixture
+      - name: Compile debug-only offline media fixture
         working-directory: android-owner
         env:
           APEX_OWNER_TEST_VERSION_CODE: '650'
@@ -160,7 +160,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Prepare offline real permissions/provider navigation fixture
+      - name: Prepare offline actual media picker fixture
         run: |
           cat > "$RUNNER_TEMP/media650.sh" <<'PERMISSIONS'
           set -euo pipefail
@@ -188,7 +188,7 @@ jobs:
           test -s media-650/fixture-normalized.jpg
           APEX_MEDIA_ANDROID_FIXTURE="$PWD/media-650/fixture-normalized.jpg" node --test --test-name-pattern="owner media auth" cloudflare/owner-test/worker.test.mjs
           PERMISSIONS
-      - name: Verify actual Android private permission/provider navigation offline
+      - name: Verify actual Android media preview and encrypted persistence offline
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30
@@ -207,3 +207,5 @@ jobs:
           retention-days: 7
 # QA: verify owner settings and bidirectional scroll after preview save; sample copied before asynchronous encryption.
 # QA: Android DocumentsUI rendered uppercase SAVE; test exact native control.
+
+# QA: explicit provider-disabled owner preference; await actual asynchronous removal.

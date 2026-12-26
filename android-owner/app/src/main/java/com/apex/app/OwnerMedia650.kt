@@ -143,7 +143,7 @@ internal suspend fun OwnerTestApi.sendMedia650(session:OwnerTestSession,r:MediaR
 internal fun mediaTransportError650(e:Throwable)=when((e as? OwnerHttpError)?.code){
     "media_uncertain"->"Önceki sağlayıcı işlemi doğrulanamadı. Aynı istek ikinci kez çalıştırılmayacak; ekleri silmeden önce sonucu kontrol et."
     "media_processing"->"Ek işleniyor. Aynı istek numarasıyla biraz sonra denetle."
-    "media_provider_not_connected"->"OpenRouter bağlantısı hazır değil; ekler cihazda korunuyor."
+    "media_provider_not_connected"->"Yetkilendirilmiş medya modeli hazır değil; ekler cihazda korunuyor."
     "media_free_route_unavailable"->"Seçili ücretsiz görsel model şu anda doğrulanamadı. Ekler cihazda; başka modele gönderilmedi."
     "media_request_conflict"->"İstek içeriği değişmiş; güvenlik nedeniyle gönderilmedi."
     "media_retention_consent_required"->"Bu sağlayıcının veri işleme onayı gerekli; dosya gönderilmedi."
@@ -161,9 +161,9 @@ internal fun mediaTransportError650(e:Throwable)=when((e as? OwnerHttpError)?.co
 }
 @Composable internal fun OwnerMediaRouteDialog650(readiness:MediaReadiness650?,loading:Boolean,record:MediaRecord650,onRefresh:()->Unit,onSend:(MediaRoute650)->Unit,onClose:()->Unit){
     AlertDialog(onDismissRequest=onClose,title={Text("Ekleri gönder")},text={Column(Modifier.heightIn(max=470.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text("Ekler önce yalnız cihazda şifreli saklanır. İzin verdiğinde aşağıda yazan OpenRouter modeli ve sağlayıcısı işler. Ücretli ya da başka modele geçilmez. PDF seçtiysen tüm sayfaları yerel görsele dönüştürdük; belgeye ait metaveriler gönderilmez.")
+        Text("Ekler önce yalnız cihazda şifreli saklanır. Yalnız açıkça yetkilendirdiğin hazır medya modeli dosyaları işleyebilir. Ücretli ya da başka modele geçilmez. PDF seçtiysen tüm sayfaları yerel görsele dönüştürdük; belgeye ait metaveriler gönderilmez.")
         if(loading)CircularProgressIndicator(Modifier.size(26.dp))
-        else if(readiness?.ready!=true){Text(if(readiness?.configured==false)"OpenRouter ücretsiz bağlantısı gerekli. Ekler cihazda bekliyor."else"Doğrulanmış ücretsiz görsel model hazır değil veya medya sunucusu henüz güncellenmedi. Ekler cihazda bekliyor.");TextButton(onClick=onRefresh){Text("Bağlantıyı yenile")}}
+        else if(readiness?.ready!=true){Text(if(readiness?.configured==false)"Yetkilendirilmiş medya modeli yok. Ekler cihazda bekliyor."else"Doğrulanmış ücretsiz görsel model hazır değil veya medya sunucusu henüz güncellenmedi. Ekler cihazda bekliyor.");TextButton(onClick=onRefresh){Text("Bağlantıyı yenile")}}
         else readiness.routes.forEach{r->
             if(r.zdr)OutlinedButton(onClick={onSend(r)},modifier=Modifier.fillMaxWidth()){Text("OpenRouter → "+r.model+" · "+r.provider+" · Ücretsiz, sıfır saklama")}
             else{Text("OpenRouter → "+r.model+" · "+r.provider+" · Ücretsiz. Bu uç noktanın sıfır saklama güvencesi yok. Google ücretsiz hizmetlerinde içerik işlenebilir, saklanabilir, ürün geliştirmede kullanılabilir ve insan incelemesine konu olabilir. Kişisel, gizli veya hassas dosya gönderme. Koşullar: aistudio.google.com/docs/terms")

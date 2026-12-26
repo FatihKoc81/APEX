@@ -80,8 +80,9 @@ class OwnerVoice648InstrumentedTest {
       assertTrue(scrollTo("Örneği dinle"));click("Örneği dinle",true);assertTrue(scrollTo("Önizleme"));assertTrue(scrollTo("Oynat"));click("Oynat",true);assertNotNull(find("Duraklat",3000,true));shot("preview")
       click("Duraklat",true)
       assertTrue(scrollTo("Kaydet (WAV)"));click("Kaydet (WAV)",true)
-      assertNotNull(find("Save",10000,true)?:find("Kaydet",4000,true));if(find("Save",1000,true)!=null)click("Save",true)else click("Kaydet",true)
-      assertNotNull(find("WAV dosyası seçtiğin konuma kaydedildi.",15000));shot("saved")
+      val saveButton=listOf("SAVE","Save","Kaydet","KAYDET").firstOrNull{find(it,2500,true)!=null};shot("picker")
+      assertNotNull("system SAF save button unavailable",saveButton);click(checkNotNull(saveButton),true)
+      assertTrue("real SAF result must show success",scrollTo("WAV dosyası seçtiğin konuma kaydedildi."));shot("saved")
       assertTrue(scrollTo("Örneği sil"));click("Örneği sil",true);click("Sil",true);assertTrue(scrollTo("Ses örneği silindi."));assertFalse(f.exists())
    }finally{sample.zero();inst.runOnMainSync{activity.finish()};OwnerVoiceSampleStore648.remove(context,session)}
  }

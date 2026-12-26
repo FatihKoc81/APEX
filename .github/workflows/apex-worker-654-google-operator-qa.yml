@@ -18,3 +18,5 @@ jobs:
         with:
           node-version: '22'
       - run: node --test cloudflare/owner-test/*.test.mjs
+
+# Final approved fixed one-use Gemini connectivity smoke fixtures, no actual network.

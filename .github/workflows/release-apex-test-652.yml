@@ -1,0 +1,74 @@
+name: Publish verified independent APEX Test652 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-652-managed-antigravity]
+    paths: ['.github/workflows/release-apex-test-652.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-652
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-652-managed-antigravity' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/772b357dc9314dd8f81321ad1d78c83bf9268db7...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/release-apex-test-652.yml' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/51959645710 --jq .head_sha)" = 772b357dc9314dd8f81321ad1d78c83bf9268db7
+          test "$(gh api repos/$repo/actions/runs/51959645710 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51959645710/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51959645710/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51959645710/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51960547695 --jq .head_sha)" = af5f62408bd6fa6a56442faf1c8adedf976aa8f8
+          test "$(gh api repos/$repo/actions/runs/51960547695 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51960547695/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51960731624 --jq .head_sha)" = dcce1bfacce02979f51c093aa0fd81441602a57c
+          test "$(gh api repos/$repo/actions/runs/51960731624 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51960731624/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51960547695/artifacts --jq '.artifacts[] | select(.id==17916708429 and .name=="apex-test-652-signed" and .expired==false and .digest=="sha256:b3c4fa17694b4e5abca50ac50b9ac9cd013c39fa5ecfcc3534d75934f07b1d1e") | .id' | grep -Fx 17916708429
+          if gh api repos/$repo/git/ref/tags/apex-test-652 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51960547695'
+          github-token: ${{ github.token }}
+          name: apex-test-652-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '42ceadb27cba0551a4a30a0ad17078e2d97e32e9a3a9cf5c71363df20373dbf2  verified-test/APEX-Test-652.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-652.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-652.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='652'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-652.apk APEX-Test.apk
+          echo '42ceadb27cba0551a4a30a0ad17078e2d97e32e9a3a9cf5c71363df20373dbf2  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-652 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 652 - Negan' --notes 'APEX Test652: Google AI Studio Antigravity için ayrı güvenli anahtar kurulumu, ücretsiz proje doğrulaması, gerçek iş durumu, durdurma ve ZIP makbuzu altyapısı. Gemini 3.8 Flash doğrudan ücretsiz medya yolu, kalıcı geri alınabilir Google işleme izni ve seçili eklerin açık gönderimi; OpenRouter ve ücretli geçiş yok. Google hesabı/anahtar/proje doğrulanmadan gerçek sağlayıcı isteği gönderilmez. Bu sürümde mevcut 2MB hazırlanan ek sınırı korunmuştur; 50MB ayrıca geliştirilmektedir. Android güvenli parola/izin ekranı ve medya onayı emülatörde doğrulandı. 651→652 aynı Test imzasıyla yerinde kurulum doğrulandı. Canlı Google bağlantısı, Worker dağıtımı veya Google Play değişikliği yapılmadı. Kaynak: 772b357dc9314dd8f81321ad1d78c83bf9268db7. SHA256: 42ceadb27cba0551a4a30a0ad17078e2d97e32e9a3a9cf5c71363df20373dbf2.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-652 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-652 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:42ceadb27cba0551a4a30a0ad17078e2d97e32e9a3a9cf5c71363df20373dbf2") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-652/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-652/APEX-Test.apk)
+          test "$status" = 200
+          echo '42ceadb27cba0551a4a30a0ad17078e2d97e32e9a3a9cf5c71363df20373dbf2  released.apk' | sha256sum --check --strict

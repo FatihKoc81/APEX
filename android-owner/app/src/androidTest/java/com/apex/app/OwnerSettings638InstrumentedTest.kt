@@ -157,10 +157,13 @@ class OwnerSettings638InstrumentedTest {
             assertTrue("name and Sohbet baseline: $name / $sohbet",kotlin.math.abs(name.centerY()-sohbet.centerY())<=context.resources.displayMetrics.density*8)
             capture("drawer-populated")
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            SystemClock.sleep(750);assertNotNull(find("Sohbet mesajları"));assertNull(find("Özelleştir",600))
             // Scroll older toward top using semantic scroll actions; bounds stay fixed.
             val dm=context.resources.displayMetrics
-            repeat(15){
+            repeat(35){
                 if(find("Fixture mesaj 0:",350)!=null)return@repeat
+                val scroll=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
+                if(scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)==true){SystemClock.sleep(400);return@repeat}
                 val start=SystemClock.uptimeMillis()
                 val x=dm.widthPixels*.53f;val y1=viewport.top+viewport.height()*.21f;val y2=viewport.top+viewport.height()*.82f
                 fun motion(action:Int,y:Float,dt:Long){val event=android.view.MotionEvent.obtain(start,start+dt,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}

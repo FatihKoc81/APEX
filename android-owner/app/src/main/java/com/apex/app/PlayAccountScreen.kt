@@ -970,7 +970,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     Spacer(Modifier.width(6.dp))
                     Surface(color=Color.Transparent,shape=RoundedCornerShape(50),border=BorderStroke(1.3.dp,Apex642Lavender.copy(alpha=.55f)),onClick={newChat()},modifier=Modifier.height(42.dp).width(117.dp)){
                         Row(Modifier.fillMaxSize().padding(horizontal=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                            Icon(Icons.Outlined.Edit,null,tint=Apex642Lavender,modifier=Modifier.size(20.dp));Spacer(Modifier.width(7.dp));Apex644FooterName("Sohbet",Modifier.weight(1f,fill=false))
+                            Icon(Icons.Outlined.Edit,null,tint=Apex642Lavender,modifier=Modifier.size(20.dp));Spacer(Modifier.width(7.dp));Apex644FooterName("Sohbet",Modifier.weight(1f),targetSp=15f)
                         }
                     }
                 }

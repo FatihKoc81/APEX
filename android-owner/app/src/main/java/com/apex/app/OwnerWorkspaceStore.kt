@@ -100,8 +100,27 @@ internal object OwnerWorkspaceStore {
         val previous=OwnerAwayStamp(saved.optLong("wall",0),saved.optLong("elapsed",-1),saved.optInt("boot",-1))
         return ownerShouldOpenBlank(previous,now)
     }
+    /** Manual Remote Agent packet never leaves encrypted local storage; bind to paired device. */
+    @Synchronized fun loadRemoteManual657(context:Context,device:String):JSONObject?{
+        if(context.packageName!="com.fatihkoc.apexassistant.test"||!device.matches(Regex("dev_[A-Za-z0-9_-]{43}")))return null
+        val saved=read(context,"remote-manual")?:return null
+        return saved.optJSONObject("cache").takeIf{saved.optString("device")==device}
+    }
+    @Synchronized fun saveRemoteManual657(context:Context,device:String,value:JSONObject?):Boolean=runCatching{
+        require(context.packageName=="com.fatihkoc.apexassistant.test"&&device.matches(Regex("dev_[A-Za-z0-9_-]{43}")))
+        if(value==null){
+            val target=file(context,"remote-manual")
+            val part=File(target.path+".part")
+            require(!target.exists()||target.delete())
+            require(!part.exists()||part.delete())
+        }else{
+            require(value.toString().toByteArray(Charsets.UTF_8).size<=180000)
+            write(context,"remote-manual",JSONObject().put("device",device).put("cache",value))
+        }
+        true
+    }.getOrDefault(false)
     @Synchronized fun clear(context: Context) {
-        listOf("chats", "config", "appearance", "drafts", "presence").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
+        listOf("chats", "config", "appearance", "drafts", "presence", "remote-manual").forEach { runCatching { file(context, it).delete(); File(file(context, it).path + ".part").delete() } }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) } }
     }
 }

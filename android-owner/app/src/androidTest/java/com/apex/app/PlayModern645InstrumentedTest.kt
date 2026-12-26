@@ -71,14 +71,15 @@ class PlayModern645InstrumentedTest {
     }
     private fun scrollHistoryToStart(){
         val viewport=bounds("Sohbet mesajları")
-        repeat(20){
-            if(find("GEOMETRİ İLK MESAJ",400)!=null)return
-            val start=SystemClock.uptimeMillis()
-            val x=viewport.centerX().toFloat();val y1=viewport.top+viewport.height()*.20f;val y2=viewport.top+viewport.height()*.82f
-            fun motion(action:Int,y:Float,dt:Long){val event=android.view.MotionEvent.obtain(start,start+dt,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}
-            motion(android.view.MotionEvent.ACTION_DOWN,y1,0)
-            for(i in 1..6){motion(android.view.MotionEvent.ACTION_MOVE,y1+(y2-y1)*i/6f,i*40L);SystemClock.sleep(40)}
-            motion(android.view.MotionEvent.ACTION_UP,y2,280);SystemClock.sleep(350)
+        SystemClock.sleep(500)
+        repeat(24){
+            if(find("GEOMETRİ İLK MESAJ",350)!=null)return
+            val scroll=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
+            if(scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=true){
+                val x=viewport.centerX();val y1=(viewport.top+viewport.height()*.20f).toInt();val y2=(viewport.top+viewport.height()*.82f).toInt()
+                inst.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450").close()
+            }
+            SystemClock.sleep(550)
         }
         assertNotNull("Could not scroll to first message",find("GEOMETRİ İLK MESAJ"))
     }
@@ -155,7 +156,7 @@ class PlayModern645InstrumentedTest {
             screenshot("03-drawer-profile");val name=exactBounds("Fatih KOÇ");val pill=exactBounds("Sohbet");val density=context.resources.displayMetrics.density
             assertTrue("Footer name wraps",name.height()<=46*density)
             assertTrue("Footer baseline displaced",kotlin.math.abs(name.centerY()-pill.centerY())<=9*density)
-            click("Önceki sohbet");assertNotNull(find("GEOMETRİ SON MESAJ"));assertChromeGeometry();screenshot("08-populated-bottom")
+            click("Önceki sohbet");assertNotNull(find("GEOMETRİ SON MESAJ"));SystemClock.sleep(500);assertChromeGeometry();screenshot("08-populated-bottom")
             scrollHistoryToStart();assertChromeGeometry();screenshot("09-populated-top")
             click("Menüyü aç");assertNotNull(find("Sohbetlerde ara"));clickExact("Sohbet");assertNull(find("GEOMETRİ",700));click("Menüyü aç")
             click("Ayarlar")

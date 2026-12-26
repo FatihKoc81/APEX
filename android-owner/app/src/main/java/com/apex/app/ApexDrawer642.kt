@@ -42,7 +42,7 @@ internal val Apex646DrawerFont=FontFamily(
 internal fun apex646DrawerTextStyle(size:Float,weight:FontWeight=FontWeight.SemiBold):TextStyle=
     TextStyle(fontFamily=Apex646DrawerFont,fontWeight=weight,fontSize=size.sp,lineHeight=(size*1.18f).sp,color=TextMain)
 
-internal enum class Apex646Glyph { PERSON, PUZZLE, TUNE, SHIELD, LOCK, UPDATE, SEARCH, CLOSE, PENCIL }
+internal enum class Apex646Glyph { PERSON, PUZZLE, TUNE, SHIELD, LOCK, UPDATE, SEARCH, CLOSE, PENCIL, TEAM }
 private fun apex646Glyph(kind:Apex646Glyph):ImageVector {
     val paths=when(kind){
         Apex646Glyph.PERSON -> listOf("M12,2.7 A4.4,4.4 0 1 1 12,11.5 A4.4,4.4 0 1 1 12,2.7Z","M2.7,21.3 C2.7,16 6.7,13.6 12,13.6 C17.3,13.6 21.3,16 21.3,21.3 Z")
@@ -53,6 +53,7 @@ private fun apex646Glyph(kind:Apex646Glyph):ImageVector {
         Apex646Glyph.UPDATE -> listOf("M4,3 H20 V21 H4Z","M12,6 V16 M8,12 L12,16 L16,12")
         Apex646Glyph.SEARCH -> listOf("M10.2,3.1 A7.2,7.2 0 1 1 10.2,17.5 A7.2,7.2 0 1 1 10.2,3.1Z","M15.6,15.6 L22,22")
         Apex646Glyph.CLOSE -> listOf("M5,5 L19,19 M19,5 L5,19")
+        Apex646Glyph.TEAM -> listOf("M9.2,4.6 A2.8,2.8 0 1 1 14.8,4.6 A2.8,2.8 0 1 1 9.2,4.6Z","M12,7.4 V12 M4.6,15 V12 H19.4 V15 M12,12 V15","M2.2,17.8 A2.4,2.4 0 1 1 7,17.8 A2.4,2.4 0 1 1 2.2,17.8Z","M9.6,17.8 A2.4,2.4 0 1 1 14.4,17.8 A2.4,2.4 0 1 1 9.6,17.8Z","M17,17.8 A2.4,2.4 0 1 1 21.8,17.8 A2.4,2.4 0 1 1 17,17.8Z")
         Apex646Glyph.PENCIL -> listOf("M3,16.2 L3,21 H7.8 L20.7,8.1 L15.9,3.3 Z","M13.8,5.4 L18.6,10.2")
     }
     return ImageVector.Builder(kind.name,24.dp,24.dp,24f,24f).apply{
@@ -75,7 +76,7 @@ internal fun Modifier.apex646GroupBackground()=drawBehind{
 
 @Composable internal fun Apex642DrawerRow(icon:Apex646Glyph,title:String,onClick:()->Unit){
     val scale=apex646DrawerScale()
-    val display=if(title=="Yapay zekâ sağlayıcıları")"Yapay zekâ\nsağlayıcıları" else title
+    val display=if(title.startsWith("Yapay zekâ "))title.replace("Yapay zekâ ","Yapay zekâ\n") else title
     Row(Modifier.fillMaxWidth().heightIn(min=47.dp*scale).clickable(onClick=onClick)
         .semantics{contentDescription=title}.padding(horizontal=19.dp*scale,vertical=8.dp*scale),
         verticalAlignment=Alignment.CenterVertically){

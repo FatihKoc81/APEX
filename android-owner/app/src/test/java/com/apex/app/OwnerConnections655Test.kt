@@ -1,0 +1,43 @@
+package com.apex.app
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class OwnerConnections655Test {
+    private val view="""{"budget":{"monthlyUsd":5,"ask":false,"maxUsd":10},"spentUsd":0.42,"accounts":[
+      {"id":"kimi","title":"Kimi","oauth":false,"state":"ready","source":"server","balance":{"amount":"4.85","currency":"USD"},"serverAvailable":true,"key":"sk-gizli","models":[{"id":"kimi","title":"Kimi K3.1 Pro","job":"Yönetici","state":"ready"}]},
+      {"id":"openrouter","title":"OpenRouter","oauth":true,"state":"garip","source":null,"balance":null,"serverAvailable":false,"models":[{"id":"amazon_ergo","title":"Amazon Ergo 1.0","job":"Yazar","state":"ready"},{"id":"muse_ember","title":"Muse","job":"İnceler","state":"no_credit"}]}],
+      "free":[{"id":"cf_gemma","title":"Gemma 4","ready":true},{"id":"cf_gptoss","title":"GPT-OSS","ready":false}],"freeUsage":{"used":900,"limit":9000},"server":{"ready":true},"last":{"account":"kimi","state":"ready"}}"""
+    @Test fun readsAccountsWithoutEverHoldingAKey(){
+        val v=parseOwnerConnections(JSONObject(view));assertEquals(2,v.accounts.size);assertFalse(v.toString().contains("gizli"))
+        assertEquals("4,85 $",v.accounts[0].balance);assertTrue(v.accounts[0].connected);assertEquals("unreachable",v.accounts[1].state)
+        assertEquals(listOf("Gemma 4"),v.freeReady);assertEquals(10,v.freeUsedPercent);assertEquals("kimi" to "ready",v.last);assertEquals(.42,v.spentUsd,.0001)
+        assertTrue(runCatching{parseOwnerConnections(JSONObject(view.replace("\"kimi\",\"title\"","\"../x\",\"title\"")))}.isFailure)
+    }
+    @Test fun everyAccountHasOfficialPagesAndPlainWords(){
+        val hosts=mapOf("kimi" to "platform.kimi.ai","openrouter" to "openrouter.ai","deepseek" to "platform.deepseek.com","openai" to "platform.openai.com")
+        for((id,host) in hosts){assertTrue(ownerKeyPages.getValue(id).startsWith("https://$host/"));assertTrue(ownerCreditPages.getValue(id).startsWith("https://$host/"))}
+        assertEquals("Kredi yok",ownerAccountStateText("no_credit"));assertEquals("Anahtar geçersiz",ownerAccountStateText("invalid_key"));assertTrue(ownerAccountResultText("Kimi","invalid_key").contains("saklanmadı"))
+    }
+    @Test fun keyShapeAndBudgetInput(){
+        assertTrue(ownerKeyShape("kimi"," sk-"+"a".repeat(48)+" "));assertFalse(ownerKeyShape("kimi","şifrem123"));assertFalse(ownerKeyShape("openrouter","sk-"+"a".repeat(48)));assertTrue(ownerKeyShape("openrouter","sk-or-v1-"+"a".repeat(64)))
+        assertEquals(7.5,ownerBudgetInput("7,5",10.0)!!,.0001);assertEquals(0.0,ownerBudgetInput("0",10.0)!!,.0001);for(bad in listOf("","11","-1","5 dolar","1e1"))assertNull(bad,ownerBudgetInput(bad,10.0))
+    }
+    @Test fun errorsSayWhatToDo(){
+        assertTrue(ownerConnectionFailure(OwnerHttpError(404,"")).contains("güncellenmesi"));assertTrue(ownerConnectionFailure(OwnerHttpError(409,"connection_key_format")).contains("kopyalayıp"))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(503,"github_device_flow_disabled")).contains("Enable Device Flow"))
+    }
+    private val team="""{"bots":[{"id":"repo_health","title":"Depo Nöbetçisi","job":"Bakar","money":false,"ready":true,"on":true,"state":"active","last":{"at":1,"ok":true,"count":1,"text":"F_TV: derleme kaldı"}},{"id":"task_finisher","title":"İş Toparlayıcı","job":"Sürdürür","money":true,"ready":true,"on":false,"state":"off","last":null}],
+      "lanes":{"manager":"kimi","writer":"amazon_ergo","test_writer":"deepseek_v41","review":"muse_ember","research":null},
+      "work":[{"id":"multi_1","prompt":"Düğmeyi düzelt","status":"running","progress":50,"spentUsd":0.0123,"steps":[{"id":"m","role":"manager","provider":"kimi","status":"completed"},{"id":"a","role":"writer","provider":"openai","status":"running"},{"id":"b","role":"test_writer","provider":"deepseek_v41","status":"completed"},{"id":"c","role":"review","provider":null,"status":"queued"}],"events":[{"type":"takeover","role":"writer","from":"amazon_ergo","to":"openai","reason":"provider_balance"}]}]}"""
+    @Test fun drawingShowsOnlyWhatTheServerReports(){
+        val v=parseTeam(JSONObject(team));val n=teamNodes(v)
+        assertEquals(listOf("Kimi","OpenAI","DeepSeek","Muse","Kimi"),n.map{it.title});assertEquals(listOf("done","running","done","waiting","idle"),n.map{it.state})
+        assertEquals("Ergo kredisi bitti, OpenAI devraldı.",teamEventText(v.work[0].events[0]));assertTrue(v.bots[0].alarm);assertFalse(v.bots[1].on);assertTrue(v.bots[1].money)
+        val idle=teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":null},"work":[]}""")));assertTrue(idle.all{it.state=="idle"&&it.title=="Bağlı değil"})
+    }
+    @Test fun smallAmountsAndTimesReadNaturally(){
+        assertEquals("0,0012 $",ownerDollar(.0012));assertEquals("5,00 $",ownerDollar(5.0));assertEquals("0,00 $",ownerDollar(.0))
+        assertEquals("az önce",teamAgo(1000,2000));assertEquals("3 saat önce",teamAgo(0,3*3600000L+5));assertEquals("4 gün önce",teamAgo(0,4*86400000L))
+    }
+}

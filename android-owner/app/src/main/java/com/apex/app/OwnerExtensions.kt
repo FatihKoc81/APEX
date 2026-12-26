@@ -112,6 +112,10 @@ internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
         "github_device_not_connected","google_files_auth_required"->"Önce bu sağlayıcıyı resmî izin ekranından bağla."
         "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
         "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
+        "github_device_flow_disabled"->"GitHub uygulamanın ayarında cihazla giriş kapalı. GitHub’da Settings, Developer settings, GitHub Apps içinde APEX uygulamasını açıp Enable Device Flow kutusunu işaretle, sonra yeniden Bağla’ya dokun."
+        "github_device_client_unknown"->"GitHub bu uygulama kimliğini tanımıyor. Sunucudaki GitHub kimliği yanlış ya da uygulama silinmiş."
+        "github_device_transport_failed"->"GitHub şu an cevap vermedi. Biraz sonra yeniden dene."
+        "bridge_unreachable","bridge_not_ready"->"GitHub bağlantını taşıyan sunucu uyanıyor. Bir dakika sonra Yenile’ye dokun."
         "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
         "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."
         "personal_oauth_scope_mismatch","google_files_scope_mismatch"->"Resmî izin kapsamı uyuşmadı; bağlantı açılmadı."
@@ -493,5 +497,5 @@ private fun extensionMatches(title:String,description:String,q:String):Boolean{
         previewResult=api.call("POST","/owner-test/extensions/"+id+"/preview",session,body)
     }}){Text(if(id=="drive")"Ara"else"Önizle")}},dismissButton={TextButton(enabled=!busy,onClick={previewId=null;previewResult=null}){Text("Kapat")}})}
     if(permissionsOpen)OwnerPermissionsDialog(api,session,{permissionsOpen=false})
-    if(providersOpen)OwnerProviderOnboardingDialog(api,session,{providersOpen=false})
+    if(providersOpen)OwnerConnectionsScreen(api,session,{},{providersOpen=false})
 }

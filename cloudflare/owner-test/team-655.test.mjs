@@ -1,7 +1,7 @@
 // The owner's order from one sentence to a proven result: Kimi leads, Ergo writes, DeepSeek tests, Muse reviews.
 // Providers and GitHub are pretend here; real calls need the owner's connections and limit.
 import test from 'node:test';import assert from 'node:assert/strict';
-import {open,gemma,providers,server,memory} from './connections-655.test.mjs';import {createRenderBridge} from './render-bridge.mjs';
+import {open,gemma,providers,server,memory} from './fixture-655.mjs';import {createRenderBridge} from './render-bridge.mjs';
 const J=o=>JSON.stringify(o),KIMI='sk-'+'k'.repeat(48);
 async function team({reply,repo,budget=5,ask=false,ai=gemma([],J({done:true,answer:'ücretsiz sonuç'})),...p}={}){
  const seen=[],clock={now:0},fetchImpl=providers({seen,reply,...p}),real=globalThis.fetch;globalThis.fetch=fetchImpl;

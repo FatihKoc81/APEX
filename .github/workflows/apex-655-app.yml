@@ -1,0 +1,93 @@
+name: APEX 655 app build and emulator run
+on:
+  push:
+    branches: [claude/apex-son-hal]
+    paths: ['android-owner/**', 'qa/655/drive.py', 'qa/655/emulator.sh', 'qa/655/host.mjs', '.github/workflows/apex-655-app.yml']
+permissions: {contents: read}
+concurrency: {group: 'apex-655-app', cancel-in-progress: true}
+jobs:
+  apk:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Published 653 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
+          - {name: '653', ref: 5ab14cf, code: '653'}
+          - {name: '655', ref: '', code: '655'}
+          - {name: 'telefon', ref: '', code: '655'}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ matrix.ref }}', fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools platforms;android-36 build-tools;36.0.0'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.11.1'}
+      - name: Pinned voice runtime and models
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/speaker623"; mkdir -p "$p"; g(){ curl -fsSL --retry 2 --max-time 180 "$1" -o "$p/$2"; }
+          g https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar sherpa.aar &
+          g https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx speaker.onnx &
+          g https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip tr.zip & g https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip wake.zip & wait
+          printf '%s  %s\n' 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087 "$p/sherpa.aar" ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b "$p/speaker.onnx" 8c8d07cec1bce31add14967c16891c84152cdf76d391e33c08278119b9ea96e5 "$p/tr.zip" 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 "$p/wake.zip" | sha256sum --check --strict
+          printf 'APEX_SPEAKER_AAR=%s\nAPEX_SPEAKER_MODEL=%s\nAPEX_TURKISH_ASR_MODEL=%s\nAPEX_WAKE_MODEL_ARCHIVE=%s\n' "$p/sherpa.aar" "$p/speaker.onnx" "$p/tr.zip" "$p/wake.zip" >> "$GITHUB_ENV"
+      - name: Emulator processor only for the test copies
+        if: matrix.name != 'telefon'
+        run: sed -i 's/abiFilters += listOf("arm64-v8a", "armeabi-v7a")/abiFilters += listOf("x86_64")/' android-owner/app/build.gradle.kts && grep -F 'listOf("x86_64")' android-owner/app/build.gradle.kts
+      - name: Build
+        working-directory: android-owner
+        env: {APEX_OWNER_TEST_VERSION_CODE: '${{ matrix.code }}', APEX_OWNER_PAIRED_TEST: 'true'}
+        run: |
+          set -euo pipefail
+          gradle --no-daemon ${{ matrix.name == 'telefon' && ':app:testReleaseUnitTest' || '' }} :app:assembleRelease
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1); SDK="$ANDROID_HOME/build-tools/36.0.0"; mkdir -p "$RUNNER_TEMP/out"
+          "$SDK/zipalign" -f -P 16 4 "$APK" "$RUNNER_TEMP/a.apk"; "$SDK/aapt" dump badging "$RUNNER_TEMP/a.apk" | grep -m1 -F "package: name='com.fatihkoc.apexassistant.test' versionCode='${{ matrix.code }}'"
+          if [ '${{ matrix.name }}' = telefon ]; then
+            "$SDK/aapt" dump xmltree "$RUNNER_TEMP/a.apk" AndroidManifest.xml > "$RUNNER_TEMP/m.txt"
+            ! grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/m.txt"; grep -qF 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/m.txt"
+            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-655-unsigned.apk"
+          fi
+      - name: Throwaway signature for the emulator
+        if: matrix.name != 'telefon'
+        run: cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/${{ matrix.name }}.apk"
+      - uses: actions/upload-artifact@v4
+        with: {name: 'apk-${{ matrix.name }}', path: '${{ runner.temp }}/out/*', retention-days: 7, compression-level: 0}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: {name: 'rapor-${{ matrix.name }}', path: 'android-owner/app/build/reports/**', if-no-files-found: ignore, retention-days: 3}
+  phone:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'apk-65*', path: '${{ runner.temp }}/apk', merge-multiple: true}
+      - name: One throwaway signature for both, KVM
+        run: |
+          set -euo pipefail
+          SDK="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"; cd "$RUNNER_TEMP/apk"; ls -la
+          keytool -genkeypair -keystore k.jks -alias t -storepass runner-only -keypass runner-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator 2>/dev/null
+          for f in 653 655; do "$SDK/apksigner" sign --ks k.jks --ks-key-alias t --ks-pass pass:runner-only --key-pass pass:runner-only $f.apk; done
+          cd - && git worktree add -q "$RUNNER_TEMP/old654" d153e0a && mkdir -p "$RUNNER_TEMP/shots"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 400
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -writable-system -no-audio
+          script: bash qa/655/emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ekranlar, path: '${{ runner.temp }}/shots', retention-days: 7}

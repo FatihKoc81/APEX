@@ -194,7 +194,7 @@ class OwnerSettings638InstrumentedTest {
             assertNotNull(find("Henüz kayıtlı sohbet yok."));assertNull(find("Korunan sohbet",600));assertNull(find("Eski sohbet korunuyor",600))
             assertNotNull(find("Fatih KOÇ"));assertNotNull(find("FK"));SystemClock.sleep(500)
             capture("drawer-empty")
-            val order=listOf("Özelleştir","Eklentiler","Hey APEX","Yapay zekâ sağlayıcıları","Hesap ve güvenlik").map{exactBounds(it)}
+            val order=listOf("Özelleştir","Eklentiler","Hey APEX","Yapay zekâ bağlantıları","Hesap ve güvenlik").map{exactBounds(it)}
             order.zipWithNext().forEach{(a,b)->assertTrue("Drawer rows in prescribed order",a.centerY()<b.centerY())}
             val name=exactBounds("Fatih KOÇ");val pill=exactBounds("Sohbet");val search=exactBounds("Sohbetlerde ara")
             val metrics=context.resources.displayMetrics

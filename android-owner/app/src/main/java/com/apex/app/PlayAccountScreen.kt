@@ -523,7 +523,7 @@ internal fun testProviderCatalog(groq: List<PlayProvider>): List<PlayProvider> =
     PlayProvider("amazon_ergo", "Amazon Ergo 1.0", false, "global.amazon.ergo-1.0"),
     PlayProvider("openai", "OpenAI / ChatGPT", false, "gpt-4.1-mini"),
     PlayProvider("deepseek_v41", "DeepSeek V4.1", false, "deepseek-flash"),
-    PlayProvider("muse_ember", "Muse Ember 1.1", false, "meta/muse-ember-1.1:free")
+    PlayProvider("muse_ember", "Muse Ember 1.1", false, "meta/muse-ember-1.1")
 ) + groq.filter { it.id == "groq" }
 
 internal fun selectReadyProvider(providers: List<PlayProvider>, choice: String?): PlayProvider? =
@@ -555,6 +555,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var settingsPrivacy by remember { mutableStateOf(false) }
     var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
     var configure by remember { mutableStateOf(false) }
+    var ownerTeam by remember { mutableStateOf(false) }
     val testModels = owner!=null // Only independently verified scoped owner session
     var chooseModel by remember { mutableStateOf(false) }
     var chosen by remember(sessionKey) { mutableStateOf<String?>(if (testModels) "auto" else null) }
@@ -1084,10 +1085,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                             Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp*unit,vertical=7.dp*unit),color=Color.Transparent,shape=RoundedCornerShape(22.dp*unit),border=BorderStroke(.85.dp,Color(0xFF202431))){
                                 Column(Modifier.fillMaxWidth().apex646GroupBackground().padding(vertical=3.dp*unit)){
                                     if(owner!=null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
+                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.TEAM,"Ekibim"){closeDrawer();ownerTeam=true};Apex642MenuDivider()}
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
-                                    Apex642DrawerRow(Apex646Glyph.TUNE,"Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
+                                    Apex642DrawerRow(Apex646Glyph.TUNE,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
                                     if(owner==null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
                                     Apex642DrawerRow(Apex646Glyph.SHIELD,"Hesap ve güvenlik"){openSettings()}
                                     if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.LOCK,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.UPDATE,"Güncellemeleri denetle"){startUpdate()}}
@@ -1175,6 +1176,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     val activeCount=ownerActiveTaskCount(ownerTaskRows)
                     val approvalCount=ownerTaskRows.count{it.status=="waiting_approval"}
                     Text("${ownerManagerName} yönetici · $activeCount çalışan/sırada"+(if(approvalCount>0)" · $approvalCount onay bekliyor"else "")+(if(ownerDispatches.isNotEmpty())" · "+ownerDispatches.size+" gönderim"else ""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
+                    TextButton(onClick={ownerTeam=true}){Text("Kim çalışıyor?")}
                     TextButton(onClick={ownerTaskScreen=true;ownerTaskRefresh++}){Text("Görevler")}
                 }
                 if(ownerAg!=null&&!temporary)ownerAgStrip(ownerAg.jobs,ownerAg.seenIds)?.let{line->Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1247,7 +1249,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(attachmentTools)AlertDialog(onDismissRequest={attachmentTools=false},title={Text("Diğer araçlar")},text={Column{
         PlayDrawerIconRow(Icons.Outlined.Edit,"Yeni sohbet"){attachmentTools=false;newChat()}
         PlayDrawerIconRow(Icons.Outlined.InsertDriveFile,"Metin dosyası"){attachmentTools=false;importText.launch("text/plain")}
-        PlayDrawerIconRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
+        PlayDrawerIconRow(Icons.Outlined.Tune,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
         if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){attachmentTools=false;ownerCreative=true}
             PlayDrawerIconRow(Icons.Default.Tune,"$ownerManagerName ile görev yürüt"){attachmentTools=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."}
             if(ownerCodexReady)PlayDrawerIconRow(Icons.Default.Tune,"Codex uzmanına görev ver"){attachmentTools=false;ownerTaskMode=true;chosen="auto";if(!input.startsWith("Codex ile ",ignoreCase=true))input="Codex ile "+input;notice="Codex görevini yaz; ücretli çağrı için ayrıca onay gerekir."}
@@ -1342,7 +1344,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }
         }
     }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })
-    if (configure) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+    if(configure&&owner!=null)OwnerConnectionsScreen(owner.api,owner.session,{scope.launch{runCatching{refresh()}}},{configure=false})
+    if(ownerTeam&&owner!=null&&!temporary)OwnerTeamScreen(owner.api,owner.session,{ownerTeam=false;configure=true},{ownerTeam=false;ownerTaskScreen=true;ownerTaskRefresh++},{ownerTeam=false})
+    if (configure&&owner==null) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
         text = { Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState())) {
             Text(if(owner!=null)"Kişisel hesabına bağlı modeller. Hazır olmayan sağlayıcıya istek gönderilmez." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
             if(owner!=null)Text("Ücretli istekler yalnız açık onayla gönderilir.",color=TextMuted,modifier=Modifier.padding(vertical=8.dp))

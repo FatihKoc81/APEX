@@ -70,12 +70,15 @@ class PlayModern645InstrumentedTest {
         visible.forEach{node->val r=Rect().also{node.getBoundsInScreen(it)};if(r.height()>0){assertTrue("Message outside viewport top",r.top>=viewport.top);assertTrue("Message outside viewport bottom",r.bottom<=viewport.bottom)}}
     }
     private fun scrollHistoryToStart(){
-        repeat(24){
-            if(find("GEOMETRİ İLK MESAJ",500)!=null)return
-            val n=all().firstOrNull{it.isScrollable&&it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD||a.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}
-            assertNotNull("Scrollable message list missing",n)
-            val scroll=checkNotNull(n);val action=if(scroll.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD})AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            assertTrue(scroll.performAction(action));SystemClock.sleep(250)
+        val viewport=bounds("Sohbet mesajları")
+        repeat(20){
+            if(find("GEOMETRİ İLK MESAJ",400)!=null)return
+            val start=SystemClock.uptimeMillis()
+            val x=viewport.centerX().toFloat();val y1=viewport.top+viewport.height()*.20f;val y2=viewport.top+viewport.height()*.82f
+            fun motion(action:Int,y:Float,dt:Long){val event=android.view.MotionEvent.obtain(start,start+dt,action,x,y,0);inst.uiAutomation.injectInputEvent(event,true);event.recycle()}
+            motion(android.view.MotionEvent.ACTION_DOWN,y1,0)
+            for(i in 1..6){motion(android.view.MotionEvent.ACTION_MOVE,y1+(y2-y1)*i/6f,i*40L);SystemClock.sleep(40)}
+            motion(android.view.MotionEvent.ACTION_UP,y2,280);SystemClock.sleep(350)
         }
         assertNotNull("Could not scroll to first message",find("GEOMETRİ İLK MESAJ"))
     }
@@ -96,19 +99,20 @@ class PlayModern645InstrumentedTest {
         assertNull(OwnerTestApi.create(context.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,context))
         PlaySessionStore.clear(context)
         val session=PlaySession("apxplay1."+"A".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Fatih KOÇ")
+        // Seed only this synthetic verified local account before launching the real Activity.
+        assertTrue(PlaySessionStore.save(context,session))
+        // Existing encrypted Play member session format remains readable; no real account data.
+        val restored=checkNotNull(PlaySessionStore.load(context))
+        assertEquals(PlayAccess.MEMBER,restored.access)
+        assertEquals(session.displayName,restored.displayName)
+        assertEquals(session.token,restored.token)
+        val oldChat=MemberChat(turns=listOf(MemberTurn("user","Önceki sohbet"),MemberTurn("assistant","GEOMETRİ İLK MESAJ"))+(1..16).map{n->MemberTurn(if(n%2==0)"assistant" else "user","GEOMETRİ $n · "+"Sohbet satırı, kaydırma sınırı ve sabit alan kontrolü. ".repeat(3))}+MemberTurn("assistant","GEOMETRİ SON MESAJ"))
+        val draftChat=MemberChat()
+        val previous=playClock(context).let{it.copy(wall=it.wall-900_001,boot=-1)}
+        assertTrue(PlayMemberCache.save(context,restored,PlayMemberSnapshot(listOf(oldChat,draftChat),oldChat.id,mapOf(draftChat.id to "Kaydedilmiş taslak"),previous)))
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val release=CompletableDeferred<Unit>()
         try {
-            // Existing encrypted Play member session format remains readable; no real account data.
-            assertTrue(PlaySessionStore.save(context,session))
-            val restored=checkNotNull(PlaySessionStore.load(context))
-            assertEquals(PlayAccess.MEMBER,restored.access)
-            assertEquals(session.displayName,restored.displayName)
-            assertEquals(session.token,restored.token)
-            val oldChat=MemberChat(turns=listOf(MemberTurn("user","Önceki sohbet"),MemberTurn("assistant","GEOMETRİ İLK MESAJ"))+(1..16).map{n->MemberTurn(if(n%2==0)"assistant" else "user","GEOMETRİ $n · "+"Sohbet satırı, kaydırma sınırı ve sabit alan kontrolü. ".repeat(3))}+MemberTurn("assistant","GEOMETRİ SON MESAJ"))
-            val draftChat=MemberChat()
-            val previous=playClock(context).let{it.copy(wall=it.wall-900_001,boot=-1)}
-            assertTrue(PlayMemberCache.save(context,restored,PlayMemberSnapshot(listOf(oldChat,draftChat),oldChat.id,mapOf(draftChat.id to "Kaydedilmiş taslak"),previous)))
             inst.runOnMainSync {
                 activity.setContent {
                     ApexTheme {
@@ -127,7 +131,7 @@ class PlayModern645InstrumentedTest {
                     }
                 }
             }
-            assertNotNull(find("Menüyü aç"))
+            screenshot("00-startup");assertNotNull("Menu absent; see synthetic diagnostic",find("Menüyü aç",30000))
             assertNotNull(find("Otomatik"))
             assertNotNull(find("Gizli sohbet"))
             assertNull(find("Önceki sohbet",700));assertNull(find("Nasıl yardımcı olabilirim",700))
@@ -148,10 +152,9 @@ class PlayModern645InstrumentedTest {
             assertNull(find("Kimi yönetici",700))
             assertNull(find("Google Antigravity",700))
             assertNotNull(find("Fatih KOÇ"));assertNotNull(find("FK"));assertNotNull(find("Önceki sohbet"));assertNotNull(find("Taslak · Kaydedilmiş taslak"))
-            val name=bounds("Fatih KOÇ");val pill=exactBounds("Sohbet");val density=context.resources.displayMetrics.density
+            screenshot("03-drawer-profile");val name=exactBounds("Fatih KOÇ");val pill=exactBounds("Sohbet");val density=context.resources.displayMetrics.density
             assertTrue("Footer name wraps",name.height()<=46*density)
             assertTrue("Footer baseline displaced",kotlin.math.abs(name.centerY()-pill.centerY())<=9*density)
-            screenshot("03-drawer-profile")
             click("Önceki sohbet");assertNotNull(find("GEOMETRİ SON MESAJ"));assertChromeGeometry();screenshot("08-populated-bottom")
             scrollHistoryToStart();assertChromeGeometry();screenshot("09-populated-top")
             click("Menüyü aç");assertNotNull(find("Sohbetlerde ara"));clickExact("Sohbet");assertNull(find("GEOMETRİ",700));click("Menüyü aç")
@@ -174,6 +177,8 @@ class PlayModern645InstrumentedTest {
             release.complete(Unit)
             assertNotNull(find("Merhaba! Bu yerel test yanıtıdır."))
             screenshot("06-response")
+        } catch(e:Throwable){
+            runCatching{screenshot("99-fixture-failure")};System.err.println("Synthetic fixture UI: "+all().map{it.text?.toString().orEmpty()+"|"+it.contentDescription?.toString().orEmpty()}.joinToString(" / ").take(4000));throw e
         } finally {
             release.complete(Unit)
             inst.runOnMainSync { activity.finish() }

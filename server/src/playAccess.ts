@@ -5,6 +5,7 @@ import { isAbsolute, resolve } from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { OAuth2Client } from "google-auth-library";
 import { rateLimit } from "./rateLimit.js";
+import { createPlayGece } from "./playGece.js";
 import { firestorePlayStoreFromEnv, sqlitePlayStore, playReportAccountKey, type PlayStore, type Principal } from "./playStore.js";
 
 const ISSUER = "https://accounts.google.com";
@@ -29,8 +30,9 @@ const ownKeys = {
 type Provider = keyof typeof ownKeys;
 type Claims = { iss?: string; sub?: string; email?: string; email_verified?: boolean; nonce?: unknown; name?: unknown };
 type ModelCall = typeof fetch;
+type Gece = ReturnType<typeof createPlayGece>;
 type OwnerLifecycle = { enabled():boolean; quiescing():boolean; hold():boolean; release():void; restart():void };
-type Dependencies = { verify: (token: string, clientId: string) => Promise<Claims>; modelFetch: ModelCall; ownerLifecycle?: OwnerLifecycle };
+type Dependencies = { verify: (token: string, clientId: string) => Promise<Claims>; modelFetch: ModelCall; ownerLifecycle?: OwnerLifecycle; gece?: Gece };
 const defaultOwnerLifecycle:OwnerLifecycle={
   enabled:playOwnerEraseEnabled, quiescing:playOwnerQuiescing, hold:holdPlayOwner, release:releasePlayOwner, restart:restartPlayOwnerAfterDeletion
 };
@@ -295,6 +297,16 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     return res.json({ok:true});
   }));
   const callers = new WeakMap<Request, Caller>();
+  // F TV gece bakımı: yalnız sahibin Google hesabı. publicOnly kipinde owner bayrağı hep kapalıdır; bu yüzden doğrudan kimlik numarasına bakılır.
+  const gece = use.gece ?? createPlayGece();
+  const geceSahibi = (req: Request) => { const a = callers.get(req); return Boolean(a && config.ownerSub && !isReviewSubject(a.sub) && a.sub === config.ownerSub); };
+  r.post("/play/ftv-gece/dogrula", rateLimit({name:"play-gece-dogrula",windowMs:60_000,max:60,key:()=>"gece"}), json, gece.dogrula);
+  gece.yollar(r, route(async (req,res,next)=>{
+    const caller = await find(req);
+    if (!caller) return err(res,401,"play_auth_required");
+    callers.set(req,caller);
+    return next();
+  }), json, geceSahibi);
   const budget = (name:string, windowMs:number, max:number, key:(req:Request)=>string) => rateLimit({name,windowMs,max,key});
   const hourlyPerAccount = budget("play-groq-account",3_600_000,6,req=>callers.get(req)!.sub);
   const publicMinute = budget("play-public-minute",60_000,4,()=>"public");
@@ -318,7 +330,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
             !x.content.trim() || x.content.length > (own?8_000:4_000))) return err(res,400,"invalid_chat");
       if (new TextEncoder().encode(JSON.stringify(list)).length > (own?64_000:8_000)) return err(res,413,"chat_too_large");
       return next();
-    }, (req,res,next)=> {
+    }, route(gece.sohbet(geceSahibi)), (req,res,next)=> {
       if(req.body.provider!==PLAY_PROVIDER)return ownerMinute(req,res,next);
       return hourlyPerAccount(req,res,()=>{
       if (isReviewSubject(callers.get(req)!.sub))

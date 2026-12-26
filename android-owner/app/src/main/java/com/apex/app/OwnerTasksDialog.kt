@@ -216,6 +216,7 @@ internal fun OwnerTasksDialog(
                         Text((if(task.estimatedSpend)"Tahmini harcama: "else"Gerçek harcama: ")+ownerTaskDollars(task.spentUsd),color=Color.White)
                         Text("Ayrılan üst sınır: ${ownerTaskDollars(task.reservedUsd)}",color=TasksMuted)
                         Text("Görev bütçesi: ${ownerTaskDollars(task.budgetUsd)}",color=TasksMuted)
+                        task.events.map(::teamEventText).filter{it.isNotBlank()}.distinct().takeLast(5).forEach{Text(it,color=TasksAccent,fontSize=13.sp)}
                         val active=task.steps.filter{it.status=="running"}
                         if(active.isNotEmpty())Text("Şu anda: "+active.joinToString(" · "){ownerTaskProviderTitle(it.provider)},color=Color.White,fontSize=13.sp)
                     }}

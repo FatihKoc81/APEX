@@ -39,13 +39,14 @@ internal data class TeamEvent(val type:String,val role:String,val from:String,va
 internal data class TeamWork(val id:String,val prompt:String,val status:String,val progress:Int,val spentUsd:Double,val steps:List<TeamStep>,val events:List<TeamEvent>)
 internal data class TeamView(val bots:List<TeamBot>,val lanes:Map<String,String?>,val work:List<TeamWork>)
 private fun JSONArray?.rows(max:Int)=(0 until minOf(this?.length()?:0,max)).mapNotNull{this!!.optJSONObject(it)}
+internal fun parseTeamEvents(a:JSONArray?)=a.rows(20).map{TeamEvent(it.optString("type"),it.optString("role"),it.optString("from"),it.optString("to"),it.optString("by"),it.optString("reason"))}
 internal fun parseTeam(j:JSONObject):TeamView{
     val lanes=j.optJSONObject("lanes")
     return TeamView(j.optJSONArray("bots").rows(10).map{b->val last=b.optJSONObject("last");TeamBot(b.getString("id").take(30),b.getString("title").take(60),b.optString("job").take(200),b.optBoolean("money"),b.optBoolean("ready"),b.optBoolean("on"),b.optString("state")=="blocked",last?.optString("text")?.take(700)?.takeIf{it.isNotBlank()},last?.optLong("at",0)?.takeIf{it>0},last!=null&&(!last.optBoolean("ok",true)||last.optInt("count")>0))},
         listOf("manager","writer","test_writer","review","research").associateWith{lanes?.optString(it)?.takeIf{v->v.isNotBlank()&&v!="null"}},
         j.optJSONArray("work").rows(4).map{w->TeamWork(w.getString("id"),w.optString("prompt").take(160),w.optString("status"),w.optInt("progress").coerceIn(0,100),w.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,
             w.optJSONArray("steps").rows(14).map{TeamStep(it.optString("id"),it.optString("role"),it.optString("provider"),it.optString("status"))},
-            w.optJSONArray("events").rows(6).map{TeamEvent(it.optString("type"),it.optString("role"),it.optString("from"),it.optString("to"),it.optString("by"),it.optString("reason"))})})
+            parseTeamEvents(w.optJSONArray("events")))})
 }
 internal fun ownerModelTitle(id:String?)=when(id){"kimi"->"Kimi";"amazon_ergo"->"Ergo";"deepseek_v41"->"DeepSeek";"muse_ember"->"Muse";"openai"->"OpenAI";"cf_gptoss"->"GPT-OSS (ücretsiz)";"cf_gemma"->"Gemma (ücretsiz)";"antigravity"->"Antigravity";"codex"->"Codex";"openrouter_free"->"OpenRouter (ücretsiz)";null,"","null"->"Bağlı değil";else->id.take(30)}
 internal fun teamEventText(e:TeamEvent):String{

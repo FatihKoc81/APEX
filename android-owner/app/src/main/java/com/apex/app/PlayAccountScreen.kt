@@ -1163,7 +1163,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                                     if(entry.status=="queued"||entry.status=="retry")TextButton(onClick={concludeLocal(entry,if(entry.attempts==0)"Yerel gönderim iptal edildi."else"Yerel yeniden deneme kaldırıldı. Sunucu görevi başladıysa Görevler ekranından durdurabilirsin.")}){Text("Kuyruktan kaldır")}
                                 }
                             } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                                Text(t.text, color = TextMain, fontSize = 16.sp, lineHeight = 24.sp)
+                                ApexAnswer(t.text)
                                 if (t.reportId != null) {
                                     if (t.reportId in reported) Text("Bildirildi", color = TextMuted, fontSize = 12.sp)
                                     else TextButton(enabled = !busy, onClick = { reportTarget = t }) { Text("Yanıtı bildir", color = TextMuted) }

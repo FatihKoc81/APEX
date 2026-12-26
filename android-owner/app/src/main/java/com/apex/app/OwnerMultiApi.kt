@@ -39,7 +39,7 @@ internal data class OwnerTaskView(
     val id:String,val prompt:String,val status:String,val priority:Int,
     val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
     val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
-    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null,val events:List<TeamEvent> =emptyList()
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
@@ -115,7 +115,7 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
         progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",false),steps,
         j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
-        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"})
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"},parseTeamEvents(j.optJSONArray("events")))
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),

@@ -14,4 +14,4 @@ for s in window_animation_scale transition_animation_scale animator_duration_sca
 adb reverse tcp:18443 tcp:18443; adb shell settings put global http_proxy 127.0.0.1:18443; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
 node qa/655/host.mjs cloudflare/owner-test "$RUNNER_TEMP/old654/cloudflare/owner-test" "$F/leaf.crt" "$F/leaf.key" > "$RUNNER_TEMP/shots/host.log" 2>&1 &
 P=$!; trap 'kill $P 2>/dev/null || true' EXIT; sleep 4; kill -0 $P
-python3 qa/655/drive.py "$RUNNER_TEMP/apk/653.apk" "$RUNNER_TEMP/apk/655.apk" "$RUNNER_TEMP/shots"
+python3 qa/655/drive.py "$RUNNER_TEMP/apk/653.apk" "$RUNNER_TEMP/apk/655.apk" "$RUNNER_TEMP/shots" "${1:-sonra}"

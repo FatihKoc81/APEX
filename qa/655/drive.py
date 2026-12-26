@@ -1,6 +1,6 @@
 """Uses APEX Test on an emulator the way the owner does: 653 first, then the update in place to the new version. Synthetic data only."""
 import os,re,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
-PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT=sys.argv[1:4];os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
+PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
 def adb(*a,t=40):
     p=subprocess.run(['adb',*a],text=True,capture_output=True,timeout=t)
     if p.returncode:raise RuntimeError('adb '+a[0]+' '+p.stderr[-200:])
@@ -79,9 +79,10 @@ def walk(tag):
 adb('install','-r','-g',OLD,t=180)
 step('653 eşleştirme ve ana ekran',pair)
 step('653 sohbet (canlıdaki sunucu 654)',ask_old)
+if MODE=='once':
+    walk('653');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
 def gece_old():say('gece isi ne oldu');time.sleep(5);shot('653-gece-isi')
 step('653 gece işi sorusu',gece_old)
-walk('653')
 control('/new');time.sleep(2)
 def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('653-yeni-sunucu-sohbet')
 step('653 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)

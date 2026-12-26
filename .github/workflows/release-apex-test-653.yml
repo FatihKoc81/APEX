@@ -1,0 +1,74 @@
+name: Publish verified independent APEX Test653 prerelease only
+on:
+  push:
+    branches: [candidate/apex-test-653-attachments]
+    paths: ['.github/workflows/release-apex-test-653.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-653
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-653-attachments' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require exact source, successful build, established signer and offline upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          changes="$(gh api repos/$repo/compare/7387156b5a25b4002fb8dd80713ad8d4746f3e2c...$GITHUB_SHA --jq '.files[].filename' | sort)"
+          expected="$(printf '%s\n' '.github/workflows/release-apex-test-653.yml' | sort)"
+          test "$changes" = "$expected"
+          test "$(gh api repos/$repo/actions/runs/51960740317 --jq .head_sha)" = 7387156b5a25b4002fb8dd80713ad8d4746f3e2c
+          test "$(gh api repos/$repo/actions/runs/51960740317 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51960740317/jobs --jq '.jobs[]|select(.name=="managed-setup-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51960740317/jobs --jq '.jobs[]|select(.name=="build-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51960740317/jobs --jq '.jobs[]|select(.name=="server")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51961781432 --jq .head_sha)" = c5c2a1af91cac5f3ae0ecff241939065a7216423
+          test "$(gh api repos/$repo/actions/runs/51961781432 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51961781432/jobs --jq '.jobs[]|select(.name=="sign-test")|.conclusion')" = success
+          test "$(gh api repos/$repo/actions/runs/51961918204 --jq .head_sha)" = 6773c1d2290aa8b7acedc86d65315387c6ee7e47
+          test "$(gh api repos/$repo/actions/runs/51961918204 --jq .conclusion)" = success
+          test "$(gh api repos/$repo/actions/runs/51961918204/jobs --jq '.jobs[]|select(.name=="verify-upgrade")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/51961781432/artifacts --jq '.artifacts[] | select(.id==17917820585 and .name=="apex-test-653-signed" and .expired==false and .digest=="sha256:e1ac3ff5e5cdda885a3aaf850353d3f337ca8723839ba335ed945362df113e9e") | .id' | grep -Fx 17917820585
+          if gh api repos/$repo/git/ref/tags/apex-test-653 > /dev/null 2> tagcheck.err; then echo 'Dedicated tag already exists'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '51961781432'
+          github-token: ${{ github.token }}
+          name: apex-test-653-signed
+          path: verified-test
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Stage only exact Test APK with established certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'd0e0f6b2e9d18a7350a6484294a0d6ebcfe3419e2a97d16e25f450ef39694cdf  verified-test/APEX-Test-653.apk' | sha256sum --check --strict
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          cert=$("$SDK/apksigner" verify --print-certs verified-test/APEX-Test-653.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+          "$SDK/aapt" dump badging verified-test/APEX-Test-653.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='653'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+          cp verified-test/APEX-Test-653.apk APEX-Test.apk
+          echo 'd0e0f6b2e9d18a7350a6484294a0d6ebcfe3419e2a97d16e25f450ef39694cdf  APEX-Test.apk' | sha256sum --check --strict
+      - name: Publish dedicated immutable Test prerelease and verify actual download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apex-test-653 APEX-Test.apk --repo FatihKoc81/APEX --target "$GITHUB_SHA" --title 'APEX Test 653 - Negan' --notes 'APEX Test653: normal dosya ve ZIP kaynak boyutu 50 MiB. Büyük dosyalar yerel şifreli saklanır; seçilen metin bölümleri, PDF sayfaları ve güvenli ZIP üyeleri hazırlanır. Doğrudan ücretsiz Google Gemini medya işleme izni korunur; yalnız seçili ve sınırlandırılmış içerik gönderilir. Test sürümüdür; Play değişmedi.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-653 --jq .object.sha)" = "$GITHUB_SHA"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-653 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .digest=="sha256:d0e0f6b2e9d18a7350a6484294a0d6ebcfe3419e2a97d16e25f450ef39694cdf") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-653/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-653/APEX-Test.apk)
+          test "$status" = 200
+          echo 'd0e0f6b2e9d18a7350a6484294a0d6ebcfe3419e2a97d16e25f450ef39694cdf  released.apk' | sha256sum --check --strict

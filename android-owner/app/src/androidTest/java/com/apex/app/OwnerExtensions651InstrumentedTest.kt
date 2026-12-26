@@ -38,13 +38,24 @@ class OwnerExtensions651InstrumentedTest {
         }while(SystemClock.elapsedRealtime()<end)
         error("Not clickable: $label")
     }
+    private fun waitAbsent(label:String,timeout:Long=6000){
+        val end=SystemClock.elapsedRealtime()+timeout
+        do{if(all().none{match(it,label)&&it.isVisibleToUser})return;SystemClock.sleep(120)}while(SystemClock.elapsedRealtime()<end)
+        error("Still visible after transition: $label")
+    }
     private fun setSearch(value:String){
-        val n=all().firstOrNull{it.isEditable&&match(it,"Eklenti ara")}?:all().firstOrNull{it.isEditable}
-            ?:error("Search input not visible")
-        assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)
-        }))
-        SystemClock.sleep(250)
+        assertNotNull("Catalog search not visible after dialog transition",find("Eklenti ara"))
+        val end=SystemClock.elapsedRealtime()+12000
+        do{
+            val list=all()
+            val n=list.firstOrNull{it.isEditable&&match(it,"Eklenti ara")}
+                ?:list.firstOrNull{it.isEditable||it.actionList.any{a->a.id==AccessibilityNodeInfo.ACTION_SET_TEXT}}
+            if(n!=null&&n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value)
+            })){SystemClock.sleep(400);return}
+            SystemClock.sleep(200)
+        }while(SystemClock.elapsedRealtime()<end)
+        error("Search input not editable")
     }
     private fun capture(label:String){
         val f=java.io.File(context.filesDir,"apex651-$label.png")
@@ -77,7 +88,7 @@ class OwnerExtensions651InstrumentedTest {
             assertNotNull(find("Model bağlantı ekranı bu sunucuda henüz hazır değil."))
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             click("GitHub ayrıntıları");assertNotNull(find("Durum doğrulanmadı"));capture("detail")
-            click("Kapat")
+            click("Kapat");assertNotNull(find("Eklenti ara"));SystemClock.sleep(350)
             setSearch("Slack");assertNotNull(find("Slack Planlanıyor"));click("Slack Planlanıyor")
             assertNotNull(find("Planlanıyor"));capture("planned")
             assertEquals(s.token,OwnerSessionStore.restore(context).session?.token)
@@ -109,9 +120,9 @@ class OwnerExtensions651InstrumentedTest {
             click("GitHub hızlı ayrıntılar");assertEquals("detail:github",event.get())
             click("Eklenti yönetimi");assertEquals("manage",event.get())
             click("Yenile");assertEquals("refresh",event.get())
-            click("1 bağlı hizmet");assertNotNull(find("Gmail Yönet"));assertNull(find("GitHub Bağla",1000))
-            click("Tümü");setSearch("Google Drive");assertNotNull(find("Google Drive Ekle"));click("Google Drive Ekle");assertEquals("primary:drive:Ekle",event.get())
-            setSearch("Slack");assertNotNull(find("Slack Planlanıyor"));assertNull(find("Slack Bağla",500));click("Slack Planlanıyor");assertEquals("planned:slack",event.get())
+            click("1 bağlı hizmet");assertNotNull(find("Gmail Yönet"));waitAbsent("GitHub Bağla")
+            click("Tümü");assertNotNull(find("Buradan başlayın"));setSearch("Google Drive");assertNotNull(find("Google Drive Ekle"));click("Google Drive Ekle");assertEquals("primary:drive:Ekle",event.get())
+            setSearch("Slack");assertNotNull(find("Slack Planlanıyor"));waitAbsent("Slack Bağla");click("Slack Planlanıyor");assertEquals("planned:slack",event.get())
             setSearch("xyz olmayan eklenti");assertNotNull(find("Uygun eklenti bulunamadı"))
             click("Aramayı temizle");assertNotNull(find("Buradan başlayın"))
             click("Kapat");assertEquals("close",event.get())

@@ -249,8 +249,9 @@ private fun extensionSetupLink(id:String)=when(id){
     }
     if(whatsappShare)AlertDialog(onDismissRequest={whatsappShare=false},title={Text("WhatsApp'ta paylaş")},text={Column{Text("Paylaşım WhatsApp uygulamasında senin kontrolünde açılır; APEX hiçbir mesaj göndermez veya hesabı bağlamaz.");OutlinedTextField(whatsappDraft,{whatsappDraft=it.take(4000)},label={Text("Paylaşacağın metin")},modifier=Modifier.fillMaxWidth())}},confirmButton={TextButton(enabled=whatsappDraft.isNotBlank(),onClick={sharePersonalWhatsApp()}){Text("WhatsApp'ı aç")}},dismissButton={TextButton(onClick={whatsappShare=false}){Text("Vazgeç")}})
     setupId?.let{id->
-        val link=extensionSetupLink(id)
-        AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;if(link!=null)openExternal(Uri.parse(link))}){Text(if(link!=null)"Resmî kurulumu aç" else "Kapat")}},dismissButton={if(link!=null)TextButton(onClick={setupId=null}){Text("Kapat")}})
+        if(id in googleSetupProviders656)OwnerGoogleWorkspaceSetup656(request,{setupId=null},{setupId=null;perform{}},::openExternal)
+        else {val link=extensionSetupLink(id)
+        AlertDialog(onDismissRequest={setupId=null},title={Text("Bağlantı kurulumu")},text={Text(extensionSetup(id))},confirmButton={TextButton(onClick={setupId=null;if(link!=null)openExternal(Uri.parse(link))}){Text(if(link!=null)"Resmî kurulumu aç" else "Kapat")}},dismissButton={if(link!=null)TextButton(onClick={setupId=null}){Text("Kapat")}})}
     }
     confirmation?.let{(id,action)->AlertDialog(onDismissRequest={confirmation=null},title={Text(if(action=="remove")"Eklenti kaldırılsın mı?"else"Yerel bağlantı kaldırılsın mı?")},text={
         Text(when{action=="remove"->"Eklenti kapanır ve kurulu listeden çıkar. Hesap verileri veya görevler silinmez. İzinler ayrı yönetilir."

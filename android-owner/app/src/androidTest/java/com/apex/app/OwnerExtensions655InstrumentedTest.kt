@@ -38,7 +38,7 @@ class OwnerExtensions655InstrumentedTest {
     private fun shot(name:String){inst.uiAutomation.takeScreenshot()?.let{b->File(c.filesDir,"apex655-$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
     private fun shell(cmd:String){inst.uiAutomation.executeShellCommand(cmd).use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}}
     @Test fun actualExtensionGithubOfficialRouteGoogleRouteAndTruthfulCarousel(){
-        assertEquals(655,BuildConfig.VERSION_CODE)
+        assertEquals(656,BuildConfig.VERSION_CODE)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82");shell("settings put global animator_duration_scale 1")
         val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
         val session=OwnerTestSession("apxownertest1."+"M".repeat(43),System.currentTimeMillis()+1800000,null)

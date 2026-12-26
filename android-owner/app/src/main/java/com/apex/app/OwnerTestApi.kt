@@ -102,7 +102,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
         val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
             .method(method, body?.toString()?.toRequestBody(jsonType)).build()
-        val quickConnector=path=="/owner-test/extensions"||path=="/owner-test/github/device/status"||path.startsWith("/owner-test/github/device/")||path.startsWith("/owner-test/personal/oauth/")||path.startsWith("/owner-test/providers/")||path=="/owner-test/permissions"||path.startsWith("/owner-test/permissions/")||path.startsWith("/owner-test/extensions/")&&!path.endsWith("/preview")
+        val quickConnector=path.startsWith("/owner-test/google-workspace/setup/")||path=="/owner-test/extensions"||path=="/owner-test/github/device/status"||path.startsWith("/owner-test/github/device/")||path.startsWith("/owner-test/personal/oauth/")||path.startsWith("/owner-test/providers/")||path=="/owner-test/permissions"||path.startsWith("/owner-test/permissions/")||path.startsWith("/owner-test/extensions/")&&!path.endsWith("/preview")
         (if(quickConnector)connectorHttp else http).newCall(request).execute().use { response ->
             if(!response.isSuccessful){val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
             JSONObject(response.body?.string().orEmpty())

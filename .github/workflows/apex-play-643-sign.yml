@@ -1,0 +1,117 @@
+name: APEX Play 643 scoped upload signing
+on:
+  push:
+    branches: ['candidate/apex-play-636-20261225']
+    paths: ['.github/workflows/apex-play-643-sign.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signer:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-play-636-20261225' && github.event.head_commit.message == 'Sign approved APEX Play 643 pinned AAB'
+    runs-on: ubuntu-24.04
+    environment: apex-play-signing-636
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download only the previously verified immutable AAB
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51881551673
+          name: apex-play-643-unsigned
+          path: input
+      - name: Pin exact source artifact SHA-256 and package evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          a="$(find input -type f -name APEX-Play-643-unsigned.aab)"
+          test "$(find input -type f -name APEX-Play-643-unsigned.aab | wc -l)" -eq 1
+          test "$(stat -c%s "$a")" = 173402329
+          printf '%s  %s\n' 1f59218233fc035bbdd87182bd21a931d33ba41ffb53d28eb15de79efbcd411f "$a" | sha256sum -c -
+          grep -F 'source_commit=4fecd5833f6f414baa605df0b4104e9c24253237' "$(find input -name SOURCE.txt)"
+          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='643' versionName='0.2.1'" "$(find input -name APK-BADGING.txt)"
+          grep -F "application-label:'APEX'" "$(find input -name APK-BADGING.txt)"
+          ! grep -E 'REQUEST_INSTALL_PACKAGES|ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$(find input -name MANIFEST.txt)"
+      - name: Sign with enrolled original upload identity (no source execution)
+        env:
+          APEX_SIGNING_FILE: ${{ secrets.APEX_PLAY_SIGNING_ENV }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          mkdir -p output
+          python3 - <<'PY'
+          import os, re, pathlib, base64, subprocess, tempfile, hashlib, shlex, zipfile
+          secret=os.environ.pop("APEX_SIGNING_FILE","")
+          if not secret.strip(): raise SystemExit("Missing protected upload signing secret")
+          entries={}
+          for line in secret.splitlines():
+              line=line.strip()
+              if not line or line.startswith("#"): continue
+              mt=re.fullmatch(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)",line)
+              if not mt: raise SystemExit("Unsupported private signing file format")
+              name,value=mt.groups()
+              if value.startswith(("'",'"')):
+                  try:
+                      ss=shlex.split(value)
+                      if len(ss)!=1: raise ValueError()
+                      value=ss[0]
+                  except Exception: raise SystemExit("Unsupported private signing value format")
+              if name in entries: raise SystemExit("Duplicate private signing key field")
+              entries[name]=value
+          candidates=[v for k,v in entries.items() if ("B64" in k.upper() or "BASE64" in k.upper()) and ("KEYSTORE" in k.upper() or "P12" in k.upper() or "PKCS12" in k.upper())]
+          if len(candidates)!=1: raise SystemExit("Signing file does not contain exactly one P12")
+          passwords=[v for k,v in entries.items() if "PASSWORD" in k.upper() and "KEY_PASSWORD" not in k.upper() and "KEYPASS" not in k.upper()]
+          if len(set(passwords))!=1: raise SystemExit("Signing file store password missing or ambiguous")
+          keyp=[v for k,v in entries.items() if "KEY_PASSWORD" in k.upper() or "KEYPASS" in k.upper()]
+          if len(set(keyp))>1: raise SystemExit("Signing file key password ambiguous")
+          env=os.environ.copy()
+          env["APEX_SIGN_PW"]=passwords[0]
+          env["APEX_SIGN_KEY_PW"]=keyp[0] if keyp else passwords[0]
+          if not env["APEX_SIGN_PW"]: raise SystemExit("Empty store password")
+          alias="apex-play-upload"
+          aliases=[v for k,v in entries.items() if "ALIAS" in k.upper()]
+          if aliases and any(v!=alias for v in aliases): raise SystemExit("Unexpected signing alias")
+          src=next(pathlib.Path('input').rglob("APEX-Play-643-unsigned.aab"))
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=="1f59218233fc035bbdd87182bd21a931d33ba41ffb53d28eb15de79efbcd411f"
+          expected="208465a33554f800cc3ec4c22427f6c33deb6687c11094ecc5c26303ea6c5907"
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as d:
+              key=pathlib.Path(d)/"upload.p12"
+              try: decoded=base64.b64decode(candidates[0],validate=True)
+              except Exception: raise SystemExit("Invalid protected key encoding")
+              key.write_bytes(decoded); key.chmod(0o600)
+              cert=subprocess.run(["keytool","-exportcert","-storetype","PKCS12","-keystore",str(key),"-storepass:env","APEX_SIGN_PW","-alias",alias],env=env,capture_output=True)
+              if cert.returncode!=0 or hashlib.sha256(cert.stdout).hexdigest()!=expected: raise SystemExit("Enrolled Play upload certificate mismatch; no signing performed")
+              out=pathlib.Path("output/APEX-Play-643-signed.aab")
+              signed=subprocess.run(["jarsigner","-keystore",str(key),"-storetype","PKCS12","-storepass:env","APEX_SIGN_PW","-keypass:env","APEX_SIGN_KEY_PW","-signedjar",str(out),str(src),alias],env=env,capture_output=True)
+              if signed.returncode!=0: raise SystemExit("Signing failed without output; key remains private")
+              if not out.is_file(): raise SystemExit("No signed bundle")
+          # Verify exact original payload and only new JAR signature metadata.
+          with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
+              original={n:hashlib.sha256(a.read(n)).digest() for n in a.namelist() if not n.endswith('/')}
+              after={n:hashlib.sha256(b.read(n)).digest() for n in b.namelist() if not n.endswith('/')}
+              assert all(after.get(k)==v for k,v in original.items() if not re.fullmatch(r'META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))',k))
+              assert all(re.fullmatch(r'META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))',k) for k in (after.keys()-original.keys()))
+          check=subprocess.run(["jarsigner","-verify",str(out)],capture_output=True)
+          if check.returncode!=0: raise SystemExit("JAR signature verification failed")
+          certpost=subprocess.run(["keytool","-printcert","-jarfile",str(out)],capture_output=True,text=True)
+          fingerprints=re.findall(r"SHA256:\s*([A-F0-9:]+)",certpost.stdout)
+          if certpost.returncode!=0 or [v.replace(':','').lower() for v in fingerprints]!=[expected]: raise SystemExit("Signed archive certificate verification failed")
+          pathlib.Path("output/SHA256SUMS").write_text(hashlib.sha256(out.read_bytes()).hexdigest()+"  "+out.name+"\n")
+          pathlib.Path("output/VERIFIED.txt").write_text("versionCode=643\nversionName=0.2.1\npackage=com.fatihkoc.apexassistant\nunsigned_sha256=1f59218233fc035bbdd87182bd21a931d33ba41ffb53d28eb15de79efbcd411f\nupload_cert_sha256="+expected+"\n")
+          print("Original Play certificate, exact signed payload, and bundle SHA verified.")
+          PY
+      - name: Retain only signed AAB and public verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-play-643-signed
+          path: output/
+          retention-days: 2
+          if-no-files-found: error
+
+# Existing protected original Play key, same exact certificate; only approved visually verified 643 bundle.

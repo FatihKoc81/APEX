@@ -2,7 +2,7 @@ name: APEX 671 app build and emulator run
 on:
   push:
     branches: [claude/apex-son-hal]
-    paths: ['android-owner/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-671-app.yml']
+    paths: ['android-owner/**', 'cloudflare/owner-test/**', 'server/src/ownerTest/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-671-app.yml']
 permissions: {contents: read}
 concurrency: {group: 'apex-671-app-${{ github.sha }}'}
 jobs:

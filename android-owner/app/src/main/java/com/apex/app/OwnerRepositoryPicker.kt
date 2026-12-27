@@ -38,11 +38,10 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
     val rows=j.getJSONArray("branches");require(rows.length()<=1000)
     return (0 until rows.length()).map{rows.optString(it)}.filter(::ownerRepoBranch).distinct()
 }
-@Composable internal fun OwnerRepositoryPicker(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,autoStartCatalog:Boolean=false,onChoose:(OwnerRepositoryTarget?)->Unit){
+@Composable internal fun OwnerRepositoryPicker(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onChoose:(OwnerRepositoryTarget?)->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var connectionStatus by remember(session.identityKey){mutableStateOf<JSONObject?>(null)}
-    var autoStarted by remember(session.identityKey){mutableStateOf(false)}
     var connectionError by remember{mutableStateOf<String?>(null)}
     var deviceKind by remember(session.identityKey){mutableStateOf<String?>(null)}
     var deviceCode by remember(session.identityKey){mutableStateOf<String?>(null)}
@@ -103,10 +102,7 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
         val g=connectionStatus
         if(g==null){error=connectionError;return@LaunchedEffect}
         val c=g.optJSONObject("catalog");val w=g.optJSONObject("writer")
-        if(autoStartCatalog&&!autoStarted&&c?.optBoolean("available")==true&&c.optBoolean("connected")!=true){
-            autoStarted=true;deviceAction{begin("catalog")}
-        }
-        if(c?.optBoolean("connected")!=true&&w?.optBoolean("connected")!=true){
+        if(!githubVerified655(g,"catalog")&&!githubVerified655(g,"writer")){
             error=if(c?.optBoolean("available")==true||w?.optBoolean("available")==true)"Önce GitHub izin ekranında hesabını bağla. İzin doğrulanınca depolar otomatik yüklenir."else"APEX'e ait GitHub App sunucu kurulumu eksik. Resmî Test bağlantısı gerekli."
             return@LaunchedEffect
         }
@@ -142,12 +138,14 @@ internal suspend fun OwnerTestApi.ownerRepoBranches(session:OwnerTestSession,rep
             }
             if(catalogComplete==false)Text("Şu an yalnız seçili kaynak depoları doğrulandı. Tüm depo metadata kataloğu bağlı değil.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             Text("Kod emirleri yalnız yetkili kaynak depolarında ve ayrı aday görev dalında yürür. Sadece metadata erişimi olan depolarda dal veya kod açılmaz.")
-            OutlinedTextField(query,{query=it.take(80)},label={Text(if(selected==null)"Depo ara"else"Dalda ara")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            val verifiedWorkspace=connectionStatus?.let{githubVerified655(it,"catalog")||githubVerified655(it,"writer")}==true
+            if(verifiedWorkspace)OutlinedTextField(query,{query=it.take(80)},label={Text(if(selected==null)"Depo ara"else"Dalda ara")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            else Text("Depoları görmek için önce Eklentiler → GitHub → Bağla ile resmî izni tamamla.",style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(selected==null){
                 val rows=catalog
-                if(rows==null&&error==null)LinearProgressIndicator(Modifier.fillMaxWidth())
-                if(rows!=null)LazyColumn(Modifier.heightIn(max=320.dp)){items(rows.filter{normalize(it.fullName).contains(normalize(query))},key={it.fullName}){repo->
+                if(verifiedWorkspace&&rows==null&&error==null)LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(verifiedWorkspace&&rows!=null)LazyColumn(Modifier.heightIn(max=320.dp)){items(rows.filter{normalize(it.fullName).contains(normalize(query))},key={it.fullName}){repo->
                     TextButton(onClick={selected=repo;error=null},modifier=Modifier.fillMaxWidth()){Text(repo.fullName+(if(repo.isPrivate)" · özel"else"")+(if(repo.branchAccess==false)" · metadata"else if(repo.canWrite==false)" · yazma doğrulanmadı"else""))}
                 }}
                 if(error!=null)TextButton(onClick={refresh++}){Text("Yenile")}

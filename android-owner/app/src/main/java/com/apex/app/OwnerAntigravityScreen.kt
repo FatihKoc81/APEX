@@ -52,6 +52,7 @@ internal class OwnerAgDesk(private val context: Context, internal val api: Owner
     private val prefs = context.getSharedPreferences("apex_owner_antigravity", Context.MODE_PRIVATE)
     var open by mutableStateOf(false)
     var managedOpen by mutableStateOf(false)
+    var remoteManualOpen by mutableStateOf(false)
     fun showManaged(){show();managedOpen=true}
     var jobsTab by mutableStateOf(false)
     var jobId by mutableStateOf<String?>(null)
@@ -222,6 +223,7 @@ private fun AgTabs(desk: OwnerAgDesk) {
 /** Full-screen Antigravity area above the chat. Nothing here can leave the app: back always goes one step back. */
 @Composable
 internal fun OwnerAntigravityScreen(desk: OwnerAgDesk) {
+    if(desk.remoteManualOpen){OwnerRemoteManual657(desk.api,desk.session){desk.remoteManualOpen=false};return}
     if(desk.managedOpen){OwnerManagedAntigravityScreen(desk.api,desk.session){desk.managedOpen=false};return}
 
     val context = LocalContext.current
@@ -242,6 +244,7 @@ internal fun OwnerAntigravityScreen(desk: OwnerAgDesk) {
                 AgHeader(if (LocalDensity.current.fontScale > 1.25f) "Antigravity" else "Google Antigravity", desk.status?.takeIf { it.available }?.let { "Bugün kalan ${it.remainingToday}/${it.dailyLimit}" }, desk::back) {
                     AgIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Antigravity uygulamasını aç") { openAntigravityApp(context, ownerAgHandoff(desk.order, desk.following?.repo ?: desk.repo)) }
                 }
+                Button(onClick={desk.remoteManualOpen=true},modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)){Text("Antigravity · APEX uzak ajan")}
                 TextButton(onClick={desk.managedOpen=true}){Text("Antigravity (Google AI Studio)")}
                 if (desk.jobsTab) AgJobs(desk, Modifier.weight(1f)) else AgOrder(desk, typing, context, Modifier.weight(1f))
                 if (!typing) { AgTabs(desk); Spacer(Modifier.height(10.dp)) }

@@ -57,8 +57,9 @@ private fun ownerTaskProviderTitle(id:String)=when(id){
 private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
     "plan","planner","manager","lead","ceo"->"Yönetici / plan"
     "code","coder","writer","executor","coding"->"Kodlama"
-    "test","tester","testing"->"Test"
+    "test","tester","testing","test_writer"->"Test"
     "review","reviewer","validation","verify"->"Bağımsız denetim"
+    "final","final_review"->"Son inceleme / tekrar kararı"
     "research","researcher"->"Araştırma"
     "security","security_review"->"Güvenlik"
     "fix","fixer"->"Hata düzeltme"
@@ -66,7 +67,7 @@ private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
     "delivery","deliver"->"Teslim"
     else->role.ifBlank{"Görev adımı"}
 }
-internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,"$%.4f",it)}?:"Doğrulanmadı"
+internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,if(it>0&&it<0.0001)"$%.8f" else "$%.4f",it)}?:"Doğrulanmadı"
 
 @Composable
 internal fun OwnerTasksDialog(
@@ -85,6 +86,11 @@ internal fun OwnerTasksDialog(
     var archiveBusy by remember(session.identityKey){mutableStateOf(false)}
     var archiveError by remember(session.identityKey){mutableStateOf<String?>(null)}
     var detailRefresh by remember(session.identityKey){mutableIntStateOf(0)}
+    var pipelineRefresh by remember(session.identityKey){mutableIntStateOf(0)}
+    var managerPipeline by remember(session.identityKey){mutableStateOf<ManagerPipeline662?>(null)}
+    LaunchedEffect(session.identityKey,pipelineRefresh){
+        managerPipeline=try{api.managerPipeline662(session)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+    }
     val archiveCursor=if(archiveStarted)archiveNext else initialNextCursor
     fun updateTask(value:OwnerTaskView){
         archiveRows=archiveRows.map{if(it.id==value.id)value else it}
@@ -106,6 +112,7 @@ internal fun OwnerTasksDialog(
         }
     }
     var approvalDialog by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
+    var cancelDialog by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
     var settingsDialog by remember(session.identityKey){mutableStateOf(false)}
     var standingDialog by remember(session.identityKey){mutableStateOf(false)}
     var notify by remember(session.identityKey){mutableStateOf(OwnerTaskNotifications.enabled(activity))}
@@ -159,13 +166,14 @@ internal fun OwnerTasksDialog(
                     Text(if(selectedId==null)"Görevler"else"Görev ayrıntıları",color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=21.sp)
                     Text(if(selectedId==null)"Yönetici ve uzman ekibi"else"Sunucudaki gerçek görev durumu",color=TasksMuted,fontSize=12.sp)
                 }
-                IconButton(onClick={if(selectedId!=null)detailRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
+                IconButton(onClick={if(selectedId!=null)detailRefresh++;pipelineRefresh++;onRefresh()},enabled=!loading&&!controlBusy){Icon(Icons.Default.Refresh,"Görevleri yenile",tint=Color.White)}
                 IconButton(onClick={settingsDialog=true},enabled=!controlBusy){Icon(Icons.Default.Settings,"Görev ayarları",tint=Color.White)}
             }
             if(selectedId==null)TextButton(onClick={standingDialog=true},enabled=!controlBusy){Text("Kalıcı emirler · $managerName",color=TasksAccent)}
             if(loading||controlBusy||archiveBusy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),color=TasksAccent)
             (localError?:error)?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp,modifier=Modifier.padding(vertical=8.dp))}
             if(selectedId==null){
+                if(managerPipeline?.enabled==true)ManagerPipelineCard662(managerPipeline,compact=true)
                 Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
                         val running=initialTasks.count{it.status=="running"}
@@ -209,11 +217,12 @@ internal fun OwnerTasksDialog(
                 else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     item("summary"){TaskBox{
                         Text(task.prompt.ifBlank{"Görev"},color=Color.White,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                        task.manager?.let{Text("Yönetim: $managerName · gerçek uzman durumu aşağıda",color=TasksMuted,fontSize=12.sp)}
+                        task.manager?.let{Text(if(task.pipelineProfile==OWNER_PIPELINE_PROFILE662)"Yönetim: $managerName · Kimi K3.1 Pro" else "Yönetim: $managerName · gerçek uzman durumu aşağıda",color=TasksMuted,fontSize=12.sp)}
     task.repository?.let{Text(it+(task.sourceBranch?.let{" · "+it}?:""),color=TasksMuted,fontSize=12.sp)}
                         Text(ownerTaskStateTitle(task.status),color=TasksAccent,fontWeight=FontWeight.Medium)
                         TaskProgress(task)
-                        Text((if(task.estimatedSpend)"Tahmini harcama: "else"Gerçek harcama: ")+ownerTaskDollars(task.spentUsd),color=Color.White)
+                        Text(pipelineCostText662(task.spentUsd,task.estimatedSpend),color=Color.White)
+                        if(task.pipelineProfile==OWNER_PIPELINE_PROFILE662)Text("Kullanım ölçümü/tarife; sağlayıcı faturası doğrulanmadı.",color=TasksMuted,fontSize=12.sp)
                         Text("Ayrılan üst sınır: ${ownerTaskDollars(task.reservedUsd)}",color=TasksMuted)
                         Text("Görev bütçesi: ${ownerTaskDollars(task.budgetUsd)}",color=TasksMuted)
                         task.events.map(::teamEventText).filter{it.isNotBlank()}.distinct().takeLast(5).forEach{Text(it,color=TasksAccent,fontSize=13.sp)}
@@ -229,6 +238,7 @@ internal fun OwnerTasksDialog(
                             if("retry" in allowed)Button(onClick={control(task,"retry")},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Yeniden dene")}
                             if("approve" in allowed&&task.approval!=null&&task.approval.action in ownerApprovalActions)Button(onClick={approvalDialog=task},enabled=!controlBusy,modifier=Modifier.weight(1f)){Text("Onayı incele")}
                         }
+                        if("cancel" in allowed)OutlinedButton(onClick={cancelDialog=task},enabled=!controlBusy,modifier=Modifier.fillMaxWidth()){Text("Görevi iptal et",color=Color(0xffffb4a9))}
                         if("priority" in allowed){
                             Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()){
                                 Text("Öncelik: ${task.priority}",color=Color.White,modifier=Modifier.weight(1f))
@@ -246,6 +256,12 @@ internal fun OwnerTasksDialog(
                             Text(ownerTaskStateTitle(step.status),color=TasksAccent,fontSize=12.sp)
                         }
                         Text(ownerTaskProviderTitle(step.provider)+" · ${step.attempts} deneme",color=TasksMuted,fontSize=13.sp)
+                        step.model?.let{Text("Model: $it",color=TasksMuted,fontSize=12.sp)}
+                        step.usage?.let{u->
+                            val counts=listOfNotNull(u.inputTokens?.let{"Girdi: $it token"},u.outputTokens?.let{"Çıktı: $it token"})
+                            if(counts.isNotEmpty())Text(counts.joinToString(" · "),color=TasksMuted,fontSize=12.sp)
+                            Text(pipelineCostText662(u.costUsd,u.estimated),color=TasksMuted,fontSize=12.sp)
+                        }
                         if(step.dependsOn.isNotEmpty())Text("Bağımlılıklar: "+step.dependsOn.joinToString(", "),color=TasksMuted,fontSize=12.sp)
                         step.branch?.let{Text("Git dalı: $it",color=TasksMuted,fontSize=12.sp)}
                         step.error?.let{Text(it,color=Color(0xffffb4a9),fontSize=13.sp)}
@@ -275,6 +291,12 @@ internal fun OwnerTasksDialog(
     }
     if(standingDialog)OwnerStandingOrdersDialog(api,session,{standingDialog=false},managerName)
     if(settingsDialog)OwnerTaskSettingsDialog(api,session,{settingsDialog=false},onRefresh,managerName)
+    cancelDialog?.let{task->
+        AlertDialog(onDismissRequest={if(!controlBusy)cancelDialog=null},title={Text("Görev iptal edilsin mi?")},
+            text={Text("Yalnız seçili görevi iptal etme isteği sunucuya gönderilir. Sağlayıcıda devam eden çağrının anlık durumu ancak sunucu yanıtıyla doğrulanır.")},
+            confirmButton={TextButton(enabled=!controlBusy,onClick={cancelDialog=null;control(task,"cancel")}){Text("Bu görevi iptal et")}},
+            dismissButton={TextButton(enabled=!controlBusy,onClick={cancelDialog=null}){Text("Vazgeç")}})
+    }
     approvalDialog?.let{task->
         val approval=task.approval
         if(approval==null){LaunchedEffect(task.id){approvalDialog=null}}
@@ -301,7 +323,7 @@ internal fun OwnerTasksDialog(
             }
             TaskProgress(task)
             Text("Öncelik: ${task.priority} · ${task.steps.size} adım",color=TasksMuted,fontSize=12.sp)
-            Text((if(task.estimatedSpend)"Tahmini harcama: "else"Harcama: ")+"${ownerTaskDollars(task.spentUsd)}  ·  Ayrılan: ${ownerTaskDollars(task.reservedUsd)}",fontSize=12.sp,color=TasksMuted)
+            Text(pipelineCostText662(task.spentUsd,task.estimatedSpend)+"  ·  Ayrılan: ${ownerTaskDollars(task.reservedUsd)}",fontSize=12.sp,color=TasksMuted)
             if(task.approval!=null)Text("Onay gereken işlem var.",color=Color(0xffffcb79),fontSize=13.sp)
         }
     }

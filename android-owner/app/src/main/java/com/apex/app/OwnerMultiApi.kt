@@ -15,13 +15,14 @@ internal data class OwnerIngressRequest(
     val history:List<OwnerIngressTurn> = emptyList(),val temporary:Boolean = false,
     val requestId:String = UUID.randomUUID().toString(),val forceCommand:Boolean = false,
     val classifyOnly:Boolean = false,val freeOnly:Boolean = false,
-    val repository:String?=null,val sourceBranch:String?=null,val dynamicProviderVerified:Boolean=false
+    val repository:String?=null,val sourceBranch:String?=null,val dynamicProviderVerified:Boolean=false,val pipelineProfile:String?=null
 ) {
     fun valid() = text.isNotBlank() && text.length<=4000 &&
         source in setOf("text","microphone","realtime") &&
         (provider=="auto"||provider in ownerTestModelIds||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
         ownerMultiUuid(requestId) && history.size<=20 &&
         (repository==null||ownerRepoName(repository)) && (sourceBranch==null||repository!=null&&ownerRepoBranch(sourceBranch)) &&
+        (pipelineProfile==null||pipelineProfile==OWNER_PIPELINE_PROFILE662&&forceCommand&&!temporary) &&
         history.all{it.role in setOf("user","assistant")}
     fun sameSubmission(other:OwnerIngressRequest)=copy(requestId=other.requestId)==other
 }
@@ -30,16 +31,18 @@ internal data class OwnerIngressReply(
     val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null
 )
 internal data class OwnerTaskApproval(val id:String,val action:String,val description:String)
+internal data class OwnerTaskUsage662(val inputTokens:Long?,val outputTokens:Long?,val costUsd:Double?,val estimated:Boolean)
 internal data class OwnerTaskStep(
     val id:String,val role:String,val provider:String,val status:String,val attempts:Int,
-    val text:String?,val branch:String?,val error:String?,val dependsOn:List<String>
+    val text:String?,val branch:String?,val error:String?,val dependsOn:List<String>,
+    val model:String?=null,val usage:OwnerTaskUsage662?=null
 )
 internal data class OwnerTaskArtifact(val name:String,val url:String,val sha256:String?)
 internal data class OwnerTaskView(
     val id:String,val prompt:String,val status:String,val priority:Int,
     val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
     val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
-    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null,val events:List<TeamEvent> =emptyList()
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null,val pipelineProfile:String?=null,val events:List<TeamEvent> =emptyList()
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
@@ -97,7 +100,13 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
         OwnerTaskStep(s.getString("id").take(100),s.optString("role").take(100),s.optString("provider").take(80),
             s.optString("status").take(60),s.optInt("attempts",0).coerceAtLeast(0),
             s.textOrNull("text",8000),s.textOrNull("branch",300),s.textOrNull("error",1000),
-            s.optJSONArray("dependsOn")?.strings(50).orEmpty())
+            s.optJSONArray("dependsOn")?.strings(50).orEmpty(),
+            s.textOrNull("model",150)?.takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))},
+            s.optJSONObject("usage")?.let{u->
+                fun tokens(key:String):Long?=if(u.has(key)&&!u.isNull(key))u.optLong(key,-1).takeIf{it in 0..100000000L}else null
+                val i=tokens("inputTokens");val o=tokens("outputTokens");val cost=u.cost("costUsd")
+                if(i==null&&o==null&&cost==null)null else OwnerTaskUsage662(i,o,cost,u.optBoolean("estimated",true))
+            })
     }
     val approval=j.optJSONObject("approval")?.let{
         val aid=it.textOrNull("id",200);val action=it.textOrNull("action",60)
@@ -113,9 +122,9 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     }
     val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()
     return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
-        progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",false),steps,
+        progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",true),steps,
         j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
-        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"},parseTeamEvents(j.optJSONArray("events")))
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"},j.textOrNull("pipelineProfile",64)?.takeIf{it==OWNER_PIPELINE_PROFILE662},events=parseTeamEvents(j.optJSONArray("events")))
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
@@ -137,6 +146,7 @@ internal suspend fun OwnerTestApi.ingress(
         .put("history",JSONArray(history.map{JSONObject().put("role",it.role).put("content",it.content)}))
     request.repository?.let{payload.put("repository",it)}
     request.sourceBranch?.let{payload.put("sourceBranch",it)}
+    request.pipelineProfile?.let{payload.put("pipelineProfile",it)}
     val j=call("POST","/owner-test/ingress",session,payload)
     val kind=j.getString("kind");require(kind in setOf("chat","command","clarify","approval"))
     val id=j.textOrNull("id",100)
@@ -199,6 +209,7 @@ internal fun ownerMultiFailureText(e:Throwable):String=when(e){
         "antigravity_temporary_forbidden"->"Antigravity uzak görevi için gizli oturumu kapatıp yeniden gönder."
         "approval_required"->"Bu işlem için açık onay gerekli."
         "task_conflict","invalid_state"->"Görev durumu değişti; yeniden denetle."
+        "manager_pipeline_profile_mismatch","manager_pipeline_disabled","manager_pipeline_unavailable"->"Kimi uzman akışı doğrulanmadı. Eski akışa veya ücretli başka modele geçilmedi."
         else->if(e.status==404&&!e.code.orEmpty().startsWith("provider_")&&e.code!="free_provider_unavailable"&&e.code!="owner_multi_unavailable")"Yeni görev bağlantısı henüz yayında değil. İstek düşürüldü; eski ücretli bağlantıya geçilmedi."else ownerFailureText(e)
     }
     else->"Görev bağlantısı doğrulanamadı. Bağlantını kontrol edip tekrar dene."

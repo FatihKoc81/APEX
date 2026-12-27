@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Trusts a one-day certificate on the emulator, sends the app's own address to qa/655/host.mjs and runs qa/655/drive.py.
+# Trusts a one-day certificate on the emulator, sends the app's own address to qa/670/host.mjs and runs qa/670/drive.py.
 set -euo pipefail
 F="$RUNNER_TEMP/fx"; mkdir -p "$F"; HOST=apex-owner-test-isolated.fatihkoc7.workers.dev
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=APEX one day test CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign' -keyout "$F/ca.key" -out "$F/ca.crt" 2>/dev/null
@@ -12,6 +12,6 @@ H=$(openssl x509 -subject_hash_old -in "$F/ca.crt" -noout | head -1); adb push "
 adb shell settings put global stay_on_while_plugged_in 3; adb shell settings put system screen_off_timeout 1800000; adb shell cmd locale set-app-locales com.fatihkoc.apexassistant.test --locales tr-TR || true
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 adb reverse tcp:18443 tcp:18443; adb shell settings put global http_proxy 127.0.0.1:18443; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
-node qa/655/host.mjs cloudflare/owner-test "$RUNNER_TEMP/old654/cloudflare/owner-test" "$F/leaf.crt" "$F/leaf.key" > "$RUNNER_TEMP/shots/host.log" 2>&1 &
+node qa/670/host.mjs cloudflare/owner-test "$RUNNER_TEMP/olddir/cloudflare/owner-test" "$F/leaf.crt" "$F/leaf.key" > "$RUNNER_TEMP/shots/host.log" 2>&1 &
 P=$!; trap 'kill $P 2>/dev/null || true' EXIT; sleep 4; kill -0 $P
-python3 qa/655/drive.py "$RUNNER_TEMP/apk/653.apk" "$RUNNER_TEMP/apk/655.apk" "$RUNNER_TEMP/shots" "${1:-sonra}"
+python3 qa/670/drive.py "$RUNNER_TEMP/apk/663.apk" "$RUNNER_TEMP/apk/670.apk" "$RUNNER_TEMP/shots" "${1:-sonra}"

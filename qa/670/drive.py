@@ -1,4 +1,4 @@
-"""Uses APEX Test on an emulator the way the owner does: 653 first, then the update in place to the new version. Synthetic data only."""
+"""Uses APEX Test on an emulator the way the owner does: 663 first, then the update in place to the new version. Synthetic data only."""
 import os,re,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
 PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
 def adb(*a,t=40):
@@ -82,56 +82,56 @@ def walk(tag):
     for name,f in [('menü',drawer),('eklentiler',ext),('ayarlar ve görevler',tasks),('ek',attach),('model seçimi',model),('Antigravity',ag),('GitHub çalışma alanı',github),('ses ekranı',voice)]:step(tag+' '+name,f)
 
 adb('install','-r','-g',OLD,t=180)
-step('653 eşleştirme ve ana ekran',pair)
-step('653 sohbet (canlıdaki sunucu 654)',ask_old)
+step('663 eşleştirme ve ana ekran',pair)
+step('663 sohbet (canlıdaki sunucu 662)',ask_old)
 if MODE=='once':
-    walk('653');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
-def gece_old():say('gece isi ne oldu');time.sleep(5);shot('653-gece-isi')
-step('653 gece işi sorusu',gece_old)
+    walk('663');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
+def gece_old():say('gece isi ne oldu');time.sleep(5);shot('663-gece-isi')
+step('663 gece işi sorusu',gece_old)
 control('/new');time.sleep(2)
-def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('653-yeni-sunucu-sohbet')
-step('653 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
+def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('663-yeni-sunucu-sohbet')
+step('663 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
 before=adb('shell','dumpsys','package',PKG);adb('install','-r','-g',NEW,t=180);after=adb('shell','dumpsys','package',PKG)
 def upgraded():
     g=lambda s,k:re.search(k+r'=(\S.*)',s).group(1).strip()
-    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=653',before) and not re.search('versionCode=653',after),'sürüm değişmedi'
-    start();wait('^Menüyü aç$',30);assert find('cihazını eşleştir') is None;shot('655-ilk-acilis');tap('^Menüyü aç$');wait('(?i)baskenti',15,False);back()
-step('655, 653’ün üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
-def chat():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);time.sleep(1);shot('655-sohbet')
-step('655 sohbet ücretsiz modelle cevap verir',chat)
-def gece():say('gece isi ne oldu');wait('F TV gece bakımı açık',30,False);shot('655-gece-isi');say('gece isini durdur');wait('kapalı',30,False);say('gece isini baslat');time.sleep(3);shot('655-gece-durdur-baslat')
-step('655 gece işi sohbette',gece)
+    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=663',before) and not re.search('versionCode=663',after),'sürüm değişmedi'
+    start();wait('^Menüyü aç$',30);assert find('cihazını eşleştir') is None;shot('670-ilk-acilis');tap('^Menüyü aç$');wait('(?i)baskenti',15,False);back()
+step('670, 663’ün üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
+def chat():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);time.sleep(1);shot('670-sohbet')
+step('670 sohbet ücretsiz modelle cevap verir',chat)
+def gece():say('gece isi ne oldu');wait('F TV gece bakımı açık',30,False);shot('670-gece-isi');say('gece isini durdur');wait('kapalı',30,False);say('gece isini baslat');time.sleep(3);shot('670-gece-durdur-baslat')
+step('670 gece işi sohbette',gece)
 def links():
-    home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('655-baglantilar');swipe();shot('655-baglantilar-alt');swipe(False);swipe(False)
-    tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);time.sleep(1);shot('655-baglandi')
-step('655 bağlantılar: hepsini bağla',links)
+    home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('670-baglantilar');swipe();shot('670-baglantilar-alt');swipe(False);swipe(False)
+    tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);time.sleep(1);shot('670-baglandi')
+step('670 bağlantılar: hepsini bağla',links)
 def budget():
-    tap('^Aylık sınır seç$');time.sleep(1);write('5');shot('655-sinir');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);shot('655-sinir-sonra')
-step('655 aylık sınırı kullanıcı seçer',budget)
-def team():home();menu('^Ekibim$');wait('Depo Nöbetçisi|Kendi başına',40,False);time.sleep(1);shot('655-ekip-bos');swipe();swipe();shot('655-botlar')
-step('655 ekip ve botlar ekranı',team)
+    tap('^Aylık sınır seç$');time.sleep(1);write('5');shot('670-sinir');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);shot('670-sinir-sonra')
+step('670 aylık sınırı kullanıcı seçer',budget)
+def team():home();menu('^Ekibim$');wait('Depo Nöbetçisi|Kendi başına',40,False);time.sleep(1);shot('670-ekip-bos');swipe();swipe();shot('670-botlar')
+step('670 ekip ve botlar ekranı',team)
 def work():
-    control('/grant');home();say('F TV uygulamasinda kumanda dugmesini duzelt kod yaz');time.sleep(3);shot('655-is-verildi');menu('^Ekibim$')
+    control('/grant');home();say('F TV uygulamasinda kumanda dugmesini duzelt kod yaz');time.sleep(3);shot('670-is-verildi');menu('^Ekibim$')
     seen=set();end=time.time()+100
     while time.time()<end:
         l=' '.join(labels())
         for k,p in [('kimi','Kimi, işi böler. Çalışıyor'),('yaz','Ergo, yazar. Çalışıyor'),('incele','Muse, araştırır, inceler. Çalışıyor'),('bitir','Kimi, denetler, bitirir. Çalışıyor'),('son','Tamamlandı')]:
-            if k not in seen and p in l:seen.add(k);shot('655-canli-'+k)
+            if k not in seen and p in l:seen.add(k);shot('670-canli-'+k)
         if 'son' in seen:break
         time.sleep(1)
     assert {'yaz','son'}<=seen,'görülen aşamalar: '+str(seen)
     wait('Kumanda düğmesi düzeldi',15,False)
-    home();wait('Kumanda düğmesi düzeldi',40,False);shot('655-is-bitti')
-step('655 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
+    home();wait('Kumanda düğmesi düzeldi',40,False);shot('670-is-bitti')
+step('670 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
 def repo():
-    home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('655-github-bagli')
-step('655 GitHub bağlı ve depolar listeleniyor',repo)
-walk('655')
+    home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('670-github-bagli')
+step('670 GitHub bağlı ve depolar listeleniyor',repo)
+walk('670')
 def zipped():
-    home();tap('^Model seç$|^Otomatik|^APEX$');scroll_to('Google Antigravity');tap('Google Antigravity');wait('Emri gönder',30,False);write('Basit bir top oyunu yap');back() if find('^Emri gönder$') is None else None
-    tap("Emrim Google'a gidebilir");tap('^Emri gönder$');time.sleep(3);shot('655-antigravity-calisiyor')
+    home();tap('^Model seç$|^Otomatik|^APEX$');scroll_to('Google Antigravity');tap('Google Antigravity');tap('^Yeni emir$');wait('Emri gönder',30,False);write('Basit bir top oyunu yap');back() if find('^Emri gönder$') is None else None
+    tap("Emrim Google'a gidebilir");tap('^Emri gönder$');time.sleep(3);shot('670-antigravity-calisiyor')
     end=time.time()+60
     while time.time()<end and 'zip' not in adb('shell','ls','-R','/sdcard/Download'):time.sleep(3)
-    shot('655-antigravity-bitti');assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
-step('655 Antigravity dosyası İndirilenler’e indi',zipped)
+    shot('670-antigravity-bitti');assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
+step('670 Antigravity dosyası İndirilenler’e indi',zipped)
 print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)

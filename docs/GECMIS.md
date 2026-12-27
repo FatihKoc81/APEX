@@ -1079,7 +1079,8 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   "Çek": `ScreenEyeService` (erişilebilirlik izni, yalnız ekran resmi; Play derlemesinde bildirilmez, `src/ownerScreen`) resmi alır, soru resimle
   `POST /owner-test/screen` ucuna gider (`screen-guide.mjs`, ücretsiz Gemini, günde 80, resim saklanmaz). Sunucu güncellenmeden bu uç yoktur; uygulama bunu söyler.
 - 2026-12-26 akşam (sahip: "Mevcut Apex üzerine çalış. Geliştir daha da.", "Kimi diğer 3 modeli kullansın. Süper bi sistem kur.", "Kur sistemi. Çalışsın.
-  Deneme yap. Ve botlar kur. Çalışma sistemini Apex in şema ile göster."): APEX Test 655, dal `claude/apex-son-hal` (653 ve Worker 654 üstünden).
+  Deneme yap. Ve botlar kur. Çalışma sistemini Apex in şema ile göster."): APEX Test 670, dal `claude/apex-son-hal` (Test 663 ve
+  Worker GitHub kurtarma dalı e32f73f üstünden; 655-663 öbür çalışmanındır, dosya adlarındaki 655 bizim iç adımızdır).
   **Sohbetin suskunluğu:** 637'den beri uygulama ayrı Worker'a bağlıydı, orada hiç model yoktu (`provider_not_configured`). Artık anahtarsız iki ücretsiz
   model (`free-models.mjs`, Workers AI, günlük ücretsiz payın altında durur) her zaman cevap verir; seçilen model bağlı değilse bunu söyler.
   **Bağla:** `provider-vault.mjs` + "Yapay zekâ bağlantıları" ekranı. Kimi, OpenRouter (Ergo ve Muse tek bağlantı), DeepSeek; OpenAI en altta, gerekli
@@ -1090,4 +1091,7 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   devralır ve ekranda yazar. Aylık sınırı sahip seçer (başta 0 = ücretli kullanım yok). Kimi sohbette düşük, işte en yüksek düşünmeyle çalışır.
   **Botlar** (`team-bots.mjs`): Depo Nöbetçisi ve Kredi Nöbetçisi açık gelir, para harcayabilen İş Toparlayıcı kapalı gelir. **Köprü**
   (`bridge-core.mjs`, `render-bridge.mjs`): Worker, Render'daki Antigravity, "çek", GitHub ve model hesaplarına imzalı istekle ulaşır; anahtar taşınmaz.
-  "Gece işi ne oldu / durdur" sohbette modelsiz cevaplanır. Canlı sesli konuşma (WebSocket) Worker'a taşınmadı. Deneme: `qa/655`.
+  "Gece işi ne oldu / durdur" sohbette modelsiz cevaplanır. Canlı sesli konuşma (WebSocket) Worker'a taşınmadı. Deneme: `qa/670`.
+  **662'nin doğrudan sağlayıcı profili** (`kimi-specialists-v2`: Bedrock, Meta) silinmedi; yalnız `APEX_CF_TEST_SPECIALIST_PIPELINE_APPROVED=true` olunca
+  çalışır. Sahip 26 Aralık'ta Ergo ve Muse için OpenRouter'ı seçti, bu yüzden kapalıyken işi Ekibim yapar. Uykudan kalan kopuk bağlantı yüzünden
+  Eklentiler'in "internetini kontrol et" yazması düzeldi (`OwnerTestApi.kt`, taze bağlantı havuzu).

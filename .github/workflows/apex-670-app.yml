@@ -1,20 +1,20 @@
-name: APEX 655 app build and emulator run
+name: APEX 670 app build and emulator run
 on:
   push:
     branches: [claude/apex-son-hal]
-    paths: ['android-owner/**', 'qa/655/drive.py', 'qa/655/emulator.sh', 'qa/655/host.mjs', '.github/workflows/apex-655-app.yml']
+    paths: ['android-owner/**', 'qa/670/drive.py', 'qa/670/emulator.sh', 'qa/670/host.mjs', '.github/workflows/apex-670-app.yml']
 permissions: {contents: read}
-concurrency: {group: 'apex-655-app-${{ github.sha }}'}
+concurrency: {group: 'apex-670-app-${{ github.sha }}'}
 jobs:
   apk:
     strategy:
       fail-fast: true
       matrix:
         include:
-          # Published 653 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
-          - {name: '653', ref: 5ab14cf9bb2ceab782af6e4b9757fd92c593364a, code: '653'}
-          - {name: '655', ref: '', code: '655'}
-          - {name: 'telefon', ref: '', code: '655'}
+          # Published 663 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
+          - {name: '663', ref: 6ad4b63c9049d175f357e70af9a3dcaaa26e5057, code: '663'}
+          - {name: '670', ref: '', code: '670'}
+          - {name: 'telefon', ref: '', code: '670'}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -22,8 +22,8 @@ jobs:
         with: {ref: '${{ matrix.ref }}', fetch-depth: 0, persist-credentials: false}
       - uses: actions/cache@v4
         id: eski
-        if: matrix.name == '653'
-        with: {path: '${{ runner.temp }}/out', key: 'apex-653-x86-${{ matrix.ref }}'}
+        if: matrix.name == '663'
+        with: {path: '${{ runner.temp }}/out', key: 'apex-663-x86-${{ matrix.ref }}'}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17'}
       - uses: android-actions/setup-android@v3
@@ -55,7 +55,7 @@ jobs:
           if [ '${{ matrix.name }}' = telefon ]; then
             "$SDK/aapt" dump xmltree "$RUNNER_TEMP/a.apk" AndroidManifest.xml > "$RUNNER_TEMP/m.txt"
             ! grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/m.txt"; grep -qF 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/m.txt"
-            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-655-unsigned.apk"
+            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-670-unsigned.apk"
           fi
       - name: Throwaway signature for the emulator
         if: matrix.name != 'telefon' && steps.eski.outputs.cache-hit != 'true'
@@ -79,14 +79,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - uses: actions/download-artifact@v4
-        with: {pattern: 'apk-65*', path: '${{ runner.temp }}/apk', merge-multiple: true}
+        with: {pattern: 'apk-6[67][03]', path: '${{ runner.temp }}/apk', merge-multiple: true}
       - name: One throwaway signature for both, KVM
         run: |
           set -euo pipefail
           SDK="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"; cd "$RUNNER_TEMP/apk"; ls -la
           keytool -genkeypair -keystore k.jks -alias t -storepass runner-only -keypass runner-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator 2>/dev/null
-          for f in 653 655; do "$SDK/apksigner" sign --ks k.jks --ks-key-alias t --ks-pass pass:runner-only --key-pass pass:runner-only $f.apk; done
-          cd - && git worktree add -q "$RUNNER_TEMP/old654" d153e0a && mkdir -p "$RUNNER_TEMP/shots"
+          for f in 663 670; do "$SDK/apksigner" sign --ks k.jks --ks-key-alias t --ks-pass pass:runner-only --key-pass pass:runner-only $f.apk; done
+          cd - && git worktree add -q "$RUNNER_TEMP/olddir" e019b7d && mkdir -p "$RUNNER_TEMP/shots"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -97,10 +97,10 @@ jobs:
           emulator-boot-timeout: 400
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -writable-system -no-audio
-          script: bash qa/655/emulator.sh ${{ matrix.bolum }}
+          script: bash qa/670/emulator.sh ${{ matrix.bolum }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'ekranlar-${{ matrix.bolum }}', path: '${{ runner.temp }}/shots', retention-days: 7}
       - name: Screens to this work's own branch (synthetic data only)
         if: always()
-        run: bash qa/655/branch.sh claude/apex-655-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"
+        run: bash qa/670/branch.sh claude/apex-670-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"

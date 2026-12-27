@@ -1,5 +1,5 @@
 // Runs the real Worker code behind the app's own address on the test machine, with pretend model providers and a pretend older
-// server. Starts with the published 654 Worker and switches to this branch's Worker over the same stored data, as a live update does.
+// server. Starts with the Worker that is live now and switches to this branch's Worker over the same stored data, as a live update does.
 // usage: node host.mjs <new worker dir> <old worker dir|-> <crt> <key> [port]
 import http from 'node:http';import https from 'node:https';import {readFileSync,appendFileSync} from 'node:fs';import {createHash,randomBytes} from 'node:crypto';import {resolve} from 'node:path';import {pathToFileURL} from 'node:url';
 const [,,newDir,oldDir,crt,keyFile,port='18443']=process.argv,HOST='apex-owner-test-isolated.fatihkoc7.workers.dev',load=(d,f)=>import(pathToFileURL(resolve(d,f)));
@@ -30,7 +30,7 @@ const kvRows=new Map([['durum',J({sonGece:{gece:'2026-12-26',durum:'bitti',basla
 const key=Buffer.alloc(32,7);
 async function start(){
  const dir=current==='old'?oldDir:newDir,{ApexOwnerTest}=await load(dir,'worker.mjs');let bridge;
- const env={APEX_CF_TEST_ENABLED:'true',APEX_CF_TEST_AUTH_MODE:'paired-device',APEX_CF_TEST_KEY_B64:key.toString('base64'),APEX_CF_TEST_PAIRED_SUB:'paired_'+'q'.repeat(32),...pairing,APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD:'0',APEX_CF_TEST_BRIDGE_ENABLED:'true',APEX_CF_TEST_GITHUB_DEVICE_MODE:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_CLIENT_ID:'Iv23li'+'A'.repeat(14),FTV_GECE:kv};
+ const env={APEX_CF_TEST_ENABLED:'true',APEX_CF_TEST_AUTH_MODE:'paired-device',APEX_CF_TEST_KEY_B64:key.toString('base64'),APEX_CF_TEST_PAIRED_SUB:'paired_'+'q'.repeat(32),...pairing,APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD:'0',APEX_CF_TEST_BRIDGE_ENABLED:'true',APEX_CF_TEST_GITHUB_DEVICE_MODE:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_CLIENT_ID:'Iv23li'+'A'.repeat(14),APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APP_ID:'12345',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_INSTALLATION_ID:'67890',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_WEB_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_WEB_CLIENT_SECRET:'f'.repeat(40),FTV_GECE:kv};
  const fixture={};
  if(current==='new'){
   fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content;log('FREE '+m);return /ba[sş]kent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);

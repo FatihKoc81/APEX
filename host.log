@@ -1,0 +1,35 @@
+18:25:58 READY
+18:26:36 WORKER old
+18:26:37 200 POST /owner-test/pair/begin
+18:26:37 200 POST /owner-test/pair/finish
+18:26:37 200 POST /owner-test/pair/challenge
+18:26:37 200 POST /owner-test/pair/login
+18:26:37 200 GET /owner-test/models
+18:26:37 200 GET /owner-test/manager-pipeline/status
+18:26:37 200 GET /owner-test/tasks
+18:26:37 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:26:43 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:26:54 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:26:58 503 POST /owner-test/ingress {"error":"provider_not_configured"}
+18:27:14 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:27:20 200 GET /owner-test/extensions
+18:27:20 404 GET /owner-test/connectors {"error":"isolated_test_route_not_enabled"}
+18:27:38 200 GET /owner-test/tasks
+18:27:46 404 GET /owner-test/connections {"error":"isolated_test_route_not_enabled"}
+18:27:54 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:28:19 200 GET /owner-test/extensions
+18:28:19 404 GET /owner-test/connectors {"error":"isolated_test_route_not_enabled"}
+18:28:38 200 GET /owner-test/tasks
+18:28:54 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:28:58 200 GET /owner-test/tasks
+18:28:58 200 GET /owner-test/manager-pipeline/status
+18:29:06 200 GET /owner-test/tasks
+18:29:47 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:29:52 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:29:56 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:30:01 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:30:06 200 GET /owner-test/tasks
+18:30:11 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:30:22 200 GET /owner-test/github/device/status
+18:30:31 404 GET /owner-test/antigravity/status {"error":"isolated_test_route_not_enabled"}
+18:30:40 404 GET /owner-test/realtime/status {"error":"isolated_test_route_not_enabled"}

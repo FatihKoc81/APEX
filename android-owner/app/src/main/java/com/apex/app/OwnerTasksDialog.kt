@@ -51,7 +51,7 @@ internal fun ownerTaskStateTitle(status:String)=when(status){
 }
 private fun ownerTaskProviderTitle(id:String)=when(id){
     "antigravity"->"Google Antigravity · Free";"kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
-    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"claude_opus"->"Claude Opus 5.6";"nano_banana"->"Nano Banana 3";"tripo"->"Tripo H3.5"
+    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"claude_opus"->"Claude Opus 5.6";"flux_pro"->"FLUX 1.1 Pro";"nano_banana"->"Nano Banana 3";"tripo"->"Tripo H3.5"
     else->id.ifBlank{"Henüz atanmadı"}
 }
 private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
@@ -288,10 +288,10 @@ internal fun OwnerTasksDialog(
                         }
                     }}
                     if(task.apks.isNotEmpty())item("apks"){TaskBox{
-                        Text("Doğrulanmış APK çıktıları",color=Color.White,fontWeight=FontWeight.SemiBold)
+                        Text("Doğrulanmış Android çıktıları",color=Color.White,fontWeight=FontWeight.SemiBold)
                         task.apks.forEach{apk->
                             TextButton(enabled=!controlBusy,onClick={
-                                if(ownerVerifiedApk(apk.url))runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(apk.url)))}.onFailure{localError="APK bağlantısı açılamadı."}
+                                if(ownerVerifiedApk(apk.url)||ownerBuildArchive(apk.url))runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(apk.url)))}.onFailure{localError="APK bağlantısı açılamadı."}
                                 else{
                                     controlBusy=true;localError=null
                                     scope.launch{try{
@@ -299,7 +299,7 @@ internal fun OwnerTasksDialog(
                                         activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                                     }catch(e:CancellationException){throw e}catch(_:Exception){localError="APK indirilemedi veya SHA-256 doğrulaması başarısız."}finally{controlBusy=false}}
                                 }
-                            }){Text(apk.name+" · İndir")}
+                            }){Text(apk.name+(if(ownerBuildArchive(apk.url))" · GitHub ZIP" else " · İndir"))}
                             apk.sha256?.let{Text("SHA-256: $it",fontSize=11.sp,color=TasksMuted)}
                         }
                     }}

@@ -77,6 +77,8 @@ internal fun ownerPrivateApk(id:String,url:String):Boolean=runCatching{
     val path=ownerMultiTaskPath(id)
     url.startsWith(path+"/apk/")&&url.removePrefix(path+"/apk/").matches(Regex("[0-9]{1,3}"))
 }.getOrDefault(false)
+internal fun ownerBuildArchive(url:String):Boolean=
+    url.matches(Regex("https://github[.]com/FatihKoc81/[A-Za-z0-9_-][A-Za-z0-9._-]*/actions/runs/[1-9][0-9]*/artifacts/[1-9][0-9]*"))
 internal fun ownerVerifiedApk(url:String):Boolean=runCatching{
     val u=URI(url)
     u.scheme=="https"&&u.host=="github.com"&&u.port==-1&&u.userInfo==null&&
@@ -114,16 +116,17 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
         val desc=it.textOrNull("description",12000)
         if(aid!=null&&action!=null&&desc!=null)OwnerTaskApproval(aid,action,desc)else null
     }
-    val apks=j.optJSONArray("apks")?.objects(20).orEmpty().mapNotNull{
+    val apks=(j.optJSONArray("apks")?.objects(20).orEmpty()+
+        j.optJSONArray("bundles")?.objects(5).orEmpty().filter{it.optBoolean("signed")&&it.optString("name")=="candidate.aab"&&ownerBuildArchive(it.optString("url"))}).mapNotNull{
         val url=it.optString("url")
         val sha=it.textOrNull("sha256",64)?.takeIf{s->s.matches(Regex("[a-fA-F0-9]{64}"))}
-        if(it.optBoolean("verified",false)&&(ownerVerifiedApk(url)||(sha!=null&&ownerPrivateApk(id,url))))
+        if(it.optBoolean("verified",false)&&(ownerVerifiedApk(url)||(sha!=null&&(ownerPrivateApk(id,url)||ownerBuildArchive(url)))))
             OwnerTaskArtifact(it.optString("name","APK").take(150),url,sha)
         else null
     }
     val creative=j.optJSONArray("artifacts")?.objects(8).orEmpty().mapNotNull{a->
         val aid=a.optString("id");val name=a.optString("name");val mime=a.optString("mime");val digest=a.optString("sha256");val size=a.optInt("size");val chunks=a.optInt("chunks")
-        if(a.optBoolean("verified")&&aid.matches(Regex("[a-f0-9]{64}"))&&digest.matches(Regex("[a-f0-9]{64}"))&&size in 1..16777216&&chunks==(size+327679)/327680&&((name=="nano-banana.png"&&mime=="image/png")||(name=="tripo.glb"&&mime=="model/gltf-binary"))&&a.optString("downloadPath")=="/owner-test/creative-artifacts/$aid")
+        if(a.optBoolean("verified")&&aid.matches(Regex("[a-f0-9]{64}"))&&digest.matches(Regex("[a-f0-9]{64}"))&&size in 1..16777216&&chunks==(size+327679)/327680&&(((name=="nano-banana.png"||name=="flux-pro.png")&&mime=="image/png")||(name=="tripo.glb"&&mime=="model/gltf-binary"))&&a.optString("downloadPath")=="/owner-test/creative-artifacts/$aid")
             OwnerCreativeArtifact664(aid,name,mime,digest,size,chunks) else null
     }
     val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()

@@ -25,3 +25,28 @@ test('actual task ingress manager → generated PNG → approved Tripo upload/po
  return new Response(glb());}});
  const engine=createOwnerMultiEngine({storage,adapter:p.adapter,modelRegistry:p.registry,specialistPipeline:true,strictPipelineReady:p.ready,managerName:'Negan',monthlyBudgetUsd:8,autoSchedule:false,now:()=>time});const tick=async()=>{await engine.tick();await engine.waitIdle();time+=16000;};try{await engine.settings({taskBudgetUsd:4,dailyBudgetUsd:8});const x=await engine.ingress({text:'Referans görsel oluştur, sonra 3B GLB üret',source:'text',requestId:'creative_reference_fixture',forceCommand:true,pipelineProfile:'kimi-specialists-v2'});assert.equal(x.status,202,JSON.stringify(x));await tick();const first=await engine.detail(x.body.id);assert.equal(first.approval.action,'paid_task');assert(first.approval.description.includes('Tripo'));assert.equal(order.length,0);await engine.control(x.body.id,{action:'approve',approvalId:first.approval.id});let row;for(let i=0;i<15;i++){await tick();row=await engine.detail(x.body.id);if(['completed','failed','waiting_approval'].includes(row.status))break;}assert.equal(row.status,'completed',JSON.stringify(row));assert.equal(row.artifacts.length,2);assert.equal(finals,1);assert.equal(order.filter(x=>x[0].endsWith('/files')).length,1);assert.equal(order.filter(x=>x[0].endsWith('/image-to-model')).length,1);assert.equal(row.artifacts[1].sha256,sha(glb()));assert(!JSON.stringify(row).includes('file_testfixture'));assert(row.spentUsd>=2.562688&&row.spentUsd<3);}finally{engine.close();}
 });
+
+test('FLUX pending resumes once, PNG verified, x-key never reaches CDN, replay uses receipt',async()=>{
+ const f=fixture(),id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',key='fake-test-key';
+ const url='https://api.eu.bfl.ai/v1/get_result?id='+id;
+ const sample='https://delivery-eu1.bfl.ai/content.png';
+ let calls=0;
+ const c=createCreativeSpecialists({...f,env:{APEX_CF_TEST_FLUX_KEY:key},fetchImpl:async(u,o)=>{
+   calls++;
+   if(u===sample){assert(!o.headers);return new Response(png())}
+   assert.equal(o.headers['x-key'],key);
+   if(u===url)return Response.json({id,status:'Ready',result:{sample}});
+   assert.equal(u,'https://api.bfl.ai/v1/flux-pro-1.1');
+   return Response.json({id,polling_url:url});
+ }});
+ const run=()=>c.run('flux_pro',{operation:op,role:'image',prompt:'logo'},100000);
+ assert.equal((await run()).pending,true);
+ const r=await run();assert.equal(r.proof.artifact.name,'flux-pro.png');assert.deepEqual(await run(),r);
+ assert.equal(calls,3);assert.deepEqual(f.counts(),[1,1]);
+});
+test('FLUX never follows a foreign polling host',async()=>{
+ const f=fixture();let calls=0;
+ const c=createCreativeSpecialists({...f,env:{},fetchImpl:async()=>{calls++;return Response.json({id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',polling_url:'https://bfl.ai.invalid/v1/get_result'})}});
+ await assert.rejects(c.run('flux_pro',{operation:op,role:'image',prompt:'logo'},100000));
+ assert.equal(calls,1);
+});

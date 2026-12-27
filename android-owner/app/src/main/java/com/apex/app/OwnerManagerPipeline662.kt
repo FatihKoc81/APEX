@@ -37,9 +37,12 @@ internal fun parseManagerPipeline662(j:JSONObject):ManagerPipeline662{
     require(j.getInt("monthlyKimiCapTry")==250)
     require(j.has("monthlyBudgetUsd"))
     val budget=if(j.isNull("monthlyBudgetUsd"))null else j.getDouble("monthlyBudgetUsd").also{require(it.isFinite()&&it>=0)}
-    val rows=j.getJSONArray("providers");require(rows.length() in 4..8)
-    val optionalModels=mapOf("claude_opus" to "claude-opus-5-6","nano_banana" to "gemini-nano-banana-3","tripo" to "v3.5-20261108")
-    val expectedRoles=mapOf("claude_opus" to setOf("writer"),"nano_banana" to setOf("image"),"tripo" to setOf("model3d"),"kimi" to setOf("manager","final"),"amazon_ergo" to setOf("writer"),"deepseek_v41" to setOf("test","test_writer"),"muse_ember" to setOf("research","review","analysis"),"openai" to setOf("chat","security"))
+    val baseRows=j.getJSONArray("providers");require(baseRows.length() in 4..8)
+    val rows=org.json.JSONArray()
+    for(index in 0 until baseRows.length())rows.put(baseRows.getJSONObject(index))
+    j.optJSONObject("fluxProvider")?.let{require(it.getString("id")=="flux_pro");rows.put(it)}
+    val optionalModels=mapOf("flux_pro" to "flux-pro-1.1","claude_opus" to "claude-opus-5-6","nano_banana" to "gemini-nano-banana-3","tripo" to "v3.5-20261108")
+    val expectedRoles=mapOf("flux_pro" to setOf("image"),"claude_opus" to setOf("writer"),"nano_banana" to setOf("image"),"tripo" to setOf("model3d"),"kimi" to setOf("manager","final"),"amazon_ergo" to setOf("writer"),"deepseek_v41" to setOf("test","test_writer"),"muse_ember" to setOf("research","review","analysis"),"openai" to setOf("chat","security"))
     val providers=(0 until rows.length()).map{i->
         val row=rows.getJSONObject(i);val id=row.getString("id");require(id in pipeModels662||id in optionalModels||id=="openai")
         val model=row.getString("model");require(if(id in pipeModels662)model==pipeModels662[id] else if(id in optionalModels)model==optionalModels[id] else model.matches(Regex("[A-Za-z0-9._:/-]{1,150}")))
@@ -90,13 +93,13 @@ internal suspend fun OwnerTestApi.managerPipeline662(session:OwnerTestSession):M
         Text("Kimi uzman akışı",fontWeight=FontWeight.SemiBold)
         Text(pipelineSummary662(value),fontSize=12.sp,color=if(value?.canStart==true)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if(compact){
-            Text("Kimi → Amazon Ergo → DeepSeek → gerçek CI → Kimi. Muse yalnız gerektiğinde.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Kimi planlar ve sonucu denetler. Ergo kodu yazar. Doğrulanmış hatalarda DeepSeek, ardından Opus devralır. Kodu farklı bir model inceler.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }else{
             pipeStages662.forEachIndexed{i,stage->
                 Text("${i+1}. ${stage.label}",fontWeight=FontWeight.Medium,fontSize=13.sp)
                 Text(pipelineProviderText662(value?.providers?.get(stage.provider)),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            listOf("claude_opus" to "Claude Opus 5.6 · yalnız iki doğrulanmış Ergo başarısızlığından sonra","nano_banana" to "Nano Banana 3 · istenen görsel","tripo" to "Tripo H3.5 · istenen GLB").forEach{(id,label)->
+            listOf("flux_pro" to "FLUX 1.1 Pro · açıkça istendiğinde","claude_opus" to "Claude Opus 5.6 · Ergo ve DeepSeek başarısız olursa","nano_banana" to "Nano Banana 3 · istenen görsel","tripo" to "Tripo H3.5 · istenen GLB").forEach{(id,label)->
                 Text(label,fontWeight=FontWeight.Medium,fontSize=13.sp)
                 Text(pipelineProviderText662(value?.providers?.get(id)),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }

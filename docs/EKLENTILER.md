@@ -1,5 +1,8 @@
 # APEX Eklentiler — kurulum (sahibin bir kez yapacağı adımlar)
 
+> APEX Test 671'den beri Notion, Todoist ve benzeri hizmetler hiçbir kurulum istemeden "Bağla" ile bağlanır, Takvim ve belgeler telefondan okunur
+> (`cloudflare/owner-test/mcp-connectors.mjs`). Aşağıdaki adımlar yalnız kendi uygulama kaydını isteyen Gmail ve Slack ile eski Render sunucusu içindir.
+
 Kod hazır. Her servis, sahibin kendi hesabında oluşturacağı bir giriş anahtarıyla çalışır; anahtarlar yalnız Render'a girilir.
 Render: Dashboard → APEX servisi → Environment → Add Environment Variable → kaydet (servis kendini yeniden başlatır).
 

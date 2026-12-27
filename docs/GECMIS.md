@@ -1091,7 +1091,17 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   devralır ve ekranda yazar. Aylık sınırı sahip seçer (başta 0 = ücretli kullanım yok). Kimi sohbette düşük, işte en yüksek düşünmeyle çalışır.
   **Botlar** (`team-bots.mjs`): Depo Nöbetçisi ve Kredi Nöbetçisi açık gelir, para harcayabilen İş Toparlayıcı kapalı gelir. **Köprü**
   (`bridge-core.mjs`, `render-bridge.mjs`): Worker, Render'daki Antigravity, "çek", GitHub ve model hesaplarına imzalı istekle ulaşır; anahtar taşınmaz.
-  "Gece işi ne oldu / durdur" sohbette modelsiz cevaplanır. Canlı sesli konuşma (WebSocket) Worker'a taşınmadı. Deneme: `qa/670`.
+  "Gece işi ne oldu / durdur" sohbette modelsiz cevaplanır. Canlı sesli konuşma (WebSocket) Worker'a taşınmadı. Deneme: `qa/671`.
   **662'nin doğrudan sağlayıcı profili** (`kimi-specialists-v2`: Bedrock, Meta) silinmedi; yalnız `APEX_CF_TEST_SPECIALIST_PIPELINE_APPROVED=true` olunca
   çalışır. Sahip 26 Aralık'ta Ergo ve Muse için OpenRouter'ı seçti, bu yüzden kapalıyken işi Ekibim yapar. Uykudan kalan kopuk bağlantı yüzünden
   Eklentiler'in "internetini kontrol et" yazması düzeldi (`OwnerTestApi.kt`, taze bağlantı havuzu).
+- 2026-12-27 akşam (sahip: "Yeni Apex'i de güncel sürümü de karşılaştır. İkisinin doğru iyi yanlarını al, birleştir", şema resmiyle "Apex böyle
+  çalışacak. Unutma. Eklentiler düzgün çalışsın. Sendeki gibi aynı bağla diyince direk bağlasın."): APEX Test 671, aynı dal. 663 bütünüyle içindedir.
+  **Kalıcı çalışma düzeni:** Sen → Kimi (patron, işi böler ve dağıtır) → Ergo (kodu yazar), DeepSeek (test eder), Muse (araştırır) → Kimi (denetler,
+  eksiği geri gönderir) → sonuç (kısa cevap ve harcanan para). Şema ekranı aynı renk ve sözlerledir; kod işlerinde de Kimi eksiği artık geri gönderir.
+  **Eklentiler** (`OwnerExtensions671.kt`, `mcp-connectors.mjs`): 663'ün çoğu yalnız site açan listesi kalktı. "Bağla" hizmetin kendi izin sayfasını açar
+  (MCP, OAuth 2.1, PKCE, kendiliğinden uygulama kaydı), onaydan sonra `com.fatihkoc.apexassistant.test://bagli` ile uygulamaya dönülür. Yalnız APEX'i
+  gerçekten kabul eden hizmet listelenir (`/health` içinde `extensions`: hazır olanlar ve reddedenler). Okuyan araç kendiliğinden çalışır, değiştiren araç
+  sohbette "onayla" bekler. Takvim telefondan okunur (`READ_CALENDAR`, yalnız Test); Drive ve telefondaki belge seçiciden okunur, sorusu bir kez sorulur,
+  saklanmaz; web araştırması hesapsızdır ve Muse'un araştırma adımında da kullanılır. Gmail'i okumak Google'da sahibin kendi uygulama kaydını ister.
+  Deneme: `qa/671` (663'ün üstüne kurulum, her eklenti için bağlan, iş yap, kapat aç, ayır; ayrıca canlıdaki eski sunucuyla).

@@ -451,7 +451,7 @@ private fun PlayMenuButton(onClick: () -> Unit) {
 @Composable
 private fun PlayHistoryRow(title: String, selected: Boolean, pinned:Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).clip(RoundedCornerShape(10.dp)).background(if(selected)Color(0xFF171B25)else Color.Transparent)
-        .combinedClickable(onClick=onClick,onLongClick=onLongClick).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        .combinedClickable(onClick=onClick,onLongClick=onLongClick).semantics { contentDescription="Sohbet: $title";stateDescription=if(pinned)"Sabitlenmiş sohbet"else"Sabitlenmemiş sohbet" }.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
         Text(title,style=apex646DrawerTextStyle(17f*apex646DrawerScale(),FontWeight.Normal),maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
         if(pinned){Spacer(Modifier.width(6.dp));Icon(Icons.Outlined.PushPin,"Sabitlendi",tint=TextMuted,modifier=Modifier.size(16.dp))}
     }
@@ -561,15 +561,17 @@ internal fun selectReadyProvider(providers: List<PlayProvider>, choice: String?)
     else providers.firstOrNull { it.id == choice && it.configured }
 
 internal data class MemberTurn(val role: String, val text: String, val reportId: String? = null,val requestId:String?=null)
-internal data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList()) {
-    val title: String get() = turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
+internal data class MemberChat(val id: String = UUID.randomUUID().toString(), val turns: List<MemberTurn> = emptyList(), val customTitle:String?=null,val pinned:Boolean=false) {
+    val title: String get() = customTitle?.takeIf{it.isNotBlank()}?:turns.firstOrNull { it.role == "user" }?.text?.replace("\n", " ")?.take(60) ?: "Yeni sohbet"
 }
 
-private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
+internal data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
 @Composable
-private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
+internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
     onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null,
-    repairGithubLegacy:(suspend ()->OwnerTestSession?)?=null,adoptGithubLegacy:(suspend (OwnerTestSession,String)->Unit)?=null) {
+    repairGithubLegacy:(suspend ()->OwnerTestSession?)?=null,adoptGithubLegacy:(suspend (OwnerTestSession,String)->Unit)?=null,
+    memberProviders:suspend (PlaySession)->JSONArray=PlayAccountApi::providers,
+    memberChat:suspend (PlaySession,String,JSONArray)->PlayChatReply=PlayAccountApi::chat) {
     check((session!=null)!=(owner!=null))
     val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
     val actualProfileName=session?.displayName?:owner?.session?.displayName
@@ -589,10 +591,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var configure by remember { mutableStateOf(false) }
     val testModels = owner!=null // Only independently verified scoped owner session
     var chooseModel by remember { mutableStateOf(false) }
-    var chosen by remember(sessionKey) { mutableStateOf<String?>(if (testModels) "auto" else null) }
+    var chosen by remember(sessionKey) { mutableStateOf<String?>("auto") }
     val listedProviders = providers
     val initialOpenBlank=remember(sessionKey){owner!=null&&OwnerWorkspaceStore.consumeOwnerAway(activity)}
-    val initialChats=remember(sessionKey){owner?.snapshot?.chats?.takeIf{it.isNotEmpty()}?:listOf(MemberChat())}
+    val publicSnapshot=remember(sessionKey){session?.let{PlayMemberCache.load(activity,it)}}
+    val initialChats=remember(sessionKey){publicSnapshot?.chats?:owner?.snapshot?.chats?.takeIf{it.isNotEmpty()}?:listOf(MemberChat())}
     val initialBlank=remember(sessionKey){if(initialOpenBlank)ownerBlankChat(initialChats,owner?.snapshot?.drafts.orEmpty())else null}
     var chats by remember(sessionKey){mutableStateOf(initialChats.let{rows->if(initialBlank!=null&&rows.none{it.id==initialBlank.id})rows+initialBlank else rows})}
     var temporary by remember(sessionKey){mutableStateOf(false)}
@@ -606,7 +609,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerVoiceStudio by remember(sessionKey){mutableStateOf(false)}
     var ownerVoiceFilterVersion by remember(sessionKey){mutableIntStateOf(0)}
     val ownerVoiceProtected=remember(sessionKey,ownerVoiceFilterVersion){owner!=null&&OwnerVoiceProfileStore623.required(activity,owner.session)}
-    var chatId by remember(sessionKey) { mutableStateOf(initialBlank?.id?:owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id) }
+    var chatId by remember(sessionKey) { mutableStateOf(initialBlank?.id?:publicSnapshot?.selected?.takeIf{id->chats.any{it.id==id}}?:owner?.snapshot?.chatId?.takeIf{id->chats.any{it.id==id}}?:chats.first().id) }
     var ownerDispatches by remember(sessionKey){mutableStateOf(owner?.snapshot?.dispatches.orEmpty())}
     var ownerSending by remember(sessionKey){mutableStateOf<String?>(null)}
     var ownerRepositoryPicker by remember(sessionKey){mutableStateOf(false)}
@@ -617,12 +620,12 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val savedChats=chats; val savedId=chatId;val savedDispatches=ownerDispatches
         withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChats(activity,savedChats,savedId,savedDispatches)}
     }
-    var ownerDrafts by remember(sessionKey){mutableStateOf(owner?.snapshot?.drafts.orEmpty())}
+    var ownerDrafts by remember(sessionKey){mutableStateOf(publicSnapshot?.drafts?:owner?.snapshot?.drafts.orEmpty())}
     var input by remember(sessionKey) { mutableStateOf(ownerDrafts[chatId].orEmpty()) }
     // Show the welcome only on the current ordinary new/empty conversation, not when opening a saved draft.
     var welcomeChatId by remember(sessionKey){mutableStateOf(chatId.takeIf{id->chats.firstOrNull{it.id==id}?.turns?.isEmpty()==true&&ownerDrafts[id].isNullOrBlank()})}
-    fun stashDraft(){if(owner!=null&&!temporary)ownerDrafts=ownerDraftsWith(ownerDrafts,chatId,input)}
-    fun chooseSavedChat(id:String,welcome:Boolean=false){stashDraft();temporary=false;tempChat=MemberChat();chatId=id;input=if(owner!=null)ownerDrafts[id].orEmpty() else "";welcomeChatId=id.takeIf{welcome&&chats.firstOrNull{c->c.id==id}?.turns?.isEmpty()==true}}
+    fun stashDraft(){if(!temporary)ownerDrafts=ownerDraftsWith(ownerDrafts,chatId,input)}
+    fun chooseSavedChat(id:String,welcome:Boolean=false){stashDraft();temporary=false;tempChat=MemberChat();chatId=id;input=ownerDrafts[id].orEmpty();welcomeChatId=id.takeIf{welcome&&chats.firstOrNull{c->c.id==id}?.turns?.isEmpty()==true}}
     if(owner!=null)LaunchedEffect(sessionKey,input,chatId,temporary){if(!temporary)stashDraft()}
     // A non-active draft deletion changes ownerDrafts without changing the composer or selected chat.
     if(owner!=null)LaunchedEffect(sessionKey,ownerDrafts){val saved=ownerDrafts;kotlinx.coroutines.delay(200);if(sessionActive())withContext(Dispatchers.IO){OwnerWorkspaceStore.saveDrafts(activity,saved)}}
@@ -636,7 +639,26 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var pendingDelete by remember(sessionKey) { mutableStateOf<MemberChat?>(null) }
     var deleteSaving by remember(sessionKey){mutableStateOf(false)}
     var deleteError by remember(sessionKey){mutableStateOf<String?>(null)}
-    var chatMetadata by remember(sessionKey){mutableStateOf(owner?.snapshot?.chatMetadata.orEmpty())}
+    var chatMetadata by remember(sessionKey){mutableStateOf(owner?.snapshot?.chatMetadata?:publicSnapshot?.chats.orEmpty().mapNotNull{c->if(c.customTitle!=null||c.pinned)c.id to OwnerChatMeta659(c.customTitle,c.pinned)else null}.toMap())}
+    val publicRevision=remember(sessionKey){java.util.concurrent.atomic.AtomicLong(System.nanoTime())}
+    fun publicSnap(rows:List<MemberChat> = chats,selected:String=chatId,drafts:Map<String,String> = ownerDrafts,meta:Map<String,OwnerChatMeta659> = chatMetadata):PlayMemberSnapshot {
+        val sealedRows=rows.map{c->val m=meta[c.id];c.copy(customTitle=m?.title,pinned=m?.pinned==true)}
+        return PlayMemberSnapshot(sealedRows,selected,drafts,publicRevision.incrementAndGet())
+    }
+    if(session!=null){
+        LaunchedEffect(sessionKey,chats,chatId,input,temporary,ownerDrafts,chatMetadata){
+            stashDraft();val snapshot=publicSnap();kotlinx.coroutines.delay(150)
+            val ok=withContext(Dispatchers.IO){PlayMemberCache.save(activity,session,snapshot)}
+            if(!ok&&session.active()&&snapshot.revision==publicRevision.get())notice="Yerel sohbet geçmişi kaydedilemedi. Depolama alanını kontrol et."
+        }
+        val currentSnapshot by rememberUpdatedState(newValue={stashDraft();publicSnap()})
+        DisposableEffect(sessionKey){
+            val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
+                if(event==androidx.lifecycle.Lifecycle.Event.ON_STOP)PlayMemberCache.save(activity,session,currentSnapshot())
+            }
+            activity.lifecycle.addObserver(observer);onDispose{activity.lifecycle.removeObserver(observer)}
+        }
+    }
     var historyMenuId by remember(sessionKey){mutableStateOf<String?>(null)}
     var renameTarget by remember(sessionKey){mutableStateOf<MemberChat?>(null)}
     var renameInput by remember(sessionKey){mutableStateOf("")}
@@ -647,8 +669,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         metaSaving=true
         scope.launch{
             try{
-                val ok=if(owner==null)true else withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChatMeta659(activity,id,meta)}
-                if(ok&&sessionActive()){chatMetadata=if(meta.title==null&&!meta.pinned)chatMetadata-id else chatMetadata-id+(id to meta)}
+                val nextMeta=if(meta.title==null&&!meta.pinned)chatMetadata-id else chatMetadata-id+(id to meta)
+                if(session!=null)stashDraft()
+                val ok=if(session!=null)PlayMemberCache.save(activity,session,publicSnap(meta=nextMeta)) else withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChatMeta659(activity,id,meta)}
+                if(ok&&sessionActive()){chatMetadata=nextMeta;if(session!=null)chats=chats.map{if(it.id==id)it.copy(customTitle=meta.title,pinned=meta.pinned)else it}}
                 onResult(ok)
             }catch(e:CancellationException){throw e}catch(_:Exception){onResult(false)}
             finally{metaSaving=false}
@@ -889,7 +913,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     fun openVoice(){if(busy||!sessionActive())return; if(owner!=null&&!temporary)realtimeOpen=true else if(providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok."}
     fun toggleTemporary(){if(busy||ownerDispatches.any{it.request.temporary})return
         if(!temporary){stashDraft();temporary=true;tempChat=MemberChat();input="";temporaryInfo=true}
-        else{temporary=false;tempChat=MemberChat();input=if(owner!=null)ownerDrafts[chatId].orEmpty() else ""}
+        else{temporary=false;tempChat=MemberChat();input=ownerDrafts[chatId].orEmpty()}
         notice=null;ownerTaskMode=false
     }
     fun updateChat(id:String,turns:List<MemberTurn>){if(tempChat.id==id&&temporary)tempChat=tempChat.copy(turns=turns)else chats=chats.map{if(it.id==id)it.copy(turns=turns)else it}}
@@ -897,7 +921,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         if (busy) return
         if(temporary){if(ownerDispatches.any{it.request.temporary})return;tempChat=MemberChat();input="";notice=null;closeDrawer();return}
         stashDraft()
-        val empty=ownerBlankChat(chats,ownerDrafts)
+        val empty=if(session==null)ownerBlankChat(chats,ownerDrafts)else chats.firstOrNull{it.turns.isEmpty()&&chatMetadata[it.id]?.pinned!=true&&chatMetadata[it.id]?.title.isNullOrBlank()&&ownerDrafts[it.id].isNullOrBlank()}?:MemberChat()
         if(chats.none{it.id==empty.id})chats=chats+empty
         chooseSavedChat(empty.id,welcome=true);notice=null;closeDrawer()
     }
@@ -931,12 +955,12 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
             return
         }
-        val data = PlayAccountApi.providers(checkNotNull(session))
+        val data = memberProviders(checkNotNull(session))
         providers = (0 until data.length()).map { data.getJSONObject(it) }.mapNotNull {
             val id = it.getString("id")
             if (id != "groq") null else PlayProvider(id, it.getString("label"), it.optBoolean("configured"), it.optString("defaultModel"))
         }
-        if (chosen != "auto" && providers.none { it.id == chosen && it.configured }) chosen = if (testModels) "auto" else providers.firstOrNull { it.configured }?.id
+        if (chosen != "auto" && providers.none { it.id == chosen && it.configured }) chosen = "auto"
     }
     fun request(error: String, block: suspend () -> Unit) {
         if (busy) return
@@ -1120,10 +1144,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val data = encode(context)
         if (data.toString().toByteArray(Charsets.UTF_8).size > 8_000) { notice = "Mesaj çok uzun. Kısaltıp tekrar dene."; return }
         keyboard?.hide(); focus.clearFocus(force = true)
+        updateChat(currentId,turns);input="";if(!temporary)ownerDrafts=ownerDrafts-currentId
         request("Mesaj gönderilemedi. Biraz sonra tekrar dene.") {
-            val reply = PlayAccountApi.chat(checkNotNull(session), provider.id, data)
+            val reply = memberChat(checkNotNull(session), provider.id, data)
             updateChat(currentId,turns+MemberTurn("assistant",reply.text,if(temporary)null else reply.reportId))
-            if (chat.id == currentId && input.trim() == submitted) input = ""
         }
     }
     // The model list fills in quietly; the message box is never blocked by it.
@@ -1232,9 +1256,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             Box(Modifier.fillMaxWidth().background(ApexCanvas)) {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp).height(56.dp).semantics{contentDescription="Sohbet üst çubuğu"}, verticalAlignment = Alignment.CenterVertically) {
                     PlayMenuButton { openDrawer() }
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { chooseModel = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "$ownerManagerName · Kimi" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Text(" " + (if(ownerTaskMode) "$ownerManagerName · Kimi" else if (chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(5.dp))
@@ -1391,11 +1415,16 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 val snapshotChats=chats
                 val snapshotDrafts=ownerDrafts
                 val snapshotDispatches=ownerDispatches
-                val replacement=if(chatId==selected.id)snapshotChats.filterNot{it.id==selected.id}.lastOrNull()?:MemberChat() else null
+                val remainingRows=snapshotChats.filterNot{it.id==selected.id}
+                val replacement=if(chatId==selected.id){
+                    if(session!=null)remainingRows.firstOrNull{it.turns.isEmpty()&&chatMetadata[it.id]?.pinned!=true&&chatMetadata[it.id]?.title.isNullOrBlank()&&snapshotDrafts[it.id].isNullOrBlank()}?:MemberChat()
+                    else remainingRows.lastOrNull()?:MemberChat()
+                }else null
                 val targetId=replacement?.id?:chatId
+                val targetRows=if(replacement!=null&&remainingRows.none{it.id==replacement.id})remainingRows+replacement else remainingRows
                 scope.launch {
                     try{
-                        val ok=if(owner==null)true else withContext(Dispatchers.IO){
+                        val ok=if(session!=null)PlayMemberCache.save(activity,session,publicSnap(targetRows,targetId,snapshotDrafts-selected.id,chatMetadata-selected.id)) else withContext(Dispatchers.IO){
                             OwnerWorkspaceStore.deleteChat(activity,selected.id,snapshotChats,targetId,snapshotDispatches,snapshotDrafts,clearLocalUnsent=clearLocalQueue)
                         }
                         if(!ok){deleteError="Sohbet silinemedi. Tekrar dene.";return@launch}
@@ -1405,8 +1434,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         if(clearLocalQueue)ownerDispatches=ownerDispatches.filterNot{it.chatId==selected.id&&localChatDeleteSafe659(it)}
                         val remaining=chats.filterNot{it.id==selected.id}
                         if(chatId==selected.id){
-                            val next=remaining.lastOrNull()?:replacement?:MemberChat()
-                            chats=remaining.ifEmpty{listOf(next)}
+                            val next=if(session!=null)checkNotNull(replacement)else remaining.lastOrNull()?:replacement?:MemberChat()
+                            chats=if(session!=null)targetRows else remaining.ifEmpty{listOf(next)}
                             chatId=next.id;input=ownerDrafts[next.id].orEmpty()
                             welcomeChatId=next.id.takeIf{next.turns.isEmpty()&&ownerDrafts[next.id].isNullOrBlank()}
                             ownerTaskMode=false;ownerRepository=null;clearAttachments()
@@ -1519,6 +1548,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 }
             }
             if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Kimi uzman akışı")}
+            if(session!=null)TextButton(onClick={chooseModel=false;configure=true},modifier=Modifier.fillMaxWidth()){Text("Uzman akışı · hazırlık durumu")}
             if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
             TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }
@@ -1530,8 +1560,14 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             if(owner!=null)Text("Ücretli istekler yalnız açık onayla gönderilir.",color=TextMuted,modifier=Modifier.padding(vertical=8.dp))
             if (providers.isEmpty()) TextButton(enabled = !busy, onClick = { request("Sağlayıcılar alınamadı.") { refresh() } }) { Text("Yenile") }
             listedProviders.forEach{provider->Apex619ModelCard(provider.label,provider.defaultModel.ifBlank{"Bağlantı gerekli"},chosen==provider.id,provider.configured){if(provider.configured){chosen=provider.id;ownerTaskMode=false;configure=false}};Spacer(Modifier.height(8.dp))}
-            if(owner==null)TextButton(onClick={configure=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
+            if(owner==null){
+                Text("Uzman akışı",fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(top=12.dp))
+                Text("Kimi K3.1 Pro yönetim · Amazon Ergo kodlama · DeepSeek V4.1 test · Muse araştırma · Claude Opus 5.6 zorlu işler · Nano Banana 3 görsel · Tripo H3.5 3B",fontSize=12.sp,color=TextMuted)
+                Text("Bu Play hesabında uzman sağlayıcıları henüz bağlı değil. Hazır olmayan modellere istek veya ücret gönderilmez.",fontSize=12.sp,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(vertical=6.dp))
+                TextButton(onClick={configure=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
+            }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton(onClick = { configure = false }) { Text("Kapat") } })
 }
+
 

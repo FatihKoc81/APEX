@@ -1,0 +1,47 @@
+name: Read back exact APEX Test665 unsigned artifact
+on:
+  push:
+    branches: [candidate/apex-test-665-extension-ui]
+    paths: ['.github/workflows/readback-apex-test-665.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify-bytes:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-test-665-extension-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Pin candidate archive and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/actions/runs/52154538173 --jq .head_sha)" = d53b7bd04a0b365adfa5be4c6be0df2b76261518
+          test "$(gh api repos/$repo/actions/runs/52154538173/jobs --jq '.jobs[]|select(.name=="build-test")|.steps[]|select(.name=="Run actions/upload-artifact@v4")|.conclusion')" = success
+          gh api repos/$repo/actions/runs/52154538173/artifacts --jq '.artifacts[]|select(.id==17994850130 and .name=="apex-test-665-unsigned" and .expired==false and .digest=="sha256:807edd41a289620914dcb47d4d1e7c0076323e6cf28107efea87a7369405500f")|.id' | grep -Fx 17994850130
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 52154538173
+          github-token: ${{ github.token }}
+          name: apex-test-665-unsigned
+          path: unsigned
+      - name: Compare checksum and record APK bytes before signing
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find unsigned -type f -name 'APEX-Test-665-unsigned.apk')
+          mapfile -t checks < <(find unsigned -type f -name 'APEX-Test-665-unsigned.sha256')
+          test "${#apks[@]}" = 1
+          test "${#checks[@]}" = 1
+          actual=$(sha256sum "${apks[0]}" | awk '{print $1}')
+          expected=$(awk 'NR==1{print $1}' "${checks[0]}")
+          test "$actual" = "$expected"
+          printf 'APEX665_UNSIGNED_SHA256=%s\nAPEX665_UNSIGNED_BYTES=%s\n' "$actual" "$(stat -c%s "${apks[0]}")"
+          python - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          x=[ET.parse(p).getroot() for p in glob.glob('unsigned/**/TEST-*.xml',recursive=True)]
+          assert x
+          print('JVM_TESTS=',sum(int(p.get('tests',0)) for p in x),'FAILURES=',sum(int(p.get('failures',0))+int(p.get('errors',0)) for p in x))
+          assert not sum(int(p.get('failures',0))+int(p.get('errors',0)) for p in x)
+          PY

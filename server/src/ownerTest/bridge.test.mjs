@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import express from 'express';
 import {mountOwnerBridge} from './bridge.mjs';import {createBridgeAuth} from './bridge-core.mjs';
-import {createRenderBridge} from '../../../cloudflare/owner-test/render-bridge.mjs';
+// Loaded by address: a plain import would pull a file from outside server/ into the build and move dist/index.js.
+const {createRenderBridge}=await import(new URL('../../../cloudflare/owner-test/render-bridge.mjs',import.meta.url).href);
 test('gerçek HTTP üzerinden köprü: imzalı istek çalışır, imzasız istek gövdesi okunmadan reddedilir, dosya ve büyük resim geçer',async()=>{
  const kv={read:async()=>({}),tx:async f=>f({})},calls=[];let key;const app=express();
  mountOwnerBridge({router:app,auth:createBridgeAuth({fetchImpl:async()=>Response.json(key)}),run:async(m,a)=>{calls.push(m);if(m==='file')return {file:Buffer.from('PK\u0003\u0004'+'x'.repeat(40))};if(m==='boom')throw Object.assign(Error('gizli ayrıntı'),{code:'provider_balance',cost:0});return {m,n:a.image?.length??0};}});

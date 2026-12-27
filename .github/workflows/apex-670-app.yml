@@ -8,7 +8,7 @@ concurrency: {group: 'apex-670-app-${{ github.sha }}'}
 jobs:
   apk:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           # Published 663 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.

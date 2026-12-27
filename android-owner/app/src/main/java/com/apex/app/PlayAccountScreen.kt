@@ -928,7 +928,6 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1 Flash","muse_ember" to "Muse Ember 1.1")
             val mapped=(0 until minOf(rows.length(),24)).mapNotNull{rows.optJSONObject(it)}.associateBy{it.optString("id")}
             ownerManagerIdentity=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
-            ownerCodexReady=ownerManagerIdentity=="Negan"&&mapped["codex"]?.optBoolean("configured")==true
             if(ownerManagerIdentity=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=ownerFreeModelNames[id]?:r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
             providers=labels.filterKeys{id->mapped[id]?.optBoolean("taskOnly")!=true}.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
@@ -1237,7 +1236,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     PlayMenuButton { openDrawer() }
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "$ownerManagerName · Kimi" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Text(" " + (if(ownerTaskMode) "Ekibe iş" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(5.dp))
@@ -1429,7 +1428,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         PlayDrawerIconRow(Icons.Outlined.InsertDriveFile,"Metin dosyası"){attachmentTools=false;importText.launch("text/plain")}
         PlayDrawerIconRow(Icons.Outlined.Tune,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
         if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){attachmentTools=false;ownerCreative=true}
-            PlayDrawerIconRow(Icons.Default.Tune,"Kimi uzman akışı · $ownerManagerName"){attachmentTools=false;enterManagerPipeline()}
+            PlayDrawerIconRow(Icons.Default.Tune,"Ekibe iş ver"){attachmentTools=false;enterManagerPipeline()}
             PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){attachmentTools=false;ownerSocial=true}
         }
     }},confirmButton={TextButton(onClick={attachmentTools=false}){Text("Kapat")}})
@@ -1522,7 +1521,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     else { chooseModel = false; configure = true }
                 }
             }
-            if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Kimi uzman akışı")}
+            if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Ekibe iş ver")}
             if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
             TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text(if(owner!=null)"Bağlantılar ve aylık sınır" else "Sağlayıcıları yönet",fontSize=12.sp) }

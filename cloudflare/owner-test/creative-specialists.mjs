@@ -21,7 +21,8 @@ export function createCreativeSpecialists({budget,env,store,artifacts,fetchImpl=
  const request=(url,opts)=>fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000)});
  async function remember(op,row){return store.tx(s=>{s??={};s.creativeOps??={};const k=sha(op);if(!s.creativeOps[k]&&Object.keys(s.creativeOps).length>=64)throw fault('specialist_creative_capacity');s.creativeOps[k]=row;return {state:s,value:true};});}
  async function existing(op){return store.tx(s=>({state:s,value:s?.creativeOps?.[sha(op)]??null}));}
- async function run(id,{role,prompt,operation},reservation){const c=CREATIVE[id];if(!c||!configured(id)||role!==c.roles[0]||!promptSafe(prompt)||reservation!==c.reserve)throw fault('specialist_creative_not_ready',0);
+ async function run(id,{role,prompt,operation,reference},reservation){const c=CREATIVE[id];if(!c||!configured(id)||role!==c.roles[0]||!promptSafe(prompt)||reservation!==c.reserve)throw fault('specialist_creative_not_ready',0);
+  if(reference&&(!budget.referenceApproved?.()||id!=='tripo'||reference.verified!==true||reference.mime!=='image/png'||reference.name!=='nano-banana.png'||!/^[a-f0-9]{64}$/.test(reference.id??'')||!/^[a-f0-9]{64}$/.test(reference.sha256??'')||!Number.isSafeInteger(reference.size)||reference.size<1||reference.size>MAX_IMAGE||!Number.isSafeInteger(reference.chunks)||reference.chunks!==Math.ceil(reference.size/(320*1024))))throw fault('specialist_creative_reference_not_ready',0);
   const previous=await existing(operation);if(previous?.phase==='completed')return previous.result;if(previous&&previous.id!==id)throw fault('specialist_creative_conflict',0);
   if(previous?.phase==='submitting'||previous?.phase==='uncertain')throw fault('specialist_creative_uncertain',reservation);
   let row=previous;const key=env[c.key],headers={'content-type':'application/json',Authorization:'Bearer '+key};
@@ -35,13 +36,20 @@ export function createCreativeSpecialists({budget,env,store,artifacts,fetchImpl=
      // Actual billed token categories are not yet independently verified; retain complete preauthorized worst-case reserve.
      await budget.settle(id,operation,undefined);const result={text:'Görsel dosyası doğrulandı; maliyet üst sınırı ayrıldı.',model:c.model,cost:reservation,estimated:true,proof:{artifact:receipt}};await remember(operation,{id,phase:'completed',result});return result;
     }
-    const d=await readJson(await request('https://openapi.tripo3d.ai/v3/generation/text-to-model',{method:'POST',headers,body:JSON.stringify({prompt,model:c.model,texture:true,pbr:true,texture_quality:'standard'})}));
-    if(d.code!==0||!taskId(d.data?.task_id))throw fault('specialist_creative_response_unverified');row={id,phase:'poll',taskId:d.data.task_id,started:now()};await remember(operation,row);
+    let input=null;
+    if(reference){const chunks=[];for(let i=0;i<reference.chunks;i++){const x=await artifacts.get(reference.id,i);if(!x||x.sha256!==reference.sha256||x.index!==i||x.size!==reference.size||x.mime!=='image/png')throw fault('specialist_creative_reference_unverified');const b=Buffer.from(x.data,'base64');if(b.length!==Math.min(320*1024,reference.size-i*320*1024))throw fault('specialist_creative_reference_unverified');chunks.push(b);}const image=Buffer.concat(chunks);if(image.length!==reference.size||sha(image)!==reference.sha256||!validPng(image))throw fault('specialist_creative_reference_unverified');
+     // Owner explicitly requested generated-reference transfer; upload only its verified PNG to the vendor's private file endpoint.
+     const form=new FormData();form.set('file',new Blob([image],{type:'image/png'}),'reference.png');
+     const upload=await readJson(await request('https://openapi.tripo3d.ai/v3/files',{method:'POST',headers:{Authorization:'Bearer '+key},body:form}));
+     if(upload.code!==0||typeof upload.data?.file_token!=='string'||!/^file_[A-Za-z0-9_-]{3,140}$/.test(upload.data.file_token))throw fault('specialist_creative_reference_unverified');input=upload.data.file_token;
+    }
+    const d=await readJson(await request('https://openapi.tripo3d.ai/v3/generation/'+(input?'image-to-model':'text-to-model'),{method:'POST',headers,body:JSON.stringify({...(input?{input,upscale:true}:{prompt}),model:c.model,texture:true,pbr:true,texture_quality:'standard'})}));
+    if(d.code!==0||!taskId(d.data?.task_id))throw fault('specialist_creative_response_unverified');row={id,phase:'poll',taskId:d.data.task_id,started:now(),reference:!!input};await remember(operation,row);
    }
    if(id!=='tripo'||row.phase!=='poll'||!taskId(row.taskId)||now()-row.started>900000)throw fault('specialist_creative_uncertain');
    const d=await readJson(await request('https://openapi.tripo3d.ai/v3/tasks/'+row.taskId,{method:'GET',headers})),t=d.data;if(d.code!==0||t?.task_id!==row.taskId)throw fault('specialist_creative_response_unverified');
    if(['queued','running'].includes(t.status))return {pending:true,cost:0};
-   if(t.status!=='success'||t.progress!==100||t.input?.model_version!==c.model||t.files_expired!==false||t.credits_consumed!==40||t.currency!=='USD'||String(t.cost_amount)!=='0.40'||!safeCDN(t.output?.model_url))throw fault('specialist_creative_response_unverified');
+   if(t.status!=='success'||t.progress!==100||row.reference===true&&t.type!=='image_to_model'||t.input?.model_version!==c.model||t.files_expired!==false||t.credits_consumed!==40||t.currency!=='USD'||String(t.cost_amount)!=='0.40'||!safeCDN(t.output?.model_url))throw fault('specialist_creative_response_unverified');
    const b=await bounded(await request(t.output.model_url,{method:'GET'}),MAX_GLB);if(!validGlb(b))throw fault('specialist_creative_artifact_invalid');
    const receipt=await artifacts.put(operation,b,'model/gltf-binary','tripo.glb');await budget.settle(id,operation,{cost:400000});const result={text:'GLB dosyası ve sağlayıcı makbuzu doğrulandı.',model:c.model,cost:400000,estimated:true,proof:{artifact:receipt}};await remember(operation,{id,phase:'completed',result});return result;
   }catch(e){if(e.code==='specialist_duplicate_operation')throw e;try{await budget.settle(id,operation,undefined);await remember(operation,{id,phase:'uncertain'});}catch{}throw fault(e.code??'specialist_creative_uncertain',reservation);}

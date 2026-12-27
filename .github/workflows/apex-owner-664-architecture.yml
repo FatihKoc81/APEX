@@ -227,3 +227,4 @@ jobs:
 # Recheck unchanged Test664 product after incrementing the three legacy native fixture version pins.
 
 # Await actual accessible row removal after verified persisted delete, no assertion dropped.
+# Full generated-reference and specialist task gate.

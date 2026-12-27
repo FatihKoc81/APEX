@@ -66,7 +66,7 @@ class OwnerWelcome659InstrumentedTest {
         error("Local chat history missing from encrypted store")
     }
     @Test fun repeatedNewChatSameWelcomeProfileNoPeriodAndHistoryRetained(){
-        assertEquals(661,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
+        assertEquals(662,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")
         session("Deniz Örnek.")
         val original=MemberChat("fixture-welcome-659-old",listOf(MemberTurn("user","Eski korunan konuşma"),MemberTurn("assistant","Önceki yanıt")))
@@ -141,4 +141,20 @@ class OwnerWelcome659InstrumentedTest {
         }finally{OwnerWorkspaceStore.clear(c);OwnerSessionStore.clear(c);OwnerDeviceProof.clear(proof.alias)}
     }
 
+    @Test fun explicitManagerCommandRemainsLocalWhenStatusUnverified(){
+        session("Deniz Örnek")
+        val a=launch()
+        try{
+            click("Model seç",true);click("Kimi uzman akışı",true)
+            assertNotNull(find("Kimi uzman akışı henüz çalışmaya hazır değil",10000))
+            val field=checkNotNull(find("Mesaj",10000,true))
+            val draft="Uzman akışı kontrollü test"
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,draft)}))
+            click("Gönder",true)
+            assertNotNull(find("Kimi uzman akışı henüz çalışmaya hazır değil",10000))
+            assertNotNull(find(draft,5000))
+            val snapshot=OwnerWorkspaceStore.load(c)
+            assertFalse(snapshot.chats.any{row->row.turns.any{turn->turn.text==draft}})
+        }finally{runCatching{close(a)};OwnerWorkspaceStore.clear(c)}
+    }
 }

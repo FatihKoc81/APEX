@@ -180,7 +180,7 @@ private suspend fun remoteRead657(context:Context,uri:Uri):String = withContext(
     openOfficial:()->Boolean,copyPrompt:(String)->Boolean,onClose:()->Unit){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var status by remember { mutableStateOf<RemoteManualStatus657?>(null) }
-    var pipeline by remember { mutableStateOf<RemotePipelineStatus657?>(null) }
+    var pipeline by remember { mutableStateOf<ManagerPipeline662?>(null) }
     var cache by remember { mutableStateOf(load()) }
     var branch by remember { mutableStateOf(cache?.request?.optString("sourceBranch").orEmpty()) }
     var files by remember { mutableStateOf(cache?.request?.optJSONArray("files")?.let{a->(0 until a.length()).joinToString("\n"){a.optString(it)}}.orEmpty()) }
@@ -195,7 +195,7 @@ private suspend fun remoteRead657(context:Context,uri:Uri):String = withContext(
     fun clearLocal(){if(save(null)){cache=null;proposal="";intakeConsent=false;consent=false;branch="";files="";prompt=""}else notice="Yerel kayıt temizlenemedi; yeniden denetle."}
     suspend fun refresh(){
         status=try{remoteStatus657(request("GET","$OWNER_REMOTE_AG657/status",null))}catch(e:CancellationException){throw e}catch(_:Exception){null}
-        pipeline=try{remotePipeline657(request("GET",OWNER_MANAGER657,null))}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        pipeline=try{parseManagerPipeline662(request("GET",OWNER_PIPELINE_STATUS662,null))}catch(e:CancellationException){throw e}catch(_:Exception){null}
         val v=cache?.job?.optString("id")
         if(v!=null&&status?.jobs?.find{it.id==v}?.pending==false)clearLocal()
     }
@@ -219,10 +219,8 @@ private suspend fun remoteRead657(context:Context,uri:Uri):String = withContext(
         if(!paired)Text("Önce APEX Test cihazını güvenli eşleştir.")
         Text(if(status?.enabled==true)"Öneri köprüsü hazır; uzak çalıştırma henüz doğrulanmadı." else "Öneri köprüsü henüz doğrulanmadı. Görev gönderilmeyecek.")
         OutlinedButton(enabled=paired&&!busy,onClick={act{refresh()}}){Text("Durumu yenile")}
-        Text("Yönetici ve uzmanlar",style=MaterialTheme.typography.titleMedium)
-        Text("Kimi K3.1 Pro · "+(pipeline?.kimi?:"Durum bilinmiyor"))
-        Text("Codex CLI · "+(pipeline?.codex?:"Durum bilinmiyor"))
-        Text("Claude Code · "+(pipeline?.claude?:"Durum bilinmiyor"))
+        ManagerPipelineCard662(pipeline,compact=true)
+        Text("Bu manuel Antigravity oturumu Kimi uzman akışından ayrıdır.",style=MaterialTheme.typography.bodySmall)
         Text("CI, APK ve Play yalnız bağımsız doğrulamadan sonra; bu ekranda yayın yok.",style=MaterialTheme.typography.bodySmall)
         if(status?.enabled==true&&paired){
             if(cache==null){

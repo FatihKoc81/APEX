@@ -49,7 +49,7 @@ internal fun ownerConfigForCache(config: JSONObject): JSONObject {
         config.optJSONArray(name)?.let { rows -> for (i in 0 until minOf(rows.length(), 40)) { val r = rows.optJSONObject(i) ?: continue
             out.put(JSONObject().also { o -> keys.forEach { k -> if (r.has(k)) o.put(k, r.get(k)) } }) } }
     }
-    return JSONObject().put("providers", pick("providers", listOf("id", "configured", "model", "free"))).put("creative", pick("creative", listOf("id", "ready"))).also{if(config.optString("manager")=="Negan")it.put("manager","Negan")}
+    return JSONObject().put("providers", pick("providers", listOf("id", "configured", "model", "free", "taskOnly"))).put("creative", pick("creative", listOf("id", "ready"))).also{if(config.optString("manager")=="Negan")it.put("manager","Negan")}
 }
 
 /** Encrypted with a device-bound key and outside backups; removed when the owner signs out. */

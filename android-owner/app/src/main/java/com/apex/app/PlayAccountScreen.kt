@@ -807,7 +807,22 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var ownerTaskMode by remember(sessionKey){mutableStateOf(false)}
     var ownerManagerIdentity by remember(sessionKey){mutableStateOf(if((owner?.initialConfig?:owner?.snapshot?.config)?.optString("manager")=="Negan")"Negan"else"Kimi")}
     val ownerManagerName=managerAlias.ifBlank{if(BuildConfig.PAIRED_OWNER_TEST)"Negan" else ownerManagerIdentity}
-    var ownerCodexReady by remember(sessionKey){mutableStateOf(false)}
+    var ownerPipeline by remember(sessionKey){mutableStateOf<ManagerPipeline662?>(null)}
+    var ownerPipelineLoading by remember(sessionKey){mutableStateOf(false)}
+    suspend fun refreshPipeline():ManagerPipeline662?{
+        val o=owner?:return null
+        ownerPipelineLoading=true
+        return try{o.api.managerPipeline662(o.session).also{ownerPipeline=it}}
+        catch(e:CancellationException){throw e}catch(_:Exception){ownerPipeline=null;null}
+        finally{ownerPipelineLoading=false}
+    }
+    fun enterManagerPipeline(){
+        if(owner==null||temporary)return
+        ownerTaskMode=true;chosen="auto"
+        notice=pipelineTaskGate662(ownerPipeline)?:"Görevini yaz ve gönder. Kimi yönetici; ücretli işlem ayrıca onaylanır."
+        if(!ownerPipelineLoading)scope.launch{val value=refreshPipeline();if(ownerTaskMode)notice=pipelineTaskGate662(value)?:"Görevini yaz ve gönder. Kimi yönetici; ücretli işlem ayrıca onaylanır."}
+    }
+    if(owner!=null)LaunchedEffect(sessionKey){refreshPipeline()}
     var ownerTaskScreen by remember(sessionKey){mutableStateOf(false)}
     val ownerAg=remember(sessionKey){owner?.let{OwnerAgDesk(activity.applicationContext,it.api,it.session,scope)}}
     fun openAntigravity(job:String?=null){if(temporary)notice="Gizli oturumda Antigravity kullanılmaz." else ownerAg?.show(job)}
@@ -879,12 +894,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     suspend fun refresh(initialConfig:JSONObject?=null) {
         if(owner!=null){
             val data=initialConfig?:owner.api.configuration(owner.session);val rows=data.getJSONArray("providers");val media=data.optJSONArray("creative");ownerMediaReady=media!=null&&(0 until media.length()).any{media.getJSONObject(it).let{r->r.optString("id")=="image"&&r.optBoolean("ready")}}
-            val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1","muse_ember" to "Muse Ember 1.1")
+            val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1 Flash","muse_ember" to "Muse Ember 1.1")
             val mapped=(0 until minOf(rows.length(),24)).mapNotNull{rows.optJSONObject(it)}.associateBy{it.optString("id")}
             ownerManagerIdentity=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
-            ownerCodexReady=ownerManagerIdentity=="Negan"&&mapped["codex"]?.optBoolean("configured")==true
             if(ownerManagerIdentity=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
-            providers=labels.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
+            providers=labels.filterKeys{id->mapped[id]?.optBoolean("taskOnly")!=true}.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
             return
         }
@@ -921,12 +935,27 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         if(ownerSending!=null||!sessionActive())return
         val current=ownerDispatches.firstOrNull{it.id==entry.id}?:return
         if(approvedPaid&&current.status!="approval"||!approvedPaid&&current.status!="queued"&&!current.retryable())return
+        if(current.request.forceCommand&&current.request.pipelineProfile!=OWNER_PIPELINE_PROFILE662){
+            ownerDispatches=ownerDispatchReplace(ownerDispatches,current.copy(status="retry",attempts=OWNER_OUTBOX_ATTEMPTS,approvalText="",error="Eski uzman akışına ait istek. Geçmiş korunur; otomatik gönderilmez."))
+            notice="Eski uzman akışına ait istek otomatik gönderilmez.";return
+        }
         if(current.attempts>=OWNER_OUTBOX_ATTEMPTS){notice="Yeniden deneme sınırı doldu. Görevleri kontrol et.";return}
         val frozen=current.request.let{if(current.attempts==0&&!it.temporary)it.copy(history=ownerDispatchHistory(turnsFor(current),current.id))else it}
         val sending=current.copy(request=frozen,status="sending",attempts=current.attempts+1,error="")
         ownerDispatches=ownerDispatchReplace(ownerDispatches,sending);ownerSending=sending.id;notice=null
         scope.launch{
             try{
+                // Re-check the exact manager profile immediately before every explicit task dispatch/retry.
+                // Never send to an old profile after a server rollback or expired status.
+                if(sending.request.forceCommand){
+                    val gate=pipelineTaskGate662(refreshPipeline())
+                    if(gate!=null){
+                        ownerDispatches=ownerDispatchReplace(ownerDispatches,sending.copy(status="retry",attempts=current.attempts,error=gate))
+                        notice=gate
+                        if(!sending.request.temporary)persistOwnerDispatches()
+                        return@launch
+                    }
+                }
                 // Durable request UUID and exact history reach storage BEFORE any network side effect.
                 if(!sending.request.temporary&&!persistOwnerDispatches())error("outbox_save_failed")
                 val result=o.api.ingress(o.session,sending.request,approvePaid=approvedPaid)
@@ -1000,12 +1029,17 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         if(mediaHere!=null){beginMedia650();return}
         if(draftAttachments.isNotEmpty()){notice="Bu hesapta dosya gönderimi desteklenmiyor. Ekleri kaldır.";return}
         val submitted=input.trim();if(submitted.isBlank())return
+        if(ownerTaskMode&&!temporary){
+            val gate=pipelineTaskGate662(ownerPipeline)
+            if(gate!=null){notice=gate;if(!ownerPipelineLoading)scope.launch{refreshPipeline()};return}
+        }
         if(ownerDispatches.size>=OWNER_OUTBOX_LIMIT){notice="Yerel gönderim kuyruğu dolu. Bekleyen bir isteği sonuçlandır.";return}
         if(temporary&&ownerDispatches.any{it.request.temporary}){notice="Gizli oturumun yanıtını bekle.";return}
         val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
         val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
             history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
-            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerIdentity=="Negan"&&providers.any{it.id==chosen&&it.configured})
+            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerIdentity=="Negan"&&providers.any{it.id==chosen&&it.configured},
+            pipelineProfile=OWNER_PIPELINE_PROFILE662.takeIf{ownerTaskMode&&!temporary})
         if(!req.valid()||((target?.name?.length?:0)+submitted.length>3960&&target!=null)){notice="İstek çok uzun veya depo seçimi geçersiz.";return}
         val item=OwnerDispatchEntry(chat.id,req)
         // Critical latency fix: visible bubble and empty editable composer, without network wait.
@@ -1171,7 +1205,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     PlayMenuButton { openDrawer() }
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) chooseModel = true else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "$ownerManagerName yönetici" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Text(" " + (if(ownerTaskMode) "$ownerManagerName · Kimi" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(5.dp))
@@ -1362,8 +1396,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         PlayDrawerIconRow(Icons.Outlined.InsertDriveFile,"Metin dosyası"){attachmentTools=false;importText.launch("text/plain")}
         PlayDrawerIconRow(Icons.Outlined.Tune,"Yapay zekâ sağlayıcıları"){attachmentTools=false;configure=true}
         if(owner!=null&&!temporary){PlayDrawerIconRow(Icons.Default.Add,"Görsel oluştur"){attachmentTools=false;ownerCreative=true}
-            PlayDrawerIconRow(Icons.Default.Tune,"$ownerManagerName ile görev yürüt"){attachmentTools=false;ownerTaskMode=true;chosen="auto";notice="Görevini yaz ve gönder."}
-            if(ownerCodexReady)PlayDrawerIconRow(Icons.Default.Tune,"Codex uzmanına görev ver"){attachmentTools=false;ownerTaskMode=true;chosen="auto";if(!input.startsWith("Codex ile ",ignoreCase=true))input="Codex ile "+input;notice="Codex görevini yaz; ücretli çağrı için ayrıca onay gerekir."}
+            PlayDrawerIconRow(Icons.Default.Tune,"Kimi uzman akışı · $ownerManagerName"){attachmentTools=false;enterManagerPipeline()}
             PlayDrawerIconRow(Icons.Default.Share,"Social Studio"){attachmentTools=false;ownerSocial=true}
         }
     }},confirmButton={TextButton(onClick={attachmentTools=false}){Text("Kapat")}})
@@ -1432,6 +1465,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsHost655(owner.api,owner.session,{ownerExtensions=false},{ownerExtensions=false;ownerRepositoryPicker=true})
     if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
         ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
+        if(target!=null)enterManagerPipeline()
     }
     if(owner!=null&&ownerTaskScreen)OwnerTasksDialog(activity,owner.api,owner.session,ownerTaskRows,ownerTaskNextCursor,ownerTasksLoading,ownerTaskError,
         {ownerTaskScreen=false},{ownerTaskRefresh++},ownerManagerName,{updated->ownerTaskRows=ownerTaskRows.map{if(it.id==updated.id)updated else it}.let{rows->if(rows.any{it.id==updated.id}||updated.status in setOf("completed","failed","cancelled"))rows else listOf(updated)+rows}})
@@ -1450,6 +1484,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     else { chooseModel = false; configure = true }
                 }
             }
+            if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Kimi uzman akışı")}
             if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
             TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
             TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text("Sağlayıcıları yönet",fontSize=12.sp) }

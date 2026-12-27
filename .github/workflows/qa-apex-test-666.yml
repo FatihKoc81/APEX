@@ -71,6 +71,8 @@ jobs:
           APEX_OWNER_PAIRED_TEST: "true"
         run: |
           set -euo pipefail
+          # Test-only version assertions still expect the previous 665 build.
+          sed -i 's/assertEquals(665,BuildConfig.VERSION_CODE)/assertEquals(666,BuildConfig.VERSION_CODE)/g' app/src/androidTest/java/com/apex/app/Owner{Welcome659,ChatMenu659,ChatDelete658}InstrumentedTest.kt
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator KVM
         run: |
@@ -110,7 +112,7 @@ jobs:
           for f in initial-profile new-first new-second after-send history restart-new paired-drawer paired-first paired-repeat paired-after-restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex661-$f.png > media-662/$f.png || true; done
           for f in confirm-cancel inactive-deleted restart-preserved active-confirm active-deleted final-restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex658-$f.png > media-662/delete-$f.png || true; done
           for f in ordered pinned renamed unpin local-confirm unknown-protected restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex659-menu-$f.png > media-662/menu-$f.png || true; done
-          for f in catalog pending blocked; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex666-$f.png > media-662/extensions-$f.png; test -s media-662/extensions-$f.png; done
+          for f in catalog pending blocked; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex665-$f.png > media-662/extensions-$f.png; test -s media-662/extensions-$f.png; done
           if ! grep -F 'OK (17 tests)' media-662/RESULT.txt; then adb logcat -d -s AndroidRuntime | tail -80; exit 1; fi
           PERMISSIONS
       - name: Verify native welcome, repeated new chat, prior histories, deletion and restart offline

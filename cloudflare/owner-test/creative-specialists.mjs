@@ -29,7 +29,7 @@ export function createCreativeSpecialists({budget,env,store,artifacts,fetchImpl=
   try {
    if(!row){await budget.reserve(id,operation,reservation);await remember(operation,{id,phase:'submitting'}); // atomic shared reserve prohibits second POST even after crash
     if(id==='nano_banana'){
-     const d=await readJson(await request('https://generativelanguage.googleapis.com/v1beta/interactions',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key,'Api-Revision':'2026-05-20'},body:JSON.stringify({model:c.model,input:[{type:'text',text:prompt}],response_format:{type:'image',image_size:'1K',aspect_ratio:'1:1'},generation_config:{thinking_level:'minimal'}})}),6*1024*1024);
+     const d=await readJson(await request('https://generativelanguage.googleapis.com/v1beta/interactions',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key,'Api-Revision':'2026-05-20'},body:JSON.stringify({model:c.model,input:[{type:'text',text:prompt}],response_format:{type:'image',mime_type:'image/png',image_size:'1K',aspect_ratio:'1:1'},generation_config:{thinking_level:'minimal'}})}),6*1024*1024);
      const imgs=(d.steps??[]).filter(x=>x.type==='model_output').flatMap(x=>x.content??[]).filter(x=>x.type==='image');
      if(d.status!=='completed'||d.model!==c.model||imgs.length!==1||imgs[0].mime_type!=='image/png'||typeof imgs[0].data!=='string')throw fault('specialist_creative_response_unverified');
      const b=Buffer.from(imgs[0].data,'base64');if(!validPng(b))throw fault('specialist_creative_artifact_invalid');const receipt=await artifacts.put(operation,b,'image/png','nano-banana.png');

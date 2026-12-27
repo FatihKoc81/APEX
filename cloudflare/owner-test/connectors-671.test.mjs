@@ -65,6 +65,7 @@ test('GitHub: sunucudaki izin Bağla ile hemen kullanılır, Ayır gerçekten ay
  const clock={now:0},s=server({clock,repoAdapter:{catalog:async()=>[{fullName:'FatihKoc81/APEX',defaultBranch:'main'}]},antigravity:{status:async()=>({available:false})}});
  const storage=memory();let t;const make=()=>createRenderBridge({key:Buffer.alloc(32,5),storage:{read:async()=>kv,tx:async f=>f(kv)},enabled:true,now:()=>clock.now,fetchImpl:s.fetch}),kv={};const b=make();s.key.jwk=await b.publicKey();
  const x=await open({ai:gemma(),bridge:b,storage,connectorFetch:pretendService().fetch});Object.defineProperty(clock,'now',{get:()=>x.clock.now});const gh=async()=>(await x.req('/owner-test/extensions','GET',undefined,x.token)).body.extensions.find(e=>e.id==='github');
+ assert.equal((await gh()).connected,true,'the first look already knows the older server’s GitHub');
  t=(await x.req('/owner-test/extensions/github/connect','POST',{approved:true},x.token)).body;assert.equal(t.connected,true);assert.equal((await gh()).connected,true);
  assert.equal((await x.req('/owner-test/extensions/github/disconnect','POST',{approved:true},x.token)).status,200);let g=await gh();assert.equal(g.connected,false);assert.equal(g.available,true);assert.equal(kv.githubOff,true);
  const later=make();await later.initialize();assert.equal(later.github(),null,'stays off after a restart');

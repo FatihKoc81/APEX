@@ -93,7 +93,10 @@ class OwnerChatMenu659InstrumentedTest {
             openMenu("Yerel bekleyen istek");click("Sil");assertNotNull(find("Sohbet silinsin mi?"));click("Sil")
             val after=waitStored{it.chats.none{row->row.id==local.id}&&it.dispatches.none{e->e.id==safe.id}}
             assertTrue(after.chats.any{it.id==a.id});assertTrue(after.chats.any{it.id==b.id});assertTrue(after.dispatches.any{it.id==unsafe.id})
-            assertNull(find("Yerel bekleyen istek",800))
+            // Persistence is verified above; Compose's accessibility tree updates asynchronously.
+            val deletedUiDeadline=SystemClock.elapsedRealtime()+10000
+            while(SystemClock.elapsedRealtime()<deletedUiDeadline&&find("Yerel bekleyen istek",250)!=null)SystemClock.sleep(120)
+            assertNull("Confirmed deleted row must leave the drawer",find("Yerel bekleyen istek",500))
             openMenu("Sonucu bilinmeyen istek");click("Sil");assertNotNull(find("Gönderim sonucu doğrulanmadı.",5000,false))
             assertNull("Unknown remote outcome may not be deleted silently",find("Sil",800,true));assertNotNull(find("Kapat"));shot("unknown-protected")
             click("Kapat");assertTrue(OwnerWorkspaceStore.load(c).dispatches.any{it.id==unsafe.id})

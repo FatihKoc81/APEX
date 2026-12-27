@@ -225,3 +225,5 @@ jobs:
 # Rerun exact product with modal-dismiss and persisted-message fixture waits.
 
 # Recheck unchanged Test663 product after incrementing the three legacy native fixture version pins.
+
+# Await actual accessible row removal after verified persisted delete, no assertion dropped.

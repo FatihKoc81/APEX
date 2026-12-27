@@ -1,0 +1,105 @@
+# Signs the exact, tested APEX Test 671 build with the existing Test identity and installs it over the published 664 and 663.
+# It publishes nothing: the file goes, encrypted for the owner's delivery, to this work's own branch. Nothing is built here.
+name: APEX Test 671 sign and upgrade
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-671.yml']
+permissions: {actions: read, contents: read}
+concurrency: {group: apex-test-release-671, cancel-in-progress: false}
+env:
+  RUN: '52148843559'
+  SHA: '5c3ec1d67a6e920c864e7784588a3fb39a9be1df'
+  CERT: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  sign:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: apex-test-signing
+    steps:
+      - name: Only the all-green build of the exact source
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$RUN --jq '.head_sha+" "+.conclusion')" = "$SHA success"
+          if gh api repos/$GITHUB_REPOSITORY/git/ref/tags/apex-test-671 >/dev/null 2>&1; then echo 'apex-test-671 already exists'; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with: {run-id: '${{ env.RUN }}', github-token: '${{ github.token }}', name: apk-telefon, path: unsigned}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;36.0.0'}
+      - name: Sign with the established Test key
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+        run: |
+          set +x; set -euo pipefail; umask 077
+          A=unsigned/APEX-Test-671-unsigned.apk; SDK="$ANDROID_HOME/build-tools/36.0.0"; test -f "$A"; "$SDK/zipalign" -c -P 16 4 "$A"
+          "$SDK/aapt" dump badging "$A" | grep -m1 -F "package: name='com.fatihkoc.apexassistant.test' versionCode='671'"
+          key="$RUNNER_TEMP/k"; trap 'rm -f "$key"' EXIT; printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"; unset APEX_TEST_KEYSTORE_B64
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX-Test.apk "$A"
+          unset APEX_TEST_STORE_PASSWORD
+          test "$("$SDK/apksigner" verify --print-certs APEX-Test.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')" = "$CERT"
+          sha256sum APEX-Test.apk | tee SHA256
+      - uses: actions/upload-artifact@v4
+        with: {name: apex-test-671-signed, path: "APEX-Test.apk\nSHA256", if-no-files-found: error, retention-days: 14, compression-level: 0}
+  upgrade:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: apex-test-671-signed, path: new}
+      - run: |
+          set -euo pipefail
+          (cd new && sha256sum -c SHA256)
+          for v in 663 664; do curl -fsSL --retry 2 --max-time 180 https://github.com/FatihKoc81/APEX/releases/download/apex-test-$v/APEX-Test.apk -o $v.apk; done
+          printf '%s\n' '6a2aa73f7757fb45be0c91af66705ccb00b824eb42e31eb7d856440d0399dd9d  663.apk' '36802ea152755fd2e06b08ded9a3a9ef9a3d0273f1c7c47b6190ac504a8d7615  664.apk' | sha256sum --check --strict
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          cat > up.sh <<'S'
+          set -euo pipefail
+          P=com.fatihkoc.apexassistant.test; g(){ adb shell dumpsys package $P | grep -m1 -oE "$1=[^ ]+( [0-9:]+)?" | tr -d '\r'; }
+          for v in 663 664; do adb uninstall $P >/dev/null 2>&1 || true
+          adb install $v.apk; t=$(g firstInstallTime); g versionCode | grep -Fx versionCode=$v
+          adb install -r new/APEX-Test.apk; g versionCode | grep -Fx versionCode=671; test "$t" = "$(g firstInstallTime)"; done
+          adb shell am start -W -n $P/com.apex.app.MainActivity | grep -F 'Status: ok'; sleep 4; adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -F "$P"
+          ! adb logcat -d -s AndroidRuntime:E | grep FATAL
+          S
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -no-audio
+          script: bash up.sh
+  teslim:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {actions: read, contents: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: apex-test-671-signed, path: new}
+      - name: Encrypted parts to this work's own branch, no release
+        run: |
+          set -euo pipefail
+          (cd new && sha256sum -c SHA256); mkdir out; cp new/SHA256 out/
+          cat > pub.pem <<'P'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAg5J2HZDBe2GjZiYSYcN+
+          kZb4zx1c2Eteo0zofltjV0gzY3VwuQ2S9hVzdydkArfhyU0w4qj6g7Kq7d0MorWM
+          +y7v6LQn5IFh2jB85P1RtpLHlqlL+dRnKJjyHt6GBjx0ude3pq7lbn2Ze7VvYWNv
+          BVUfuRic8rEg7+EcQt57hrqvMhqi184C3n06rNmLoLmi1xBBxdabCmfwb5eSuVBV
+          idMyqy9NRysmKNFct9TFK0NHpUR/i7SJJMl/c3tPZj41sSZssDFneopVZw6JFues
+          ZKLZ1PGnT178B05IgCq1h1wN9Kb31VeDRfF8IFercDUaAI9Awou2L+fTPpmCHoSw
+          R3CWR8t+Ff97qfdmWLTfmM8oZRWMlEN6P9pgNxZKjhB2pEEmXunnOd/7UGAfmP0x
+          Ot/S08hNfEgdCsLW9QIXbVgKcK53nVQLI+BuCBHYNy9iPVbd/AQ/GAgppY574O1r
+          k9IY5Ll9BPIDkJupxeX2uuAhLDcp9SPSmtjaLHOK3vblAgMBAAE=
+          -----END PUBLIC KEY-----
+          P
+          openssl rand -hex 32 > pass; openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in pass -out out/pass.enc
+          openssl enc -aes-256-ctr -pbkdf2 -pass file:pass -in new/APEX-Test.apk -out apk.enc; rm pass; split -b 45M -d apk.enc out/parca-; ls -la out
+          cd out; git init -q -b out; git add -A; git -c user.name=apex-deneme -c user.email=apex-deneme@users.noreply.github.com commit -qm 'APEX Test 671 teslim parçaları'
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY.git" out:refs/heads/claude/apex-671-apk

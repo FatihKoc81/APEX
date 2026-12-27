@@ -1096,7 +1096,8 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   çalışır. Sahip 26 Aralık'ta Ergo ve Muse için OpenRouter'ı seçti, bu yüzden kapalıyken işi Ekibim yapar. Uykudan kalan kopuk bağlantı yüzünden
   Eklentiler'in "internetini kontrol et" yazması düzeldi (`OwnerTestApi.kt`, taze bağlantı havuzu).
 - 2026-12-27 akşam (sahip: "Yeni Apex'i de güncel sürümü de karşılaştır. İkisinin doğru iyi yanlarını al, birleştir", şema resmiyle "Apex böyle
-  çalışacak. Unutma. Eklentiler düzgün çalışsın. Sendeki gibi aynı bağla diyince direk bağlasın."): APEX Test 671, aynı dal. 663 bütünüyle içindedir.
+  çalışacak. Unutma. Eklentiler düzgün çalışsın. Sendeki gibi aynı bağla diyince direk bağlasın."): APEX Test 671, aynı dal. 663 ve aynı akşam çıkan 664 bütünüyle içindedir
+  (664'ün Nano Banana, Tripo ve Claude Opus uzmanları doğrudan sağlayıcı profilindedir ve onun gibi kapalıdır; dosya indirme yüzeyi açıktır).
   **Kalıcı çalışma düzeni:** Sen → Kimi (patron, işi böler ve dağıtır) → Ergo (kodu yazar), DeepSeek (test eder), Muse (araştırır) → Kimi (denetler,
   eksiği geri gönderir) → sonuç (kısa cevap ve harcanan para). Şema ekranı aynı renk ve sözlerledir; kod işlerinde de Kimi eksiği artık geri gönderir.
   **Eklentiler** (`OwnerExtensions671.kt`, `mcp-connectors.mjs`): 663'ün çoğu yalnız site açan listesi kalktı. "Bağla" hizmetin kendi izin sayfasını açar
@@ -1104,4 +1105,4 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   gerçekten kabul eden hizmet listelenir (`/health` içinde `extensions`: hazır olanlar ve reddedenler). Okuyan araç kendiliğinden çalışır, değiştiren araç
   sohbette "onayla" bekler. Takvim telefondan okunur (`READ_CALENDAR`, yalnız Test); Drive ve telefondaki belge seçiciden okunur, sorusu bir kez sorulur,
   saklanmaz; web araştırması hesapsızdır ve Muse'un araştırma adımında da kullanılır. Gmail'i okumak Google'da sahibin kendi uygulama kaydını ister.
-  Deneme: `qa/671` (663'ün üstüne kurulum, her eklenti için bağlan, iş yap, kapat aç, ayır; ayrıca canlıdaki eski sunucuyla).
+  Deneme: `qa/671` (664'ün üstüne kurulum, her eklenti için bağlan, iş yap, kapat aç, ayır; ayrıca canlıdaki eski sunucuyla).

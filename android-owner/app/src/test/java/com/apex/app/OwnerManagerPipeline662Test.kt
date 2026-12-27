@@ -46,6 +46,25 @@ class OwnerManagerPipeline662Test {
         assertNull(restored.request.pipelineProfile);assertEquals(old.id,restored.id)
         assertTrue(req.copy(forceCommand=false,pipelineProfile=null).valid())
     }
+    @Test fun architecture664ReportsOptionalProvidersWithoutFalseConnection(){
+        val j=pipelineFixture662(true);val rows=j.getJSONArray("providers")
+        rows.getJSONObject(3).put("configured",false).put("status","missing_key")
+        rows.getJSONObject(1).put("roles",JSONArray(listOf("writer","repair_test")))
+        rows.getJSONObject(2).put("roles",JSONArray(listOf("test","test_writer","repair")))
+        listOf(Triple("claude_opus","claude-opus-5-6","writer"),Triple("nano_banana","gemini-nano-banana-3","image"),Triple("tripo","v3.5-20261108","model3d")).forEach{(id,model,role)->
+            rows.put(JSONObject().put("id",id).put("model",model).put("roles",JSONArray(listOf(role))).put("status","missing_key").put("configured",false).put("liveInferenceVerified",false).put("taskOnly",true).put("free",false))
+        }
+        val parsed=parseManagerPipeline662(j)
+        assertTrue(parsed.canStart);assertFalse(parsed.providers.getValue("nano_banana").configured);assertFalse(parsed.providers.getValue("tripo").configured)
+        assertTrue(pipelineProviderText662(parsed.providers["claude_opus"]).contains("Bağlı değil"))
+        rows.getJSONObject(7).put("model","wrong");assertTrue(runCatching{parseManagerPipeline662(j)}.isFailure)
+    }
+    @Test fun exactArtifactReceiptOnly(){
+        val id="a".repeat(64);val meta=JSONObject().put("id",id).put("sha256","b".repeat(64)).put("size",1).put("chunks",1).put("mime","image/png").put("name","nano-banana.png").put("verified",true).put("downloadPath","/owner-test/creative-artifacts/$id")
+        val task=JSONObject().put("id","multi_"+"x".repeat(32)).put("status","completed").put("artifacts",JSONArray().put(meta))
+        assertEquals("nano-banana.png",parseOwnerTaskView(task).creativeArtifacts.single().name)
+        meta.put("downloadPath","https://unsafe.invalid");assertTrue(parseOwnerTaskView(task).creativeArtifacts.isEmpty())
+    }
     @Test fun costDoesNotPretendInvoice(){
         assertEquals("Maliyet: doğrulanmadı",pipelineCostText662(null,true))
         assertTrue(pipelineCostText662(.000003,true).startsWith("Tahmini maliyet:"))

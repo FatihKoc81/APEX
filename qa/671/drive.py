@@ -1,6 +1,6 @@
-"""Uses APEX Test on an emulator the way the owner does: 663 first, then the update in place to the new version. Synthetic data only."""
+"""Uses APEX Test on an emulator the way the owner does: 664 first, then the update in place to the new version. Synthetic data only."""
 import os,re,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
-PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];SHARD=int(MODE[6:] or 1) if MODE.startswith('hizmet') else 0;MODE='hizmet' if SHARD else MODE;LAST=MODE=='telefon-son';MODE='telefon' if LAST else MODE;os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
+PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];SHARD=int(MODE[6:] or 1) if MODE.startswith('hizmet') else 0;MODE='hizmet' if SHARD else MODE;os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
 def adb(*a,t=40):
     p=subprocess.run(['adb',*a],text=True,capture_output=True,timeout=t)
     if p.returncode:raise RuntimeError('adb '+a[0]+' '+p.stderr[-200:])
@@ -191,30 +191,30 @@ if MODE=='hizmet':
     for t in [x for x in seen if x not in PHONE][SHARD-1::3][:None if first else 1]:step('671 '+t+': bağlan, iş yap, kapat aç, ayır',one(t))
     if SHARD==3:step('671 izin vermeden dönünce bağlı görünmez',denied)
 if MODE=='telefon':
-    LAST or step('671 GitHub: ayır, kapat aç, bağla, depolar',github)
-    LAST or step('671 Web araştırması: aç, sor, kapat aç, kapat',web)
-    LAST or step('671 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
-    LAST or step('671 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
+    step('671 GitHub: ayır, kapat aç, bağla, depolar',github)
+    step('671 Web araştırması: aç, sor, kapat aç, kapat',web)
+    step('671 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
+    step('671 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
     step('671 telefon eklentileri: PDF, e-posta, paylaş, harita, Antigravity',phone)
     step('671 model listesinde alt düğmeler görünüyor',picker)
 if MODE in ('hizmet','telefon'):
     print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
 adb('install','-r','-g',OLD,t=180)
-step('663 eşleştirme ve ana ekran',pair)
-step('663 sohbet (canlıdaki sunucu 662)',ask_old)
+step('664 eşleştirme ve ana ekran',pair)
+step('664 sohbet (canlıdaki sunucu)',ask_old)
 if MODE=='once':
-    walk('663');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
-def gece_old():say('gece isi ne oldu');time.sleep(5);shot('663-gece-isi')
-step('663 gece işi sorusu',gece_old)
+    walk('664');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
+def gece_old():say('gece isi ne oldu');time.sleep(5);shot('664-gece-isi')
+step('664 gece işi sorusu',gece_old)
 control('/new');time.sleep(2)
-def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('663-yeni-sunucu-sohbet')
-step('663 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
+def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('664-yeni-sunucu-sohbet')
+step('664 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
 before=adb('shell','dumpsys','package',PKG);adb('install','-r','-g',NEW,t=180);after=adb('shell','dumpsys','package',PKG)
 def upgraded():
     g=lambda s,k:re.search(k+r'=(\S.*)',s).group(1).strip()
-    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=663',before) and not re.search('versionCode=663',after),'sürüm değişmedi'
+    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=664',before) and not re.search('versionCode=664',after),'sürüm değişmedi'
     start();wait('^Menüyü aç$',30);assert find('cihazını eşleştir') is None;shot('671-ilk-acilis');tap('^Menüyü aç$');wait('(?i)baskenti',15,False);back()
-step('671, 663’ün üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
+step('671, 664’ün üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
 def chat():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);time.sleep(1);shot('671-sohbet')
 step('671 sohbet ücretsiz modelle cevap verir',chat)
 def gece():say('gece isi ne oldu');wait('F TV gece bakımı açık',30,False);shot('671-gece-isi');say('gece isini durdur');wait('kapalı',30,False);say('gece isini baslat');time.sleep(3);shot('671-gece-durdur-baslat')

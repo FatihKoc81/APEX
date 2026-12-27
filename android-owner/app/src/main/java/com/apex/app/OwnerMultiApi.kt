@@ -38,11 +38,12 @@ internal data class OwnerTaskStep(
     val model:String?=null,val usage:OwnerTaskUsage662?=null
 )
 internal data class OwnerTaskArtifact(val name:String,val url:String,val sha256:String?)
+internal data class OwnerCreativeArtifact664(val id:String,val name:String,val mime:String,val sha256:String,val size:Int,val chunks:Int)
 internal data class OwnerTaskView(
     val id:String,val prompt:String,val status:String,val priority:Int,
     val progress:Int?,val spentUsd:Double?,val reservedUsd:Double?,val budgetUsd:Double?,val estimatedSpend:Boolean,
     val steps:List<OwnerTaskStep>,val result:String?,val error:String?,val approval:OwnerTaskApproval?,
-    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null,val pipelineProfile:String?=null,val events:List<TeamEvent> =emptyList()
+    val created:String,val updated:String,val apks:List<OwnerTaskArtifact>,val receipt:String?=null,val repository:String?=null,val sourceBranch:String?=null,val manager:String?=null,val pipelineProfile:String?=null,val events:List<TeamEvent> =emptyList(),val creativeArtifacts:List<OwnerCreativeArtifact664> = emptyList()
 )
 internal data class OwnerTaskSettings(
     val taskBudgetUsd:Double,val dailyBudgetUsd:Double,val maxTasks:Int,val maxAgents:Int,
@@ -120,11 +121,16 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
             OwnerTaskArtifact(it.optString("name","APK").take(150),url,sha)
         else null
     }
+    val creative=j.optJSONArray("artifacts")?.objects(8).orEmpty().mapNotNull{a->
+        val aid=a.optString("id");val name=a.optString("name");val mime=a.optString("mime");val digest=a.optString("sha256");val size=a.optInt("size");val chunks=a.optInt("chunks")
+        if(a.optBoolean("verified")&&aid.matches(Regex("[a-f0-9]{64}"))&&digest.matches(Regex("[a-f0-9]{64}"))&&size in 1..16777216&&chunks==(size+327679)/327680&&((name=="nano-banana.png"&&mime=="image/png")||(name=="tripo.glb"&&mime=="model/gltf-binary"))&&a.optString("downloadPath")=="/owner-test/creative-artifacts/$aid")
+            OwnerCreativeArtifact664(aid,name,mime,digest,size,chunks) else null
+    }
     val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()
     return OwnerTaskView(id,j.optString("prompt").take(4000),status,j.optInt("priority",0).coerceIn(0,9),
         progress,j.cost("spentUsd"),j.cost("reservedUsd"),j.cost("budgetUsd"),j.optBoolean("estimatedSpend",true),steps,
         j.textOrNull("result",16000),j.textOrNull("error",3000),approval,
-        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"},j.textOrNull("pipelineProfile",64)?.takeIf{it==OWNER_PIPELINE_PROFILE662},events=parseTeamEvents(j.optJSONArray("events")))
+        j.optString("created").take(40),j.optString("updated").take(40),apks,j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.textOrNull("repository",120)?.takeIf(::ownerRepoName),j.textOrNull("sourceBranch",150)?.takeIf(::ownerRepoBranch),j.textOrNull("manager",32)?.takeIf{it=="Negan"},j.textOrNull("pipelineProfile",64)?.takeIf{it==OWNER_PIPELINE_PROFILE662},events=parseTeamEvents(j.optJSONArray("events")),creativeArtifacts=creative)
 }
 internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
     OwnerTaskSettings(j.getDouble("taskBudgetUsd"),j.getDouble("dailyBudgetUsd"),j.getInt("maxTasks"),
@@ -227,4 +233,21 @@ internal suspend fun OwnerTestApi.screenGuide(session:OwnerTestSession,jpegBase6
     val body=JSONObject().put("consent",true).put("image",jpegBase64).put("question",question)
         .put("history",JSONArray(boundedOwnerHistory(history).map{JSONObject().put("role",it.role).put("content",it.content.take(600))}))
     return call("POST","/owner-test/screen",session,body).getString("text").trim().take(1200).also{require(it.isNotEmpty())}
+}
+
+// Retrieve only the exact authenticated chunks and verify complete digest before writing the user's chosen document.
+internal suspend fun OwnerTestApi.downloadCreative664(context:android.content.Context,session:OwnerTestSession,a:OwnerCreativeArtifact664,uri:android.net.Uri){
+    val data=java.io.ByteArrayOutputStream(a.size)
+    for(i in 0 until a.chunks){
+        val chunk=call("GET","/owner-test/creative-artifacts/${a.id}/$i",session)
+        require(chunk.optBoolean("verified")&&chunk.optString("id")==a.id&&chunk.optString("sha256")==a.sha256&&chunk.optInt("index")==i&&chunk.optInt("size")==a.size&&chunk.optInt("chunks")==a.chunks&&chunk.optString("mime")==a.mime&&chunk.optString("name")==a.name)
+        val encoded=chunk.getString("data");require(encoded.length<=440000)
+        val bytes=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
+        require(bytes.size==minOf(327680,a.size-data.size()))
+        data.write(bytes)
+    }
+    val bytes=data.toByteArray();require(bytes.size==a.size)
+    val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
+    require(digest==a.sha256)
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){context.contentResolver.openOutputStream(uri,"w")?.use{it.write(bytes)}?:error("document_unavailable")}
 }

@@ -24,7 +24,7 @@ internal val pipeStages662=listOf(
     PipelineStage662("plan","kimi","manager","Kimi K3.1 Pro · yönetim ve plan"),
     PipelineStage662("code","amazon_ergo","writer","Amazon Ergo · kodlama"),
     PipelineStage662("test","deepseek_v41","test","DeepSeek V4.1 Flash · test"),
-    PipelineStage662("research","muse_ember","research","Muse Ember 1.1 · araştırma / ikinci inceleme"),
+    PipelineStage662("research","muse_ember","research","Muse Ember 1.1 · yalnız gerekli araştırma"),
     PipelineStage662("review","kimi","final","Kimi K3.1 Pro · son inceleme / gerekirse tekrar")
 )
 internal fun parseManagerPipeline662(j:JSONObject):ManagerPipeline662{
@@ -37,13 +37,14 @@ internal fun parseManagerPipeline662(j:JSONObject):ManagerPipeline662{
     require(j.getInt("monthlyKimiCapTry")==250)
     require(j.has("monthlyBudgetUsd"))
     val budget=if(j.isNull("monthlyBudgetUsd"))null else j.getDouble("monthlyBudgetUsd").also{require(it.isFinite()&&it>=0)}
-    val rows=j.getJSONArray("providers");require(rows.length() in 4..5)
-    val expectedRoles=mapOf("kimi" to setOf("manager","final"),"amazon_ergo" to setOf("writer"),"deepseek_v41" to setOf("test","test_writer"),"muse_ember" to setOf("research","review","analysis"),"openai" to setOf("chat","security"))
+    val rows=j.getJSONArray("providers");require(rows.length() in 4..8)
+    val optionalModels=mapOf("claude_opus" to "claude-opus-5-6","nano_banana" to "gemini-nano-banana-3","tripo" to "v3.5-20261108")
+    val expectedRoles=mapOf("claude_opus" to setOf("writer"),"nano_banana" to setOf("image"),"tripo" to setOf("model3d"),"kimi" to setOf("manager","final"),"amazon_ergo" to setOf("writer"),"deepseek_v41" to setOf("test","test_writer"),"muse_ember" to setOf("research","review","analysis"),"openai" to setOf("chat","security"))
     val providers=(0 until rows.length()).map{i->
-        val row=rows.getJSONObject(i);val id=row.getString("id");require(id in pipeModels662||id=="openai")
-        val model=row.getString("model");require(if(id in pipeModels662)model==pipeModels662[id] else model.matches(Regex("[A-Za-z0-9._:/-]{1,150}")))
+        val row=rows.getJSONObject(i);val id=row.getString("id");require(id in pipeModels662||id in optionalModels||id=="openai")
+        val model=row.getString("model");require(if(id in pipeModels662)model==pipeModels662[id] else if(id in optionalModels)model==optionalModels[id] else model.matches(Regex("[A-Za-z0-9._:/-]{1,150}")))
         val ra=row.getJSONArray("roles");require(ra.length() in 1..8)
-        val roles=(0 until ra.length()).map{ra.getString(it)};require(roles.distinct().size==roles.size&&roles.toSet()==expectedRoles[id])
+        val roles=(0 until ra.length()).map{ra.getString(it)};require(roles.distinct().size==roles.size&&(roles.toSet()==expectedRoles[id]||(id=="amazon_ergo"&&roles.toSet()==expectedRoles[id]!!+setOf("repair_test"))||(id=="deepseek_v41"&&roles.toSet()==expectedRoles[id]!!+setOf("repair"))))
         val state=row.getString("status");require(state in setOf("configured_unverified","missing_key","budget_unverified","disabled"))
         val ready=row.getBoolean("configured");require(!row.getBoolean("liveInferenceVerified")&&!row.getBoolean("free"))
         require(ready==(state=="configured_unverified"))
@@ -51,7 +52,7 @@ internal fun parseManagerPipeline662(j:JSONObject):ManagerPipeline662{
     }
     require(providers.map{it.id}.distinct().size==providers.size&&providers.map{it.id}.toSet().containsAll(pipeModels662.keys))
     val mapped=providers.associateBy{it.id}
-    require(!configured||pipeModels662.keys.all{mapped[it]?.configured==true})
+    require(!configured||mapped["kimi"]?.configured==true)
     val stages=j.getJSONArray("stages");require(stages.length()==pipeStages662.size)
     pipeStages662.forEachIndexed{i,expected->
         val stage=stages.getJSONObject(i)
@@ -91,11 +92,15 @@ internal suspend fun OwnerTestApi.managerPipeline662(session:OwnerTestSession):M
         Text("Kimi uzman akışı",fontWeight=FontWeight.SemiBold)
         Text(pipelineSummary662(value),fontSize=12.sp,color=if(value?.canStart==true)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if(compact){
-            Text("Kimi → Amazon Ergo → DeepSeek V4.1 Flash → Muse Ember 1.1 → Kimi",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Kimi → Amazon Ergo → DeepSeek → gerçek CI → Kimi. Muse yalnız gerektiğinde.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }else{
             pipeStages662.forEachIndexed{i,stage->
                 Text("${i+1}. ${stage.label}",fontWeight=FontWeight.Medium,fontSize=13.sp)
                 Text(pipelineProviderText662(value?.providers?.get(stage.provider)),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            listOf("claude_opus" to "Claude Opus 5.6 · yalnız iki doğrulanmış Ergo başarısızlığından sonra","nano_banana" to "Nano Banana 3 · istenen görsel","tripo" to "Tripo H3.5 · istenen GLB").forEach{(id,label)->
+                Text(label,fontWeight=FontWeight.Medium,fontSize=13.sp)
+                Text(pipelineProviderText662(value?.providers?.get(id)),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             value?.providers?.get("openai")?.let{
                 Text("OpenAI · sohbet / güvenlik",fontWeight=FontWeight.Medium,fontSize=13.sp)

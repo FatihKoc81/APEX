@@ -51,10 +51,11 @@ internal fun ownerTaskStateTitle(status:String)=when(status){
 }
 private fun ownerTaskProviderTitle(id:String)=when(id){
     "antigravity"->"Google Antigravity · Free";"kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
-    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"cf_gemma","cf_gptoss"->ownerModelTitle(id)
+    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"cf_gemma","cf_gptoss"->ownerModelTitle(id);"claude_opus"->"Claude Opus 5.6";"nano_banana"->"Nano Banana 3";"tripo"->"Tripo H3.5"
     else->id.ifBlank{"Henüz atanmadı"}
 }
 private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
+    "image"->"Görsel üretimi";"model3d"->"3B model üretimi";"repair"->"Sınırlı onarım";"repair_test"->"Bağımsız onarım testi";
     "plan","planner","manager","lead","ceo"->"Yönetici / plan"
     "code","coder","writer","executor","coding"->"Kodlama"
     "test","tester","testing","test_writer"->"Test"
@@ -80,6 +81,17 @@ internal fun OwnerTasksDialog(
     var detail by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
     var localError by remember(session.identityKey){mutableStateOf<String?>(null)}
     var controlBusy by remember(session.identityKey){mutableStateOf(false)}
+    var creativePending by remember(session.identityKey){mutableStateOf<OwnerCreativeArtifact664?>(null)}
+    val creativeSave=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
+        val artifact=creativePending;creativePending=null
+        if(uri!=null&&artifact!=null){
+            controlBusy=true;localError=null
+            scope.launch{try{api.downloadCreative664(activity,session,artifact,uri)}
+                catch(e:CancellationException){throw e}
+                catch(_:Exception){localError="Dosya indirilemedi veya SHA-256 doğrulaması başarısız."}
+                finally{controlBusy=false}}
+        }
+    }
     var archiveRows by remember(session.identityKey){mutableStateOf(emptyList<OwnerTaskView>())}
     var archiveStarted by remember(session.identityKey){mutableStateOf(false)}
     var archiveNext by remember(session.identityKey){mutableStateOf<String?>(null)}
@@ -269,6 +281,13 @@ internal fun OwnerTasksDialog(
                     }}
                     task.error?.let{message->item("err"){TaskBox{Text("Durma nedeni",color=Color(0xffffb4a9),fontWeight=FontWeight.SemiBold);Text(message,color=Color.White)}}}
                     task.result?.let{summary->item("result"){TaskBox{Text(if(task.status=="completed")"Sonuç"else"Şu ana kadarki sonuç",color=Color.White,fontWeight=FontWeight.SemiBold);Text(summary,color=Color.White)}}}
+                    if(task.creativeArtifacts.isNotEmpty())item("creative-artifacts"){TaskBox{
+                        Text("Doğrulanmış görsel / 3B dosyalar",color=Color.White,fontWeight=FontWeight.SemiBold)
+                        task.creativeArtifacts.forEach{artifact->
+                            TextButton(enabled=!controlBusy&&creativePending==null,onClick={creativePending=artifact;creativeSave.launch(artifact.name)}){Text(artifact.name+" · İndir")}
+                            Text("SHA-256: "+artifact.sha256,fontSize=11.sp,color=TasksMuted)
+                        }
+                    }}
                     if(task.apks.isNotEmpty())item("apks"){TaskBox{
                         Text("Doğrulanmış APK çıktıları",color=Color.White,fontWeight=FontWeight.SemiBold)
                         task.apks.forEach{apk->

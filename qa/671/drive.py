@@ -153,7 +153,9 @@ def one(title):
 def denied():
     exts();only('Todoist');tap(button('Todoist','Bağla'));time.sleep(5);adb('shell','am','start','-n',PKG+'/com.apex.app.MainActivity');time.sleep(2);wait('Todoist bağlanmadı',50,False);shot('671-izin-verilmedi')
 def github():
-    exts();only('GitHub');cut('GitHub');shot('671-github-ayrildi');reopen();exts();only('GitHub');tap(button('GitHub','Bağla'));wait('GitHub bağlandı',40,False);shot('671-github-bagli-eklenti');tap(button('GitHub','Yönet'));tap('^Depolarımı aç$');wait('FatihKoc81/F_TV',40,False)
+    exts();only('GitHub')
+    if find(button('GitHub','Bağla')) is not None:tap(button('GitHub','Bağla'));wait('GitHub bağlandı',40,False)
+    cut('GitHub');shot('671-github-ayrildi');reopen();exts();only('GitHub');tap(button('GitHub','Bağla'));wait('GitHub bağlandı',40,False);shot('671-github-bagli-eklenti');tap(button('GitHub','Yönet'));tap('^Depolarımı aç$');wait('FatihKoc81/F_TV',40,False)
 def web():
     exts();only('Web');tap(button('Web araştırması','Bağla'));wait('Web araştırması açıldı',30,False);home();say('internette ara: Duzce hava durumu');wait('hava güneşli',40,False);shot('671-web-arastirma');reopen();exts();only('Web');cut('Web araştırması')
 def calendar():
@@ -168,9 +170,9 @@ def calendar():
 def document():
     adb('push','/tmp/sozlesme.txt','/sdcard/Download/sozlesme.txt');adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/sozlesme.txt')
     exts();only('Drive');tap(button('Drive ve belgeler','Aç'));time.sleep(3);shot('671-belge-sec')
-    if find('sozlesme') is None:
+    if find('^sozlesme.txt$') is None:
         tap('Show roots|Kökleri göster|Kök');time.sleep(1);tap('^Downloads$|^İndirilenler$|^Download$');time.sleep(2)
-    tap('sozlesme');wait('Belge okundu',30,False);shot('671-belge-soru');tap('^Sor$');wait('Aylık kira 12.000 lira',40,False);shot('671-belge-cevap')
+    tap('^sozlesme.txt$');wait('Belge okundu',30,False);shot('671-belge-soru');tap('^Sor$');wait('Aylık kira 12.000 lira',40,False);shot('671-belge-cevap')
 open('/tmp/sozlesme.txt','w').write('Kira sozlesmesi. Aylik kira 12.000 liradir. Depozito iki kiradir.\n')
 def phone():
     home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);exts();only('PDF');tap(button('PDF belge','Aç'));wait('İndirilenler klasöründe',30,False);assert '.pdf' in adb('shell','ls','-R','/sdcard/Download');shot('671-pdf')
@@ -178,7 +180,7 @@ def phone():
         exts();only(word);tap(button(title,'Aç'));time.sleep(3);w=top();print('   ',title,'açılan:',w);assert w and (not in_app() or find('bulunamadı',False) is not None),title;back();start()
     exts();only('Harita');tap(button('Haritalar','Aç'));time.sleep(1);write('Duzce');tap('^Aç$');time.sleep(3);print('    Haritalar açılan:',top());shot('671-harita');start();home()
     exts();only('Whats');assert find('WhatsApp',False) is None or find('^WhatsApp ayrıntıları$') is None,'WhatsApp kurulu değilken listede';only('Antigravity');tap(button('Google Antigravity','Yönet'));tap('Antigravity’yi aç');time.sleep(3);shot('671-antigravity-eklentiden')
-def picker():home();tap('^Model seç$|^Otomatik|^APEX$');time.sleep(1.5);shot('671-model-sec-dugmeler');wait('bağlantıları',5,False);back()
+def picker():home();tap('^Model seç$|^Otomatik|^APEX$');time.sleep(1.5);shot('671-model-sec-dugmeler');[wait(x,5) for x in ('^Ekibe iş ver$','^Google Antigravity','^Bağlantılar ve aylık sınır$')];tap('^Bağlantılar ve aylık sınır$');wait('Yapay zekâ bağlantıları',20,False);back()
 
 if MODE in ('hizmet','telefon'):
     adb('install','-r','-g',NEW,t=180);step('671 eşleştirme ve ana ekran',pair);control('/new');time.sleep(2);start();home()

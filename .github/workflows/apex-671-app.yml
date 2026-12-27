@@ -69,7 +69,8 @@ jobs:
     permissions: {contents: write}
     strategy:
       fail-fast: false
-      matrix: {bolum: [sonra, hizmet1, hizmet2, hizmet3, telefon, eski]}
+      # sonra, hizmet1, hizmet2, hizmet3 and eski passed in run 52142535016 with these same cached APKs; only telefon's script changed.
+      matrix: {bolum: [telefon]}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:

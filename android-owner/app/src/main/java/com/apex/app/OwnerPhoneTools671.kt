@@ -107,7 +107,8 @@ private fun pdfText(c:Context,input:InputStream):String{
 internal fun readPhoneDocument(c:Context,uri:Uri):PhoneDocument{
     val r=c.contentResolver;val name=runCatching{r.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?.trim()?.take(120).orEmpty().ifBlank{"Belge"}
     val own=r.getType(uri).orEmpty().substringBefore(';').lowercase(Locale.ROOT);val end=name.substringAfterLast('.',"").lowercase(Locale.ROOT)
-    fun office(m:String)=m.startsWith(OFFICE);fun plain(m:String)=m.startsWith("text/")||m in textTypes
+    fun office(m:String)=m.startsWith(OFFICE)
+    fun plain(m:String)=m.startsWith("text/")||m in textTypes
     val byName=when(end){"docx","xlsx","pptx"->OFFICE+end;"pdf"->"application/pdf";"txt","md","csv","json","log","srt","html","htm","xml","kt","js","py"->"text/plain";else->""}
     val direct=if(office(own)||own=="application/pdf"||plain(own))own else byName
     val kind=direct.ifBlank{val offers=r.getStreamTypes(uri,"*/*").orEmpty();offers.firstOrNull(::office)?:offers.firstOrNull{it=="text/plain"||it=="text/csv"}?:offers.firstOrNull{it=="application/pdf"}?:throw DocumentProblem("Bu dosya türü okunamıyor. Word, Excel, PowerPoint, PDF ya da metin seç.")}

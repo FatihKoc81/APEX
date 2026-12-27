@@ -70,9 +70,9 @@ jobs:
     permissions: {contents: write}
     strategy:
       fail-fast: false
-      matrix: {bolum: [once, sonra]}
+      matrix: {bolum: [once, sonra, eski]}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}

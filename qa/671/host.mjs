@@ -1,9 +1,10 @@
 // Runs the real Worker code behind the app's own address on the test machine, with pretend model providers and a pretend older
 // server. Starts with the Worker that is live now and switches to this branch's Worker over the same stored data, as a live update does.
+// The services of Eklentiler are pretend too: their permission page opens in the phone's own browser and leads back to the app.
 // usage: node host.mjs <new worker dir> <old worker dir|-> <crt> <key> [port]
 import http from 'node:http';import https from 'node:https';import {readFileSync,appendFileSync} from 'node:fs';import {createHash,randomBytes} from 'node:crypto';import {resolve} from 'node:path';import {pathToFileURL} from 'node:url';
 const [,,newDir,oldDir,crt,keyFile,port='18443']=process.argv,HOST='apex-owner-test-isolated.fatihkoc7.workers.dev',load=(d,f)=>import(pathToFileURL(resolve(d,f)));
-const fx=await load(newDir,'fixture-655.mjs'),{createRenderBridge}=await load(newDir,'render-bridge.mjs'),sha=v=>createHash('sha256').update(v).digest('hex'),wait=ms=>new Promise(r=>setTimeout(r,ms));
+const fx=await load(newDir,'fixture-655.mjs'),{pretendService}=await load(newDir,'fixture-671.mjs'),{SERVICES}=await load(newDir,'mcp-connectors.mjs'),svc=pretendService(),svcHosts=new Set(Object.values(SERVICES).map(x=>new URL(x.url).hostname)),{createRenderBridge}=await load(newDir,'render-bridge.mjs'),sha=v=>createHash('sha256').update(v).digest('hex'),wait=ms=>new Promise(r=>setTimeout(r,ms));
 const log=t=>{const l=new Date().toISOString().slice(11,19)+' '+t;console.log(l);};
 let worker=null,current=oldDir==='-'?'new':'old',pairing=null,lastToken=null,timer=null;
 const mem=fx.memory(),storage={...mem,setAlarm:async t=>{await mem.setAlarm(t);clearTimeout(timer);timer=setTimeout(ring,Math.max(20,t-Date.now()));}};
@@ -33,7 +34,12 @@ async function start(){
  const env={APEX_CF_TEST_ENABLED:'true',APEX_CF_TEST_AUTH_MODE:'paired-device',APEX_CF_TEST_KEY_B64:key.toString('base64'),APEX_CF_TEST_PAIRED_SUB:'paired_'+'q'.repeat(32),...pairing,APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD:'0',APEX_CF_TEST_BRIDGE_ENABLED:'true',APEX_CF_TEST_GITHUB_DEVICE_MODE:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_CLIENT_ID:'Iv23li'+'A'.repeat(14),APEX_CF_TEST_GITHUB_DEVICE_CATALOG_APP_ID:'12345',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_INSTALLATION_ID:'67890',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_WEB_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_CATALOG_WEB_CLIENT_SECRET:'f'.repeat(40),FTV_GECE:kv};
  const fixture={};
  if(current==='new'){
-  fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content;log('FREE '+m);return /ba[sş]kent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);
+  fixture.connectorFetch=async(u,o)=>{log('SVC '+(o?.method??'GET')+' '+String(u).split('?')[0]);return svc.fetch(u,o);};
+  fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content,sys=b.messages[0].content;log('FREE '+m);
+   if(/onayladığı işlem/.test(sys))return 'Alışveriş sayfası eklendi: https://notion.so/yeni';if(/Arama sonuçları/.test(t))return 'Düzce’de hava güneşli (mgm.gov.tr).';
+   if(/bağlısın/.test(sys))return /^Araç sonucu/.test(t)?J({answer:'Üç kayıt var: süt, fatura, dişçi'}):J(/ekle/.test(t)?{tool:'notion-create-page',args:{title:'Alışveriş',body:'süt, ekmek'}}:{tool:'notion-search',args:{query:'son'}});
+   if(/12\.000|sozlesme|sözleşme/.test(b.messages.map(x=>x.content).join(' ')))return 'Aylık kira 12.000 lira, depozito iki kira.';
+   return /ba[sş]kent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);
  }
  worker=new ApexOwnerTest({storage},env,fixture);
  if(current==='new'){await worker.ownerServices().catch(e=>log('SERVICES '+e.message));}
@@ -42,6 +48,13 @@ async function start(){
 // The Worker's own bridge client talks to the pretend older server through the global fetch.
 const outside=globalThis.fetch;globalThis.fetch=async(url,o={})=>{if(String(url).startsWith('https://apex-oknl.onrender.com/')){if(current!=='new')throw Error('no bridge');older.key.jwk??=await createRenderBridge({key,storage:{read:async()=>({}),tx:async f=>f({})},enabled:true}).publicKey();await wait(300);return older.fetch(url,o);}return outside(url,o);};
 async function handle(req,res){
+ const named=String(req.headers.host??HOST).split(':')[0];
+ if(svcHosts.has(named)){
+  // The service's own permission page, as the phone's browser shows it. The whole page is the one link "İzin ver".
+  if(!req.url.startsWith('/authorize?')){res.writeHead(404);return res.end();}
+  const u=new URL('https://'+named+req.url),back=u.searchParams.get('redirect_uri')+'?code='+svc.consent(String(u))+'&state='+u.searchParams.get('state');log('PAGE '+named);
+  res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});return res.end('<!doctype html><meta name=viewport content="width=device-width"><title>'+named+'</title><body style="margin:0;font:24px sans-serif"><a style="display:block;height:100vh;padding:35vh 0 0;text-align:center;box-sizing:border-box" href="'+back.replaceAll('&','&amp;')+'">'+named+' Izin ver</a>');
+ }
  const chunks=[];for await(const c of req)chunks.push(c);const body=Buffer.concat(chunks),path=req.url;
  try{
   if(req.method==='POST'&&path==='/owner-test/pair/begin'&&!pairing){const b=JSON.parse(body);pairing={APEX_CF_TEST_PAIR_SETUP_SHA256:sha(b.setupCode),APEX_CF_TEST_PAIR_PUBLIC_KEY_SHA256:sha(b.publicKey),APEX_CF_TEST_PAIR_SETUP_EXPIRES_AT:String(Date.now()+840000)};await start();}
@@ -53,7 +66,7 @@ async function handle(req,res){
  }catch(e){log('500 '+path+' '+e.stack?.split('\n').slice(0,2).join(' '));res.writeHead(500);res.end('{}');}
 }
 const tls=https.createServer({cert:readFileSync(crt),key:readFileSync(keyFile)},handle),proxy=http.createServer((q,s)=>{s.writeHead(403);s.end();});
-proxy.on('connect',(req,socket)=>{socket.on('error',()=>{});if(req.url!==HOST+':443'){socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');return;}socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');tls.emit('connection',socket);});
+proxy.on('connect',(req,socket)=>{socket.on('error',()=>{});if(req.url!==HOST+':443'&&!svcHosts.has(req.url.replace(/:443$/,''))){socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');return;}socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');tls.emit('connection',socket);});
 process.on('uncaughtException',e=>log('UNCAUGHT '+e.message));
 proxy.listen(Number(port),'127.0.0.1');
 // Test controls, only on this machine: the live update, and the one permission the owner gives in "Yetkiler ve izinler".

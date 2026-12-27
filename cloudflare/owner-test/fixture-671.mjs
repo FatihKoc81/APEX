@@ -21,7 +21,7 @@ export function pretendService({expires=28800,refuse=['asana'],without=['canva']
    const b=new URLSearchParams(o.body);let ok=false;
    if(b.get('grant_type')==='authorization_code'){const c=codes.get(b.get('code'));codes.delete(b.get('code'));ok=!!c&&c.client===b.get('client_id')&&c.redirect===b.get('redirect_uri')&&createHash('sha256').update(b.get('code_verifier')).digest('base64url')===c.challenge;}
    else{ok=refresh.get(b.get('refresh_token'))===s&&killed!==s;refresh.delete(b.get('refresh_token'));self.refreshes++;}
-   if(!ok)return Response.json({error:'invalid_grant'},{status:400});tokens.clear();const a='tok_'+id(),r='tok_r'+id();tokens.set(a,s);refresh.set(r,s);return Response.json({access_token:a,refresh_token:r,token_type:'bearer',expires_in:expires});
+   if(!ok)return Response.json({error:'invalid_grant'},{status:400});for(const [k,v] of tokens)if(v===s)tokens.delete(k);const a='tok_'+id(),r='tok_r'+id();tokens.set(a,s);refresh.set(r,s);return Response.json({access_token:a,refresh_token:r,token_type:'bearer',expires_in:expires});
   }
   assert.equal(m,'POST');if(tokens.get(/^Bearer (.+)$/.exec(o.headers.Authorization??'')?.[1])!==s||killed===s)return new Response('',{status:401});
   const b=JSON.parse(o.body);if(b.id===undefined)return new Response(null,{status:202});const say=result=>Response.json({jsonrpc:'2.0',id:b.id,result},{headers:{'mcp-session-id':'s1'}});

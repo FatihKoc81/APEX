@@ -69,8 +69,9 @@ jobs:
     permissions: {contents: write}
     strategy:
       fail-fast: false
-      # sonra, hizmet1, hizmet2, hizmet3 and eski passed in run 52142535016 with these same cached APKs; only telefon's script changed.
-      matrix: {bolum: [telefon]}
+      # Same cached APKs as run 52142535016 (sonra, hizmet1-3, eski: all passed) and run 52144948176 (telefon: GitHub, web, calendar,
+      # document, model list passed; the pretend model gave the wrong answer in the last step). Only that last step is left.
+      matrix: {bolum: [telefon-son]}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:

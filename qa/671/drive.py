@@ -1,6 +1,6 @@
 """Uses APEX Test on an emulator the way the owner does: 663 first, then the update in place to the new version. Synthetic data only."""
 import os,re,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
-PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];SHARD=int(MODE[6:] or 1) if MODE.startswith('hizmet') else 0;MODE='hizmet' if SHARD else MODE;os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
+PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];SHARD=int(MODE[6:] or 1) if MODE.startswith('hizmet') else 0;MODE='hizmet' if SHARD else MODE;LAST=MODE=='telefon-son';MODE='telefon' if LAST else MODE;os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
 def adb(*a,t=40):
     p=subprocess.run(['adb',*a],text=True,capture_output=True,timeout=t)
     if p.returncode:raise RuntimeError('adb '+a[0]+' '+p.stderr[-200:])
@@ -191,10 +191,10 @@ if MODE=='hizmet':
     for t in [x for x in seen if x not in PHONE][SHARD-1::3][:None if first else 1]:step('671 '+t+': bağlan, iş yap, kapat aç, ayır',one(t))
     if SHARD==3:step('671 izin vermeden dönünce bağlı görünmez',denied)
 if MODE=='telefon':
-    step('671 GitHub: ayır, kapat aç, bağla, depolar',github)
-    step('671 Web araştırması: aç, sor, kapat aç, kapat',web)
-    step('671 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
-    step('671 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
+    LAST or step('671 GitHub: ayır, kapat aç, bağla, depolar',github)
+    LAST or step('671 Web araştırması: aç, sor, kapat aç, kapat',web)
+    LAST or step('671 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
+    LAST or step('671 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
     step('671 telefon eklentileri: PDF, e-posta, paylaş, harita, Antigravity',phone)
     step('671 model listesinde alt düğmeler görünüyor',picker)
 if MODE in ('hizmet','telefon'):

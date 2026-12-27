@@ -38,7 +38,7 @@ async function start(){
   fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content,sys=b.messages[0].content;log('FREE '+m);
    if(/onayladığı işlem/.test(sys))return 'Alışveriş sayfası eklendi: https://notion.so/yeni';if(/Arama sonuçları/.test(t))return 'Düzce’de hava güneşli (mgm.gov.tr).';
    if(/bağlısın/.test(sys))return /^Araç sonucu/.test(t)?J({answer:'Üç kayıt var: süt, fatura, dişçi'}):J(/ekle/.test(t)?{tool:'notion-create-page',args:{title:'Alışveriş',body:'süt, ekmek'}}:{tool:'notion-search',args:{query:'son'}});
-   if(/12\.000|sozlesme|sözleşme/.test(b.messages.map(x=>x.content).join(' ')))return 'Aylık kira 12.000 lira, depozito iki kira.';
+   if(/12\.000|sozlesme|sözleşme/.test(t))return 'Aylık kira 12.000 lira, depozito iki kira.';
    return /ba[sş]kent/i.test(t)?'Ankara. Türkiye’nin başkenti 13 Ekim 1923’ten beri Ankara.':'Merhaba! Nasıl yardımcı olayım?';});fixture.vaultFetch=(u,o)=>providers(u,o);
  }
  worker=new ApexOwnerTest({storage},env,fixture);

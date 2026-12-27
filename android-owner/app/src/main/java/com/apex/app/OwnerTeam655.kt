@@ -63,33 +63,35 @@ internal fun teamNodes(v:TeamView):List<TeamNode>{
     val steps=v.work.firstOrNull{it.status=="running"}?.steps?:v.work.firstOrNull()?.steps.orEmpty()
     fun node(job:String,lane:String?,vararg roles:String):TeamNode{val s=steps.filter{it.role in roles};val who=s.firstOrNull{it.status=="running"}?:s.lastOrNull{it.provider.isNotBlank()&&it.provider!="null"}
         return TeamNode(ownerModelTitle(who?.provider?.takeIf{it.isNotBlank()&&it!="null"}?:lane),job,when{s.any{it.status=="running"}->"running";s.isNotEmpty()&&s.all{it.status=="completed"}->"done";s.isNotEmpty()->"waiting";else->"idle"})}
-    return listOf(node("işi böler",v.lanes["manager"],"manager"),node("yazar",v.lanes["writer"],"writer"),node("dener",v.lanes["test_writer"],"test_writer","test"),node("araştırır, inceler",v.lanes["review"],"review","research","analysis","security"),node("denetler, bitirir",v.lanes["manager"],"final"))
+    return listOf(node("işi böler ve dağıtır",v.lanes["manager"],"manager"),node("kodu yazar",v.lanes["writer"],"writer"),node("test eder",v.lanes["test_writer"],"test_writer","test"),node(if(steps.any{it.role=="review"}&&steps.none{it.role=="research"})"inceler" else "araştırır",v.lanes["review"],"review","research","analysis","security"),node("denetler, eksiği geri gönderir",v.lanes["manager"],"final"))
 }
 private fun nodeText(state:String)=when(state){"running"->"Çalışıyor";"done"->"Bitti";"waiting"->"Sırada";else->""}
-@Composable private fun NodeBox(n:TeamNode,modifier:Modifier=Modifier){
+/** Colors of the drawing the owner approved: Kimi purple, the three specialists green, the owner and the result grey. */
+private enum class NodeTone(val fill:Color,val edge:Color){BOSS(Color(0xFF3B3483),Color(0xFF7E78D8)),SPECIALIST(Color(0xFF0B4F40),Color(0xFF2FA37F)),PLAIN(Color(0xFF34363C),Color(0xFF6B6E78))}
+@Composable private fun NodeBox(n:TeamNode,modifier:Modifier=Modifier,tone:NodeTone=NodeTone.PLAIN){
     val pulse by rememberInfiniteTransition(label="ekip").animateFloat(.45f,1f,infiniteRepeatable(tween(900),RepeatMode.Reverse),label="ışık")
-    val line=when(n.state){"running"->Glow655.copy(alpha=pulse);"done"->Good655.copy(alpha=.7f);"waiting"->Color(0xFF4A5270);else->Line655}
-    Surface(color=if(n.state=="running")Color(0xFF1B2140)else Panel655,shape=RoundedCornerShape(18.dp),border=BorderStroke(if(n.state=="running")1.8.dp else 1.dp,line),modifier=modifier.semantics{contentDescription="${n.title}, ${n.job}. ${nodeText(n.state)}"}){
+    val line=when(n.state){"running"->Glow655.copy(alpha=pulse);"done"->Good655.copy(alpha=.7f);else->tone.edge.copy(alpha=.75f)}
+    Surface(color=tone.fill,shape=RoundedCornerShape(18.dp),border=BorderStroke(if(n.state=="running")1.8.dp else 1.dp,line),modifier=modifier.semantics{contentDescription="${n.title}, ${n.job}. ${nodeText(n.state)}"}){
         Column(Modifier.padding(horizontal=8.dp,vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally){
             Text(n.title,color=if(n.title=="Bağlı değil")TextMuted else TextMain,fontSize=15.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text(n.job,color=TextMuted,fontSize=12.sp,textAlign=TextAlign.Center,lineHeight=15.sp)
-            if(n.state!="idle")Text(nodeText(n.state),color=when(n.state){"running"->Glow655;"done"->Good655;else->TextMuted},fontSize=12.sp,fontWeight=FontWeight.Medium)
+            Text(n.job,color=Color(0xFFD5D8E4),fontSize=12.sp,textAlign=TextAlign.Center,lineHeight=15.sp)
+            if(n.state!="idle")Text(nodeText(n.state),color=when(n.state){"running"->Color(0xFFC9D2FF);"done"->Good655;else->Color(0xFFB4B8C6)},fontSize=12.sp,fontWeight=FontWeight.Medium)
         }
     }
 }
 /** Lines between the rows: one into three, three into one, or a single straight line. */
 @Composable private fun Links(from:Int,to:Int,live:Boolean)=Canvas(Modifier.fillMaxWidth().height(24.dp)){
     val c=if(live)Glow655 else Color(0xFF3A4157);val w=1.6.dp.toPx();fun x(i:Int,n:Int)=size.width*(i+.5f)/n
-    for(a in 0 until from)for(b in 0 until to){val s=x(a,from);val e=x(b,to);val mid=size.height/2;drawLine(c,Offset(s,0f),Offset(s,mid),w,StrokeCap.Round);drawLine(c,Offset(s,mid),Offset(e,mid),w,StrokeCap.Round);drawLine(c,Offset(e,mid),Offset(e,size.height),w,StrokeCap.Round)}
+    for(a in 0 until from)for(b in 0 until to){val s=x(a,from);val e=x(b,to);val mid=size.height/2;drawLine(c,Offset(s,0f),Offset(s,mid),w,StrokeCap.Round);drawLine(c,Offset(s,mid),Offset(e,mid),w,StrokeCap.Round);drawLine(c,Offset(e,mid),Offset(e,size.height),w,StrokeCap.Round);val h=4.dp.toPx();drawLine(c,Offset(e-h,size.height-h),Offset(e,size.height),w,StrokeCap.Round);drawLine(c,Offset(e+h,size.height-h),Offset(e,size.height),w,StrokeCap.Round)}
 }
 @Composable internal fun TeamScheme(v:TeamView){
     val n=teamNodes(v);val first=v.work.firstOrNull{it.status=="running"}?:v.work.firstOrNull();val working=first!=null
     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.fillMaxWidth()){
-        NodeBox(TeamNode("Sen","tek cümle yazarsın",if(working)"done" else "idle"),Modifier.widthIn(min=150.dp).fillMaxWidth(.5f));Links(1,1,n[0].state=="running")
-        NodeBox(n[0],Modifier.fillMaxWidth(.5f));Links(1,3,n.subList(1,4).any{it.state=="running"})
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth().height(IntrinsicSize.Max)){n.subList(1,4).forEach{NodeBox(it,Modifier.weight(1f).fillMaxHeight())}}
-        Links(3,1,n[4].state=="running");NodeBox(n[4],Modifier.fillMaxWidth(.5f));Links(1,1,false)
-        NodeBox(TeamNode("Sonuç","tek ve kısa cevap",if(first?.status=="completed")"done" else "idle"),Modifier.fillMaxWidth(.5f))
+        NodeBox(TeamNode("Sen","tek cümleyle emir verirsin",if(working)"done" else "idle"),Modifier.widthIn(min=150.dp).fillMaxWidth(.62f));Links(1,1,n[0].state=="running")
+        NodeBox(n[0],Modifier.fillMaxWidth(.62f),NodeTone.BOSS);Links(1,3,n.subList(1,4).any{it.state=="running"})
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth().height(IntrinsicSize.Max)){n.subList(1,4).forEach{NodeBox(it,Modifier.weight(1f).fillMaxHeight(),NodeTone.SPECIALIST)}}
+        Links(3,1,n[4].state=="running");NodeBox(n[4],Modifier.fillMaxWidth(.62f),NodeTone.BOSS);Links(1,1,false)
+        NodeBox(TeamNode("Sonuç sana gelir","kısa cevap ve harcanan para",if(first?.status=="completed")"done" else "idle"),Modifier.fillMaxWidth(.62f))
     }
 }
 internal fun teamAgo(at:Long,now:Long=System.currentTimeMillis()):String{val m=((now-at)/60000).coerceAtLeast(0);return when{m<2->"az önce";m<60->"$m dakika önce";m<48*60->"${m/60} saat önce";else->"${m/1440} gün önce"}}

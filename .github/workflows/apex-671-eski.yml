@@ -1,11 +1,11 @@
-name: APEX 670 öbür çalışmanın ekran denemeleri
+name: APEX 671 öbür çalışmanın ekran denemeleri
 # 663'ün kendi ekran denemeleri (hoş geldin, sohbet menüsü, silme, GitHub izni) birleşik uygulamada, internetsiz.
 on:
   push:
     branches: [claude/apex-son-hal]
-    paths: ['.github/workflows/apex-670-eski.yml', 'android-owner/app/src/androidTest/**']
+    paths: ['.github/workflows/apex-671-eski.yml', 'android-owner/app/src/androidTest/**']
 permissions: {contents: read}
-concurrency: {group: 'apex-670-eski-${{ github.sha }}'}
+concurrency: {group: 'apex-671-eski-${{ github.sha }}'}
 jobs:
   welcome-test:
     runs-on: ubuntu-24.04
@@ -42,7 +42,7 @@ jobs:
       - name: Compile native welcome/deletion regression fixtures
         working-directory: android-owner
         env:
-          APEX_OWNER_TEST_VERSION_CODE: '670'
+          APEX_OWNER_TEST_VERSION_CODE: '671'
           APEX_OWNER_PAIRED_TEST: "true"
         run: |
           set -euo pipefail
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eski-denemeler-670
+          name: eski-denemeler-671
           path: media-662/**
           if-no-files-found: warn
           retention-days: 7

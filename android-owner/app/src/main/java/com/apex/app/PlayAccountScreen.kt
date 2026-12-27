@@ -772,6 +772,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     var customize by remember { mutableStateOf(false) }
     var additions by remember { mutableStateOf(false) }
     var attachmentTools by remember{mutableStateOf(false)}
+    var playExtensions by remember{mutableStateOf(false)}
     var dictationConsent by remember { mutableStateOf(false) }
     var testUpdateDialog by remember { mutableStateOf(false) }
     val ownerTaskNotifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -1064,6 +1065,11 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         }
         if(ownerDispatches.size>=OWNER_OUTBOX_LIMIT){notice="Yerel gönderim kuyruğu dolu. Bekleyen bir isteği sonuçlandır.";return}
         if(temporary&&ownerDispatches.any{it.request.temporary}){notice="Gizli oturumun yanıtını bekle.";return}
+        // The phone's own calendar answers here: no model, no quota, and the events do not leave the phone.
+        if(!ownerTaskMode){
+            calendarAdd(submitted)?.let{e->if(runCatching{activity.startActivity(playEventIntent(e))}.isSuccess){input="";notice=null;return}}
+            phoneCalendarReply(activity,submitted)?.let{said->updateChat(chat.id,(chat.turns+MemberTurn("user",submitted)+MemberTurn("assistant",said)).takeLast(SAVED_TURNS));input="";if(!temporary)ownerDrafts=ownerDrafts-chat.id;notice=null;keyboard?.hide();focus.clearFocus(force=true);return}
+        }
         val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
         val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
             history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
@@ -1180,7 +1186,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
                                     Apex642DrawerRow(Apex646Glyph.TUNE,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
-                                    if(owner==null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
+                                    if(owner==null){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();playExtensions=true};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
                                     Apex642DrawerRow(Apex646Glyph.SHIELD,"Hesap ve güvenlik"){openSettings()}
                                     if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.LOCK,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.UPDATE,"Güncellemeleri denetle"){startUpdate()}}
                                 }
@@ -1347,6 +1353,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(owner!=null&&mediaPreview&&mediaHere!=null)OwnerMediaPreview650(mediaHere,mediaHere.route!=null,{removeMedia650(it)},{mediaPreview=false})
     if(owner!=null&&mediaRouteDialog&&mediaHere!=null)OwnerMediaRouteDialog650(mediaReadiness,mediaLoading,mediaHere,{refreshMedia650()},{sendMedia650(it,it.endpoint=="google-ai-studio-direct"&&mediaReadiness?.consentGranted!=true)},{mediaRouteDialog=false},{mediaRouteDialog=false;ownerAg?.showManaged()})
     if(mediaDiscard)AlertDialog(onDismissRequest={mediaDiscard=false},title={Text("Bekleyen eklerden vazgeçilsin mi?")},text={Text("Cihazdaki şifreli dosyalar silinecek. Daha önce sağlayıcıya ulaşan bir isteği geri çekemez; aynı istek otomatik yeniden gönderilmez.")},confirmButton={TextButton(onClick={removeMedia650()}){Text("Sil")}},dismissButton={TextButton(onClick={mediaDiscard=false}){Text("Vazgeç")}})
+    if(playExtensions&&owner==null)PlayExtensionsScreen(chat.title.ifBlank{"APEX"},chat.turns.lastOrNull{it.role!="user"&&it.text.isNotBlank()}?.text,{playExtensions=false;importText.launch("text/plain")}){playExtensions=false}
     if(testUpdateDialog)ApexTestUpdaterDialog(activity){testUpdateDialog=false}
     if (customize) AlertDialog(onDismissRequest = { customize = false }, title = { Text("Özelleştir") }, text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Bu oturumda sana nasıl hitap edeyim?"); OutlinedTextField(nicknameInput, { nicknameInput = it.take(30) }, singleLine = true, label = { Text("Ad") });if(owner!=null){OutlinedTextField(managerInput,{managerInput=it.take(30)},singleLine=true,label={Text("Yönetici adı")});Text("Yalnız görünen yönetici adını değiştirir; yapay zekâ sağlayıcıları değişmez.",color=TextMuted,fontSize=12.sp)} } }, confirmButton = { TextButton(onClick = { nickname = nicknameInput.trim(); if(owner!=null){val alias=normalizeManagerAlias(managerInput);if(!OwnerWorkspaceStore.saveManagerAlias(activity,alias)){notice="Yönetici adı kaydedilemedi.";return@TextButton};managerAlias=alias};customize = false }) { Text("Kaydet") } }, dismissButton = { TextButton(onClick = { customize = false }) { Text("Vazgeç") } })
 
@@ -1499,7 +1506,10 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             // Do not migrate an identity with an in-flight local dispatch. Preserve all history and drafts.
             if(ownerSending!=null||ownerDispatches.any{it.status in setOf("queued","sending","approval")})null
             else if(!persistOwnerDispatches())null else repairGithubLegacy.invoke()
-        },onRecovered=adoptGithubLegacy)
+        },onRecovered=adoptGithubLegacy,
+        chat=ExtensionChat671(chat.title.ifBlank{"APEX"},chat.turns.lastOrNull{it.role!="user"&&it.text.isNotBlank()}?.text,
+            onPrompt={ownerExtensions=false;input=it},onAntigravity={ownerExtensions=false;openAntigravity()},
+            onTurns={asked,said->ownerExtensions=false;updateChat(chat.id,(chat.turns+MemberTurn("user",asked)+MemberTurn("assistant",said)).takeLast(SAVED_TURNS))}))
     if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
         ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
         if(target!=null)enterManagerPipeline()
@@ -1510,7 +1520,8 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(owner!=null)OwnerWorkspaceExtras(activity,owner.api,owner.session,ownerCreative,{ownerCreative=false},ownerMediaReady,ownerSocial,{ownerSocial=false})
     if(ownerAg!=null&&ownerAg.open&&!temporary)OwnerAntigravityScreen(ownerAg)
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        // The list grows with every connected model; what is under it must not leave the screen.
+        Column{Column(Modifier.weight(1f,fill=false).heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Apex619ModelCard("Otomatik","APEX uygun modeli seçer",chosen=="auto",active!=null) {
                 chosen = "auto"; ownerTaskMode=false; chooseModel = false
             }
@@ -1521,10 +1532,12 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     else { chooseModel = false; configure = true }
                 }
             }
-            if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Ekibe iş ver")}
-            if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
-            TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
-            TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text(if(owner!=null)"Bağlantılar ve aylık sınır" else "Sağlayıcıları yönet",fontSize=12.sp) }
+        }
+        HorizontalDivider(color=Color.White.copy(alpha=.14f),modifier=Modifier.padding(top=8.dp,bottom=2.dp))
+        if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Ekibe iş ver")}
+        if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
+        TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
+        TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text(if(owner!=null)"Bağlantılar ve aylık sınır" else "Sağlayıcıları yönet",fontSize=12.sp) }
         }
     }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })
     if(configure&&owner!=null)OwnerConnectionsScreen(owner.api,owner.session,{scope.launch{runCatching{refresh()}}},{configure=false})

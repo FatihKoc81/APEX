@@ -1,4 +1,12 @@
 <!-- APEX Test only. No accessibility or screen-reading service. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Eklentiler, Takvim: asked only when the owner taps "Bağla" there; read on the phone, never sent by itself. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR"/>
+    <application>
+        <!-- The last page of a permission (GitHub, Notion, OpenRouter...) brings the owner back here. Carries no data. -->
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="${applicationId}" android:host="bagli"/></intent-filter>
+        </activity>
+    </application>
 </manifest>

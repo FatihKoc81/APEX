@@ -124,7 +124,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
     fun open(url:String?){url?.let{runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(it)))}.onFailure{failed=true;note="Tarayıcı açılamadı."}}}
     fun connect(a:OwnerAccount)=when{
         a.serverAvailable->run(a.id){post(JSONObject().put("account",a.id).put("action","connect").put("useServer",true))}
-        a.oauth->run(a.id){val r=api.call("POST","/owner-test/connections/openrouter/begin",session,JSONObject().put("approved",true));waitingBrowser=true;context.startActivity(Intent(Intent.ACTION_VIEW,ownerConnectUri(r.getString("url"))))}
+        a.oauth->run(a.id){val r=api.call("POST","/owner-test/connections/openrouter/begin",session,JSONObject().put("approved",true));waitingBrowser=true;openConsent671(context,ownerConnectUri(r.getString("url")))}
         else->keyFor=a
     }
     LaunchedEffect(session.identityKey){try{load()}catch(e:CancellationException){throw e}catch(e:Exception){failed=true;note=ownerConnectionFailure(e)}finally{busy=false}}

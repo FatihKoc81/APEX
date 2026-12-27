@@ -80,7 +80,7 @@ private fun clearGithubCode655(c:Context,code:String){
     }
     fun openWeb(f:GithubWebFlow662){
         require(System.currentTimeMillis()<f.expires)
-        if(openWebOfficial!=null)openWebOfficial(f.uri) else context.startActivity(Intent(Intent.ACTION_VIEW,f.uri))
+        if(openWebOfficial!=null)openWebOfficial(f.uri) else openConsent671(context,f.uri)
     }
     suspend fun status():JSONObject=activeRequest("GET","/owner-test/github/device/status",null).also{state=it}
     suspend fun begin(kind:String){
@@ -207,12 +207,12 @@ private fun clearGithubCode655(c:Context,code:String){
     if(writerApproval)AlertDialog(onDismissRequest={writerApproval=false},title={Text("GitHub kaynak erişimi")},text={Text("Bu izin yalnız önceden seçilmiş normal kaynak depolarında ayrı aday dalında kod ve taslak görev işlemlerini yapmaya izin verir. Tüm depo kataloğu, imza depoları, ana dal, Play ve güvenlik ayarları değişmez. Resmî GitHub ekranında onaylayabilirsin.")},confirmButton={TextButton(onClick={writerApproval=false;action{begin("writer")}}){Text("Resmî izin ekranını aç")}},dismissButton={TextButton(onClick={writerApproval=false}){Text("Vazgeç")}})
 }
 
-@Composable internal fun OwnerExtensionsHost655(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenWorkspace:()->Unit,fixtureRequest:ExtensionRequest655?=null,fixtureGithubOpen:((GithubDeviceFlow655)->Unit)?=null,fixtureExternalOpen:((Uri)->Unit)?=null,fixtureMotion:((Int,Int,Int)->Unit)?=null,repairLegacySession:(suspend ()->OwnerTestSession?)?=null,onRecovered:(suspend (OwnerTestSession,String)->Unit)?=null){
+@Composable internal fun OwnerExtensionsHost655(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenWorkspace:()->Unit,fixtureRequest:ExtensionRequest655?=null,fixtureGithubOpen:((GithubDeviceFlow655)->Unit)?=null,fixtureExternalOpen:((Uri)->Unit)?=null,fixtureMotion:((Int,Int,Int)->Unit)?=null,repairLegacySession:(suspend ()->OwnerTestSession?)?=null,onRecovered:(suspend (OwnerTestSession,String)->Unit)?=null,chat:ExtensionChat671=ExtensionChat671()){
     var github by remember(session.identityKey){mutableStateOf(false)}
     val request:ExtensionRequest655=fixtureRequest?:{method,path,body->api.call(method,path,session,body)}
     if(github)OwnerGithubConsent655Dialog(session,request,{github=false},fixtureGithubOpen,fixtureExternalOpen,
         repairLegacySession=if(repairLegacySession==null)null else suspend { repairLegacySession.invoke()?.let{fresh->GithubRecoveredRequest663(fresh){method,path,body->api.call(method,path,fresh,body)}} },
         onRecovered=onRecovered)
-    else OwnerExtensionsDialog(api,session,onClose,{direct->if(direct)github=true else onOpenWorkspace()},request,fixtureExternalOpen,fixtureMotion)
+    else OwnerExtensionsDialog671(api,session,onClose,{direct->if(direct)github=true else onOpenWorkspace()},request,chat,fixtureExternalOpen,fixtureMotion)
 }
 

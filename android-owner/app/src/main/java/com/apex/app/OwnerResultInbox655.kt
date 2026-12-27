@@ -14,10 +14,12 @@ internal object OwnerResultInbox {
     }
     fun done(context:Context,task:String)=store(context).edit().remove(task).apply()
 }
+/** The last line of every result: what this order really cost. Silent only when the server did not say it. */
+internal fun ownerSpentText(spent:Double?)=if(spent==null||!spent.isFinite()||spent<0)"" else if(spent==0.0)"\n\nHarcanan: 0 $ (ücretsiz modeller)" else "\n\nHarcanan: ${ownerDollar(spent)}"
 /** Null while the order is still open, empty when there is nothing to say (the person stopped it). */
 internal fun ownerResultText(t:OwnerTaskView):String?=when(t.status){
-    "completed"->(t.result?.trim()?.takeIf{it.isNotEmpty()}?:"İş bitti.")+(if(t.apks.isNotEmpty())"\n\nAPK hazır, Görevler ekranından indirebilirsin." else "")
-    "failed"->"Bu iş tamamlanamadı."+(t.error?.trim()?.takeIf{it.isNotEmpty()}?.let{" "+it.take(600)}?:"")+"\n\nGörevler ekranından yeniden deneyebilirsin."
+    "completed"->(t.result?.trim()?.takeIf{it.isNotEmpty()}?:"İş bitti.")+(if(t.apks.isNotEmpty())"\n\nAPK hazır, Görevler ekranından indirebilirsin." else "")+ownerSpentText(t.spentUsd)
+    "failed"->"Bu iş tamamlanamadı."+(t.error?.trim()?.takeIf{it.isNotEmpty()}?.let{" "+it.take(600)}?:"")+"\n\nGörevler ekranından yeniden deneyebilirsin."+(t.spentUsd?.takeIf{it>0}?.let(::ownerSpentText)?:"")
     "cancelled"->"";else->null
 }
 /** The finished orders written into their chats; the second value lists the orders that need no more waiting. */

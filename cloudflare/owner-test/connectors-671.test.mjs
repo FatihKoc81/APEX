@@ -11,7 +11,7 @@ test('Bağla: hizmetin kendi izin sayfası açılır, onaydan sonra APEX’e dö
  assert.equal(v.services.find(s=>s.id==='notion').connected,false);assert(!J(v).includes('client_'));
  assert.equal((await x.req(C)).status,401);assert.equal((await x.req(C+'/notion/begin','POST',{},x.token)).status,409);
  const {url,cb}=await approve(x,svc,'notion'),u=new URL(url);assert.equal(u.hostname,'mcp.notion.com');assert.equal(u.searchParams.get('redirect_uri'),CONNECTOR_CALLBACK);assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('resource'),'https://mcp.notion.com/mcp');
- assert.equal(cb.status,200);const page=await cb.text();assert.match(page,/Notion bağlandı/);assert.match(page,/apextest:\/\/bagli/);assert(!page.includes(u.searchParams.get('state')));
+ assert.equal(cb.status,200);const page=await cb.text();assert.match(page,/Notion bağlandı/);assert.match(page,/com\.fatihkoc\.apexassistant\.test:\/\/bagli/);assert(!page.includes(u.searchParams.get('state')));
  v=await ready(x);assert.equal(v.services.find(s=>s.id==='notion').connected,true);
  x.restart();v=await ready(x);assert.equal(v.services.find(s=>s.id==='notion').connected,true,'still connected after a restart');
  assert(!J([...x.state.storage.rows]).includes('tok_'),'tokens are stored encrypted');assert(!J(v).includes('tok_'));
@@ -73,4 +73,10 @@ test('adres ve araç kuralları',async()=>{
  // A service cannot send the app's permission or token anywhere else.
  const kv={},evil=async u=>{u=String(u);if(u.includes('protected-resource'))return Response.json({authorization_servers:['https://evil.example']});if(u.includes('oauth-authorization-server'))return Response.json({authorization_endpoint:'https://evil.example/a',token_endpoint:'https://evil.example/t',registration_endpoint:'https://evil.example/r',code_challenge_methods_supported:['S256']});throw Error('called '+u);};
  const c=createMcpConnectors({storage:{read:async()=>kv,tx:async f=>f(kv)},fetchImpl:evil,diagnostic:()=>{},services:{notion:SERVICES.notion}});await c.prepare();assert.deepEqual(c.refused(),[{id:'notion',reason:'connector_not_offered'}]);assert.equal(c.view().services.length,0);
+});
+test('Belge: telefonda seçilen dosyanın yazısı bir kez sorulur, saklanmaz',async()=>{
+ const seen=[],x=await open({ai:gemma(seen,()=>'Kira 12.000 lira.'),connectorFetch:pretendService().fetch}),D='/owner-test/document',ask=b=>x.req(D,'POST',b,x.token);
+ assert.equal((await x.req(D,'POST',{text:'a',question:'b'})).status,401);assert.equal((await ask({text:'',question:'b'})).status,400);assert.equal((await ask({text:'a'.repeat(40001),question:'b'})).status,400);
+ const r=await ask({name:'sözleşme.docx',text:'Aylık kira 12.000 liradır. '+'ş'.repeat(30000),question:'Kira ne kadar?'});assert.equal(r.body.text,'Kira 12.000 lira.');assert.match(seen[0].b.messages[1].content,/sözleşme\.docx/);
+ assert.equal((await ask({text:'anahtar sk-'+'a'.repeat(40),question:'ne?'})).status,413);
 });

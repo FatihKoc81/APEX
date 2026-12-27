@@ -2,6 +2,7 @@ package com.apex.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -66,6 +67,24 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                     "microsoft365"->{drawRect(Color(0xFFF25022),Offset(2f,2f),Size(9f,9f));drawRect(Color(0xFF7FBA00),Offset(13f,2f),Size(9f,9f));drawRect(Color(0xFF00A4EF),Offset(2f,13f),Size(9f,9f));drawRect(Color(0xFFFFB900),Offset(13f,13f),Size(9f,9f))}
                     "notion"->drawRoundRect(Color.White,Offset(2f,2f),Size(20f,20f),CornerRadius(3f))
                     "figma"->{drawCircle(Color(0xFFF24E1E),4f,Offset(8f,5f));drawCircle(Color(0xFFFF7262),4f,Offset(16f,5f));drawCircle(Color(0xFF4285F4),4f,Offset(8f,13f));drawCircle(Color(0xFF1ABCFE),4f,Offset(16f,13f));drawCircle(Color(0xFF0ACF83),4f,Offset(8f,21f))}
+                    "todoist"->drawRoundRect(Color(0xFFE44332),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "airtable"->drawRoundRect(Color(0xFFFCB400),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "monday"->drawRoundRect(Color(0xFF6161FF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "atlassian"->drawRoundRect(Color(0xFF2684FF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "calendly"->drawRoundRect(Color(0xFF006BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "miro"->drawRoundRect(Color(0xFFFFD02F),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "gamma"->drawRoundRect(Color(0xFF8B5CF6),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "sentry"->drawRoundRect(Color(0xFF6C5FC7),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "vercel"->drawRoundRect(Color(0xFFFFFFFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "netlify"->drawRoundRect(Color(0xFF05BDBA),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "supabase"->drawRoundRect(Color(0xFF3ECF8E),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "huggingface"->drawRoundRect(Color(0xFFFFD21E),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "thy"->drawRoundRect(Color(0xFFC70A0C),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "documents"->{drawPath(polygon(4f,1f,15f,1f,21f,7f,21f,23f,4f,23f),googleBlue);drawPath(polygon(15f,1f,15f,7f,21f,7f),Color.White.copy(alpha=.65f));for(y in listOf(11f,14.5f,18f))drawLine(Color.White,Offset(8f,y),Offset(17f,y),1.4f,StrokeCap.Round)}
+                    "mail"->{drawRoundRect(Color(0xFF8FA2FF),Offset(1.5f,4.5f),Size(21f,15f),CornerRadius(3f));drawLine(Color(0xFF12151D),Offset(4f,7.5f),Offset(12f,13.5f),1.8f,StrokeCap.Round);drawLine(Color(0xFF12151D),Offset(12f,13.5f),Offset(20f,7.5f),1.8f,StrokeCap.Round)}
+                    "maps"->{drawPath(polygon(5.4f,12.5f,18.6f,12.5f,12f,23f),googleRed);drawCircle(googleRed,7.5f,Offset(12f,9f));drawCircle(Color.White,2.9f,Offset(12f,9f))}
+                    "pdf"->{drawPath(polygon(4f,1f,15f,1f,21f,7f,21f,23f,4f,23f),googleRed);drawPath(polygon(15f,1f,15f,7f,21f,7f),Color.White.copy(alpha=.65f))}
+                    "share"->{drawLine(Color(0xFF8FA2FF),Offset(6f,12f),Offset(17.5f,5.5f),1.8f);drawLine(Color(0xFF8FA2FF),Offset(6f,12f),Offset(17.5f,18.5f),1.8f);for((x,y) in listOf(6f to 12f,17.5f to 5.5f,17.5f to 18.5f))drawCircle(Color(0xFF8FA2FF),3.4f,Offset(x,y))}
                     "stripe"->drawRoundRect(Color(0xFF635BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "upwork"->drawRoundRect(Color(0xFF14A800),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "shop"->drawRoundRect(Color(0xFF2563EB),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
@@ -90,6 +109,20 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
             "calendar"->Text("31",color=googleBlue,fontSize=13.sp,fontWeight=FontWeight.Bold)
             "canva"->Text("C",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)
             "notion"->Text("N",color=Color.Black,fontSize=17.sp,fontWeight=FontWeight.Bold)
+            "todoist"->Text("T",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "airtable"->Text("A",color=Color.Black,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "monday"->Text("m",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "atlassian"->Text("J",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "calendly"->Text("C",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "miro"->Text("M",color=Color.Black,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "gamma"->Text("G",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "sentry"->Text("S",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "vercel"->Text("▲",color=Color.Black,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "netlify"->Text("N",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "supabase"->Text("S",color=Color.Black,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "huggingface"->Text("H",color=Color.Black,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            "thy"->Text("TK",color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
+            "pdf"->Text("PDF",color=Color.White,fontSize=8.sp,fontWeight=FontWeight.Bold,modifier=Modifier.offset(y=4.dp))
             "stripe"->Text("S",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)
             "upwork"->Text("U",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
             "shop"->Text("S",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)

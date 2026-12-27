@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,14 +36,22 @@ class OwnerPipeline662InstrumentedTest {
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun find(s:String):Boolean{val end=SystemClock.elapsedRealtime()+10000;do{if(nodes(inst.uiAutomation.rootInActiveWindow).any{it.text?.toString()?.contains(s)==true})return true;SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<end);return false}
     @Test fun actualNativeRolesAndTruthfulStatus(){
-        val c=inst.targetContext;val state=mutableStateOf(parseManagerPipeline662(nativePipelineFixture662()))
+        val c=inst.targetContext;val state=mutableStateOf(parseManagerPipeline662(nativePipelineFixture662()));val bottom=mutableStateOf(false)
         val a=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try{
-            inst.runOnMainSync{a.setContent{ApexTheme{Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)){ManagerPipelineCard662(state.value)}}}}
+            inst.runOnMainSync{a.setContent{ApexTheme{val scroll=rememberScrollState();LaunchedEffect(bottom.value){if(bottom.value)scroll.scrollTo(scroll.maxValue)};Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(8.dp)){ManagerPipelineCard662(state.value)}}}}
             assertTrue(find("Kimi uzman akışı"));assertTrue(find("Akış seçildi; henüz etkin değil."))
             assertTrue(find("Amazon Ergo"));assertTrue(find("DeepSeek V4.1 Flash"));assertTrue(find("Muse Ember 1.1"))
             inst.runOnMainSync{state.value=parseManagerPipeline662(nativePipelineFixture662(true))}
             assertTrue(find("Yapılandırma hazır · canlı çalışma henüz doğrulanmadı."))
+            inst.runOnMainSync{
+                val j=nativePipelineFixture662(true);val rows=j.getJSONArray("providers")
+                listOf(Triple("claude_opus","claude-opus-5-6","writer"),Triple("nano_banana","gemini-nano-banana-3","image"),Triple("tripo","v3.5-20261108","model3d")).forEach{(id,model,role)->
+                    rows.put(JSONObject().put("id",id).put("model",model).put("roles",JSONArray(listOf(role))).put("status","missing_key").put("configured",false).put("liveInferenceVerified",false).put("taskOnly",true).put("free",false))
+                }
+                state.value=parseManagerPipeline662(j);bottom.value=true
+            }
+            assertTrue(find("Nano Banana 3"));assertTrue(find("Tripo H3.5"));assertTrue(find("Bağlı değil"))
         }finally{inst.runOnMainSync{a.finish()}}
     }
 }

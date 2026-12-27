@@ -22,8 +22,7 @@ jobs:
         with: {ref: '${{ matrix.ref }}', fetch-depth: 0, persist-credentials: false}
       - uses: actions/cache@v4
         id: eski
-        if: matrix.name == '663'
-        with: {path: '${{ runner.temp }}/out', key: 'apex-663-x86-${{ matrix.ref }}'}
+        with: {path: '${{ runner.temp }}/out', key: "apex-${{ matrix.name }}-${{ hashFiles('android-owner/**') }}"}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17'}
       - uses: android-actions/setup-android@v3

@@ -101,13 +101,14 @@ internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
         "github_device_configuration_required","github_web_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır."
         "github_device_not_connected","google_files_auth_required"->"Önce bu sağlayıcıyı resmî izin ekranından bağla."
         "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize","github_web_callback_invalid","github_web_callback_rejected"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
-        "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
+        "github_device_already_connected"->"Sunucu eski bir GitHub izin kaydı bildiriyor (HTTP 409). Bağlantı doğrulanmadı; şu an bağlanılamıyor."
+        "personal_oauth_already_connected","google_files_already_connected"->"Sunucu mevcut izin kaydı bildiriyor. Bağlantıyı yenileyerek doğrula."
         "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
         "github_device_consent_required"->"GitHub izni için bu Test cihazının güvenli oturumu doğrulanmalı (HTTP 409). Eski eşleştirmeyi silme; APEX'le yeniden dene."
         "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."
         "personal_oauth_scope_mismatch","google_files_scope_mismatch"->"Resmî izin kapsamı uyuşmadı; bağlantı açılmadı."
         "extension_disabled"->"Bu eklenti kapalı. Önce aç."
-        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı (HTTP ${e.status}). Yenile'ye dokun."
+        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı (HTTP ${e.status})."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı (HTTP ${e.status}). Yenile'ye dokun."
     }
     else->"Bağlantı denetlenemedi. İnternetini kontrol edip Yenile'ye dokun; önceki bağlantılar hazır sayılmaz."
 }
@@ -155,20 +156,22 @@ private fun extensionSetupLink(id:String)=when(id){
             context.startActivity(intent);whatsappShare=false;whatsappDraft=""
         }catch(_:Exception){error="WhatsApp uygulaması açılamadı. Mesaj gönderilmedi."}
     }
-    suspend fun reload(){state=parseOwnerExtensions(request("GET","/owner-test/extensions",null));stale=false;if(state?.items?.any{it.id==pendingProvider&&it.connected}==true){pendingProvider=null;externalPending=false}}
+    suspend fun reload(){state=parseOwnerExtensions(request("GET","/owner-test/extensions",null));stale=false;if(state?.items?.any{it.id==pendingProvider&&(it.connected||it.status=="reauthorization_required"||it.status=="connection_check_failed")}==true){pendingProvider=null;externalPending=false}}
     fun perform(refresh:Boolean=true,block:suspend ()->Unit){if(busy)return;busy=true;error=null;scope.launch{
         try{block();if(refresh)reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);if(refresh)stale=true}finally{busy=false}
     }}
     LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){error=ownerConnectorFailureText(e);stale=true}finally{busy=false}}
     // User returning from official consent refreshes the actual state; no repeated approval prompt.
     val activity=generateSequence(context){(it as? android.content.ContextWrapper)?.baseContext?.takeIf{b->b!==it}}.filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
-    if(activity!=null)DisposableEffect(activity,session.identityKey){val obs=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME&&externalPending&&!busy){externalPending=false;perform(refresh=false){repeat(4){reload();if(pendingProvider==null)return@perform;kotlinx.coroutines.delay(1500L)}}}};activity.lifecycle.addObserver(obs);onDispose{activity.lifecycle.removeObserver(obs)}}
+    if(activity!=null)DisposableEffect(activity,session.identityKey){val obs=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME&&externalPending&&!busy){perform(refresh=false){repeat(4){reload();if(pendingProvider==null)return@perform;kotlinx.coroutines.delay(1500L)}}}};activity.lifecycle.addObserver(obs);onDispose{activity.lifecycle.removeObserver(obs)}}
     LaunchedEffect(externalPending,pendingProvider){
         if(!externalPending||pendingProvider==null)return@LaunchedEffect
         repeat(6){kotlinx.coroutines.delay(5000L)
             if(pendingProvider==null||!externalPending)return@LaunchedEffect
             if(!busy){busy=true;try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){stale=true;error=ownerConnectorFailureText(e)}finally{busy=false}}
         }
+        // No second OAuth request from a pending button; a fresh tap is possible after the check window.
+        if(externalPending&&pendingProvider!=null){externalPending=false;pendingProvider=null;error="Resmî izin henüz doğrulanmadı. Durumu yenile."}
     }
     suspend fun modify(id:String,action:String){val current=checkNotNull(state);val r=request("POST","/owner-test/extensions/"+id+"/control",JSONObject().put("action",action).put("revision",current.revision).put("approved",true));require(r.optBoolean("ok"));reload()}
     fun change(row:OwnerExtension,action:String){if(stale||state==null||!ownerExtensionControl(row,action))return;perform(refresh=false){modify(row.id,action)}}
@@ -176,23 +179,26 @@ private fun extensionSetupLink(id:String)=when(id){
         if(stale){perform{};return}
         if(!row.available||!row.implemented){setupId=row.id;return}
         if(row.connected||row.status=="partial"){if(row.id=="github")onOpenGithub(false)else confirmation=row.id to "disconnect";return}
-        if(row.status=="connection_check_failed"){perform{};return}
+        if(row.status=="connection_check_failed"||row.status=="authorization_pending"||pendingProvider==row.id){perform{};return}
         perform(refresh=false){
             var r=checkNotNull(state?.items?.find{it.id==row.id})
             if(!r.installed){modify(r.id,"install");r=checkNotNull(state?.items?.find{it.id==row.id})}
             if(!r.enabled){modify(r.id,"enable");r=checkNotNull(state?.items?.find{it.id==row.id})}
             if(r.connected){return@perform}
+            if(!r.available||!r.implemented){setupId=r.id;return@perform}
+            check(r.installed&&r.enabled)
+            if(r.status=="authorization_pending"||r.status=="connection_check_failed"){error="Bağlantı henüz doğrulanmadı. Durumu yenile.";return@perform}
             if(r.id=="github"){onOpenGithub(true);return@perform}
             if(r.id in setOf("gmail","calendar")){
                 val g=r.id=="gmail";val c=r.id=="calendar";val x=request("POST","/owner-test/personal/oauth/begin",JSONObject().put("approved",true).put("gmail",g).put("calendar",c))
-                pendingProvider=r.id;externalPending=true;openExternal(ownerGoogleExtensionUri(x.getString("url"),g,c))
+                val uri=ownerGoogleExtensionUri(x.getString("url"),g,c);openExternal(uri);pendingProvider=r.id;externalPending=true
             }else if(r.id in ownerGoogleFileScopes){
-                val x=request("POST","/owner-test/extensions/"+r.id+"/oauth/begin",JSONObject().put("approved",true));pendingProvider=r.id;externalPending=true;openExternal(ownerFileExtensionUri(x.getString("url"),r.id))
+                val x=request("POST","/owner-test/extensions/"+r.id+"/oauth/begin",JSONObject().put("approved",true));val uri=ownerFileExtensionUri(x.getString("url"),r.id);openExternal(uri);pendingProvider=r.id;externalPending=true
             }else setupId=r.id
         }
     }
     val rows=(state?.items?:ownerExtensionCatalog)
-    fun rowActionText(row:OwnerExtension)=if(row.id=="antigravity"&&row.available&&!row.connected&&!stale)"Kurulum" else if(pendingProvider==row.id&&!row.connected&&!stale)"Tamamla" else ownerExtensionPrimaryLabel(row,stale)
+    fun rowActionText(row:OwnerExtension)=if(row.id=="antigravity"&&row.available&&!row.connected&&!stale)"Kurulum" else if(pendingProvider==row.id&&!row.connected&&!stale)"Yenile" else ownerExtensionPrimaryLabel(row,stale)
     fun primaryAction(row:OwnerExtension){
         when(rowActionText(row)){
             "Yenile"->perform{}
@@ -287,6 +293,45 @@ private fun extensionSetupLink(id:String)=when(id){
     if(providersOpen)OwnerProviderOnboardingDialog(api,session,{providersOpen=false})
 }
 
+/** Compact list summaries; full permissions and configuration remain visible in the detail screen. */
+internal fun ownerExtensionListLabel665(row:OwnerExtension,stale:Boolean,pending:Boolean=false):String=when{
+    stale->"Doğrulanmadı"
+    row.connected->"Bağlı"
+    row.status=="partial"->"Sınırlı bağlı"
+    pending||row.status=="authorization_pending"->"İzin bekleniyor"
+    row.status=="connection_check_failed"->"Doğrulanamadı"
+    row.status=="reauthorization_required"->"İzin süresi doldu"
+    row.installed&&!row.enabled->"Kapalı"
+    else->when(row.id){
+        "github"->"Depo ve dallar";"gmail"->"E-posta bilgileri";"calendar"->"Takvim etkinlikleri";"antigravity"->"Çalışma ortamı"
+        "drive"->"Dosya arama";"docs"->"Belge okuma";"sheets"->"Tablo okuma";"slides"->"Sunum okuma";"web"->"Web arama";else->"Ayrıntılar"
+    }
+}
+internal fun externalExtensionListLabel665(id:String):String=when(id){
+    "whatsapp"->"Aç / paylaş";"slack"->"Ekip mesajları";"microsoft365"->"Ofis araçları";"notion"->"Notlar ve belgeler"
+    "linear","jira","asana"->"Proje takibi";"confluence"->"Ekip belgeleri";"canva","figma","adobe"->"Tasarım araçları"
+    "dropbox","box"->"Bulut dosyaları";"spotify"->"Müzik ve podcast";"stripe"->"Ödeme bilgileri";"upwork"->"İş fırsatları";"shop"->"Alışveriş";else->"Resmî site"
+}
+@Composable private fun OwnerExtensionListRow665(id:String,title:String,summary:String,summaryColor:Color,button:String,busy:Boolean,detail:()->Unit,action:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(Modifier.weight(1f).clickable(onClick=detail).semantics{contentDescription=title+" ayrıntıları"},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){
+                Box(contentAlignment=Alignment.Center){OwnerServiceLogo(id,Modifier.size(27.dp))}
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(title,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=2,lineHeight=17.sp)
+                Text(summary,fontSize=11.sp,lineHeight=14.sp,color=summaryColor,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+        }
+        Surface(onClick=action,enabled=!busy,color=CardColor,shape=RoundedCornerShape(50),
+            modifier=Modifier.widthIn(min=74.dp).heightIn(min=44.dp).semantics{contentDescription=title+" "+button}){
+            Box(contentAlignment=Alignment.Center,modifier=Modifier.padding(horizontal=11.dp,vertical=8.dp)){
+                Text(button,fontSize=12.sp,maxLines=1,fontWeight=FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
 private fun asPlanned(item:ExtensionSuggestion655)=ownerPlannedExtensions.firstOrNull{it.id==item.id}?:OwnerPlannedExtension(item.id,item.title,item.description,item.categories,"site")
 @Composable internal fun OwnerExtensionsCatalogScreen(
     state:OwnerExtensionsState?,stale:Boolean,busy:Boolean,error:String?,onClose:()->Unit,onRefresh:()->Unit,onManage:()->Unit,
@@ -308,7 +353,7 @@ private fun asPlanned(item:ExtensionSuggestion655)=ownerPlannedExtensions.firstO
             buildList{for(i in 0 until maxOf(linked.size,sites.size)){linked.getOrNull(i)?.let{add(it)};sites.getOrNull(i)?.let{add(it)}}}
         }
     }
-    fun rowActionText(row:OwnerExtension)=if(row.id=="antigravity"&&row.available&&!row.connected&&!stale)"Kurulum" else if(pendingProvider==row.id&&!row.connected&&!stale)"Tamamla" else ownerExtensionPrimaryLabel(row,stale)
+    fun rowActionText(row:OwnerExtension)=if(row.id=="antigravity"&&row.available&&!row.connected&&!stale)"Kurulum" else if(pendingProvider==row.id&&!row.connected&&!stale)"Yenile" else ownerExtensionPrimaryLabel(row,stale)
     fun onRecommendation(item:ExtensionSuggestion655){rows.firstOrNull{it.id==item.id}?.let(onDetail)?:onPlanned(asPlanned(item))}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=14.dp)){
         Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -345,27 +390,12 @@ private fun asPlanned(item:ExtensionSuggestion655)=ownerPlannedExtensions.firstO
         else Text(if(tab=="Tümü")"Buradan başlayın" else "Popüler",fontSize=13.sp,color=TextMuted,modifier=Modifier.padding(vertical=6.dp))
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             items(visible,key={it.id}){row->
-                Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-                    Row(Modifier.weight(1f).clickable{onDetail(row)}.semantics{contentDescription=row.title+" ayrıntıları"},verticalAlignment=Alignment.CenterVertically){
-                        Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(row.id,Modifier.size(27.dp))}}
-                        Spacer(Modifier.width(11.dp))
-                        Column(Modifier.weight(1f)){Text(row.title,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(row.description,fontSize=11.sp,color=TextMuted,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            Text(if(stale)"Durum doğrulanmadı"else if(pendingProvider==row.id&&!row.connected)"Resmî izin onayı bekleniyor"else ownerExtensionStatus(row),fontSize=10.sp,color=if(!stale&&(row.connected||row.status=="partial"))AccentBlue else TextMuted)
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Surface(onClick={onPrimary(row)},enabled=!busy,color=CardColor,shape=RoundedCornerShape(50),modifier=Modifier.semantics{contentDescription=row.title+" "+rowActionText(row)}){Text(rowActionText(row),fontSize=12.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=13.dp,vertical=8.dp))}
-                }
+                OwnerExtensionListRow665(row.id,row.title,ownerExtensionListLabel665(row,stale,pendingProvider==row.id),
+                    if(!stale&&(row.connected||row.status=="partial"))AccentBlue else TextMuted,rowActionText(row),busy,{onDetail(row)},{onPrimary(row)})
             }
             items(externalVisible,key={it.id}){item->
-                Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-                    Row(Modifier.weight(1f).clickable{onPlanned(asPlanned(item))}.semantics{contentDescription=item.title+" ayrıntıları"},verticalAlignment=Alignment.CenterVertically){
-                        Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(item.id,Modifier.size(27.dp))}}
-                        Spacer(Modifier.width(11.dp));Column(Modifier.weight(1f)){Text(item.title,fontSize=14.sp,fontWeight=FontWeight.SemiBold);Text(item.description.ifBlank{item.status},fontSize=11.sp,color=TextMuted,maxLines=2);Text(item.status,fontSize=10.sp,color=TextMuted,maxLines=1)}
-                    }
-                    Surface(onClick={onExternalAction(item)},enabled=!busy,color=CardColor,shape=RoundedCornerShape(50),modifier=Modifier.semantics{contentDescription=item.title+" "+(if(item.id=="whatsapp")"Aç" else "Resmî site")}){Text(if(item.id=="whatsapp")"Aç" else "Resmî site",fontSize=12.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=13.dp,vertical=8.dp))}
-                }
+                OwnerExtensionListRow665(item.id,item.title,externalExtensionListLabel665(item.id),TextMuted,
+                    if(item.id=="whatsapp")"Aç" else "Resmî site",busy,{onPlanned(asPlanned(item))},{onExternalAction(item)})
             }
             if(visible.isEmpty()&&externalVisible.isEmpty())item{Text(if(tab=="Bağlı")"Doğrulanmış bağlantı yok."else"Bu bölümde uygun eklenti yok.",color=TextMuted)}
             item{

@@ -7,6 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
+import org.json.JSONArray
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +86,63 @@ class OwnerGithubWeb662InstrumentedTest {
    val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
    try{inst.runOnMainSync{activity.setContent{ApexTheme{OwnerGithubConsent655Dialog(old,request,{},openWebOfficial={opened.set(true)},repairLegacySession={repairs.incrementAndGet();GithubRecoveredRequest663(fresh,request)},onRecovered={_,_->adopted.set(true)})}}}
    assertTrue(waitFor("güvenli oturumu doğrulanmalı"));assertEquals(2,count.get());assertEquals(1,repairs.get());assertTrue(adopted.get());assertFalse(opened.get())
+   }finally{inst.runOnMainSync{activity.finish()}}
+ }
+ private fun tapExact(text:String){
+   val end=SystemClock.elapsedRealtime()+20000
+   do{
+     var n=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEnabled&&(it.text?.toString()==text||it.contentDescription?.toString()==text)}
+     repeat(8){ val current=n?:return@repeat; if(current.isEnabled&&current.performAction(AccessibilityNodeInfo.ACTION_CLICK))return; n=current.parent }
+     SystemClock.sleep(100)
+   }while(SystemClock.elapsedRealtime()<end)
+   error("No clickable "+text)
+ }
+ private fun extensionRows(connected:Boolean=false)=JSONObject().put("revision",1).put("extensions",JSONArray(ownerExtensionCatalog.map{r->
+   JSONObject().put("id",r.id).put("implemented",r.implemented).put("installed",true).put("enabled",r.implemented)
+      .put("available",r.id=="github"||r.id=="gmail").put("connected",r.id=="github"&&connected)
+ }))
+ private fun takeScreenshot665(name:String){
+   inst.uiAutomation.takeScreenshot()?.let{b->File(context.filesDir,"apex665-"+name+".png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}
+ }
+ @Test fun catalogTapImmediatelyOpensOfficialWithoutSecondButton(){
+   val session=OwnerTestSession("apxownertest1."+"U".repeat(43),System.currentTimeMillis()+1800000,deviceId="dev_"+"d".repeat(43))
+   val api=checkNotNull(OwnerTestApi.create(context.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,context))
+   val opened=CopyOnWriteArrayList<Uri>();val begins=AtomicInteger();val connected=AtomicBoolean(false)
+   val workspace=AtomicInteger()
+   val request:ExtensionRequest655={m,p,json->when(p){
+     "/owner-test/extensions"->extensionRows(connected.get())
+     "/owner-test/github/device/status"->JSONObject().put("catalog",JSONObject().put("available",true).put("directAvailable",true).put("connected",connected.get()).put("authorizationPending",begins.get()>0&&!connected.get()))
+     "/owner-test/github/oauth/catalog/begin"->{assertEquals("POST",m);assertTrue(json!!.getBoolean("approved"));begins.incrementAndGet();body()}
+     else->error("Unexpected route "+p)
+   }}
+   val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+   try{
+     inst.runOnMainSync{activity.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{}, {workspace.incrementAndGet()},request,{error("unexpected device code")},{u->opened.add(u)})}}}
+     assertTrue(waitFor("0 bağlı"));assertTrue(waitFor("Depo ve dallar"));assertFalse(waitFor("Depolar, dallar ve yetkili aday değişiklikleri",400))
+     takeScreenshot665("catalog");tapExact("GitHub Bağla")
+     assertTrue(waitFor("GitHub hesabında resmî izni onayla"));assertEquals(1,begins.get());assertEquals(1,opened.size);assertEquals("github.com",opened.single().host)
+     assertFalse(waitFor("GitHub girişini tekrar aç",500));assertFalse(waitFor("GitHub hesabınla giriş yap",500));assertFalse(waitFor("Resmî GitHub ekranını aç",500));assertEquals(0,workspace.get())
+     takeScreenshot665("pending");connected.set(true);assertTrue(waitFor("GitHub depo bilgisi izni doğrulandı"))
+     tapExact("Eklentilere dön");assertTrue(waitFor("1 bağlı"));assertEquals(1,begins.get());assertEquals(0,workspace.get())
+   }finally{inst.runOnMainSync{activity.finish()}}
+ }
+ @Test fun blockedCatalogTapHasNoFakeLinkOrSecondaryRedirect(){
+   val session=OwnerTestSession("apxownertest1."+"F".repeat(43),System.currentTimeMillis()+1800000,deviceId="dev_"+"d".repeat(43))
+   val api=checkNotNull(OwnerTestApi.create(context.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,context))
+   val begins=AtomicInteger();val opened=AtomicInteger()
+   val request:ExtensionRequest655={_,p,_->when(p){
+     "/owner-test/extensions"->extensionRows()
+     "/owner-test/github/device/status"->JSONObject().put("catalog",JSONObject().put("available",true).put("directAvailable",true).put("connected",false))
+     "/owner-test/github/oauth/catalog/begin"->{if(begins.incrementAndGet()==1)throw OwnerHttpError(409,"github_device_already_connected") else throw OwnerHttpError(403,"fixture_denied")}
+     else->error("Unexpected route "+p)
+   }}
+   val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+   try{
+     inst.runOnMainSync{activity.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{}, {error("unexpected workspace")},request,{opened.incrementAndGet()},{opened.incrementAndGet()})}}}
+     assertTrue(waitFor("0 bağlı"));tapExact("GitHub Bağla");assertTrue(waitFor("HTTP 409"));assertTrue(waitFor("Bağlantı doğrulanmadı"))
+     assertFalse(waitFor("GitHub hesabınla giriş yap",700));assertFalse(waitFor("GitHub girişini tekrar aç",300));assertEquals(1,begins.get());assertEquals(0,opened.get())
+     takeScreenshot665("blocked");tapExact("Kapat");assertTrue(waitFor("0 bağlı"));tapExact("GitHub Bağla")
+     assertTrue(waitFor("HTTP 403"));assertEquals(2,begins.get());assertEquals(0,opened.get());tapExact("Kapat");assertTrue(waitFor("0 bağlı"))
    }finally{inst.runOnMainSync{activity.finish()}}
  }
  @Test fun encryptedSessionCompareAndSaveDoesNotReplaceWrongOldToken(){

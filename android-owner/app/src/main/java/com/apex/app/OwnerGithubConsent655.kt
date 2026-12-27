@@ -68,6 +68,7 @@ private fun clearGithubCode655(c:Context,code:String){
     var flow by remember(session.identityKey){mutableStateOf<GithubDeviceFlow655?>(null)}
     var web by remember(session.identityKey){mutableStateOf<GithubWebFlow662?>(null)}
     var webAwaiting by remember(session.identityKey){mutableStateOf(false)}
+    var webDeadline by remember(session.identityKey){mutableLongStateOf(0L)}
     var verified by remember(session.identityKey){mutableStateOf(false)}
     var busy by remember(session.identityKey){mutableStateOf(true)}
     var notice by remember(session.identityKey){mutableStateOf("Resmî GitHub yetkilendirmesi hazırlanıyor…")}
@@ -87,8 +88,8 @@ private fun clearGithubCode655(c:Context,code:String){
         val r=activeRequest("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
         val f=parseGithubDeviceFlow655(kind,r)
         flow=f;pollEnabled=true;verified=false
-        notice="Doğrudan bağlantı henüz açık değil. GitHub'ın resmî cihaz kodunu kullan; izin otomatik doğrulanacak."
-        try{browser(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı. Kodu kopyalayıp tekrar açabilirsin."}
+        notice="GitHub resmî ekranı açılıyor. Cihaz kodunu orada onayla."
+        try{browser(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı. Kodu yalnız github.com/login/device adresinde kullanabilirsin.";pollEnabled=false}
     }
     suspend fun beginWeb(){
         var recovered:GithubRecoveredRequest663?=null
@@ -103,8 +104,8 @@ private fun clearGithubCode655(c:Context,code:String){
                 require(cat?.optBoolean("available")==true&&cat.optBoolean("directAvailable")&&!cat.optBoolean("checkFailed")&&!cat.optBoolean("authorizationPending"))
                 activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))
             }
-            val f=parseGithubWebFlow662(r);web=f;webAwaiting=true;verified=false;notice="GitHub hesabında resmî izni onayla. APEX şifre veya cihaz kodu istemez."
-            try{openWeb(f)}catch(_:Exception){notice="Resmî GitHub sayfası açılamadı. Tekrar açabilirsin."}
+            val f=parseGithubWebFlow662(r);web=f;webDeadline=f.expires;webAwaiting=true;verified=false;notice="GitHub hesabında resmî izni onayla. APEX şifre veya cihaz kodu istemez."
+            try{openWeb(f)}catch(_:Exception){webAwaiting=false;web=null;notice="Resmî GitHub sayfası açılamadı. Bağlantı kurulmadı."}
         } catch(e:CancellationException){throw e}
         catch(e:Exception){notice=ownerConnectorFailureText(e);throw e}
         finally {
@@ -131,7 +132,7 @@ private fun clearGithubCode655(c:Context,code:String){
             verified=true;notice="GitHub depo metadata yetkisi doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç."
         }else if(cat?.optBoolean("available")==true&&!cat.optBoolean("checkFailed")){
             if(cat.optBoolean("directAvailable")){
-                if(cat.optBoolean("authorizationPending")){webAwaiting=true;notice="Önceki resmî GitHub izni bekleniyor. İzni kontrol et; mevcut izin süresi dolunca yeniden bağlanabilirsin."}
+                if(cat.optBoolean("authorizationPending")){webDeadline=System.currentTimeMillis()+301_000L;webAwaiting=true;notice="Önceki resmî GitHub izni bekleniyor. Bağlantı henüz doğrulanmadı."}
                 else if(auto)beginWeb() else notice="GitHub hesabınla resmî giriş yap."
             }else if(auto)begin("catalog")else notice="Doğrudan giriş henüz hazır değil; güvenli GitHub cihaz iznini kullanabilirsin."
         }else if(githubVerified655(actual,"writer")){
@@ -139,7 +140,7 @@ private fun clearGithubCode655(c:Context,code:String){
         }else if(writer?.optBoolean("available")==true&&!writer.optBoolean("checkFailed")){
             notice="Tüm depoların bağlantısı henüz hazır değil. İstersen yalnız seçili depolar için ayrı GitHub izni verebilirsin."
         }else{
-            notice=if(cat?.optBoolean("checkFailed")==true||writer?.optBoolean("checkFailed")==true)"GitHub bağlantısı doğrulanamadı. Yenile ve tekrar dene." else "GitHub bağlantısı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır. Hesabın bağlı değil."
+            notice=if(cat?.optBoolean("checkFailed")==true||writer?.optBoolean("checkFailed")==true)"GitHub bağlantısı doğrulanamadı. Hesabın bağlı değil." else "GitHub bağlantısı henüz hazır değil. Hesabın bağlı değil."
         }
     }
     fun action(block:suspend ()->Unit){
@@ -178,30 +179,28 @@ private fun clearGithubCode655(c:Context,code:String){
         }
     }
     LaunchedEffect(webAwaiting){
-        while(webAwaiting){delay(3500);if(busy)continue;busy=true;try{pollWeb()}catch(e:CancellationException){throw e}catch(e:Exception){notice=ownerConnectorFailureText(e);if(web!=null&&System.currentTimeMillis()>=(web?.expires?:Long.MAX_VALUE)){web=null;webAwaiting=false}}finally{busy=false}}
+        while(webAwaiting){
+            delay(3500)
+            if(System.currentTimeMillis()>=webDeadline){web=null;webAwaiting=false;notice="GitHub izni süresinde doğrulanmadı. Hesabın bağlı değil.";break}
+            if(busy)continue
+            busy=true
+            try{pollWeb()}catch(e:CancellationException){throw e}catch(e:Exception){notice=ownerConnectorFailureText(e);web=null;webAwaiting=false}finally{busy=false}
+        }
     }
     AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("GitHub'a bağlan")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text(notice)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         flow?.let{f->
             Text("Cihaz kodu: "+f.code,style=MaterialTheme.typography.titleLarge)
-            Text("Bu tek kullanımlık kod sadece github.com/login/device adresine girilir. APEX şifre veya token istemez.",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(enabled=!busy&&System.currentTimeMillis()<f.expires,onClick={try{browser(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı."}},modifier=Modifier.fillMaxWidth()){Text("Resmî GitHub ekranını aç")}
-            TextButton(enabled=!busy,onClick={action{pollEnabled=true;poll()}}){Text("İzni kontrol et")}
+            Text("Kodu yalnız github.com/login/device adresinde kullan. APEX şifre veya token istemez.",style=MaterialTheme.typography.bodySmall)
         }
-        web?.let{f->
-            Text("GitHub hesabında resmî yetkilendirme yap. APEX anahtar, şifre veya cihaz kodu istemez.",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(enabled=!busy&&System.currentTimeMillis()<f.expires,onClick={try{openWeb(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı."}},modifier=Modifier.fillMaxWidth()){Text("GitHub girişini tekrar aç")}
-            TextButton(enabled=!busy,onClick={action{pollWeb()}}){Text("İzni kontrol et")}
-        }
-        if(flow==null&&web==null&&!verified){
+        // Bağla already begins and launches the official flow. Do not place a second sign-in or
+        // redirect button here. This dialog reports pending/verified/failed status, not a new action.
+        if(flow==null&&web==null&&!verified&&!webAwaiting&&!busy){
             val cat=state?.optJSONObject("catalog");val wr=state?.optJSONObject("writer")
-            if(webAwaiting){TextButton(enabled=!busy,onClick={action{pollWeb()}}){Text("İzni kontrol et")}} else if(cat?.optBoolean("available")==true&&!cat.optBoolean("checkFailed")){
-                OutlinedButton(enabled=!busy,onClick={action{prepare(true)}},modifier=Modifier.fillMaxWidth()){Text(if(cat.optBoolean("directAvailable"))"GitHub hesabınla giriş yap" else "GitHub cihaz koduyla bağlan")}
-            }else if(wr?.optBoolean("available")==true&&!wr.optBoolean("checkFailed")&&!githubVerified655(state?:JSONObject(),"writer")){
-                OutlinedButton(enabled=!busy,onClick={writerApproval=true},modifier=Modifier.fillMaxWidth()){Text("Seçili depolar için ayrı izin")}
+            if(cat?.optBoolean("available")!=true&&wr?.optBoolean("available")==true&&!wr.optBoolean("checkFailed")&&!githubVerified655(state?:JSONObject(),"writer")){
+                OutlinedButton(onClick={writerApproval=true},modifier=Modifier.fillMaxWidth()){Text("Seçili depolar için ayrı izin")}
             }
-            TextButton(enabled=!busy,onClick={action{prepare(false)}}){Text("Yenile")}
         }
     }},confirmButton={TextButton(enabled=!busy,onClick=onClose){Text(if(verified)"Eklentilere dön" else "Kapat")}})
     if(writerApproval)AlertDialog(onDismissRequest={writerApproval=false},title={Text("GitHub kaynak erişimi")},text={Text("Bu izin yalnız önceden seçilmiş normal kaynak depolarında ayrı aday dalında kod ve taslak görev işlemlerini yapmaya izin verir. Tüm depo kataloğu, imza depoları, ana dal, Play ve güvenlik ayarları değişmez. Resmî GitHub ekranında onaylayabilirsin.")},confirmButton={TextButton(onClick={writerApproval=false;action{begin("writer")}}){Text("Resmî izin ekranını aç")}},dismissButton={TextButton(onClick={writerApproval=false}){Text("Vazgeç")}})

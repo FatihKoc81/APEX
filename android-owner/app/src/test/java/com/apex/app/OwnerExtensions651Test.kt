@@ -12,8 +12,21 @@ class OwnerExtensions651Test {
         assertEquals("Yönet",ownerExtensionPrimaryLabel(github.copy(installed=true,enabled=true,available=true,connected=true,status="connected"),false))
         assertEquals("Yönet",ownerExtensionPrimaryLabel(github.copy(installed=true,enabled=true,available=true,status="partial"),false))
         assertEquals("Yenile",ownerExtensionPrimaryLabel(github.copy(status="connection_check_failed"),false))
-        assertEquals("Tamamla",ownerExtensionPrimaryLabel(github.copy(installed=true,enabled=true,available=true,status="authorization_pending"),false))
+        assertEquals("Yenile",ownerExtensionPrimaryLabel(github.copy(installed=true,enabled=true,available=true,status="authorization_pending"),false))
         assertEquals("Kurulum",ownerExtensionPrimaryLabel(github.copy(implemented=false),false))
+    }
+    @Test fun compactRowsKeepTruthfulStatusAndNoDuplicateAction(){
+        assertEquals("Depo ve dallar",ownerExtensionListLabel665(github.copy(installed=true,enabled=true,available=true),false))
+        assertEquals("Doğrulanmadı",ownerExtensionListLabel665(github.copy(connected=true),true))
+        assertEquals("İzin bekleniyor",ownerExtensionListLabel665(github.copy(status="authorization_pending"),false))
+        assertEquals("Doğrulanamadı",ownerExtensionListLabel665(github.copy(status="connection_check_failed"),false))
+        assertEquals("Sınırlı bağlı",ownerExtensionListLabel665(github.copy(status="partial"),false))
+        assertEquals("Bağlı",ownerExtensionListLabel665(github.copy(connected=true),false))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(409,"github_device_already_connected")).contains("Bağlantı doğrulanmadı"))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(403,"fixture_denied")).contains("HTTP 403"))
+        assertEquals("Aç / paylaş",externalExtensionListLabel665("whatsapp"))
+        assertTrue(ownerExtensionCatalog.all{ownerExtensionListLabel665(it,false).length<=20})
+        assertTrue(extensionExternal655.all{externalExtensionListLabel665(it.id).length<=20})
     }
     @Test fun plannedServicesAreSeparateFromActualRegistry(){
         assertTrue(ownerPlannedExtensions.size>=14)

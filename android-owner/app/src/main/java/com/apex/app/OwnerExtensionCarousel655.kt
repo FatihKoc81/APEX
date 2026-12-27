@@ -50,7 +50,7 @@ internal fun ownerExtensionPrimaryLabel(row:OwnerExtension,stale:Boolean):String
     !row.implemented->"Kurulum"
     !row.installed&&!row.available->"Ekle"
     !row.available->"Kurulum"
-    row.status=="authorization_pending"->"Tamamla"
+    row.status=="authorization_pending"->"Yenile"
     else->"Bağla"
 }
 private val officialExternal655=mapOf(

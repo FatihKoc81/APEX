@@ -1,0 +1,6 @@
+// The last page of a permission: it says what happened and brings the owner back to APEX by itself, with a button for the
+// browsers that wait for a touch. The address of the app carries nothing: the app asks its own server for the real state.
+export const APP_LINK='apextest://bagli';
+const safe=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+export const returnPage=(ok,text)=>new Response('<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url='+APP_LINK+'"><title>APEX</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#f2f4f8;font:18px/1.5 system-ui,sans-serif;text-align:center}main{padding:24px;max-width:22rem}a{display:block;margin-top:24px;padding:14px 20px;border-radius:16px;background:#4a5dd8;color:#fff;text-decoration:none;font-weight:600}</style></head><body><main><p>'+safe(text)+'</p><a href="'+APP_LINK+'">APEX’e dön</a></main></body></html>',
+ {status:ok?200:400,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});

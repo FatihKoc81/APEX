@@ -45,6 +45,8 @@ export function createFreeModels({ai,storage,now=Date.now,instructions=()=>'Kıs
    if(chat&&knownBadTurkishReply(text,ctx.prompt))throw err('provider_response_quality');
    return {text,data:parse(text),cost:0,estimated:false,model:m.title,provider:id};
   },
+  /** A step of a connected service or a web answer: the smaller model first, the larger one when it cannot answer. */
+  async ask(messages,{max=1400}={}){const text=JSON.stringify(messages);if(secret.test(text)||Buffer.byteLength(text)>90000)throw err('input_too_large_or_secret');let last=err('provider_rate_limit');for(const id of ['cf_gemma','cf_gptoss']){if(!configured(id))continue;try{return await run(id,messages,max,45000);}catch(e){last=e;}}throw last;},
   /** "Çek": one picture and a spoken question; the answer is read aloud, so markdown is removed. */
   async screen({system,history=[],question,image}){
    const prior=history.filter(x=>['user','assistant'].includes(x?.role)&&typeof x.content==='string');while(prior[0]?.role==='assistant')prior.shift();

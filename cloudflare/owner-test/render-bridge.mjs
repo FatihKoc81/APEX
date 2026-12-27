@@ -7,7 +7,7 @@ export const BRIDGE_ORIGIN='https://apex-oknl.onrender.com',BRIDGE_PATH='/owner-
 const err=(code,cost)=>Object.assign(Error(code),{code,...(cost===undefined?{}:{cost})});
 const PKCS8=Buffer.from('302e020100300506032b657004220420','hex');
 export function createRenderBridge({key,storage,enabled=false,now=Date.now,fetchImpl=fetch}){
- let pair=null,models={},github=null,features={},ready=false,refreshed=0,pending=null;
+ let pair=null,models={},github=null,githubOff=false,features={},ready=false,refreshed=0,pending=null;
  const keys=()=>pair??=(async()=>{const seed=Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-bridge'),Buffer.from('ed25519-v1'),32));const priv=await crypto.subtle.importKey('pkcs8',Buffer.concat([PKCS8,seed]),{name:'Ed25519'},true,['sign']);const {x}=await crypto.subtle.exportKey('jwk',priv);return {priv,x};})();
  async function request(method,args,timeout){
   if(!enabled)throw err('bridge_disabled',0);
@@ -22,7 +22,7 @@ export function createRenderBridge({key,storage,enabled=false,now=Date.now,fetch
   if(j?.ok!==true)throw err(/^[a-z0-9_:-]{1,80}$/.test(String(j?.error?.code))?j.error.code:'bridge_failed',Number.isSafeInteger(j?.error?.cost)?j.error.cost:undefined);
   return j.result;
  }
- async function initialize(){const s=(await storage.read()).bridge;if(s?.models){models=s.models;github=s.github??null;features=s.features??{};ready=true;}}
+ async function initialize(){const all=await storage.read(),s=all.bridge;githubOff=all.githubOff===true;if(s?.models){models=s.models;github=s.github??null;features=s.features??{};ready=true;}}
  /** What the server can offer right now. Kept in the store, so a sleeping server does not make its models disappear. */
  function refresh({force=false,timeout=70000}={}){
   if(!enabled||!force&&now()-refreshed<300000)return Promise.resolve(ready);
@@ -30,7 +30,9 @@ export function createRenderBridge({key,storage,enabled=false,now=Date.now,fetch
  }
  const repoCall=(name,timeout)=>(...args)=>rpc('repo.'+name,{args},{timeout});
  return {enabled,initialize,refresh,rpc,raw:(method,args,timeout=120000)=>request(method,args,timeout),publicKey:async()=>({kty:'OKP',crv:'Ed25519',x:(await keys()).x}),
-  isReady:()=>enabled&&ready,github:()=>enabled&&ready&&github?.ok===true?github:null,features:()=>enabled&&ready?features:{},has:p=>enabled&&ready&&Object.hasOwn(models,p),info:p=>models[p]??null,
+  isReady:()=>enabled&&ready,/** "Ayır" in the app stops the use of the server's GitHub access until the owner taps "Bağla" again. */
+  setGithub:async on=>{await storage.tx(s=>{if(on)delete s.githubOff;else s.githubOff=true;return null;});githubOff=!on;},githubOffered:()=>enabled&&ready&&github?.ok===true,
+  github:()=>enabled&&ready&&!githubOff&&github?.ok===true?github:null,features:()=>enabled&&ready?features:{},has:p=>enabled&&ready&&Object.hasOwn(models,p),info:p=>models[p]??null,
   call:(p,ctx,limit,options)=>rpc('call',{provider:p,ctx,limit,options},{timeout:ctx.role==='chat'?135000:290000}),
   // Same interface the engine already uses for the owner's repositories; the server keeps its own checks (owner name, apex/multi-* branches, no workflow or secret files).
   repo:{health:repoCall('health',80000),catalog:repoCall('catalog',80000),listBranches:repoCall('branches',60000),resolveTarget:repoCall('resolveTarget',80000),list:repoCall('list',60000),read:repoCall('read',60000),write:repoCall('write',90000),review:repoCall('review',90000),resumeWrite:repoCall('resumeWrite',60000),integrate:repoCall('integrate',180000)}};

@@ -1,0 +1,2 @@
+total 196
+-rwxrwx--- 1 u0_a165 media_rw 192739 2026-12-27 15:39 APEX 27 Aralık 15.39.pdf

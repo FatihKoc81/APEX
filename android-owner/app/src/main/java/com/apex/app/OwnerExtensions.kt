@@ -103,10 +103,11 @@ internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
         "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize","github_web_callback_invalid","github_web_callback_rejected"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
         "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
         "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
+        "github_device_consent_required"->"GitHub izni için bu Test cihazının güvenli oturumu doğrulanmalı (HTTP 409). Eski eşleştirmeyi silme; APEX'le yeniden dene."
         "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."
         "personal_oauth_scope_mismatch","google_files_scope_mismatch"->"Resmî izin kapsamı uyuşmadı; bağlantı açılmadı."
         "extension_disabled"->"Bu eklenti kapalı. Önce aç."
-        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı. Yenile'ye dokun."
+        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı (HTTP ${e.status}). Yenile'ye dokun."
     }
     else->"Bağlantı denetlenemedi. İnternetini kontrol edip Yenile'ye dokun; önceki bağlantılar hazır sayılmaz."
 }

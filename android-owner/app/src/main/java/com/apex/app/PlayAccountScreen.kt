@@ -150,6 +150,33 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
         ownerSnapshot=withContext(Dispatchers.IO){OwnerWorkspaceStore.load(activity)}
         ReviewVoiceScope.clear();session=null;ownerInitialConfig=data;ownerVerified=true;ownerSession=value
     }
+    /** Recover only an explicitly rejected legacy token using this phone's existing enrolled key. */
+    suspend fun repairGithubLegacySession(old:OwnerTestSession):OwnerTestSession? {
+        val api=ownerApi?:return null
+        if(ownerSession!==old||old.deviceId!=null||!api.supportsIsolatedPairing||
+            withContext(Dispatchers.IO){OwnerPairingStore.alias(activity)}==null)return null
+        val fresh=api.loginPairedOwner().copy(displayName=old.displayName)
+        var saved=false
+        try{
+            api.initialConfiguration(fresh).getJSONArray("providers")
+            if(!fresh.active()||!fresh.renewable()||ownerSession!==old)return null
+            saved=withContext(Dispatchers.IO){OwnerSessionStore.replaceRenewed(activity,old,fresh)}
+            return fresh.takeIf{saved}
+        }finally{
+            if(!saved)withContext(kotlinx.coroutines.NonCancellable){
+                // Separate transport: revoking this newly created unused device must not cancel existing task requests.
+                runCatching{OwnerTestApi.create(activity.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,activity)?.logout(fresh)}
+                fresh.deviceAlias?.let{OwnerDeviceProof.clear(it)}
+            }
+        }
+    }
+    suspend fun adoptGithubLegacySession(old:OwnerTestSession,fresh:OwnerTestSession,resultNotice:String){
+        if(ownerSession!==old)return
+        val snapshot=withContext(Dispatchers.IO){OwnerWorkspaceStore.load(activity)}
+        if(ownerSession!==old)return
+        ownerSnapshot=snapshot;ownerVerified=true;ownerSession=fresh
+        android.widget.Toast.makeText(activity,"Test oturumu yenilendi. "+resultNotice.take(180),android.widget.Toast.LENGTH_LONG).show()
+    }
     suspend fun unifiedGoogleLogin() {
         if(!ownerEnabled){accept(PlayAccountApi.signIn(activity));return}
         val api=checkNotNull(ownerApi)
@@ -309,7 +336,8 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                 try{acceptOwner(checkNotNull(ownerApi).pairOwner(),independentPairing=true);pairDialog=false;pairFingerprint=""}
                 catch(e:CancellationException){throw e}catch(_:Exception){error="Cihaz eşleşmesi doğrulanamadı. Sunucunun hazır olduğunu kontrol et veya eşleşmiş cihazla giriş yap."}finally{busy=false}
             }}){Text("Sunucu hazır, eşleştir")}},dismissButton={TextButton(enabled=!busy,onClick={pairDialog=false;pairFingerprint=""}){Text("Vazgeç")}})
-        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.identityKey){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig,ownerSnapshot),onPairDevice=if(ownerApi.supportsIsolatedPairing)::openPairing else null)}
+        if(currentOwner!=null&&ownerApi!=null)key(currentOwner.identityKey){PlayMemberHome(activity,null,{revoke->closeOwnerSession(revoke)},{},owner=OwnerWorkspace(ownerApi,currentOwner,ownerInitialConfig,ownerSnapshot),onPairDevice=if(ownerApi.supportsIsolatedPairing)::openPairing else null,
+            repairGithubLegacy={repairGithubLegacySession(currentOwner)},adoptGithubLegacy={fresh,resultNotice->adoptGithubLegacySession(currentOwner,fresh,resultNotice)})}
         else if(restoring)Box(Modifier.fillMaxSize().background(ApexCanvas))
         else if (current != null && current.access == PlayAccess.MEMBER) key(current.token) { PlayMemberHome(activity, current, ::closeSession, ::closeDeletedAccount,onPairDevice=if(ownerApi?.supportsIsolatedPairing==true)::openPairing else null) }
         else {
@@ -540,7 +568,8 @@ internal data class MemberChat(val id: String = UUID.randomUUID().toString(), va
 private data class OwnerWorkspace(val api:OwnerTestApi,val session:OwnerTestSession,val initialConfig:JSONObject?=null,val snapshot:OwnerWorkspaceSnapshot=OwnerWorkspaceSnapshot())
 @Composable
 private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, onSessionEnd: (Boolean) -> Unit,
-    onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null) {
+    onAccountDeleted: (Boolean) -> Unit, onBack: (() -> Unit)? = null, owner:OwnerWorkspace?=null,onPairDevice:(()->Unit)?=null,
+    repairGithubLegacy:(suspend ()->OwnerTestSession?)?=null,adoptGithubLegacy:(suspend (OwnerTestSession,String)->Unit)?=null) {
     check((session!=null)!=(owner!=null))
     val sessionKey=session?.token?:checkNotNull(owner).session.identityKey
     val actualProfileName=session?.displayName?:owner?.session?.displayName
@@ -1462,7 +1491,12 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         text={Text(pending.approvalText)},
         confirmButton={TextButton(enabled=ownerSending==null,onClick={dispatchOwner(pending,true)}){Text("Bu isteği onayla")}},
         dismissButton={TextButton(onClick={concludeLocal(pending,"Ücretli istek için onay verilmedi.")}){Text("Vazgeç")}})}
-    if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsHost655(owner.api,owner.session,{ownerExtensions=false},{ownerExtensions=false;ownerRepositoryPicker=true})
+    if(ownerExtensions&&owner!=null&&!temporary)OwnerExtensionsHost655(owner.api,owner.session,{ownerExtensions=false},{ownerExtensions=false;ownerRepositoryPicker=true},
+        repairLegacySession=if(repairGithubLegacy==null)null else suspend {
+            // Do not migrate an identity with an in-flight local dispatch. Preserve all history and drafts.
+            if(ownerSending!=null||ownerDispatches.any{it.status in setOf("queued","sending","approval")})null
+            else if(!persistOwnerDispatches())null else repairGithubLegacy.invoke()
+        },onRecovered=adoptGithubLegacy)
     if(ownerRepositoryPicker&&owner!=null&&!temporary)OwnerRepositoryPicker(owner.api,owner.session,{ownerRepositoryPicker=false}){target->
         ownerRepository=target;ownerTaskMode=target!=null;chosen="auto";ownerRepositoryPicker=false
         if(target!=null)enterManagerPipeline()

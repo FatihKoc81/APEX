@@ -31,6 +31,9 @@ internal fun parseGithubWebFlow662(r:JSONObject,now:Long=System.currentTimeMilli
 }
 internal data class GithubDeviceFlow655(val kind:String,val id:String,val code:String,val expires:Long,val next:Long)
 internal typealias ExtensionRequest655=suspend (String,String,JSONObject?)->JSONObject
+/** A locally paired replacement only; never transfers a credential outside the APK. */
+internal data class GithubRecoveredRequest663(val session:OwnerTestSession,val request:ExtensionRequest655)
+internal fun githubLegacyRepairEligible663(session:OwnerTestSession,error:Throwable)=session.deviceId==null&&error is OwnerHttpError&&error.status==409&&error.code=="github_device_consent_required"
 
 internal fun parseGithubDeviceFlow655(kind:String,r:JSONObject,now:Long=System.currentTimeMillis()):GithubDeviceFlow655 {
     require(kind in setOf("catalog","writer")&&r.getString("status")=="authorization_pending"&&r.getString("verificationUri")==GITHUB_DEVICE_URI_655)
@@ -59,7 +62,7 @@ private fun clearGithubCode655(c:Context,code:String){
     }
 }
 /** A dedicated consent route. Never lists repositories, never opens the workspace. */
-@Composable internal fun OwnerGithubConsent655Dialog(session:OwnerTestSession,request:ExtensionRequest655,onClose:()->Unit,openOfficial:((GithubDeviceFlow655)->Unit)?=null,openWebOfficial:((Uri)->Unit)?=null){
+@Composable internal fun OwnerGithubConsent655Dialog(session:OwnerTestSession,request:ExtensionRequest655,onClose:()->Unit,openOfficial:((GithubDeviceFlow655)->Unit)?=null,openWebOfficial:((Uri)->Unit)?=null,repairLegacySession:(suspend ()->GithubRecoveredRequest663?)?=null,onRecovered:(suspend (OwnerTestSession,String)->Unit)?=null){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var state by remember(session.identityKey){mutableStateOf<JSONObject?>(null)}
     var flow by remember(session.identityKey){mutableStateOf<GithubDeviceFlow655?>(null)}
@@ -70,6 +73,8 @@ private fun clearGithubCode655(c:Context,code:String){
     var notice by remember(session.identityKey){mutableStateOf("Resmî GitHub yetkilendirmesi hazırlanıyor…")}
     var writerApproval by remember(session.identityKey){mutableStateOf(false)}
     var pollEnabled by remember(session.identityKey){mutableStateOf(true)}
+    var activeRequest by remember(session.identityKey){mutableStateOf(request)}
+    var repairAttempted by remember(session.identityKey){mutableStateOf(false)}
     fun browser(f:GithubDeviceFlow655){
         if(openOfficial!=null)openOfficial(f)else openGithubDevice655(context,f)
     }
@@ -77,18 +82,35 @@ private fun clearGithubCode655(c:Context,code:String){
         require(System.currentTimeMillis()<f.expires)
         if(openWebOfficial!=null)openWebOfficial(f.uri) else context.startActivity(Intent(Intent.ACTION_VIEW,f.uri))
     }
-    suspend fun status():JSONObject=request("GET","/owner-test/github/device/status",null).also{state=it}
+    suspend fun status():JSONObject=activeRequest("GET","/owner-test/github/device/status",null).also{state=it}
     suspend fun begin(kind:String){
-        val r=request("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
+        val r=activeRequest("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
         val f=parseGithubDeviceFlow655(kind,r)
         flow=f;pollEnabled=true;verified=false
         notice="Doğrudan bağlantı henüz açık değil. GitHub'ın resmî cihaz kodunu kullan; izin otomatik doğrulanacak."
         try{browser(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı. Kodu kopyalayıp tekrar açabilirsin."}
     }
     suspend fun beginWeb(){
-        val r=request("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))
-        val f=parseGithubWebFlow662(r);web=f;webAwaiting=true;verified=false;notice="GitHub hesabında resmî izni onayla. APEX şifre veya cihaz kodu istemez."
-        try{openWeb(f)}catch(_:Exception){notice="Resmî GitHub sayfası açılamadı. Tekrar açabilirsin."}
+        var recovered:GithubRecoveredRequest663?=null
+        try {
+            val r=try{activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))}
+            catch(e:OwnerHttpError){
+                if(repairAttempted||!githubLegacyRepairEligible663(session,e)||repairLegacySession==null||onRecovered==null)throw e
+                repairAttempted=true;notice="Mevcut Test cihazı güvenli biçimde yeniden doğrulanıyor…"
+                val fresh=repairLegacySession()?:throw e
+                recovered=fresh;activeRequest=fresh.request
+                val cat=status().optJSONObject("catalog")
+                require(cat?.optBoolean("available")==true&&cat.optBoolean("directAvailable")&&!cat.optBoolean("checkFailed")&&!cat.optBoolean("authorizationPending"))
+                activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))
+            }
+            val f=parseGithubWebFlow662(r);web=f;webAwaiting=true;verified=false;notice="GitHub hesabında resmî izni onayla. APEX şifre veya cihaz kodu istemez."
+            try{openWeb(f)}catch(_:Exception){notice="Resmî GitHub sayfası açılamadı. Tekrar açabilirsin."}
+        } catch(e:CancellationException){throw e}
+        catch(e:Exception){notice=ownerConnectorFailureText(e);throw e}
+        finally {
+            // A successfully installed replacement is adopted exactly once even if the bounded retry fails.
+            recovered?.let{onRecovered?.invoke(it.session,notice)}
+        }
     }
     suspend fun pollWeb(){
         val f=web
@@ -132,7 +154,7 @@ private fun clearGithubCode655(c:Context,code:String){
         val f=flow?:return
         if(System.currentTimeMillis()>=f.expires){flow=null;pollEnabled=false;notice="GitHub cihaz kodunun süresi doldu. Yeni izin isteği oluştur.";return}
         if(System.currentTimeMillis()<f.next){notice="GitHub izin onayı bekleniyor.";return}
-        val r=request("POST","/owner-test/github/device/${f.kind}/poll",JSONObject().put("flowId",f.id))
+        val r=activeRequest("POST","/owner-test/github/device/${f.kind}/poll",JSONObject().put("flowId",f.id))
         when(r.optString("status")){
             "authorization_pending"->{val now=System.currentTimeMillis();val next=r.getLong("nextPollAt");require(next in now-120_000L..now+180_000L);flow=f.copy(next=maxOf(next,now+1000L));notice="GitHub izin onayı bekleniyor."}
             "connected"->{
@@ -185,10 +207,12 @@ private fun clearGithubCode655(c:Context,code:String){
     if(writerApproval)AlertDialog(onDismissRequest={writerApproval=false},title={Text("GitHub kaynak erişimi")},text={Text("Bu izin yalnız önceden seçilmiş normal kaynak depolarında ayrı aday dalında kod ve taslak görev işlemlerini yapmaya izin verir. Tüm depo kataloğu, imza depoları, ana dal, Play ve güvenlik ayarları değişmez. Resmî GitHub ekranında onaylayabilirsin.")},confirmButton={TextButton(onClick={writerApproval=false;action{begin("writer")}}){Text("Resmî izin ekranını aç")}},dismissButton={TextButton(onClick={writerApproval=false}){Text("Vazgeç")}})
 }
 
-@Composable internal fun OwnerExtensionsHost655(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenWorkspace:()->Unit,fixtureRequest:ExtensionRequest655?=null,fixtureGithubOpen:((GithubDeviceFlow655)->Unit)?=null,fixtureExternalOpen:((Uri)->Unit)?=null,fixtureMotion:((Int,Int,Int)->Unit)?=null){
+@Composable internal fun OwnerExtensionsHost655(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenWorkspace:()->Unit,fixtureRequest:ExtensionRequest655?=null,fixtureGithubOpen:((GithubDeviceFlow655)->Unit)?=null,fixtureExternalOpen:((Uri)->Unit)?=null,fixtureMotion:((Int,Int,Int)->Unit)?=null,repairLegacySession:(suspend ()->OwnerTestSession?)?=null,onRecovered:(suspend (OwnerTestSession,String)->Unit)?=null){
     var github by remember(session.identityKey){mutableStateOf(false)}
     val request:ExtensionRequest655=fixtureRequest?:{method,path,body->api.call(method,path,session,body)}
-    if(github)OwnerGithubConsent655Dialog(session,request,{github=false},fixtureGithubOpen,fixtureExternalOpen)
+    if(github)OwnerGithubConsent655Dialog(session,request,{github=false},fixtureGithubOpen,fixtureExternalOpen,
+        repairLegacySession=if(repairLegacySession==null)null else suspend { repairLegacySession.invoke()?.let{fresh->GithubRecoveredRequest663(fresh){method,path,body->api.call(method,path,fresh,body)}} },
+        onRecovered=onRecovered)
     else OwnerExtensionsDialog(api,session,onClose,{direct->if(direct)github=true else onOpenWorkspace()},request,fixtureExternalOpen,fixtureMotion)
 }
 

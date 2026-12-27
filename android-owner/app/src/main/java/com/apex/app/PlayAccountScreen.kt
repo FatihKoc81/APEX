@@ -667,12 +667,22 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     fun applyChatMeta(id:String,meta:OwnerChatMeta659,onResult:(Boolean)->Unit={}){
         if(metaSaving||chats.none{it.id==id})return
         metaSaving=true
+        val nextMeta=if(meta.title==null&&!meta.pinned)chatMetadata-id else chatMetadata-id+(id to meta)
+        if(session!=null){
+            // The normal member's existing encrypted persistence contract: exact mutation committed before reporting success.
+            try{
+                if(!session.active()||busy){onResult(false);return}
+                stashDraft()
+                val ok=PlayMemberCache.save(activity,session,publicSnap(meta=nextMeta))
+                if(ok&&sessionActive()){chatMetadata=nextMeta;chats=chats.map{if(it.id==id)it.copy(customTitle=meta.title,pinned=meta.pinned)else it}}
+                onResult(ok)
+            }finally{metaSaving=false}
+            return
+        }
         scope.launch{
             try{
-                val nextMeta=if(meta.title==null&&!meta.pinned)chatMetadata-id else chatMetadata-id+(id to meta)
-                if(session!=null)stashDraft()
-                val ok=if(session!=null)PlayMemberCache.save(activity,session,publicSnap(meta=nextMeta)) else withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChatMeta659(activity,id,meta)}
-                if(ok&&sessionActive()){chatMetadata=nextMeta;if(session!=null)chats=chats.map{if(it.id==id)it.copy(customTitle=meta.title,pinned=meta.pinned)else it}}
+                val ok=withContext(Dispatchers.IO){OwnerWorkspaceStore.saveChatMeta659(activity,id,meta)}
+                if(ok&&sessionActive()){chatMetadata=nextMeta}
                 onResult(ok)
             }catch(e:CancellationException){throw e}catch(_:Exception){onResult(false)}
             finally{metaSaving=false}

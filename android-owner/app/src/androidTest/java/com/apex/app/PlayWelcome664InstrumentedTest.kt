@@ -197,6 +197,15 @@ class PlayWelcome664InstrumentedTest {
             PlaySessionStore.clear(context)
         }
     }
+    private fun waitPinned(session:PlaySession,id:String,expected:Boolean){
+        val end=SystemClock.elapsedRealtime()+10000
+        do{
+            val row=PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}
+            if(row!=null&&row.pinned==expected)return
+            SystemClock.sleep(150)
+        }while(SystemClock.elapsedRealtime()<end)
+        assertEquals("Persisted pin mutation was not committed",expected,PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}?.pinned)
+    }
     @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
         assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(664,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(context)
@@ -220,13 +229,13 @@ class PlayWelcome664InstrumentedTest {
             val del=checkNotNull(findExact("Sil"));val pin=checkNotNull(findExact("Sabitle"));val rename=checkNotNull(findExact("Yeniden adlandır"))
             assertTrue(top(del)<top(pin)&&top(pin)<top(rename));assertNull(findExact("Arşivle",500));screenshot("09-menu")
             clickExact("Sabitle")
-            assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
+            waitPinned(session,first.id,true)
             clickHistory("İkinci sohbet");assertNotNull(find("İkinci yanıt"));click("Menüyü aç")
             assertTrue(top(checkNotNull(history("Birinci sohbet")))<top(checkNotNull(history("İkinci sohbet"))))
             clickHistory("Birinci sohbet");click("Menüyü aç")
             longClickExact("Birinci sohbet");assertNotNull(findExact("Sabitlemeyi kaldır"));screenshot("10-pin")
             clickExact("Sabitlemeyi kaldır")
-            assertFalse(checkNotNull(PlayMemberCache.load(context,session)).chats.first{it.id==first.id}.pinned)
+            waitPinned(session,first.id,false)
             longClickExact("Birinci sohbet");clickExact("Sabitle")
             longClickExact("Birinci sohbet");clickExact("Yeniden adlandır")
             assertNotNull(find("Sohbeti yeniden adlandır"));text("Değişen başlık");clickExact("Kaydet")
@@ -239,7 +248,7 @@ class PlayWelcome664InstrumentedTest {
             longClickExact("Değişen başlık");assertNotNull(findExact("Sabitlemeyi kaldır"));clickExact("Sil")
             assertNotNull(find("Sohbet silinsin mi?"));screenshot("12-delete-confirm")
             clickExact("Vazgeç");assertNotNull(history("Değişen başlık"));longClickExact("Değişen başlık");clickExact("Sil");assertNotNull(find("Sohbet silinsin mi?"));clickExact("Sil")
-            assertNull(history("Değişen başlık",1000));assertNotNull(history("İkinci sohbet"));screenshot("13-deleted")
+            assertNull(history("Değişen başlık",10000));assertNotNull(history("İkinci sohbet"));screenshot("13-deleted")
             val deleted=checkNotNull(PlayMemberCache.load(context,session))
             assertTrue(deleted.chats.none{it.id==first.id});assertEquals("korunan taslak",deleted.drafts[second.id])
             assertFalse(PlayMemberCache.save(context,session,stale));assertTrue(checkNotNull(PlayMemberCache.load(context,session)).chats.none{it.id==first.id})

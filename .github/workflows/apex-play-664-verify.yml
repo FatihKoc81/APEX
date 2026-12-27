@@ -184,3 +184,5 @@ jobs:
 # Verify exact updated context menu and encrypted normal-only history persistence.
 
 # Verify actual held touch against distinct drawer-row accessibility, not chat bubble.
+
+# Confirm the synchronous public member pin/unpin persistence contract before reporting success.

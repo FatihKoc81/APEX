@@ -69,7 +69,7 @@ jobs:
     permissions: {contents: write}
     strategy:
       fail-fast: false
-      matrix: {bolum: [sonra, hizmet, telefon, eski]}
+      matrix: {bolum: [sonra, hizmet1, hizmet2, hizmet3, telefon, eski]}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:

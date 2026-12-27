@@ -187,7 +187,16 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP || true
           adb shell wm dismiss-keyguard || true
           adb shell input keyevent 82 || true
-          adb shell input keyevent 3 || true
+          # Stabilize a clean emulator without waking Pixel Launcher (previous CI system ANR obscured all tested app UI).
+          adb shell am start -W -a android.settings.SETTINGS
+          adb shell am force-stop com.google.android.apps.nexuslauncher || true
+          adb shell am force-stop com.android.launcher3 || true
+          adb shell am start -W -a android.settings.SETTINGS
+          sleep 4
+          adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | tee media-662/foreground-preflight.txt
+          grep -F 'com.android.settings' media-662/foreground-preflight.txt
+          adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tee media-662/window-preflight.txt
+          grep -E 'mCurrentFocus=.*com.android.settings' media-662/window-preflight.txt
           adb shell am instrument -w -e class com.apex.app.OwnerWelcome659InstrumentedTest,com.apex.app.OwnerChatMenu659InstrumentedTest,com.apex.app.OwnerChatDelete658InstrumentedTest,com.apex.app.OwnerSettings638InstrumentedTest#longAbsenceNewBlankAndOldHistoryDraftRemain,com.apex.app.OwnerPipeline662InstrumentedTest,com.apex.app.OwnerGithubWeb662InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee media-662/RESULT.txt
           for f in initial-profile new-first new-second after-send history restart-new paired-drawer paired-first paired-repeat paired-after-restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex661-$f.png > media-662/$f.png || true; done
           for f in confirm-cancel inactive-deleted restart-preserved active-confirm active-deleted final-restart; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex658-$f.png > media-662/delete-$f.png || true; done

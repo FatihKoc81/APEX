@@ -98,9 +98,9 @@ internal fun ownerFilePreviewId(raw:String,kind:String):String?{
 internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
     is OwnerHttpError->when(e.code){
         "owner_auth_required"->"APEX kişisel oturumu doğrulanamadı. Test cihaz eşleştirmesini kontrol et."
-        "github_device_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır."
+        "github_device_configuration_required","github_web_configuration_required","personal_oauth_configuration_required","google_files_configuration_required"->"Bu bağlantı henüz hazır değil. Kurulum tamamlanınca resmî izin ekranı açılır."
         "github_device_not_connected","google_files_auth_required"->"Önce bu sağlayıcıyı resmî izin ekranından bağla."
-        "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
+        "github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize","github_web_callback_invalid","github_web_callback_rejected"->"GitHub cihaz izni sona erdi veya doğrulanmadı. Yeni kod gerektiğinde Bağla'ya dokun."
         "github_device_already_connected","personal_oauth_already_connected","google_files_already_connected"->"Bu kapsam zaten bağlı. Durumu yenile."
         "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
         "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."

@@ -34,6 +34,22 @@ jobs:
           grep -F 'apex-owner-test-isolated.fatihkoc7.workers.dev' android-owner/app/src/main/java/com/apex/app/OwnerLoginRouting.kt
           grep -F 'PAIRED_OWNER_TEST' android-owner/app/build.gradle.kts
           node --test cloudflare/owner-test/*.test.mjs server/src/ownerTest/multi-engine.test.mjs
+      - name: Check bundle evidence with an ephemeral fixture
+        run: |
+          set -euo pipefail
+          verify="$PWD/cloudflare/owner-test/verify-android-output.sh"
+          cd "$(mktemp -d)"
+          mkdir -p base/manifest
+          echo sample > base/manifest/AndroidManifest.xml
+          echo fixture > BundleConfig.pb
+          jar cf sample.aab base BundleConfig.pb
+          keytool -genkeypair -alias fixture -keystore test.p12 -storepass fixture -keyalg RSA -dname CN=Fixture
+          jarsigner -keystore test.p12 -storepass fixture sample.aab fixture
+          export SIGNER_SHA256=$(keytool -exportcert -keystore test.p12 -storepass fixture -alias fixture | sha256sum | cut -d' ' -f1)
+          bash "$verify" sample.aab
+          echo unsigned > extra
+          jar uf sample.aab extra
+          if bash "$verify" sample.aab; then exit 1; fi
       - name: Fetch exact pinned runtime and licensed offline models
         run: |
           set -euo pipefail

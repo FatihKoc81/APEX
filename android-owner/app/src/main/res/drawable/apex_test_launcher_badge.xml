@@ -1,8 +1,0 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Launcher only: high-contrast TEST chip within adaptive-icon safe zone. -->
-    <path android:fillColor="#FF0759CF" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.2"
-        android:pathData="M38,69h32q5,0 5,5v3q0,5 -5,5H38q-5,0 -5,-5v-3q0,-5 5,-5z"/>
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M39,72h7v1.7h-2.6V79h-1.8v-5.3H39z M47.5,72h6v1.6h-4.2v1.1h3.8v1.5h-3.8v1.2h4.2V79h-6z M55,72h6v1.6h-4.2v1.1H61v4.3h-6v-1.6h4.2v-1.1H55z M62.5,72h7v1.7h-2.6V79h-1.8v-5.3h-2.6z"/>
-</vector>

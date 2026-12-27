@@ -264,7 +264,7 @@ private fun AgOrder(desk: OwnerAgDesk, typing: Boolean, context: Context, modifi
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // Fits without scrolling on an ordinary phone; only a very short window or huge text can scroll the form.
         val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
-        val need = (if (typing) 210.dp else 330.dp) * scale
+        val need = (if (typing && desk.consent) 210.dp else if (typing) 270.dp else 330.dp) * scale
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), enabled = need > maxHeight).height(maxOf(maxHeight, need)).padding(horizontal = 16.dp).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (status != null && !status.available) {
                 Text(if (status.reason == "disabled") "Bağlantı sunucuda kapalı." else "Sunucuda Gemini anahtarı yok. Ücretsiz anahtarı Google AI Studio'da al, Render'da APEX servisine APEX_ANTIGRAVITY_API_KEY adıyla ekle.", color = AgRed, fontSize = 14.sp)
@@ -283,7 +283,8 @@ private fun AgOrder(desk: OwnerAgDesk, typing: Boolean, context: Context, modifi
                 shape = RoundedCornerShape(16.dp), colors = agField(), modifier = Modifier.fillMaxWidth().weight(1f))
             if (desk.following == null) OutlinedTextField(value = desk.repoText, onValueChange = { desk.repoText = it.take(200) }, singleLine = true, isError = !desk.repoOk, label = { Text("GitHub deposu (isteğe bağlı)", maxLines = 1) },
                 placeholder = { Text("FatihKoc81/APEX", maxLines = 1) }, shape = RoundedCornerShape(16.dp), colors = agField(), modifier = Modifier.fillMaxWidth())
-            if (!typing) Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { desk.agree(!desk.consent) }, verticalAlignment = Alignment.CenterVertically) {
+            // Until it is ticked the box stays in view, also above the keyboard: the button below asks for it.
+            if (!typing || !desk.consent) Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { desk.agree(!desk.consent) }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = desk.consent, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = AccentBlue, uncheckedColor = TextMuted), modifier = Modifier.padding(6.dp))
                 Text("Emrim Google'a gidebilir. Ücretsiz kullanımda Google içeriği inceleyebilir; şifre ve özel bilgi yazmam.", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
             }

@@ -20,6 +20,11 @@ test('Bağla: hizmetin kendi izin sayfası açılır, onaydan sonra APEX’e dö
  // The same code or state cannot be used again.
  assert.equal((await x.raw(C+'/callback?code=whatever&state='+u.searchParams.get('state'))).status,400);
 });
+test('sağlık adresi hangi hizmetin APEX’i kabul ettiğini söyler, kullanıcının neye bağlı olduğunu söylemez',async()=>{
+ const svc=pretendService(),x=await open({ai:gemma(),connectorFetch:svc.fetch});let h;for(let i=0;i<8;i++){h=await (await x.raw('/health')).json();if(h.extensions.left===0)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(h.status,'ok');assert(h.extensions.ready.includes('notion'));assert.deepEqual(h.extensions.refused,{asana:'connector_refused_app',canva:'connector_refused_app',vercel:'connector_refused_app'});
+ const before=J(h);await ready(x);await approve(x,svc,'notion');assert.equal(J(await (await x.raw('/health')).json()),before);
+});
 test('izin verilmezse ve yabancı dönüş gelirse bağlanmaz',async()=>{
  const svc=pretendService(),x=await open({ai:gemma(),connectorFetch:svc.fetch});await ready(x);
  const b=(await x.req(C+'/todoist/begin','POST',{approved:true},x.token)).body,state=new URL(b.url).searchParams.get('state');

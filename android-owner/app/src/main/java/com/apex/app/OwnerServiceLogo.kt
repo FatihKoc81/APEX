@@ -74,7 +74,7 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                     "atlassian"->drawRoundRect(Color(0xFF2684FF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "calendly"->drawRoundRect(Color(0xFF006BFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "miro"->drawRoundRect(Color(0xFFFFD02F),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
-                    "gamma"->drawRoundRect(Color(0xFF8B5CF6),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
+                    "gamma"->drawRoundRect(Color(0xFF5B6CF6),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "sentry"->drawRoundRect(Color(0xFF6C5FC7),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "vercel"->drawRoundRect(Color(0xFFFFFFFF),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))
                     "netlify"->drawRoundRect(Color(0xFF05BDBA),Offset(2f,2f),Size(20f,20f),CornerRadius(5f))

@@ -53,6 +53,7 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
     // Cold-start verification has a bounded deadline; ordinary task calls retain their existing timeouts.
     // These two never repeat a request by themselves, so they also never start on an idle connection that the network has
     // already dropped: that showed "internetini kontrol et" on a healthy phone (found with 653 on the emulator, 2026-12-26).
+    private val ingressHttp=http.newBuilder().retryOnConnectionFailure(false).build()
     private val whisperHttp=http.newBuilder().retryOnConnectionFailure(false).readTimeout(38,TimeUnit.SECONDS).callTimeout(45,TimeUnit.SECONDS).build()
     private val freshPool=okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)
     private val restoreHttp = http.newBuilder().retryOnConnectionFailure(false).connectionPool(freshPool).connectTimeout(5,TimeUnit.SECONDS)
@@ -100,14 +101,15 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
             session.token=renewed.token;session.expiresAt=renewed.expiresAt
         }
     }
-    internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+    internal suspend fun call(method: String, path: String, session: OwnerTestSession? = null, body: JSONObject? = null, retryNotAfter:Long? = null): JSONObject = withContext(Dispatchers.IO) {
         if(session!=null)ensureFresh(session)
+        if(retryNotAfter!=null&&System.currentTimeMillis()>=retryNotAfter)throw OwnerHttpError(409,"local_retry_window_expired")
         check(session == null || session.active())
         val url = checkNotNull(origin.resolve(path)); check(url.host == origin.host && url.scheme == "https" && url.port == origin.port)
         val request = Request.Builder().url(url).apply { if (session != null) header("Authorization", "Bearer ${session.token}") }
             .method(method, body?.toString()?.toRequestBody(jsonType)).build()
         val quickConnector=path.startsWith("/owner-test/google-workspace/setup/")||path=="/owner-test/extensions"||path=="/owner-test/github/device/status"||path.startsWith("/owner-test/github/device/")||path.startsWith("/owner-test/personal/oauth/")||path.startsWith("/owner-test/providers/")||path=="/owner-test/permissions"||path.startsWith("/owner-test/permissions/")||path.startsWith("/owner-test/extensions/")&&!path.endsWith("/preview")
-        (if(path.startsWith("/owner-test/whisper/"))whisperHttp else if(quickConnector)connectorHttp else http).newCall(request).execute().use { response ->
+        (if(path=="/owner-test/ingress")ingressHttp else if(path.startsWith("/owner-test/whisper/"))whisperHttp else if(quickConnector)connectorHttp else http).newCall(request).execute().use { response ->
             if(!response.isSuccessful){val code=runCatching{JSONObject(response.peekBody(2048).string()).optString("error")}.getOrDefault("");throw OwnerHttpError(response.code,code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}.orEmpty())}
             JSONObject(response.body?.string().orEmpty())
         }

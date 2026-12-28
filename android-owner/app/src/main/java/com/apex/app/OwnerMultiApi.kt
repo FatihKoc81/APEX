@@ -139,7 +139,7 @@ internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
         if(j.has("monthlyLedgerComplete")&&!j.isNull("monthlyLedgerComplete"))j.optBoolean("monthlyLedgerComplete")else null).also{require(it.valid())}
 
 internal suspend fun OwnerTestApi.ingress(
-    session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false
+    session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false,retryNotAfter:Long?=null
 ):OwnerIngressReply{
     require(request.valid())
     val history=boundedOwnerHistory(request.history)
@@ -153,7 +153,7 @@ internal suspend fun OwnerTestApi.ingress(
     request.repository?.let{payload.put("repository",it)}
     request.sourceBranch?.let{payload.put("sourceBranch",it)}
     request.pipelineProfile?.let{payload.put("pipelineProfile",it)}
-    val j=call("POST","/owner-test/ingress",session,payload)
+    val j=call("POST","/owner-test/ingress",session,payload,retryNotAfter)
     val kind=j.getString("kind");require(kind in setOf("chat","command","clarify","approval"))
     val id=j.textOrNull("id",100)
     if(kind=="command"){require(id!=null);ownerMultiTaskPath(id)}

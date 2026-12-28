@@ -1002,7 +1002,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 }
                 // Durable request UUID and exact history reach storage BEFORE any network side effect.
                 if(!sending.request.temporary&&!persistOwnerDispatches())error("outbox_save_failed")
-                val result=o.api.ingress(o.session,sending.request,approvePaid=approvedPaid)
+                val result=o.api.ingress(o.session,sending.request,approvePaid=approvedPaid,retryNotAfter=if(current.attempts>0&&!current.request.forceCommand&&!approvedPaid)current.firstAttemptAt+OWNER_CHAT_RETRY_MS else null)
                 if(!sessionActive())return@launch
                 if(result.kind=="approval"){
                     if(result.action=="paid_chat")ownerDispatches=ownerDispatchReplace(ownerDispatches,sending.copy(status="approval",approvalText=result.text))
@@ -1280,7 +1280,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                     PlayMenuButton { openDrawer() }
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) {chooseModel = true;scope.launch{try{refresh()}catch(e:CancellationException){throw e}catch(_:Exception){}}} else configure = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "Ekibe iş" else if (testModels && chosen == "auto") "Otomatik" else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Text(" " + (if(ownerTaskMode) "Ekibe iş" else if (testModels && chosen == "auto") "Otomatik" else if(owner!=null&&chosen!="auto")providers.firstOrNull{it.id==chosen}?.label?:chosen.orEmpty() else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(5.dp))

@@ -43,6 +43,7 @@ internal fun ownerDispatchNote(turns:List<MemberTurn>,entry:OwnerDispatchEntry,n
 }
 internal fun ownerTerminalHttpNote(e:OwnerHttpError):String?=when {
     e.code=="request_already_processed"->OWNER_DUPLICATE_NOTE
+    e.code=="local_retry_window_expired"->OWNER_UNCERTAIN_NOTE
     e.code.startsWith("provider_")||e.code in setOf("free_provider_unavailable","negan_model_unavailable","daily_or_concurrency_limit","budget_exceeded","daily_budget_exceeded","task_budget_exceeded","invalid_request")->
         ownerMultiFailureText(e)+" Bu gönderim kapatıldı."
     else->null

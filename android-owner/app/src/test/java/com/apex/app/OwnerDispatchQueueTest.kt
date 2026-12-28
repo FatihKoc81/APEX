@@ -17,7 +17,7 @@ class OwnerDispatchQueueTest{
         assertEquals(listOf("İlk istek","İlk yanıt"),ownerDispatchHistory(turns,b.id).map{it.content})
     }
     @Test fun encryptedWorkspaceSerializationRetainsExactRequestAndRecoversUncertainSending(){
-        val a=entry("Hız komutu","sending").copy(attempts=1)
+        val a=entry("Hız komutu","sending").copy(attempts=1,firstAttemptAt=System.currentTimeMillis())
         val t=entry("özel kayıt").let{it.copy(request=it.request.copy(temporary=true))}
         val approved=entry("Ücretli","approval").copy(approvalText="Açık onay")
         val chats=listOf(MemberChat(a.chatId,ownerDispatchAppend(emptyList(),a)))
@@ -29,6 +29,31 @@ class OwnerDispatchQueueTest{
         assertFalse(encoded.toString().contains("özel kayıt"))
         assertEquals(a.id,decodeOwnerChats(encoded).first.single().turns.single().requestId)
         assertFalse(saved[0].copy(attempts=OWNER_OUTBOX_ATTEMPTS).retryable())
+    }
+    @Test fun repeatTextHasNewIdAndDuplicateErrorDoesNotConsumeCapacity(){
+        val a=entry("Selam","retry").copy(attempts=1,error="Bu istek daha önce işlendi. Sohbeti veya görev listesini kontrol et.")
+        val b=entry("Selam")
+        assertNotEquals(a.id,b.id)
+        val other=(0..6).map{entry("Selam","retry").copy(attempts=1,error="Model şu anda kullanılamıyor. Başka hazır model seç.")}
+        val old=listOf(a)+other
+        val chat=MemberChat(a.chatId,old.fold(emptyList<MemberTurn>()){turns,e->ownerDispatchAppend(turns,e)})
+        val recovered=ownerRecoverQueue(listOf(chat),old+b)
+        assertEquals(listOf(b),recovered.dispatches)
+        assertEquals(1,ownerActiveDispatchCount(recovered.dispatches))
+        assertTrue(recovered.chats.single().turns.all{it.role=="user"&&it.deliveryNote!=null})
+        assertEquals(OWNER_DUPLICATE_NOTE,recovered.chats.single().turns.first().deliveryNote)
+        assertNotNull(ownerTerminalHttpNote(OwnerHttpError(503,"provider_model_unavailable")))
+        assertNull(ownerTerminalHttpNote(OwnerHttpError(503,"upstream_timeout")))
+    }
+    @Test fun uncertainRetriesKeepExactIdOnlyWithinWorkerLease(){
+        val a=entry("Selam","retry").copy(attempts=1,firstAttemptAt=1000L,error="Belirsiz")
+        val chat=MemberChat(a.chatId,ownerDispatchAppend(emptyList(),a))
+        assertTrue(a.retryable(1000L+OWNER_CHAT_RETRY_MS-1))
+        assertFalse(a.retryable(1000L+OWNER_CHAT_RETRY_MS))
+        assertEquals(a.id,ownerRecoverQueue(listOf(chat),listOf(a),1001L).dispatches.single().id)
+        val expired=ownerRecoverQueue(listOf(chat),listOf(a),1000L+OWNER_CHAT_RETRY_MS)
+        assertTrue(expired.dispatches.isEmpty());assertEquals(a.id,expired.chats.single().turns.single().requestId)
+        assertNotNull(expired.chats.single().turns.single().deliveryNote)
     }
     @Test fun publicHizAliasResolvesWithoutSendingCredentials(){
         assertEquals("GitHub deposu: FatihKoc81/Hiz\nGithub daki Hız uygulamamız geliştir",ownerKnownPublicProject("Github daki Hız uygulamamız geliştir"))

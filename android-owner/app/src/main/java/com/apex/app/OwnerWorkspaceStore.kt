@@ -28,7 +28,7 @@ internal fun encodeOwnerChats(chats: List<MemberChat>, chatId: String?, dispatch
     val open = used.firstOrNull { it.id == chatId }
     val kept = if (open == null || open in last) last else listOf(open) + last.filterNot{it.id==open.id}.dropLast(1)
     return JSONObject().put("chatId", chatId ?: JSONObject.NULL).put("dispatches",encodeOwnerDispatches(dispatches)).put("chats", JSONArray(kept.map { c ->
-        JSONObject().put("id", c.id).put("turns", JSONArray(c.turns.takeLast(SAVED_TURNS).map { JSONObject().put("role", it.role).put("text", it.text.take(SAVED_TEXT)).put("requestId",it.requestId) }))
+        JSONObject().put("id", c.id).put("turns", JSONArray(c.turns.takeLast(SAVED_TURNS).map { JSONObject().put("role", it.role).put("text", it.text.take(SAVED_TEXT)).put("requestId",it.requestId).put("deliveryNote",it.deliveryNote).put("responseProvider",it.responseProvider) }))
     }))
 }
 
@@ -37,7 +37,7 @@ internal fun decodeOwnerChats(json: JSONObject): Pair<List<MemberChat>, String?>
     val chats = (0 until minOf(rows.length(), SAVED_CHATS)).map { rows.getJSONObject(it) }.mapNotNull { c ->
         val turns = c.getJSONArray("turns")
         val list = (0 until minOf(turns.length(), SAVED_TURNS)).map { turns.getJSONObject(it) }
-            .filter { it.optString("role") in setOf("user", "assistant") }.map { MemberTurn(it.getString("role"), it.getString("text"),requestId=it.optString("requestId").takeIf(::ownerMultiUuid)) }
+            .filter { it.optString("role") in setOf("user", "assistant") }.map { MemberTurn(it.getString("role"), it.getString("text"),requestId=it.optString("requestId").takeIf(::ownerMultiUuid),deliveryNote=it.optString("deliveryNote").takeIf{v->v.isNotBlank()&&v!="null"}?.take(1000),responseProvider=it.optString("responseProvider").takeIf{v->v.matches(Regex("[a-z][a-z0-9_]{1,63}"))}) }
         c.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9-]{8,64}")) && list.isNotEmpty() }?.let { MemberChat(it, list) }
     }.distinctBy { it.id }
     return chats to json.optString("chatId").takeIf { id -> chats.any { it.id == id } }
@@ -118,8 +118,9 @@ internal object OwnerWorkspaceStore {
         val dispatches=decodeOwnerDispatches(saved?.optJSONArray("dispatches")).filter{e->chats.any{c->c.id==e.chatId}}
         val drafts=decodeOwnerDrafts(read(context,"drafts")).filterKeys{it !in deleted}
         val restored=chats.map{c->c.copy(turns=dispatches.filter{it.chatId==c.id}.fold(c.turns){turns,e->ownerDispatchAppend(turns,e)})}.let{rows->rows+drafts.keys.filterNot{key->rows.any{it.id==key}}.map{MemberChat(it)}}
+        val recovered=ownerRecoverQueue(restored,dispatches)
         val selected=read(context,"presence")?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}?:id?.takeIf{v->restored.any{it.id==v}}?:saved?.optString("chatId")?.takeIf{v->restored.any{it.id==v}}
-        return OwnerWorkspaceSnapshot(restored,selected,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},dispatches,drafts,
+        return OwnerWorkspaceSnapshot(recovered.chats,selected,read(context,"config")?.takeIf{it.optJSONArray("providers")!=null},recovered.dispatches,drafts,
             decodeChatMetadata659(read(context,"chat-meta")).filterKeys{key->key !in deleted&&restored.any{it.id==key}})
     }
     @Synchronized fun saveChats(context: Context,chats:List<MemberChat>,chatId:String?,dispatches:List<OwnerDispatchEntry> = emptyList()):Boolean = runCatching{

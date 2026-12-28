@@ -49,6 +49,7 @@ internal val ownerExtensionCatalog=listOf(
     OwnerExtension("docs","Google Dokümanlar","Seçilen belge metni · yalnız okuma",true),
     OwnerExtension("sheets","Google E-Tablolar","Seçilen hücre aralığı · yalnız okuma",true),
     OwnerExtension("slides","Google Slaytlar","Seçilen sunum metni · yalnız okuma",true),
+    OwnerExtension("search_console","Google Search Console","Yetkili site mülkleri · yalnız okuma",true),
     OwnerExtension("web","Web araştırması","Ayrı güvenli arama bağlantısı gerekli",false)
 )
 internal data class OwnerExtensionsState(val revision:Int,val items:List<OwnerExtension>)
@@ -63,7 +64,7 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
         val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")};val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";connected->"connected";partial->"partial";extra!=null->extra;available->"authorization_required";else->"configuration_required"}
         spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status)
     }
-    require(parsed.size==known.size);return OwnerExtensionsState(revision,parsed)
+    require(parsed.map{it.id}.toSet().containsAll(known.keys-"search_console"));return OwnerExtensionsState(revision,parsed)
 }
 internal fun ownerExtensionStatus(row:OwnerExtension)=when(row.status){
     "catalog"->"Kataloğa eklenebilir";"integration_required"->"Entegrasyon gerekli";"disabled"->"Kapalı";"connected"->"Bağlı";
@@ -81,7 +82,7 @@ internal fun ownerGoogleExtensionUri(raw:String,gmail:Boolean,calendar:Boolean):
     require(u.getQueryParameter("scope").orEmpty().split(" ").toSet()==requested)
     return u
 }
-internal val ownerGoogleFileScopes=mapOf("drive" to "https://www.googleapis.com/auth/drive.metadata.readonly","docs" to "https://www.googleapis.com/auth/documents.readonly","sheets" to "https://www.googleapis.com/auth/spreadsheets.readonly","slides" to "https://www.googleapis.com/auth/presentations.readonly")
+internal val ownerGoogleFileScopes=mapOf("drive" to "https://www.googleapis.com/auth/drive.metadata.readonly","docs" to "https://www.googleapis.com/auth/documents.readonly","sheets" to "https://www.googleapis.com/auth/spreadsheets.readonly","slides" to "https://www.googleapis.com/auth/presentations.readonly","search_console" to "https://www.googleapis.com/auth/webmasters.readonly")
 internal fun ownerFileExtensionUri(raw:String,id:String):Uri{
     val requested=setOf("openid","email",checkNotNull(ownerGoogleFileScopes[id]));val u=Uri.parse(raw)
     require(u.scheme=="https"&&u.host=="accounts.google.com"&&u.path=="/o/oauth2/v2/auth"&&u.port in setOf(-1,443)&&u.userInfo.isNullOrEmpty())

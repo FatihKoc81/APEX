@@ -8,3 +8,28 @@ const beforeDenied=calls.length;await assert.rejects(()=>api.preview('docs',{app
 await api.disconnect('docs',{approved:true});assert.equal(await api.status('docs'),false);assert.equal(await api.status('slides'),true);disabled.delete('docs');subject='different-subject';await assert.rejects(async()=>api.finish(await consent('docs')),/owner_mismatch/);assert.equal(await api.status('docs'),false);
 });
 test('bounded cell selection rejects arbitrary query and more than fifty rows',()=>{assert.equal(boundedSheetRange('Sheet 1!A1:T50'),"'Sheet 1'!A1:T50");assert.equal(boundedSheetRange('A1:T51'),null);assert.equal(boundedSheetRange('A1:U3'),null);assert.equal(boundedSheetRange("x'!A1:T20"),null);assert.equal(boundedSheetRange('A20:C1'),null);});
+
+test('Search Console uses exact read-only consent and real authorized sites-list, no calls on denied, revoked or disconnected permission',async()=>{
+ const storage=memory(),clientId='123-files-fixture.apps.googleusercontent.com',ownerSub='paired_'+'a'.repeat(30),email='owner@example.invalid',calls=[];
+ let nonce,returnedScope,enabled=true,siteStatus=403;
+ const api=createGoogleFileConnectors({storage,clientId,clientSecret:'fixture-client-secret-unused',ownerSub,expectedEmail:email,guard:async id=>{assert.equal(id,'search_console');if(!enabled)throw Error('extension_disabled');},verifyIdToken:async()=>({aud:clientId,nonce,email,email_verified:true,sub:'fixture-google-owner'}),fetchImpl:async(raw,o)=>{
+  const u=new URL(raw);calls.push([u.href,o.method]);assert.equal(o.redirect,'error');
+  if(u.host==='oauth2.googleapis.com'){
+   const p=new URLSearchParams(o.body);assert.equal(o.method,'POST');
+   if(p.get('grant_type')==='authorization_code'){assert.equal(p.get('redirect_uri'),'https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/extensions/google/callback');return Response.json({access_token:'a'.repeat(40),refresh_token:'r'.repeat(40),id_token:'fixture',scope:returnedScope,expires_in:3600});}
+   return Response.json({access_token:'a'.repeat(40),expires_in:3600,scope:returnedScope});
+  }
+  assert.equal(u.href,'https://www.googleapis.com/webmasters/v3/sites');assert.equal(o.method,'GET');assert.match(o.headers.Authorization,/^Bearer /);
+  return siteStatus===200?Response.json({siteEntry:[{siteUrl:'sc-domain:fixture.example',permissionLevel:'siteOwner'},{siteUrl:'https://example.invalid/',permissionLevel:'siteRestrictedUser'},{siteUrl:'javascript:bad',permissionLevel:'siteOwner'}]}):Response.json({error:'fixture'},{status:siteStatus});
+ }});
+ async function begin(){const u=new URL((await api.begin('search_console',{approved:true})).url);assert.equal(u.host,'accounts.google.com');assert.equal(u.searchParams.get('scope'),'openid email https://www.googleapis.com/auth/webmasters.readonly');assert.equal(u.searchParams.get('code_challenge_method'),'S256');nonce=u.searchParams.get('nonce');return {state:u.searchParams.get('state'),code:'fixture-long-code'};}
+ assert.deepEqual(await api.verifyStatus('search_console'),{connected:false});assert.equal(calls.length,0);
+ await assert.rejects(()=>api.begin('search_console',{approved:false}),/consent_required/);assert.equal(calls.length,0);
+ returnedScope='openid email https://www.googleapis.com/auth/webmasters';await assert.rejects(async()=>api.finish(await begin()),/scope_mismatch/);assert.equal(await api.status('search_console'),false);
+ returnedScope='openid email https://www.googleapis.com/auth/webmasters.readonly';await api.finish(await begin());
+ assert.deepEqual(await api.verifyStatus('search_console'),{connected:false,checkFailed:true});siteStatus=200;
+ assert.deepEqual(await api.verifyStatus('search_console'),{connected:true});
+ const data=await api.preview('search_console',{approved:true});assert.equal(data.items.length,2);assert.match(data.items[0].name,/fixture.example.*Sahip/);assert(!JSON.stringify(data).includes('javascript'));
+ let before=calls.length;await assert.rejects(()=>api.preview('search_console',{approved:false}),/consent_required/);enabled=false;await assert.rejects(()=>api.preview('search_console',{approved:true}),/extension_disabled/);assert.equal(calls.length,before);enabled=true;
+ await api.disconnect('search_console',{approved:true});assert.deepEqual(await api.verifyStatus('search_console'),{connected:false});assert.equal(calls.length,before);
+});

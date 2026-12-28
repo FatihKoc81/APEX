@@ -1,0 +1,51 @@
+name: APEX Test 679 Gmail profile backend-only verified Worker
+on:
+  push:
+    branches: [candidate/apex-test-679-profile-worker]
+    paths: ['cloudflare/owner-test/**','server/src/ownerTest/**','.github/workflows/apex-test-679-profile-worker.yml','qa/678/**','qa/671/worker-smoke.sh']
+permissions:
+  contents: read
+concurrency:
+  group: apex-test-679-profile-worker
+  cancel-in-progress: false
+jobs:
+  server:
+    if: github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install --no-audit --no-fund
+        working-directory: server
+      - run: npm run build && npm test
+        working-directory: server
+      - run: |
+          ln -s ../server/node_modules cloudflare/node_modules || true
+          node --test server/src/ownerTest/*.test.mjs cloudflare/owner-test/*.test.mjs
+  worker:
+    if: github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Actual local workerd with SQLite, previous ciphertext, auth, both model routes, team, restart (no cloud calls)
+        run: |
+          mkdir /tmp/apex-wrangler && cd /tmp/apex-wrangler && npm init -y >/dev/null && npm i --no-audit --no-fund wrangler@4.177.0 >/dev/null
+          cd "$GITHUB_WORKSPACE"
+          node qa/678/runtime-test.mjs /tmp/apex-wrangler/node_modules/.bin/workerd /tmp/apex-wrangler/node_modules/.bin/esbuild | tee "$RUNNER_TEMP/runtime-679-profile.txt"
+          grep -F 'PASS real workerd SQLite' "$RUNNER_TEMP/runtime-679-profile.txt"
+      - name: Production bundle + existing unauthenticated runtime smoke (no deployment)
+        run: |
+          bash qa/671/worker-smoke.sh /tmp/apex-wrangler/node_modules/.bin/wrangler
+          test -f /tmp/bundle/worker.js
+          printf '%s\n' "$GITHUB_SHA" > /tmp/bundle/source-commit.txt
+          cp "$RUNNER_TEMP/runtime-679-profile.txt" /tmp/bundle/runtime-679-profile.txt
+          cd /tmp/bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with: {name: worker-679-profile-verified-candidate, path: /tmp/bundle, if-no-files-found: error, retention-days: 7}

@@ -46,7 +46,7 @@ internal data class OwnerAccount(val id:String,val title:String,val oauth:Boolea
     val connected get()=state!="disconnected"
 }
 internal data class OwnerConnections(val monthlyUsd:Double,val ask:Boolean,val maxUsd:Double,val spentUsd:Double,val accounts:List<OwnerAccount>,val freeReady:List<String>,val freeUsedPercent:Int,val serverReady:Boolean,val last:Pair<String,String>?)
-private val accountStates=setOf("disconnected","ready","no_credit","invalid_key","busy","model_unavailable","unreachable")
+private val accountStates=setOf("disconnected","ready","no_credit","invalid_key","busy","model_unavailable","unreachable","budget_unverified")
 internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
     val b=j.getJSONObject("budget");val rows=j.getJSONArray("accounts");require(rows.length()<=12)
     val accounts=(0 until rows.length()).map{i->
@@ -154,8 +154,8 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
         if(data==null){if(!busy)Text("Bağlantılar okunamadı.",color=TextMuted);return@Column}
         val ready=data.accounts.filter{it.serverAvailable&&it.id!="openai"}
         if(ready.size>1)Panel(accent=true){
-            Text("Hesapların hazır",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda duruyor. Anahtar yazmadan bağlanır; her birine küçük bir deneme sorusu gider.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            Text("Eski hesap bağlantıları",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
+            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda görünüyor. Güvenli sınır doğrulanmadan ücretli deneme yapılmaz.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             Main655(if(working!=null)"Deneniyor…" else "Hepsini bağla",!busy,Modifier.fillMaxWidth(),onAll)
         }
         val paid=data.accounts.any{it.connected}
@@ -164,7 +164,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
             if(data.monthlyUsd>0){
                 Text("${ownerDollar(data.spentUsd)} / ${ownerDollar(data.monthlyUsd)}",fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
                 LinearProgressIndicator(progress={(data.spentUsd/data.monthlyUsd).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),color=Glow655,trackColor=Line655)
-                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Bu sınırın içinde sana sormadan çalışır.",color=TextMuted,fontSize=13.sp)
+                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Doğrulanmış sağlayıcılar bu sınır içinde çalışabilir.",color=TextMuted,fontSize=13.sp)
             }else Text("Sınır seçmeden ücretli modeller çalışmaz. Tutarı sen belirlersin.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             if(data.monthlyUsd>0)Quiet655("Sınırı değiştir",!busy,onClick=onBudget)else Main655("Aylık sınır seç",!busy,Modifier.fillMaxWidth(),onBudget)
         }

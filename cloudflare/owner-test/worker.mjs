@@ -146,7 +146,7 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
   }else if(this.bridge.enabled){const p=this.wakeBridge();if(!this.bridge.isReady())await Promise.race([p,new Promise(done=>setTimeout(done,20000))]);}
   return this.connectionView();
  }
- async connectionView(){const s=await this.engine.settings();return {...this.vault.view(),spentUsd:s.monthlySpentUsd+s.monthlyReservedUsd,ledgerComplete:s.monthlyLedgerComplete,
+ async connectionView(){const s=await this.engine.settings(),v=this.vault.view();if(!this.fixtureLegacyPaid){const guard=state=>['ready','busy','unreachable'].includes(state)?'budget_unverified':state;v.accounts=v.accounts.map(a=>({...a,serverAvailable:false,state:guard(a.state),models:a.models.map(m=>({...m,state:guard(m.state)}))}));}return {...v,spentUsd:s.monthlySpentUsd+s.monthlyReservedUsd,ledgerComplete:s.monthlyLedgerComplete,
   free:this.free.ids.map(id=>({id,title:FREE_MODELS[id].title,ready:this.free.configured(id)})),freeUsage:this.free.usage(),
   server:{enabled:this.bridge.enabled,ready:this.bridge.isReady(),github:!!this.bridge.github(),...this.bridge.features()}};}
  async antigravityRoute(method,path,b){
@@ -191,7 +191,7 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
   const title=v&&this.connectors.view().services.find(x=>x.id===v.id)?.title;
   return returnPage(v?.connected===true,v?.connected?title+' bağlandı.':v?.denied?title+' izni verilmedi.':'Bağlantı tamamlanmadı. APEX’te Bağla’ya yeniden dokun.');
  }
- if(path==='/owner-test/connections/openrouter/callback'){return fail(409,'provider_budget_unverified');
+ if(path==='/owner-test/connections/openrouter/callback'){if(!/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('state')??'')||!/^[A-Za-z0-9._~-]{8,1500}$/.test(url.searchParams.get('code')??''))return fail(400,'connection_callback_invalid');return fail(409,'provider_budget_unverified');
  }
  if(path==='/owner-test/providers/openrouter/callback'){if(this.strictKimiPipeline||this.specialistPipeline)return fail(409,'pipeline_openrouter_disabled');
   let ok=false;try{await this.openrouterFree.finish({state:url.searchParams.get('state'),code:url.searchParams.get('code')});ok=true;}catch{}

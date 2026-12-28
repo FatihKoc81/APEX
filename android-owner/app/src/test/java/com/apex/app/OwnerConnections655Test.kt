@@ -14,6 +14,13 @@ class OwnerConnections655Test {
         assertEquals(listOf("Gemma 4"),v.freeReady);assertEquals(10,v.freeUsedPercent);assertEquals("kimi" to "ready",v.last);assertEquals(.42,v.spentUsd,.0001)
         assertTrue(runCatching{parseOwnerConnections(JSONObject(view.replace("\"kimi\",\"title\"","\"../x\",\"title\"")))}.isFailure)
     }
+    @Test fun unverifiedProviderIsNeverShownAsReady(){
+        val v=parseOwnerConnections(JSONObject(view.replace("\"ready\"","\"budget_unverified\"")))
+        assertEquals("budget_unverified",v.accounts[0].state)
+        assertNotEquals("Bağlı",ownerAccountStateText(v.accounts[0].state))
+        assertTrue(ownerAccountResultText("Kimi","budget_unverified").contains("Ücretli deneme yapılmadı"))
+        assertEquals(20.0,ownerBudgetInput("20",20.0)!!,0.001);assertNull(ownerBudgetInput("20.01",20.0))
+    }
     @Test fun everyAccountHasOfficialPagesAndPlainWords(){
         val hosts=mapOf("kimi" to "platform.kimi.ai","openrouter" to "openrouter.ai","deepseek" to "platform.deepseek.com","openai" to "platform.openai.com")
         for((id,host) in hosts){assertTrue(ownerKeyPages.getValue(id).startsWith("https://$host/"));assertTrue(ownerCreditPages.getValue(id).startsWith("https://$host/"))}

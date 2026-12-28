@@ -8,6 +8,9 @@ preview_urls = false
 [vars]
 APEX_CF_TEST_ENABLED = "false"
 APEX_CF_TEST_MONTHLY_MODEL_BUDGET_USD = "0"
+# Default closed. Set true only after the exact account Workers Free plan is independently verified.
+APEX_CF_TEST_WORKERS_FREE_PLAN_VERIFIED = "false"
+APEX_CF_TEST_WORKERS_FREE_PLAN_VALID_UNTIL_MS = "0"
 # Eski sunucuya imzalı köprü (render-bridge.mjs): Antigravity, "çek", GitHub ve oradaki model hesapları. Anahtar taşımaz.
 APEX_CF_TEST_BRIDGE_ENABLED = "true"
 

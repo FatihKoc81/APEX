@@ -45,7 +45,7 @@ internal data class OwnerAccountModel(val id:String,val title:String,val job:Str
 internal data class OwnerAccount(val id:String,val title:String,val oauth:Boolean,val state:String,val source:String?,val balance:String?,val serverAvailable:Boolean,val models:List<OwnerAccountModel>){
     val connected get()=state!="disconnected"
 }
-internal data class OwnerConnections(val monthlyUsd:Double,val ask:Boolean,val maxUsd:Double,val spentUsd:Double,val accounts:List<OwnerAccount>,val freeReady:List<String>,val freeUsedPercent:Int,val serverReady:Boolean,val last:Pair<String,String>?)
+internal data class OwnerConnections(val monthlyUsd:Double,val ask:Boolean,val maxUsd:Double,val spentUsd:Double,val accounts:List<OwnerAccount>,val freeReady:List<String>,val freeUsedPercent:Int,val serverReady:Boolean,val last:Pair<String,String>?,val freePlanVerified:Boolean?)
 private val accountStates=setOf("disconnected","ready","no_credit","invalid_key","busy","model_unavailable","unreachable","budget_unverified")
 internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
     val b=j.getJSONObject("budget");val rows=j.getJSONArray("accounts");require(rows.length()<=12)
@@ -60,7 +60,7 @@ internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
     return OwnerConnections(b.getDouble("monthlyUsd").coerceIn(0.0,1000.0),b.optBoolean("ask",true),b.optDouble("maxUsd",20.0),j.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,accounts,
         (0 until (free?.length()?:0)).mapNotNull{free!!.optJSONObject(it)?.takeIf{f->f.optBoolean("ready")}?.optString("title")?.take(40)},
         if(limit>0)((usage?.optDouble("used",0.0)?:0.0)/limit*100).toInt().coerceIn(0,100)else 0,j.optJSONObject("server")?.optBoolean("ready")==true,
-        j.optJSONObject("last")?.let{it.optString("account") to it.optString("state")})
+        j.optJSONObject("last")?.let{it.optString("account") to it.optString("state")},usage?.takeIf{it.has("planVerified")}?.optBoolean("planVerified"))
 }
 internal fun ownerAccountStateText(state:String)=when(state){
     "ready"->"Bağlı";"no_credit"->"Kredi yok";"invalid_key"->"Anahtar geçersiz";"busy"->"Bağlı · şu an yoğun"
@@ -185,7 +185,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
         }
         Panel{
             Text("Ücretsiz sohbet",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(if(data.freeReady.isEmpty())"Bugünlük ücretsiz pay doldu. Gece 03:00’te yenilenir." else data.freeReady.joinToString(" ve ")+" her zaman hazır. Günlük payın yüzde ${data.freeUsedPercent} kadarı kullanıldı.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            Text(if(data.freePlanVerified==false)"Cloudflare ücretsiz planı doğrulanmalı. Ücretli çağrı yapılmaz." else if(data.freeReady.isEmpty())"Yerel ücretsiz pay kullanılamıyor veya doldu. Gece 03:00’te yenilenir." else data.freeReady.joinToString(" ve ")+" kullanılabilir. APEX yerel günlük payı: yüzde ${data.freeUsedPercent}. Hesabın toplam kotası farklı olabilir.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
         }
         Text("Anahtarlar sohbete yazılmaz, telefonda saklanmaz ve geri gösterilmez; yalnız kendi sunucunda şifreli durur.",color=TextMuted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(horizontal=6.dp))
     }

@@ -18,7 +18,7 @@ export const MODELS=Object.freeze({
  amazon_ergo:{title:'Amazon Ergo 1.0',job:'Kodu yazar',model:'amazon/ergo-1.0'},
  deepseek_v41:{title:'DeepSeek V4.1',job:'Testleri yazar, dener',model:'deepseek-flash'},
  muse_ember:{title:'Muse Ember 1.1',job:'Araştırır, yazılanı inceler',model:'meta/muse-ember-1.1'},
- openai:{title:'OpenAI',job:'Yedek',model:'gpt-4.1-mini'}
+ openai:{title:'OpenAI',job:'Yedek',model:'gpt-6-luna'}
 });
 const accountOf=p=>Object.keys(ACCOUNTS).find(a=>ACCOUNTS[a].providers.includes(p));
 const sha=x=>createHash('sha256').update(x).digest('hex'),token=()=>randomBytes(32).toString('base64url');

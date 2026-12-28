@@ -47,4 +47,9 @@ class OwnerConnections655Test {
         assertEquals("0,0012 $",ownerDollar(.0012));assertEquals("5,00 $",ownerDollar(5.0));assertEquals("0,00 $",ownerDollar(.0))
         assertEquals("az önce",teamAgo(1000,2000));assertEquals("3 saat önce",teamAgo(0,3*3600000L+5));assertEquals("4 gün önce",teamAgo(0,4*86400000L))
     }
+    @Test fun freePlanVerificationIsExplicitAndOldServerCompatible(){
+        assertNull(parseOwnerConnections(JSONObject(view)).freePlanVerified)
+        assertEquals(false,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":false"))).freePlanVerified)
+        assertEquals(true,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":true"))).freePlanVerified)
+    }
 }

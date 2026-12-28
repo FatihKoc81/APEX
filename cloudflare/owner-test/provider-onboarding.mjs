@@ -23,7 +23,7 @@ export function ownerProviderReadiness(e,{sharedBudget,adapter,openrouter,catalo
  const status=(id,model,title,status,setup,free=false)=>({id,model,title,status,setup,free});
  return [
   status('kimi','kimi-k3.1-pro','Kimi · yönetici',byId.kimi==='ready'?'configured_unverified':byId.kimi,'Moonshot resmî hesabı: ayrı APEX Test anahtarı, sağlayıcı harcama sınırı ve ortak aylık bütçe gerekli.'),
-  status('openai','gpt-4.1-mini','OpenAI / ChatGPT',paid('openai',e.APEX_CF_TEST_OPENAI_KEY),'OpenAI resmî API projesi, ayrı Test anahtarı ve doğrulanmış bütçe. ChatGPT aboneliği API kredisi değildir.'),
+  status('openai','gpt-6-luna','OpenAI / ChatGPT',paid('openai',e.APEX_CF_TEST_OPENAI_KEY),'OpenAI resmî API projesi, ayrı Test anahtarı ve doğrulanmış bütçe. ChatGPT aboneliği API kredisi değildir.'),
   status('deepseek_v41','deepseek-flash','DeepSeek V4.1',paid('deepseek_v41',e.APEX_CF_TEST_DEEPSEEK_KEY),'DeepSeek resmî API hesabı, ayrı Test anahtarı ve doğrulanmış bütçe.'),
   status('amazon_ergo','amazon/ergo-1.0','Amazon Ergo 1.0',paid('amazon_ergo',e.APEX_CF_TEST_AMAZON_ERGO_KEY),'OpenRouter ayrı ücretli anahtarı ve ortak bütçe. Ücretsiz OAuth anahtarı bu modelde kullanılmaz.'),
   status('muse_ember','meta/muse-ember-1.1:free','Muse Ember 1.1',catalog?.muse===false?'model_unavailable':!hasKey(e.APEX_CF_TEST_OPENROUTER_FREE_KEY)?'missing_key':adapter?.configured('muse_ember')?'configured_unverified':'provider_unavailable','OpenRouter katalog fiyatı ve gerçek model erişimi doğrulanmalı; yoksa başka model adıyla gösterilmez.',true),

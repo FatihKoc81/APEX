@@ -45,6 +45,8 @@ export function classifyMessage(text,history=[],legacy){
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
  const actionable=command.test(t)||politeCommand.test(t);
  if(explicitAntigravity(t))return {kind:'command',prompt:text};
+ // A short, literal reply request is a chat, not a background task (e.g. Sadece HAZIR yaz).
+ if(t.length<=120&&/^(?:sadece|yalnızca|yalnız) .+ (?:yaz|söyle|de|yanıtla|cevapla)[.!?]*$/u.test(t)&&!project.test(t)&&!unsafe.test(t))return {kind:'chat'};
  if(!actionable&&!unsafe.test(t)&&turkishDialogue(text,history)!==null)return {kind:'chat'};
  // Short followups refer only to the latest user turn, not an unrelated older command.
  if(followup.test(t)){
@@ -360,6 +362,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  }
  const decision=b.forceCommand===true?{kind:'command',prompt:text}:classifyMessage(text,history,legacyClassify);
  const missing=modelRegistry&&b.provider&&b.provider!=='auto'&&!registered().includes(b.provider)?b.provider:null;
+ if(missing&&['cf_gemma','cf_gptoss'].includes(b.provider)&&decision.kind==='chat')return {status:503,body:{error:'provider_not_configured'}};
  if(missing&&(decision.kind==='command'||missing==='codex'||!freeChat.some(p=>adapter.configured(p))))return {status:200,body:{kind:'clarify',text:'Seçtiğin modelin yetkili bağlantısı artık hazır değil. Otomatik veya bağlı modeli seç.'}};
  if(decision.kind==='clarify')return {status:200,body:decision};
  if(decision.kind==='command'){
@@ -388,11 +391,11 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const explicit=registered().includes(b.provider)&&!missing,ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
+ const explicit=registered().includes(b.provider)&&!missing,explicitCf=['cf_gemma','cf_gptoss'].includes(b.provider),ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null,free=p=>quote(p)===0;
- const preferred=specialistPipeline?(explicit&&freeChat.includes(b.provider)&&free(b.provider)?b.provider:b.freeOnly===true||!adapter.configured('openai')?freeChat.find(free)??'openai':'openai'):explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
+ const preferred=explicitCf?b.provider:specialistPipeline?(explicit&&freeChat.includes(b.provider)&&free(b.provider)?b.provider:b.freeOnly===true||!adapter.configured('openai')?freeChat.find(free)??'openai':'openai'):explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
  // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
- const local=!explicit?turkishDialogue(text,history):null;
+ const local=!explicit&&!explicitCf?turkishDialogue(text,history):null;
  if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};
  if(specialistPipeline&&b.provider&&b.provider!=='auto'&&b.provider!=='openai'&&!(freeChat.includes(b.provider)&&free(b.provider)))return {status:200,body:{kind:'clarify',text:'Bu model Negan görev uzmanıdır; normal sohbet için OpenAI kullanılır.'}};
  if(strictKimiPipeline&&!specialistPipeline)return {status:200,body:{kind:'clarify',text:'Kimi yalnız onaylı yönetici görevlerinde kullanılır. Sohbet için ücretli ya da başka model çağrısı başlatılmadı.'}};
@@ -401,9 +404,10 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  // (not connected, no credit, key refused), and the reply says so; a passing error of that model is reported as it is.
  const tried=new Set([preferred]);
  let provider=preferred,cost=quote(provider),fallback=false,replaced=missing?'provider_not_configured':null;
+ if(explicitCf&&cost!==0)return {status:503,body:{error:adapter.configured(b.provider)?'provider_free_quota_unavailable':'provider_not_configured'}};
  if(b.freeOnly===true&&cost!==0)return {status:409,body:{error:'free_provider_unavailable'}};
  const unusable=new Set(['provider_not_configured','provider_balance','provider_auth','provider_model_unavailable']);
- const switchFree=(reason='provider_not_configured')=>{if(specialistPipeline||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
+ const switchFree=(reason='provider_not_configured')=>{if(specialistPipeline||explicitCf||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
  if(cost===null&&!switchFree())return {status:adapter.configured(preferred)?409:503,body:{error:adapter.configured(preferred)?'provider_price_unknown':'provider_not_configured'}};
  if(cost>0&&b.approvePaid!==true&&!paidConsent()&&(explicit||!switchFree()))return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
  const reserve=()=>storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>0&&(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),cost,monthlyCap())))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
@@ -411,7 +415,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
  const reservedCost=cost;let actualCost=reservedCost;
  const adapterOptions={automatic:!explicit};
- const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
+ const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,provider_free_ledger_unavailable:503,provider_usage_unverified:502,provider_free_quota_unavailable:429,negan_model_unavailable:503,input_too_large_or_secret:400};
  try{
    let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
    catch(err){

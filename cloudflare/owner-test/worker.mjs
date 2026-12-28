@@ -273,7 +273,8 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
   // A sentence about a connected service, or the owner's "onayla" for it, is answered with that service.
   const linked=b.provider!=='antigravity'&&b.forceCommand!==true&&['text','microphone'].includes(b.source)&&typeof b.text==='string'&&b.text.length<=4000?await this.connectors.chat(b.text,{history:b.history,temporary:b.temporary===true}):null;if(linked)return await s.auth(token)?answer(200,{kind:'chat',provider:'apex_local',text:linked}):fail(401,'owner_auth_required');
   const v=await this.engine.ingress(b,identity);
-  if(['provider_not_configured','free_provider_unavailable'].includes(v.body.error))return answer(200,{kind:'chat',provider:'apex_local',text:NO_MODEL});
+  if(['cf_gemma','cf_gptoss'].includes(b.provider)&&v.body.error==='provider_not_configured'&&!this.freePlanVerified())return fail(503,'provider_free_plan_unverified');
+  if(!['cf_gemma','cf_gptoss'].includes(b.provider)&&['provider_not_configured','free_provider_unavailable'].includes(v.body.error))return answer(200,{kind:'chat',provider:'apex_local',text:NO_MODEL});
   if(v.body.replaced){const {provider,reason}=v.body.replaced;v.body.text+='\n\n('+modelName(provider)+' '+(whyNot[reason]??'bağlı değil')+'. Bu cevabı ücretsiz '+modelName(v.body.provider)+' verdi.)';}
   if(v.body.kind==='command'&&['queued','running'].includes(v.body.status))await this.schedule();return await s.auth(token)?answer(v.status,v.body):fail(401,'owner_auth_required');}
  else if(path==='/owner-test/task-settings'){result=await this.engine.settings(method==='PUT'?b:undefined);if(!result)return fail(400,'invalid_settings');}

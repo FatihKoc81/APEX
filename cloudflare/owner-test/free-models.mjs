@@ -33,14 +33,14 @@ export function createFreeModels({ai,storage,freePlanVerified=false,now=Date.now
   if(contradiction)throw err('provider_usage_unverified');
  }
  async function run(id,messages,max,timeout){
-  const m=FREE_MODELS[id];if(!ai||!m||!planOk())throw err('provider_not_configured');await load();if(!configured(id))throw err('provider_rate_limit');
+  const m=FREE_MODELS[id];if(!ai||!m||!planOk())throw err('provider_not_configured');try{await load()}catch{throw err("provider_free_ledger_unavailable")}if(!configured(id))throw err('provider_rate_limit');
   if(!valid(max)||max<1||max>3000)throw err('provider_request_rejected');
-  const res=await reserve(m,max);if(!planOk())throw err('provider_not_configured');let data,timer;
+  let res;try{res=await reserve(m,max)}catch(e){throw e?.code==="provider_rate_limit"?e:err("provider_free_ledger_unavailable")}if(!planOk())throw err('provider_not_configured');let data,timer;
   try{data=await Promise.race([ai.run(m.model,{messages,max_tokens:max,...m.params}),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('timeout')),timeout);})]);}
   catch(e){const code=failure(e);try{diagnostic({model:id,code});}catch{}throw err(code);}
   finally{clearTimeout(timer);}
   const u=data?.usage??data?.result?.usage;
-  await settle(res,m,max,u);
+  try{await settle(res,m,max,u)}catch(e){throw e?.code==="provider_usage_unverified"?e:err("provider_free_ledger_unavailable")}
   const actualModel=data?.model??data?.result?.model;
   if(actualModel!==undefined&&actualModel!==m.model&&actualModel!==m.model.split('/').at(-1))throw err('provider_model_unavailable');
   const c=(data?.choices??data?.result?.choices)?.[0]?.message?.content??data?.response??data?.result?.response;

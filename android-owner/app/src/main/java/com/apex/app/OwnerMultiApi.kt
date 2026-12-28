@@ -19,7 +19,7 @@ internal data class OwnerIngressRequest(
 ) {
     fun valid() = text.isNotBlank() && text.length<=4000 &&
         source in setOf("text","microphone","realtime") &&
-        (provider=="auto"||provider in ownerTestModelIds||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
+        (provider=="auto"||provider in ownerTestModelIds||provider in ownerFreeModelNames||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
         ownerMultiUuid(requestId) && history.size<=20 &&
         (repository==null||ownerRepoName(repository)) && (sourceBranch==null||repository!=null&&ownerRepoBranch(sourceBranch)) &&
         (pipelineProfile==null||pipelineProfile==OWNER_PIPELINE_PROFILE662&&forceCommand&&!temporary) &&

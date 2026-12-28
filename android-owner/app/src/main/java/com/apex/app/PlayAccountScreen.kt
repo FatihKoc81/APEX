@@ -929,7 +929,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             val labels=linkedMapOf("kimi" to "Kimi K3.1 Pro","amazon_ergo" to "Amazon Ergo 1.0","openai" to "OpenAI / ChatGPT","deepseek_v41" to "DeepSeek V4.1 Flash","muse_ember" to "Muse Ember 1.1")
             val mapped=(0 until minOf(rows.length(),24)).mapNotNull{rows.optJSONObject(it)}.associateBy{it.optString("id")}
             ownerManagerIdentity=if(data.optString("manager")=="Negan")"Negan"else"Kimi"
-            if(ownerManagerIdentity=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&r.optBoolean("configured")&&id !in labels){labels[id]=ownerFreeModelNames[id]?:r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
+            if(ownerManagerIdentity=="Negan")mapped.forEach{(id,r)->if(id!="codex"&&!r.optBoolean("taskOnly")&&id.matches(Regex("[a-z][a-z0-9_]{1,31}"))&&(r.optBoolean("configured")||id in ownerFreeModelNames)&&id !in labels){labels[id]=ownerFreeModelNames[id]?:r.optString("model").takeIf{it.matches(Regex("[A-Za-z0-9._:/-]{1,150}"))}?:id}}
             providers=labels.filterKeys{id->mapped[id]?.optBoolean("taskOnly")!=true}.map{(id,label)->val r=mapped[id];PlayProvider(id,label,r?.optBoolean("configured")==true,r?.optString("model").orEmpty(),r?.optBoolean("free")==true)}
             if(chosen!="auto"&&providers.none{it.id==chosen&&it.configured}){chosen="auto";ownerTaskMode=false}
             return
@@ -1073,7 +1073,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
         val target=ownerRepository.takeIf{ownerTaskMode&&!temporary}
         val req=OwnerIngressRequest(text=submitted,source=source,provider=chosen?:"auto",
             history=if(temporary)emptyList()else boundedOwnerHistory(chat.turns.map{OwnerIngressTurn(it.role,it.text)}),
-            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerIdentity=="Negan"&&providers.any{it.id==chosen&&it.configured},
+            temporary=temporary,forceCommand=ownerTaskMode&&!temporary,freeOnly=!ownerTaskMode&&ownerFreeModelNames.containsKey(chosen.orEmpty()),repository=target?.name,sourceBranch=target?.branch,dynamicProviderVerified=ownerManagerIdentity=="Negan"&&providers.any{it.id==chosen&&it.configured},
             pipelineProfile=pipelineProfile655(ownerPipeline).takeIf{ownerTaskMode&&!temporary})
         if(!req.valid()||((target?.name?.length?:0)+submitted.length>3960&&target!=null)){notice="İstek çok uzun veya depo seçimi geçersiz.";return}
         val item=OwnerDispatchEntry(chat.id,req)
@@ -1181,8 +1181,9 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                         item("menu-group"){
                             Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp*unit,vertical=7.dp*unit),color=Color.Transparent,shape=RoundedCornerShape(22.dp*unit),border=BorderStroke(.85.dp,Color(0xFF202431))){
                                 Column(Modifier.fillMaxWidth().apex646GroupBackground().padding(vertical=3.dp*unit)){
+                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.TEAM,"Ekibim"){closeDrawer();ownerTeam=true};Apex642MenuDivider()}
                                     if(owner!=null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.TEAM,"Ekibim"){closeDrawer();ownerTeam=true};Apex642MenuDivider()}
+                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();ownerExtensions=true};Apex642MenuDivider()}
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
                                     Apex642DrawerRow(Apex646Glyph.TUNE,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
@@ -1534,12 +1535,18 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             }
         }
         HorizontalDivider(color=Color.White.copy(alpha=.14f),modifier=Modifier.padding(top=8.dp,bottom=2.dp))
-        if(owner!=null&&!temporary)TextButton(onClick={chooseModel=false;enterManagerPipeline()},modifier=Modifier.fillMaxWidth()){Text("Ekibe iş ver")}
-        if(owner!=null)TextButton(onClick={chooseModel=false;openAntigravity()},modifier=Modifier.fillMaxWidth()){Text("Google Antigravity · Ajan çalışma alanı")}
-        TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
-        TextButton(onClick = { chooseModel = false; configure = true },modifier=Modifier.fillMaxWidth().height(38.dp)) { Text(if(owner!=null)"Bağlantılar ve aylık sınır" else "Sağlayıcıları yönet",fontSize=12.sp) }
+        if(owner!=null)OwnerModelActions674(
+            teamEnabled=!temporary,
+            onTeam={chooseModel=false;enterManagerPipeline()},
+            onAntigravity={chooseModel=false;openAntigravity()},
+            onTools={chooseModel=false;attachmentTools=true},
+            onConnections={chooseModel=false;configure=true})
+        else {
+            TextButton(onClick={chooseModel=false;attachmentTools=true},modifier=Modifier.fillMaxWidth()){Text("Diğer araçlar")}
+            TextButton(onClick={chooseModel=false;configure=true},modifier=Modifier.fillMaxWidth().height(38.dp)){Text("Sağlayıcıları yönet",fontSize=12.sp)}
         }
-    }, confirmButton = { TextButton(onClick = { chooseModel = false }) { Text("Kapat") } })
+        }
+    }, confirmButton = { TextButton(onClick = { chooseModel = false },modifier=Modifier.heightIn(min=48.dp)) { Text("Kapat") } })
     if(configure&&owner!=null)OwnerConnectionsScreen(owner.api,owner.session,{scope.launch{runCatching{refresh()}}},{configure=false})
     if(ownerTeam&&owner!=null&&!temporary)OwnerTeamScreen(owner.api,owner.session,{ownerTeam=false;configure=true},{ownerTeam=false;ownerTaskScreen=true;ownerTaskRefresh++},{ownerTeam=false})
     if (configure&&owner==null) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },

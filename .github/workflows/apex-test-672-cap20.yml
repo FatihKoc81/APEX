@@ -2,7 +2,7 @@ name: APEX Test 672 candidate checks (no deploy or paid calls)
 on:
   push:
     branches: [candidate/apex-test-672-cap20]
-    paths: ['cloudflare/owner-test/**','server/src/ownerTest/**','android-owner/**','.github/workflows/apex-test-672-cap20.yml']
+    paths: ['cloudflare/owner-test/**','server/src/ownerTest/**','android-owner/**','.github/workflows/apex-test-672-cap20.yml','qa/671/worker-smoke.sh']
 permissions:
   contents: read
 concurrency:

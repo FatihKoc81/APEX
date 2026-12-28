@@ -44,4 +44,13 @@ class OwnerExtensions671Test {
         assertEquals("Ad | Tutar\nKira | 12000",officeText(zip("xl/worksheets/sheet1.xml" to "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>Kira</t></is></c><c r=\"B2\"><v>12000</v></c></row></sheetData></worksheet>","xl/sharedStrings.xml" to "<sst><si><t>Ad</t></si><si><t>Tutar</t></si></sst>")))
         assertEquals("Sayfa 1\nBirinci\n\nSayfa 2\nSon",officeText(zip("ppt/slides/slide10.xml" to "<p:sld><a:p><a:r><a:t>Son</a:t></a:r></a:p></p:sld>","ppt/slides/slide2.xml" to "<p:sld><a:p><a:r><a:t>Birinci</a:t></a:r></a:p></p:sld>")))
     }
+    @Test fun partialGithubIsNeverLabelledFullyConnectedAndErrorsHaveSafeContext(){
+        val partial=extRows671(state{it.copy(installed=true,enabled=true,available=it.id=="github",status=if(it.id=="github")"partial" else "configuration_required")},null,true,false,false).first{it.id=="github"}
+        assertTrue(partial.partial);assertFalse(partial.connected);assertEquals("Kısmi izin",partial.status);assertEquals("Yönet",partial.action)
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(503,"github_web_state_unavailable")).contains("İzin başlatılmadı"))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(503,"connector_state_unavailable")).contains("bağımsızdır"))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(409,"extension_control_rejected")).contains("Eklenti işlemi"))
+        assertTrue(ownerConnectorFailureText(OwnerHttpError(409,"unexpected_safe_code")).contains("unexpected_safe_code"))
+        assertFalse(ownerConnectorFailureText(OwnerHttpError(409,"sk-outside-secret")).contains("sk-outside-secret"))
+    }
 }

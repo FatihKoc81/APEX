@@ -75,6 +75,7 @@ private fun clearGithubCode655(c:Context,code:String){
     var pollEnabled by remember(session.identityKey){mutableStateOf(true)}
     var activeRequest by remember(session.identityKey){mutableStateOf(request)}
     var repairAttempted by remember(session.identityKey){mutableStateOf(false)}
+    var stage by remember(session.identityKey){mutableStateOf("GitHub izin durumu")}
     fun browser(f:GithubDeviceFlow655){
         if(openOfficial!=null)openOfficial(f)else openGithubDevice655(context,f)
     }
@@ -82,8 +83,9 @@ private fun clearGithubCode655(c:Context,code:String){
         require(System.currentTimeMillis()<f.expires)
         if(openWebOfficial!=null)openWebOfficial(f.uri) else openConsent671(context,f.uri)
     }
-    suspend fun status():JSONObject=activeRequest("GET","/owner-test/github/device/status",null).also{state=it}
+    suspend fun status():JSONObject{stage="GitHub izin durumu";return activeRequest("GET","/owner-test/github/device/status",null).also{state=it}}
     suspend fun begin(kind:String){
+        stage="GitHub resmî cihaz izni"
         val r=activeRequest("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
         val f=parseGithubDeviceFlow655(kind,r)
         flow=f;pollEnabled=true;verified=false
@@ -91,6 +93,7 @@ private fun clearGithubCode655(c:Context,code:String){
         try{browser(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı. Kodu kopyalayıp tekrar açabilirsin."}
     }
     suspend fun beginWeb(){
+        stage="GitHub resmî giriş izni"
         var recovered:GithubRecoveredRequest663?=null
         try {
             val r=try{activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))}
@@ -101,12 +104,12 @@ private fun clearGithubCode655(c:Context,code:String){
                 recovered=fresh;activeRequest=fresh.request
                 val cat=status().optJSONObject("catalog")
                 require(cat?.optBoolean("available")==true&&cat.optBoolean("directAvailable")&&!cat.optBoolean("checkFailed")&&!cat.optBoolean("authorizationPending"))
-                activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))
+                stage="GitHub resmî giriş izni";activeRequest("POST","/owner-test/github/oauth/catalog/begin",JSONObject().put("approved",true))
             }
             val f=parseGithubWebFlow662(r);web=f;webAwaiting=true;verified=false;notice="GitHub hesabında resmî izni onayla. APEX şifre veya cihaz kodu istemez."
             try{openWeb(f)}catch(_:Exception){notice="Resmî GitHub sayfası açılamadı. Tekrar açabilirsin."}
         } catch(e:CancellationException){throw e}
-        catch(e:Exception){notice=ownerConnectorFailureText(e);throw e}
+        catch(e:Exception){notice="GitHub resmî izin başlangıcı: "+ownerConnectorFailureText(e);throw e}
         finally {
             // A successfully installed replacement is adopted exactly once even if the bounded retry fails.
             recovered?.let{onRecovered?.invoke(it.session,notice)}
@@ -145,10 +148,10 @@ private fun clearGithubCode655(c:Context,code:String){
     fun action(block:suspend ()->Unit){
         if(busy)return
         busy=true
-        scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){notice=ownerConnectorFailureText(e)}finally{busy=false}}
+        scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){notice=stage+": "+ownerConnectorFailureText(e)}finally{busy=false}}
     }
     LaunchedEffect(session.identityKey){
-        try{prepare(true)}catch(e:CancellationException){throw e}catch(e:Exception){notice=ownerConnectorFailureText(e)}finally{busy=false}
+        try{prepare(true)}catch(e:CancellationException){throw e}catch(e:Exception){notice=stage+": "+ownerConnectorFailureText(e)}finally{busy=false}
     }
     suspend fun poll(){
         val f=flow?:return
@@ -172,13 +175,13 @@ private fun clearGithubCode655(c:Context,code:String){
             if(busy)continue
             busy=true
             try{poll()}catch(e:CancellationException){throw e}catch(e:Exception){
-                notice=ownerConnectorFailureText(e);pollEnabled=false
+                notice=stage+": "+ownerConnectorFailureText(e);pollEnabled=false
                 if(e is OwnerHttpError&&e.code in setOf("github_device_expired","github_device_authorization_rejected","github_device_uncertain_reauthorize")){clearGithubCode655(context,f.code);flow=null}
             }finally{busy=false}
         }
     }
     LaunchedEffect(webAwaiting){
-        while(webAwaiting){delay(3500);if(busy)continue;busy=true;try{pollWeb()}catch(e:CancellationException){throw e}catch(e:Exception){notice=ownerConnectorFailureText(e);if(web!=null&&System.currentTimeMillis()>=(web?.expires?:Long.MAX_VALUE)){web=null;webAwaiting=false}}finally{busy=false}}
+        while(webAwaiting){delay(3500);if(busy)continue;busy=true;try{pollWeb()}catch(e:CancellationException){throw e}catch(e:Exception){notice=stage+": "+ownerConnectorFailureText(e);if(web!=null&&System.currentTimeMillis()>=(web?.expires?:Long.MAX_VALUE)){web=null;webAwaiting=false}}finally{busy=false}}
     }
     AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("GitHub'a bağlan")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text(notice)

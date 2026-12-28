@@ -14,5 +14,5 @@ export function createDeviceGithubConnections({env,storage,now=Date.now,fetchImp
  async function disconnectAll({approved=false}={}){if(approved!==true)throw Error("github_device_consent_required");branchCache.clear();for(const grant of Object.values(grants))await grant.disconnect({approved:true});return {connected:false};}
  async function beginWeb(b){if(!grants.catalog)throw Error('github_web_configuration_required');return grants.catalog.beginWeb(b);}
  async function finishWeb(b){if(!grants.catalog)throw Error('github_web_configuration_required');return grants.catalog.finishWeb(b);}
- return {catalog,catalogView,writer,status,action,disconnectAll,beginWeb,finishWeb};
+ return {catalog,catalogView,writer,status,available:kind=>!!grants[kind],action,disconnectAll,beginWeb,finishWeb};
 }

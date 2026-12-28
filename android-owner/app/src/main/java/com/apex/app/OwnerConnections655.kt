@@ -57,19 +57,19 @@ internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
             r.optBoolean("serverAvailable"),(0 until minOf(models.length(),6)).map{k->val m=models.getJSONObject(k);OwnerAccountModel(m.getString("id").take(40),m.getString("title").take(60),m.optString("job").take(120),m.optString("state").takeIf{it in accountStates}?:"disconnected")})
     }
     val free=j.optJSONArray("free");val usage=j.optJSONObject("freeUsage");val limit=usage?.optDouble("limit",0.0)?:0.0
-    return OwnerConnections(b.getDouble("monthlyUsd").coerceIn(0.0,1000.0),b.optBoolean("ask",true),b.optDouble("maxUsd",10.0),j.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,accounts,
+    return OwnerConnections(b.getDouble("monthlyUsd").coerceIn(0.0,1000.0),b.optBoolean("ask",true),b.optDouble("maxUsd",20.0),j.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,accounts,
         (0 until (free?.length()?:0)).mapNotNull{free!!.optJSONObject(it)?.takeIf{f->f.optBoolean("ready")}?.optString("title")?.take(40)},
         if(limit>0)((usage?.optDouble("used",0.0)?:0.0)/limit*100).toInt().coerceIn(0,100)else 0,j.optJSONObject("server")?.optBoolean("ready")==true,
         j.optJSONObject("last")?.let{it.optString("account") to it.optString("state")})
 }
 internal fun ownerAccountStateText(state:String)=when(state){
     "ready"->"Bağlı";"no_credit"->"Kredi yok";"invalid_key"->"Anahtar geçersiz";"busy"->"Bağlı · şu an yoğun"
-    "model_unavailable"->"Model şu an açık değil";"unreachable"->"Bağlandı, deneme cevabı alınamadı";else->"Bağlı değil"
+    "budget_unverified"->"Sağlayıcı sınırı doğrulanmalı";"model_unavailable"->"Model şu an açık değil";"unreachable"->"Bağlandı, deneme cevabı alınamadı";else->"Bağlı değil"
 }
 internal fun ownerAccountResultText(title:String,state:String)=when(state){
     "ready"->"$title bağlandı ve gerçek bir cevap verdi.";"no_credit"->"$title bağlandı ama kredisi yok. Kredi yükleyip Yeniden dene’ye dokun."
     "invalid_key"->"$title bu anahtarı kabul etmedi. Anahtar saklanmadı.";"busy"->"$title şu an yoğun. Biraz sonra Yeniden dene’ye dokun."
-    "disconnected"->"$title bağlantısı kaldırıldı.";else->"$title bağlandı ama deneme cevabı alınamadı. Yeniden dene’ye dokun."
+    "budget_unverified"->"$title henüz çalışır durumda değil. Resmî sağlayıcı sınırı ve güvenli bağlantı doğrulanmalı. Ücretli deneme yapılmadı."; "disconnected"->"$title bağlantısı kaldırıldı.";else->"$title bağlandı ama deneme cevabı alınamadı. Yeniden dene’ye dokun."
 }
 /** Official pages only; the address never comes from the server. */
 internal val ownerKeyPages=mapOf("kimi" to "https://platform.kimi.ai/console/api-keys","openrouter" to "https://openrouter.ai/settings/keys","deepseek" to "https://platform.deepseek.com/api_keys","openai" to "https://platform.openai.com/api-keys")
@@ -87,7 +87,8 @@ internal fun ownerConnectionFailure(e:Throwable)=when((e as? OwnerHttpError)?.co
     "connection_key_format"->"Bu, beklenen anahtara benzemiyor. Anahtarı sayfadan kopyalayıp yeniden yapıştır."
     "connection_attempt_limit"->"Çok sık denendi. On dakika sonra yeniden dene."
     "connection_server_unavailable"->"Eski sunucudaki hesap şu an bulunamadı. Kendi anahtarınla bağlayabilirsin."
-    "budget_invalid"->"Sınır 0 ile 10 dolar arasında olmalı."
+    "provider_budget_unverified"->"Doğrudan sağlayıcı bağlantısı ve harcama sınırı doğrulanmalı; ücretli deneme yapılmadı."
+    "budget_invalid"->"Sınır 0 ile 20 dolar arasında olmalı."
     "owner_auth_required"->"Kişisel oturum sona erdi. Yeniden giriş yap."
     else->if((e as? OwnerHttpError)?.status==404)"Sunucu bu ekranı henüz bilmiyor; önce sunucunun güncellenmesi gerekiyor." else "Sunucuya ulaşılamadı. İnternetini kontrol edip yenile."
 }
@@ -98,7 +99,7 @@ internal val Line655=Color(0xFF262C3A)
 internal val Good655=Color(0xFF58D79B)
 internal val Warn655=Color(0xFFFFC46B)
 internal val Bad655=Color(0xFFFF9A8B)
-internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit","busy","unreachable","model_unavailable"->Warn655;"invalid_key"->Bad655;else->TextMuted}
+internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit","busy","unreachable","model_unavailable","budget_unverified"->Warn655;"invalid_key"->Bad655;else->TextMuted}
 @Composable internal fun Panel(modifier:Modifier=Modifier,accent:Boolean=false,content:@Composable ColumnScope.()->Unit)=Surface(color=Panel655,shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,if(accent)Glow655.copy(alpha=.55f)else Line655),modifier=modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp),content=content)}
 @Composable internal fun Main655(text:String,enabled:Boolean=true,modifier:Modifier=Modifier,onClick:()->Unit)=Button(onClick,modifier.heightIn(min=46.dp),enabled=enabled,shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF4A5DD8),contentColor=Color.White,disabledContainerColor=Color(0xFF242936),disabledContentColor=TextMuted)){Text(text,fontSize=15.sp,fontWeight=FontWeight.SemiBold)}
 @Composable internal fun Quiet655(text:String,enabled:Boolean=true,modifier:Modifier=Modifier,color:Color=TextMain,onClick:()->Unit)=OutlinedButton(onClick,modifier.heightIn(min=46.dp),enabled=enabled,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Color(0xFF39415A)),colors=ButtonDefaults.outlinedButtonColors(contentColor=color)){Text(text,fontSize=15.sp)}
@@ -205,7 +206,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
 }
 
 @Composable internal fun OwnerBudgetDialog(data:OwnerConnections?,onClose:()->Unit,onSave:(Double,Boolean)->Unit){
-    val max=data?.maxUsd?:10.0
+    val max=data?.maxUsd?:20.0
     var text by remember{mutableStateOf(data?.monthlyUsd?.takeIf{it>0}?.let{String.format(Locale("tr"),"%.2f",it).removeSuffix(",00")}.orEmpty())};var free by remember{mutableStateOf(data?.monthlyUsd?.let{it>0&&!data.ask}==true)}
     val amount=ownerBudgetInput(text,max)
     AlertDialog(onDismissRequest=onClose,title={Text("Aylık harcama sınırı")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){

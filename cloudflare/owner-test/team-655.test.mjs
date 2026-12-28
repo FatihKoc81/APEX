@@ -6,7 +6,7 @@ const J=o=>JSON.stringify(o),KIMI='sk-'+'k'.repeat(48);
 async function team({reply,repo,budget=5,ask=false,ai=gemma([],J({done:true,answer:'ücretsiz sonuç'})),...p}={}){
  const seen=[],clock={now:0},fetchImpl=providers({seen,reply,...p}),real=globalThis.fetch;globalThis.fetch=fetchImpl;
  const s=server({clock,repoAdapter:repo??{catalog:async()=>[]},antigravity:{status:async()=>({available:false})}}),kv={};const b=createRenderBridge({key:Buffer.alloc(32,5),storage:{read:async()=>kv,tx:async f=>f(kv)},enabled:true,now:()=>clock.now,fetchImpl:s.fetch});s.key.jwk=await b.publicKey();
- const x=await open({ai,bridge:b,vaultFetch:fetchImpl});Object.defineProperty(clock,'now',{get:()=>x.clock.now});
+ const x=await open({ai,bridge:b,vaultFetch:fetchImpl,legacyPaid:true});Object.defineProperty(clock,'now',{get:()=>x.clock.now});
  const c='/owner-test/connections';await x.req(c,'GET',undefined,x.token);
  for(const [account,key] of [['kimi',KIMI],['deepseek',KIMI],['openrouter','sk-or-v1-'+'a'.repeat(64)]])await x.req(c,'POST',{account,action:'connect',key,approved:true},x.token);
  await x.req(c+'/budget','PUT',{monthlyUsd:budget,ask,approved:true},x.token);seen.length=0;

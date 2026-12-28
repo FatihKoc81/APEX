@@ -6,7 +6,7 @@
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {providerCredit} from '../../server/src/ownerTest/provider-credit.mjs';
 export const CONNECT_CALLBACK='https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/connections/openrouter/callback';
-export const MONTHLY_MAX_USD=10;
+export const MONTHLY_MAX_USD=20;
 export const ACCOUNTS=Object.freeze({
  kimi:{title:'Kimi',providers:['kimi'],key:/^sk-[A-Za-z0-9_-]{20,200}$/,baseUrl:'https://api.moonshot.ai/v1'},
  openrouter:{title:'OpenRouter',providers:['amazon_ergo','muse_ember'],key:/^sk-or-v1-[A-Za-z0-9_-]{32,130}$/,baseUrl:'https://openrouter.ai/api/v1',oauth:true},
@@ -24,7 +24,7 @@ const accountOf=p=>Object.keys(ACCOUNTS).find(a=>ACCOUNTS[a].providers.includes(
 const sha=x=>createHash('sha256').update(x).digest('hex'),token=()=>randomBytes(32).toString('base64url');
 const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const err=code=>Object.assign(Error(code),{code,cost:0});
-const STATE={provider_auth:'invalid_key',provider_balance:'no_credit',provider_rate_limit:'busy',provider_model_unavailable:'model_unavailable',provider_not_configured:'invalid_key'};
+const STATE={provider_budget_unverified:'budget_unverified',provider_auth:'invalid_key',provider_balance:'no_credit',provider_rate_limit:'busy',provider_model_unavailable:'model_unavailable',provider_not_configured:'invalid_key'};
 export function createProviderVault({storage,env={},bridge=null,now=Date.now,fetchImpl=fetch}){
  let mem={accounts:{},budget:{monthlyUsd:0,ask:true}},attempts=[];
  const shape=s=>{s.vault??={};s.vault.accounts??={};s.vault.budget??={monthlyUsd:0,ask:true};return s.vault;};
@@ -43,7 +43,7 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
   if(['invalid_key','no_credit'].includes(credit.state))return {state:credit.state,balance:credit.balance,models:Object.fromEntries(def.providers.map(p=>[p,credit.state])),cost:0};
   let cost=0;const models={};
   await Promise.all(def.providers.map(async p=>{try{const r=await probe(p,{source,key});cost+=Number.isSafeInteger(r?.cost)?r.cost:0;models[p]='ready';}
-   catch(e){cost+=Number.isSafeInteger(e?.cost)?e.cost:0;models[p]=['provider_empty_response','provider_response_quality'].includes(e?.code)?'ready':STATE[e?.code]??'unreachable';}}));
+   catch(e){cost+=Number.isSafeInteger(e?.cost)?e.cost:0;models[p]=STATE[e?.code]??'unreachable';}}));
   const all=Object.values(models),state=all.includes('ready')?'ready':all.includes('no_credit')?'no_credit':all.every(x=>x==='invalid_key')?'invalid_key':all[0];
   return {state,balance:credit.balance,models,cost};
  }
@@ -80,7 +80,7 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
  /** Balances only, from the providers' free account pages; no model is called. */
  async function refreshCredit(){
   for(const id of Object.keys(mem.accounts)){const a=row(id),def=ACCOUNTS[id];const c=a.source==='server'?await bridge.rpc('credit',{id:def.providers[0]}).catch(()=>({state:'unknown'})):await providerCredit({id:def.providers[0],baseUrl:def.baseUrl,key:a.key,fetchImpl});
-   if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state='ready';x.models=Object.fromEntries(def.providers.map(p=>[p,'ready']));}x.checkedAt=now();});}
+   if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state='unreachable';x.models=Object.fromEntries(def.providers.map(p=>[p,'unreachable']));}x.checkedAt=now();});}
   return Object.entries(mem.accounts).map(([id,a])=>({id,title:ACCOUNTS[id].title,state:a.state,balance:a.balance??null}));
  }
  return {initialize,refreshCredit,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,

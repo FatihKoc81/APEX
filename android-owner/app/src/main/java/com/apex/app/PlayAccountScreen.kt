@@ -1478,7 +1478,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if(realtimeOpen&&owner!=null&&!temporary)Realtime621Dialog(activity,owner.api,owner.session,{realtimeOpen=false},{automatically->realtimeOpen=false;voiceAutoStart=automatically;voiceOpen=true}){reply->
         if(sessionActive()){taskAccepted(reply,chatId);ownerTaskRefresh++}
     }
-    if(voiceOpen&&ownerVoiceProtected&&owner!=null)OwnerVerifiedVoice623Dialog(activity,owner.session,voiceAutoStart,{voiceOpen=false;voiceAutoStart=false}){turns->
+    if(voiceOpen&&owner!=null)OwnerWhisperVoice677Dialog(activity,owner.api,owner.session,ownerVoiceProtected,{voiceOpen=false;voiceAutoStart=false}){turns->
         check(sessionActive());val spoken=turns.lastOrNull{it.role=="user"}?.text.orEmpty();check(spoken.isNotBlank());val routed=owner.api.ingress(owner.session,OwnerIngressRequest(spoken,"realtime","auto",turns.dropLast(1).map{OwnerIngressTurn(it.role,it.text)},temporary,freeOnly=true));if(routed.kind=="command"){taskAccepted(routed,chatId);ownerTaskRefresh++};routed.text
     }else if(voiceOpen)Voice619Dialog(activity,{voiceOpen=false;voiceAutoStart=false},autoStart=voiceAutoStart,showFreeLabel=owner!=null){turns->
         check(sessionActive());val free=providers.firstOrNull{it.configured&&(if(owner!=null)it.free else it.id=="groq")}?:error("Ücretsiz model yok")

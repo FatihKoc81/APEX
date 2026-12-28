@@ -91,3 +91,5 @@ jobs:
           sha256sum APEX-Test-672-unsigned.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with: {name: apex-test-672-unsigned, path: '${{ runner.temp }}/apex-out', if-no-files-found: error, retention-days: 7, compression-level: 0}
+
+# Candidate-only push; independent Test artifact holds until the established signer verifies it.

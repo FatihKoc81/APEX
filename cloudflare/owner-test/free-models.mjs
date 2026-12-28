@@ -13,43 +13,47 @@ const MAX_BYTES=60000,secret=/\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{2
 const day=t=>new Date(t).toISOString().slice(0,10); // the free allowance resets at 00:00 UTC
 const err=code=>Object.assign(Error(code),{code,cost:0});
 const CHAT=TURKISH_CHAT_SYSTEM+' Kısa ve sade yaz; istenmedikçe tablo ve uzun liste kullanma.';
-function failure(e){const m=String(e?.message??e);if(/4006|neuron|daily free allocation|quota|limit exceeded/i.test(m))return 'provider_rate_limit';if(/3040|capacity|overload|429/i.test(m))return 'provider_rate_limit';if(/5007|no such model|not found|deprecated|410/i.test(m))return 'provider_model_unavailable';if(/timeout|abort/i.test(m))return 'provider_network';return 'provider_upstream';}
+function failure(e){const m=String(e?.message??e);if(e?.code===3036||e?.code==='3036'||/\b3036\b[^\n]*daily free allocation|daily free allocation[^\n]*\b3036\b/i.test(m)||/^You have used up your daily free allocation of 10,000 neurons\b/i.test(m))return 'provider_cf_quota_exhausted';if(/4006|neuron|quota|limit exceeded/i.test(m))return 'provider_rate_limit';if(/3040|capacity|overload|429/i.test(m))return 'provider_rate_limit';if(/5007|no such model|not found|deprecated|410/i.test(m))return 'provider_model_unavailable';if(/timeout|abort/i.test(m))return 'provider_network';return 'provider_upstream';}
 const parse=text=>{try{return JSON.parse(text.replace(/^\s*\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}\s*$/,''));}catch{return undefined;}};
 /** ai: Workers AI binding (or a fixture). storage: encrypted owner store, keeps only the day's neuron count. instructions(role): system text for task roles. */
 export function createFreeModels({ai,storage,freePlanVerified=false,now=Date.now,instructions=()=>'Kısa, doğru ve kanıta dayalı Türkçe çıktı ver. Yapmadığın işi yaptım deme.',diagnostic=v=>console.warn('[owner-test/free-model]',v)}){
  let used={day:'',neurons:0},loaded=false;
  const planOk=()=>typeof freePlanVerified==='function'?freePlanVerified()===true:freePlanVerified===true;
  const valid=n=>Number.isSafeInteger(n)&&n>=0;
- const row=(s,d)=>{const x=s.freeModels;if(x===undefined)return {day:d,neurons:0};if(!x||typeof x.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x.day)||!valid(x.neurons)||x.day>d)return {day:d,neurons:FREE_DAILY_NEURONS,blocked:true};return x.day===d?{day:d,neurons:x.blocked===true?FREE_DAILY_NEURONS:Math.min(x.neurons,FREE_DAILY_NEURONS),...(x.blocked===true?{blocked:true}:{})}:{day:d,neurons:0};};
- const configured=id=>!!ai&&planOk()&&Object.hasOwn(FREE_MODELS,id)&&!(used.day===day(now())&&used.neurons>=FREE_DAILY_NEURONS);
+ const row=(s,d)=>{const x=s.freeModels;if(x===undefined)return {day:d,neurons:0};if(!x||typeof x.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x.day)||!valid(x.neurons)||x.day>d)return {day:d,neurons:FREE_DAILY_NEURONS,blocked:true};return x.day===d?{day:d,neurons:x.blocked===true?FREE_DAILY_NEURONS:Math.min(x.neurons,FREE_DAILY_NEURONS),...(x.blocked===true?{blocked:true}:{}),...(valid(x.confirmed)&&x.confirmed<=x.neurons&&x.confirmed>0?{confirmed:x.confirmed}:{}),...(x.accountExhausted===true?{accountExhausted:true}:{})}:{day:d,neurons:0};};
+ const configured=id=>!!ai&&planOk()&&Object.hasOwn(FREE_MODELS,id)&&!(used.day===day(now())&&(used.neurons>=FREE_DAILY_NEURONS||used.accountExhausted===true));
  async function load(){if(loaded)return;used=row(await storage.read(),day(now()));loaded=true;}
  // Reserve the documented whole input-context bound + max output before any vendor call. This
  // safely covers tokenizer overhead and image tokenization without guessing tokens from UTF-8 bytes.
- async function reserve(m,max){const d=day(now()),n=Math.max(1,Math.ceil((m.context*m.rate[0]+max*m.rate[1])/1e6));
-  const r=await storage.tx(s=>{const x=row(s,d);const admitted=!x.blocked&&x.neurons+n<=FREE_DAILY_NEURONS;if(admitted)x.neurons+=n;s.freeModels=x;return {x,admitted};});used=r.x;if(!r.admitted)throw err('provider_rate_limit');return {d,n};}
+ const bound=(m,max)=>Math.max(1,Math.ceil((m.context*m.rate[0]+max*m.rate[1])/1e6));
+ const exhausted=x=>x.accountExhausted===true||(!x.blocked&&(x.confirmed??0)>=FREE_DAILY_NEURONS);
+ async function reserve(m,max){const d=day(now()),n=bound(m,max);
+  const r=await storage.tx(s=>{const x=row(s,d);const admitted=!x.blocked&&!exhausted(x)&&x.neurons+n<=FREE_DAILY_NEURONS;if(admitted)x.neurons+=n;s.freeModels=x;return {x,admitted};});used=r.x;if(!r.admitted)throw err(exhausted(r.x)?'provider_cf_quota_exhausted':'provider_rate_limit');return {d,n};}
  async function settle(res,m,max,u){const i=u?.prompt_tokens,o=u?.completion_tokens;if(!valid(i)||!valid(o))return; // unknown/timeout retain whole reservation, even after restart
   const actual=Math.max(1,Math.ceil((i*m.rate[0]+o*m.rate[1])/1e6)),contradiction=i>m.context||o>max||actual>res.n;
-  used=await storage.tx(s=>{const d=day(now()),x=row(s,d);if(x.day===res.d){if(contradiction){x.blocked=true;x.neurons=FREE_DAILY_NEURONS;}else if(!x.blocked)x.neurons=Math.max(0,x.neurons-(res.n-actual));s.freeModels=x;}return x;});
+  used=await storage.tx(s=>{const d=day(now()),x=row(s,d);if(x.day===res.d){if(contradiction){x.blocked=true;x.neurons=FREE_DAILY_NEURONS;}else if(!x.blocked){x.neurons=Math.max(0,x.neurons-(res.n-actual));x.confirmed=(x.confirmed??0)+actual;}s.freeModels=x;}return x;});
   if(contradiction)throw err('provider_usage_unverified');
  }
  async function run(id,messages,max,timeout){
-  const m=FREE_MODELS[id];if(!ai||!m||!planOk())throw err('provider_not_configured');try{await load()}catch{throw err("provider_free_ledger_unavailable")}if(!configured(id))throw err('provider_rate_limit');
+  const m=FREE_MODELS[id];if(!ai||!m||!planOk())throw err('provider_not_configured');try{await load()}catch{throw err("provider_free_ledger_unavailable")}if(!configured(id))throw err(used.day===day(now())&&exhausted(used)?'provider_cf_quota_exhausted':'provider_rate_limit');
   if(!valid(max)||max<1||max>3000)throw err('provider_request_rejected');
-  let res;try{res=await reserve(m,max)}catch(e){throw e?.code==="provider_rate_limit"?e:err("provider_free_ledger_unavailable")}if(!planOk())throw err('provider_not_configured');let data,timer;
+  let res;try{res=await reserve(m,max)}catch(e){throw ['provider_rate_limit','provider_cf_quota_exhausted'].includes(e?.code)?e:err("provider_free_ledger_unavailable")}if(!planOk())throw err('provider_not_configured');let data,timer;
   try{data=await Promise.race([ai.run(m.model,{messages,max_tokens:max,...m.params}),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('timeout')),timeout);})]);}
-  catch(e){const code=failure(e);try{diagnostic({model:id,code});}catch{}throw err(code);}
+  catch(e){const code=failure(e);if(code==='provider_cf_quota_exhausted'){try{used=await storage.tx(s=>{const d=day(now()),x=row(s,d);if(d===res.d){x.accountExhausted=true;s.freeModels=x;}return x;});if(res.d!==day(now()))throw Error('day changed');}catch{throw err('provider_free_ledger_unavailable');}}try{diagnostic({model:id,code});}catch{}throw err(code);}
   finally{clearTimeout(timer);}
+  const actualModel=data?.model??data?.result?.model;
+  if(actualModel!==undefined&&actualModel!==m.model&&actualModel!==m.model.split('/').at(-1))throw err('provider_model_unavailable'); // keep the reservation, never count a mismatched model as confirmed
   const u=data?.usage??data?.result?.usage;
   try{await settle(res,m,max,u)}catch(e){throw e?.code==="provider_usage_unverified"?e:err("provider_free_ledger_unavailable")}
-  const actualModel=data?.model??data?.result?.model;
-  if(actualModel!==undefined&&actualModel!==m.model&&actualModel!==m.model.split('/').at(-1))throw err('provider_model_unavailable');
   const c=(data?.choices??data?.result?.choices)?.[0]?.message?.content??data?.response??data?.result?.response;
   const text=(typeof c==='string'?c:Array.isArray(c)?c.map(x=>typeof x?.text==='string'?x.text:'').join(''):'').trim();
   if(!text||secret.test(text)){try{diagnostic({model:id,code:'provider_empty_response'});}catch{}throw err('provider_empty_response');}
   return text;
  }
  return {ids:Object.keys(FREE_MODELS),load,configured,estimate:id=>configured(id)?0:null,
-  usage:()=>({used:used.day===day(now())?used.neurons:0,limit:FREE_DAILY_NEURONS,planVerified:planOk(),scope:"owner_local_admission",accountUsageVerified:false}),
+  async chatAdmission(){if(!ai||!planOk())return {state:'plan_unverified'};try{used=row(await storage.read(),day(now()));loaded=true;}catch{return {state:'ledger_unavailable'};}if(exhausted(used))return {state:'exhausted'};if(used.blocked)return {state:'ledger_unavailable'};const id=Object.keys(FREE_MODELS).find(k=>used.neurons+bound(FREE_MODELS[k],FREE_MODELS[k].limit.chat)<=FREE_DAILY_NEURONS);return id?{state:'ready',id}:{state:'local_admission_blocked'};},
+
+  usage:()=>({used:used.day===day(now())?used.neurons:0,limit:FREE_DAILY_NEURONS,planVerified:planOk(),confirmed:used.day===day(now())?(used.confirmed??0):0,exhausted:used.day===day(now())&&exhausted(used),scope:"owner_local_admission",accountUsageVerified:false}),
   async call(id,ctx,_limit){
    const chat=ctx.role==='chat',m=FREE_MODELS[id];if(!m)throw err('provider_not_configured');
    const payload=JSON.stringify(ctx);if(secret.test(payload)||Buffer.byteLength(payload)>MAX_BYTES)throw err('input_too_large_or_secret');

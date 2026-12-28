@@ -28,7 +28,7 @@ internal data class OwnerIngressRequest(
 }
 internal data class OwnerIngressReply(
     val kind:String,val text:String,val id:String?=null,val status:String?=null,
-    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null
+    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null,val quotaPaidFallback:Boolean=false
 )
 internal data class OwnerTaskApproval(val id:String,val action:String,val description:String)
 internal data class OwnerTaskUsage662(val inputTokens:Long?,val outputTokens:Long?,val costUsd:Double?,val estimated:Boolean)
@@ -161,7 +161,7 @@ internal suspend fun OwnerTestApi.ingress(
     val text=j.textOrNull("text",12000).orEmpty()
     require(text.isNotBlank()||(kind=="chat"&&request.classifyOnly))
     return OwnerIngressReply(kind,text,id,j.textOrNull("status",60),
-        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
+        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.optString("provider")=="openai"&&j.optBoolean("fallback")&&j.optString("fallbackReason")=="verified_free_quota_exhausted")
 }
 internal data class OwnerTaskPage(val tasks:List<OwnerTaskView>,val nextCursor:String?)
 internal fun ownerTaskArchiveCursor(value:String?):String?{

@@ -91,7 +91,7 @@ internal fun extFailure671(e:Throwable,title:String)=when((e as? OwnerHttpError)
     "connector_unavailable","connector_refused_app","connector_not_offered"->"$title şu an yeni bağlantı kabul etmiyor."
     "connector_already_connected"->"$title zaten bağlı.";"connector_permission_ended"->"$title izni sona ermiş. Bağla’ya yeniden dokun."
     "connector_unreachable","connector_answer_invalid","connector_busy"->"$title şu an cevap vermedi. Biraz sonra yeniden dene."
-    "provider_rate_limit"->"Bugünlük ücretsiz pay doldu. Gece 03:00’te yenilenir.";"input_too_large_or_secret"->"Bu dosyada şifre ya da anahtar gibi görünen bir yazı var, gönderilmedi."
+    "provider_cf_quota_exhausted"->"Günlük ücretsiz kota doğrulanmış olarak doldu. Gece 03:00’te yenilenir.";"provider_rate_limit"->"Ücretsiz model şu an yoğun veya güvenlik payı yeterli değil; kota doldu sayılmaz.";"input_too_large_or_secret"->"Bu dosyada şifre ya da anahtar gibi görünen bir yazı var, gönderilmedi."
     else->if((e as? OwnerHttpError)?.status==404)"$title için APEX sunucusunun güncellenmesi gerekiyor." else ownerConnectorFailureText(e)
 }
 /** What the screen may do with the chat behind it. */

@@ -52,4 +52,13 @@ class OwnerConnections655Test {
         assertEquals(false,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":false"))).freePlanVerified)
         assertEquals(true,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":true"))).freePlanVerified)
     }
+
+    @Test fun automaticQuotaFallbackHonesty(){
+        val json=JSONObject(view);json.put("automaticText",JSONObject().put("admission","local_admission_blocked").put("paidFallbackApproved",true).put("paidFallbackEligible",false).put("paidOnlyOnVerifiedFreeExhaustion",true))
+        val v=parseOwnerConnections(json);assertEquals("local_admission_blocked",v.autoAdmission);assertFalse(v.autoPaidEligible)
+        assertTrue(ownerFailureText(OwnerHttpError(503,"provider_free_admission_blocked")).contains("ücretli modele geçilmedi"))
+        assertTrue(ownerFailureText(OwnerHttpError(429,"provider_cf_quota_exhausted")).contains("ücretli çağrı yapılmadı"))
+        json.getJSONObject("automaticText").put("admission","exhausted").put("paidFallbackEligible",true)
+        assertTrue(parseOwnerConnections(json).autoPaidEligible)
+    }
 }

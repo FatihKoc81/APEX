@@ -161,7 +161,7 @@ function view(t){
  const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
  return {id:t.id,prompt:t.prompt,manager:t.manager??null,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),pipelineProfile:t.pipelineProfile??null,spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn,model,usage,spentMicros,usageLedger})=>({id,role,provider,status,attempts,text,branch,error,dependsOn,model,usage,spentUsd:(spentMicros??0)/1e6,usageLedger})),result:t.result,error:antigravityError650(t),approval:t.approval,created:t.created,updated:t.updated,repository:t.repo??null,sourceBranch:t.sourceRef?.sourceBranch??null,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),artifacts:steps.filter(x=>x.proof?.artifact?.verified).map(x=>x.proof.artifact),mode:t.mode,...(t.events?.length?{events:t.events}:{}),...(roundsOf(t)?{rounds:t.rounds}:{})};
 }
-export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,strictKimiPipeline=false,specialistPipeline=false,strictPipelineReady=()=>true,freeChat=['openrouter_free','muse_ember'],automaticChat=()=>'openai',paidConsent=()=>false,now=Date.now}){
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,strictKimiPipeline=false,specialistPipeline=false,strictPipelineReady=()=>true,freeChat=['openrouter_free','muse_ember'],automaticChat=()=>'openai',automaticTextPolicy=null,paidConsent=()=>false,now=Date.now}){
  const selectedProfile=specialistPipeline?SPECIALIST:strictKimiPipeline?'kimi-subscription-v1':null;
  // A function lets the owner's own stored cap apply at once; the absolute ceiling stays 10 USD a month either way.
  const monthlyCap=()=>{const v=typeof monthlyBudgetUsd==='function'?monthlyBudgetUsd():monthlyBudgetUsd;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=20?units(v):0;};
@@ -393,42 +393,67 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
  const explicit=registered().includes(b.provider)&&!missing,explicitCf=['cf_gemma','cf_gptoss'].includes(b.provider),ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null,free=p=>quote(p)===0;
- const preferred=explicitCf?b.provider:specialistPipeline?(explicit&&freeChat.includes(b.provider)&&free(b.provider)?b.provider:b.freeOnly===true||!adapter.configured('openai')?freeChat.find(free)??'openai':'openai'):explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
+ let preferred=explicitCf?b.provider:specialistPipeline?(explicit&&freeChat.includes(b.provider)&&free(b.provider)?b.provider:b.freeOnly===true||!adapter.configured('openai')?freeChat.find(free)??'openai':'openai'):explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
  // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
  const local=!explicit&&!explicitCf?turkishDialogue(text,history):null;
  if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};
+ const autoText=!!automaticTextPolicy&&b.source==='text'&&(!b.provider||b.provider==='auto');
+ let quotaFallback=false;
+ const allowQuotaPaid=()=>b.freeOnly!==true&&automaticTextPolicy?.paidFallbackApproved?.()===true&&Number.isSafeInteger(quote('openai'))&&quote('openai')>0;
+ if(autoText){
+   const admission=await automaticTextPolicy.admission();
+   if(admission.state==='ready'&&['cf_gemma','cf_gptoss'].includes(admission.id)){preferred=admission.id;if(!free(preferred))return {status:503,body:{error:'provider_free_plan_unverified'}};}
+   else if(admission.state==='exhausted'){
+     if(!allowQuotaPaid())return {status:429,body:{error:'provider_cf_quota_exhausted'}};
+     preferred='openai';quotaFallback=true;
+   }else{return {status:503,body:{error:admission.state==='plan_unverified'?'provider_free_plan_unverified':admission.state==='local_admission_blocked'?'provider_free_admission_blocked':'provider_free_ledger_unavailable'}};}
+ }
+
  if(specialistPipeline&&b.provider&&b.provider!=='auto'&&b.provider!=='openai'&&!(freeChat.includes(b.provider)&&free(b.provider)))return {status:200,body:{kind:'clarify',text:'Bu model Negan görev uzmanıdır; normal sohbet için OpenAI kullanılır.'}};
  if(strictKimiPipeline&&!specialistPipeline)return {status:200,body:{kind:'clarify',text:'Kimi yalnız onaylı yönetici görevlerinde kullanılır. Sohbet için ücretli ya da başka model çağrısı başlatılmadı.'}};
  if(b.provider==='codex')return {status:200,body:{kind:'clarify',text:'Codex uzmanı yalnızca onaylı görevlerde çalışır.'}};
  // Fallback is strictly free and known-price. A model the owner picked is replaced only when it cannot answer at all
  // (not connected, no credit, key refused), and the reply says so; a passing error of that model is reported as it is.
  const tried=new Set([preferred]);
- let provider=preferred,cost=quote(provider),fallback=false,replaced=missing?'provider_not_configured':null;
+ let provider=preferred,cost=quote(provider),fallback=quotaFallback,replaced=missing?'provider_not_configured':null;
  if(explicitCf&&cost!==0)return {status:503,body:{error:adapter.configured(b.provider)?'provider_free_quota_unavailable':'provider_not_configured'}};
  if(b.freeOnly===true&&cost!==0)return {status:409,body:{error:'free_provider_unavailable'}};
  const unusable=new Set(['provider_not_configured','provider_balance','provider_auth','provider_model_unavailable']);
- const switchFree=(reason='provider_not_configured')=>{if(specialistPipeline||explicitCf||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
+ const switchFree=(reason='provider_not_configured')=>{if(autoText||specialistPipeline||explicitCf||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
  if(cost===null&&!switchFree())return {status:adapter.configured(preferred)?409:503,body:{error:adapter.configured(preferred)?'provider_price_unknown':'provider_not_configured'}};
- if(cost>0&&b.approvePaid!==true&&!paidConsent()&&(explicit||!switchFree()))return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
+ if(cost>0&&!quotaFallback&&b.approvePaid!==true&&!paidConsent()&&(explicit||!switchFree()))return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
  const reserve=()=>storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>0&&(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),cost,monthlyCap())))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
  let reservation=await reserve();if(reservation.denied&&cost>0&&!explicit&&switchFree())reservation=await reserve();
- if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
- const reservedCost=cost;let actualCost=reservedCost;
+ if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied&&quotaFallback)return {status:429,body:{error:'provider_cf_quota_exhausted'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
+ let reservedCost=cost;let actualCost=reservedCost;
  const adapterOptions={automatic:!explicit};
- const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,provider_free_ledger_unavailable:503,provider_usage_unverified:502,provider_free_quota_unavailable:429,negan_model_unavailable:503,input_too_large_or_secret:400};
+ const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,provider_free_ledger_unavailable:503,provider_usage_unverified:502,provider_free_quota_unavailable:429,provider_cf_quota_exhausted:429,provider_free_admission_blocked:503,provider_free_plan_unverified:503,negan_model_unavailable:503,input_too_large_or_secret:400};
  try{
-   let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
+   let result;try{if(quotaFallback&&((await automaticTextPolicy.admission()).state!=='exhausted'||!allowQuotaPaid()))throw Object.assign(Error('provider_cf_quota_exhausted'),{code:'provider_cf_quota_exhausted',cost:0});result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
    catch(err){
      // Failed paid calls may still be billable; retain known usage or conservative reserved cost.
      actualCost=Number.isSafeInteger(err?.cost)?Math.max(0,err.cost):reservedCost;
      let last=err;
+     // Only verified daily exhaustion can authorize this separate paid reservation, never generic 429,
+     // model/plan errors, timeout, unknown usage, or concurrent local headroom denial.
+     if(autoText&&cost===0&&['cf_gemma','cf_gptoss'].includes(provider)&&err?.code==='provider_cf_quota_exhausted'){
+       const proof=await automaticTextPolicy.admission();
+       if(proof.state==='exhausted'&&allowQuotaPaid()){
+         const paid=quote('openai');
+         const allowed=await storage.tx(s=>{const x=s.chats[rid],d=x&&s.daily[x.day];if(!x||x.state!=='running'||x.cost!==0||x.exp<=now()||!d||paid>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+paid>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),paid,monthlyCap()))return false;d.reserved+=paid;x.cost=paid;return true;});
+         if(allowed){provider='openai';cost=paid;reservedCost=paid;actualCost=paid;fallback=true;
+           try{if((await automaticTextPolicy.admission()).state!=='exhausted'||!allowQuotaPaid())throw Object.assign(Error('provider_cf_quota_exhausted'),{code:'provider_cf_quota_exhausted',cost:0});result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):paid;}
+           catch(second){actualCost=Number.isSafeInteger(second?.cost)?Math.max(0,second.cost):paid;last=second;}
+         }else last={code:'provider_cf_quota_exhausted',cost:0};
+       }
+     }
      while(!result&&switchFree(last?.code)){
        try{result=await adapter.call(provider,ctx,1024,adapterOptions);if(Number.isSafeInteger(result?.cost)&&result.cost>0)actualCost+=result.cost;}
        catch(second){if(Number.isSafeInteger(second?.cost)&&second.cost>0)actualCost+=second.cost;last=second;if(explicit)last={...second,code:'provider_not_configured'};}
      }
      if(!result)throw last;
    }
-   return {status:200,body:{kind:'chat',text:result.text,provider:['openrouter_free','gemini_free'].includes(result.provider)?result.provider:provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{}),...(replaced?{replaced:{provider:b.provider,reason:replaced}}:{})}};
+   return {status:200,body:{kind:'chat',text:result.text,provider:['openrouter_free','gemini_free'].includes(result.provider)?result.provider:provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{}),...(autoText&&fallback&&provider==='openai'?{fallbackReason:'verified_free_quota_exhausted'}:{}),...(replaced?{replaced:{provider:b.provider,reason:replaced}}:{})}};
  }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';if(code==='provider_response_quality')return {status:200,body:{kind:'chat',provider:'apex_local',text:'Yanıtı düzgün oluşturamadım. Tekrar dener misin?'}};return {status:errorStatus[code]??502,body:{error:code}};}
  finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
 

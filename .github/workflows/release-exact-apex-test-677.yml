@@ -1,0 +1,99 @@
+name: Publish exact verified APEX Test677 prerelease
+on:
+  push:
+    branches: [release/apex-test-677-verified]
+    paths: ['.github/workflows/release-exact-apex-test-677.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: apex-test-release-677
+  cancel-in-progress: false
+jobs:
+  publish-test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/release/apex-test-677-verified' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 7dae9671f613b720e62fa84656a9056dccc5a855
+      SIGNER_HEAD: 256f050b93766387a71dd873770cbf68146d05fb
+      EXACT_SHA: 6abe7c0a3c69e3692c73f0b4bb81d8fcc808d85242457d153da4e0becae16e07
+      UNSIGNED_SHA: ca60baf43f821628d780a980d157d413bdd16f3d8ae6af0c9aceb0731f99d179
+      TEST_CERT: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+    steps:
+      - name: Verify exact source and pinned full CI + signing and native upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=FatihKoc81/APEX
+          test "$(gh api repos/$repo/compare/$SOURCE...$GITHUB_SHA --jq '.files[].filename')" = '.github/workflows/release-exact-apex-test-677.yml'
+          for run in 52280386429 52281343550; do
+            test "$(gh api repos/$repo/actions/runs/$run --jq .conclusion)" = success
+          done
+          test "$(gh api repos/$repo/actions/runs/52280386429 --jq .head_sha)" = "$SOURCE"
+          test "$(gh api repos/$repo/actions/runs/52281343550 --jq .head_sha)" = "$SIGNER_HEAD"
+          gh api repos/$repo/actions/runs/52280386429/artifacts --jq '.artifacts[] | select(.id==18043533583 and .name=="apex-test-677-native-ui" and .expired==false and .digest=="sha256:f1acfd26d9c436cb13f55794b1090c2fbde61761bbbfa9ceae5bbbcf43afd86b")|.id' | grep -Fx 18043533583
+          for j in worker server build-test native-ui; do
+            test "$(gh api repos/$repo/actions/runs/52280386429/jobs --jq ".jobs[] | select(.name==\"$j\") | .conclusion")" = success
+          done
+          for j in sign-test verify-upgrade; do
+            test "$(gh api repos/$repo/actions/runs/52281343550/jobs --jq ".jobs[] | select(.name==\"$j\") | .conclusion")" = success
+          done
+          gh api repos/$repo/actions/runs/52280386429/artifacts --jq '.artifacts[] | select(.id==18043598090 and .name=="apex-test-677-unsigned" and .expired==false and .digest=="sha256:be4ad5b040617d541769891350f11a1890da3de9778a0e2f8b8672d903ab96cd") | .id' | grep -Fx 18043598090
+          gh api repos/$repo/actions/runs/52281343550/artifacts --jq '.artifacts[] | select(.id==18043249455 and .name=="apex-test-677-signed" and .expired==false and .digest=="sha256:4158db417194accd2ad45f832e97ebfcfcfd51025c4dbac93966e68a25d7781d") | .id' | grep -Fx 18043249455
+          if gh api repos/$repo/git/ref/tags/apex-test-677 > /dev/null 2>tagcheck.err; then echo 'Existing tag; refuse overwrite'; exit 1; else grep -q 'HTTP 404' tagcheck.err; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '52281343550'
+          github-token: ${{ github.token }}
+          name: apex-test-677-signed
+          path: signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: '52280386429'
+          github-token: ${{ github.token }}
+          name: apex-test-677-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;36.0.0'
+      - name: Validate signed APK, exact payload, immutable stable Test signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t sa < <(find signed -type f -name 'APEX-Test-677.apk')
+          mapfile -t ua < <(find unsigned -type f -name 'APEX-Test-677-unsigned.apk')
+          test "${#sa[@]}" = 1
+          test "${#ua[@]}" = 1
+          cp "${sa[0]}" APEX-Test.apk
+          printf '%s  %s\n' "$EXACT_SHA" APEX-Test.apk | sha256sum --check --strict
+          printf '%s  %s\n' "$UNSIGNED_SHA" "${ua[0]}" | sha256sum --check --strict
+          test "$(stat -c%s APEX-Test.apk)" = 174744741
+          python - "${ua[0]}" APEX-Test.apk <<'PY'
+          import sys,zipfile,hashlib
+          with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2]) as b:
+              names=set(a.namelist()); signed=set(b.namelist())
+              assert len(names)==578
+              assert signed-names=={'META-INF/APEX-TES.RSA','META-INF/APEX-TES.SF','META-INF/MANIFEST.MF'}
+              assert not names-signed
+              for name in names:
+                  assert hashlib.sha256(a.read(name)).digest()==hashlib.sha256(b.read(name)).digest(),name
+          PY
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          "$SDK/zipalign" -c -P 16 4 APEX-Test.apk
+          cert=$("$SDK/apksigner" verify --print-certs APEX-Test.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = "$TEST_CERT"
+          "$SDK/aapt" dump badging APEX-Test.apk > badging.txt
+          grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='677'" badging.txt
+          grep -F "application-label:'APEX Test'" badging.txt
+      - name: Publish immutable Test-only prerelease and verify full direct download
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create apex-test-677 APEX-Test.apk --repo FatihKoc81/APEX --target "$SOURCE" --title 'APEX Test 677' --notes 'APEX Test 677: Otomatik yazılı sohbet önce ücretsiz Gemma 4/GPT-OSS, yalnız doğrulanmış günlük kota dolunca onaylı ChatGPT yedeği. Whisper Türkçe 10 saniyelik sınırlı ses tanıma, yerel Vosk ve çevrimdışı Türkçe TTS yedeği, kayıtlı ses yerel doğrulaması; donanım destekliyse eko engelleme ve söz kesme. Gerçek cihaz veya canlı sağlayıcı yanıtı bu yayın işinde doğrulanmadı. Güvenli bağlantı hata kodları ve GitHub önceliği. 675 üstüne aynı Test imzasıyla veri silmeden çevrimdışı kurulum doğrulandı. Play sürümüne dokunulmadı.' --prerelease --latest=false
+          test "$(gh api repos/FatihKoc81/APEX/git/ref/tags/apex-test-677 --jq .object.sha)" = "$SOURCE"
+          gh api repos/FatihKoc81/APEX/releases/tags/apex-test-677 --jq 'select(.prerelease==true and .draft==false) | .assets[] | select(.name=="APEX-Test.apk" and .state=="uploaded" and .size==174744741 and .digest=="sha256:6abe7c0a3c69e3692c73f0b4bb81d8fcc808d85242457d153da4e0becae16e07") | .browser_download_url' | grep -Fx 'https://github.com/FatihKoc81/APEX/releases/download/apex-test-677/APEX-Test.apk'
+          status=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 240 --output released.apk --write-out '%{http_code}' https://github.com/FatihKoc81/APEX/releases/download/apex-test-677/APEX-Test.apk)
+          test "$status" = 200
+          printf '%s  %s\n' "$EXACT_SHA" released.apk | sha256sum --check --strict

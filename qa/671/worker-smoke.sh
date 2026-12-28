@@ -18,7 +18,9 @@ for p in connections balances antigravity/status antigravity/jobs models reposit
 check 401 -X POST -d '{"account":"kimi","action":"connect"}' $U/connections
 check 401 -X POST -d '{}' $U/screen
 check 401 -X POST -d '{"text":"selam"}' $U/ingress
-check 409 "$U/connections/openrouter/callback?state=x&code=y"
+check 400 "$U/connections/openrouter/callback?state=x&code=y"
+grep -q '"error":"connection_callback_invalid"' /tmp/out
+check 409 "$U/connections/openrouter/callback?state=$(printf '%043d' 0)&code=mock-code"
 grep -q '"error":"provider_budget_unverified"' /tmp/out
 check 200 -X POST -d '{}' $U/challenge
 echo OK

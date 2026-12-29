@@ -286,7 +286,9 @@ private val categories671=listOf("Tümü","Bağlı","Dosyalar ve belgeler","Takv
         if(waiting!=null)Text("$waiting izin sayfasında onayını bekliyor.",color=Glow655,fontSize=13.sp,modifier=Modifier.fillMaxWidth().padding(vertical=5.dp))
         note?.let{Text(it,color=if(bad)Warn655 else Good655,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.fillMaxWidth().padding(vertical=5.dp))}
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-            items(visible,key={it.id}){r->
+            // A row's semantics and click target must be recreated after the observed connection state changes.
+            // The suggestion carousel may already know the new state while Android still exposes an old LazyColumn item.
+            items(visible,key={r->"${r.id}:${r.action}:${r.status}:${r.enabled}"}){r->
                 Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
                     Row(Modifier.weight(1f).clickable{onDetail(r)}.semantics{contentDescription=r.title+" ayrıntıları"},verticalAlignment=Alignment.CenterVertically){
                         Surface(color=CardColor,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(43.dp)){Box(contentAlignment=Alignment.Center){OwnerServiceLogo(r.id,Modifier.size(27.dp))}}

@@ -42,7 +42,7 @@ class OwnerQueue680InstrumentedTest {
         error("Persisted user messages did not reach "+count)
     }
     @Test fun legacyEightFailuresDoNotBlockTwoIdenticalNativeSends(){
-        assertEquals(680,BuildConfig.VERSION_CODE)
+        assertEquals(682,BuildConfig.VERSION_CODE)
         OwnerWorkspaceStore.clear(c)
         val s=OwnerTestSession("apxownertest1."+"Q".repeat(43),System.currentTimeMillis()+1800000,"Fatih KOÇ")
         assertTrue(OwnerRoutingMarkerStore.save(c,"a".repeat(64)));assertTrue(OwnerSessionStore.save(c,s))

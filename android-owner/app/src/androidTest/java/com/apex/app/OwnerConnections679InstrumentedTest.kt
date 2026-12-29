@@ -19,7 +19,7 @@ class OwnerConnections679InstrumentedTest{
  private fun all()=nodes(inst.uiAutomation.rootInActiveWindow)
  private fun find(s:String):AccessibilityNodeInfo?{val end=SystemClock.elapsedRealtime()+8000;do{all().firstOrNull{it.text?.toString()?.contains(s)==true||it.contentDescription?.toString()?.contains(s)==true}?.let{return it};SystemClock.sleep(100)}while(SystemClock.elapsedRealtime()<end);return null}
  @Test fun directStatusAndSetupActionDoesNotSubmitLegacyKey(){
-  assertEquals(680,BuildConfig.VERSION_CODE)
+  assertEquals(682,BuildConfig.VERSION_CODE)
   val direct=checkNotNull(parseDirectSpecialists679(JSONObject().put("profile","kimi-specialists-v2").put("providers",JSONArray(listOf(JSONObject().put("id","kimi").put("title","Kimi K3.1 Pro").put("model","kimi-k3.1-pro").put("status","missing_key").put("configured",false))))))
   val opened=CopyOnWriteArrayList<String>()
   val a=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity

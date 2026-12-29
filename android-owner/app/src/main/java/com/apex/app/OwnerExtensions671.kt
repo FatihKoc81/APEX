@@ -90,7 +90,31 @@ internal fun extRows671(server:OwnerExtensionsState?,connectors:OwnerConnectors?
 internal fun extPrompt671(r:Ext671)=when(r.id){"notion"->"Notion’da son düzenlediğim sayfaları göster";"todoist"->"Todoist’te bugünkü görevlerimi göster";"linear"->"Linear’da bana atanmış açık işleri göster";"airtable"->"Airtable’daki tablolarımı listele";"monday"->"monday.com’daki panolarımı listele";"atlassian"->"Jira’da bana atanmış açık işleri göster";"asana"->"Asana’da bugünkü görevlerimi göster";"calendly"->"Calendly’de bu haftaki randevularımı göster"
     "canva"->"Canva’daki son tasarımlarımı göster";"miro"->"Miro’daki panolarımı listele";"gamma"->"Gamma’da kısa bir sunum hazırla: ";"dropbox"->"Dropbox’ta son dosyalarımı göster";"sentry"->"Sentry’de son hataları göster";"vercel"->"Vercel’deki projelerimi listele";"netlify"->"Netlify’daki sitelerimi listele";"supabase"->"Supabase’deki projelerimi listele";"huggingface"->"Hugging Face’te Türkçe konuşma modeli ara";"thy"->"Türk Hava Yolları ile yarın İstanbul’dan Ankara’ya uçuşları göster"
     "web"->"İnternette ara: ";"calendar"->"Bu hafta takvimimde ne var?";"github"->"Depolarımı listele";else->""}
-internal fun extFailure671(e:Throwable,title:String)=when((e as? OwnerHttpError)?.code){
+/** Web failures from Worker681 are typed, safe codes. Do not turn a provider denial into an account error or a paid recommendation. */
+internal fun webFailure682(e:Throwable):String{
+    val h=e as? OwnerHttpError ?: return "Web araştırmasının bağlantısı doğrulanamadı. İnternetini kontrol et; bağlantı açık sayılmadı."
+    val reason=when(h.code){
+        "connector_upstream_forbidden"->"Arama sağlayıcısı ücretsiz bağlantıyı reddetti (sağlayıcı HTTP 403). Ücretli aramaya geçilmedi."
+        "connector_upstream_rate_limited"->"Arama sağlayıcısı ücretsiz kullanım sınırı bildirdi (sağlayıcı HTTP 429). Ücretli aramaya geçilmedi; daha sonra dene."
+        "connector_protocol_unsupported"->"Arama sağlayıcısı ile desteklenen bağlantı protokolü uyuşmadı."
+        "connector_response_timeout"->"Arama sağlayıcısı süre sınırında yanıt vermedi."
+        "connector_answer_invalid"->"Arama sağlayıcısından doğrulanabilir bir bağlantı yanıtı alınamadı."
+        "connector_answer_too_large"->"Arama sağlayıcısının yanıtı güvenli boyut sınırını aştı."
+        "connector_tool_failed"->"Arama sağlayıcısı test isteğini tamamlayamadı."
+        "connector_unreachable"->"Arama sağlayıcısına ulaşılamadı; kesin sağlayıcı nedeni doğrulanmadı."
+        "connector_busy"->"Arama sağlayıcısı şu an yoğun."
+        "connector_session_lost"->"Arama sağlayıcısının bağlantı oturumu sona erdi."
+        "connector_request_invalid"->"APEX web bağlantı isteğini doğrulayamadı."
+        "connector_state_unavailable"->"APEX web bağlantı kaydı şu anda okunamadı."
+        "owner_auth_required"->"APEX kişisel oturumu doğrulanamadı."
+        "isolated_test_unavailable"->"APEX web bağlantı hizmeti yanıtı hazırlayamadı."
+        else->null
+    }
+    val safeCode=h.code.takeIf{reason!=null}
+    return (reason?:"Web bağlantısı tamamlanamadı; sağlayıcı nedeni doğrulanmadı.")+
+        " (APEX HTTP "+h.status+(safeCode?.let{" · "+it}?:"")+")"
+}
+internal fun extFailure671(e:Throwable,title:String):String=if(title=="Web araştırması")webFailure682(e) else when((e as? OwnerHttpError)?.code){
     "connector_unavailable","connector_refused_app","connector_not_offered"->"$title şu an yeni bağlantı kabul etmiyor."
     "connector_already_connected"->"$title zaten bağlı.";"connector_permission_ended"->"$title izni sona ermiş. Bağla’ya yeniden dokun."
     "connector_unreachable","connector_answer_invalid","connector_busy"->"$title şu an cevap vermedi. Biraz sonra yeniden dene."
@@ -129,7 +153,12 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
             val x=try{request("POST","/owner-test/extensions/github/connect",JSONObject().put("approved",true))}catch(e:OwnerHttpError){if(e.status !in setOf(404,503))throw e;null}
             if(x?.optBoolean("connected")==true){reload();say("GitHub bağlandı.")}else if(x?.optBoolean("partial")==true){reload();say("GitHub depo izni kısmen bağlı. Yazma yetkisi ayrıca doğrulanmalı.")}else onOpenGithub(true)}
         ExtKind.CONNECTOR->run(r.title){val x=request("POST","/owner-test/connectors/${r.id}/begin",JSONObject().put("approved",true));val u=connectorUri671(x.getString("url"),r.id);pending=r.id;consent(u)}
-        ExtKind.WEB->run(r.title){request("POST","/owner-test/connectors/web",JSONObject().put("approved",true).put("on",true));reload();say("Web araştırması açıldı.")}
+        ExtKind.WEB->run(r.title){
+            val verified=request("POST","/owner-test/connectors/web",JSONObject().put("approved",true).put("on",true)).optBoolean("connected")
+            reload()
+            if(verified&&connectors?.web==true)say("Web araştırması açıldı.")
+            else say("Web araştırmasının bağlantısı yeniden doğrulanamadı; açık olduğu onaylanmadı.",true)
+        }
         ExtKind.GOOGLE->if(r.serverUnsupported){say("Search Console için Test sunucusu güncellenmeli.",true)}else if(r.setupRequired){googleSetup=true}else run(r.title){val gmail=r.id=="gmail"
             // Connect only the service selected by the owner, with fresh revisions; never enable another service.
             suspend fun enableSelected(action:String){val current=checkNotNull(server);request("POST","/owner-test/extensions/${r.id}/control",JSONObject().put("approved",true).put("revision",current.revision).put("action",action));reload()}

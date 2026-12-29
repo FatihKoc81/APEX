@@ -83,7 +83,11 @@ private fun clearGithubCode655(c:Context,code:String){
         require(System.currentTimeMillis()<f.expires)
         if(openWebOfficial!=null)openWebOfficial(f.uri) else openConsent671(context,f.uri)
     }
-    suspend fun status():JSONObject{stage="GitHub izin durumu";return activeRequest("GET","/owner-test/github/device/status",null).also{state=it}}
+    suspend fun status():JSONObject{
+        stage="GitHub izin durumu"
+        return try{activeRequest("GET","/owner-test/github/device/status",null).also{state=it}}
+        catch(e:CancellationException){throw e}catch(e:Exception){state=null;verified=false;throw e}
+    }
     suspend fun begin(kind:String){
         stage="GitHub resmî cihaz izni"
         val r=activeRequest("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
@@ -127,6 +131,8 @@ private fun clearGithubCode655(c:Context,code:String){
         return githubVerified655(actual,kind)
     }
     suspend fun prepare(auto:Boolean){
+        // Re-evaluate from the fresh response, never retain a previous verification across a failed or changed readback.
+        verified=false
         val actual=status()
         val cat=actual.optJSONObject("catalog")
         val writer=actual.optJSONObject("writer")

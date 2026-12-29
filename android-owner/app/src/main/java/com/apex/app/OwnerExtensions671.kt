@@ -186,8 +186,8 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
                 reload()
                 val actual=extensionReadback683(r.kind,r.id,server,connectors)
                 when{
-                    x?.opt("connected")==true&&actual==ExtensionReadback683.CONNECTED->say("GitHub bağlandı.")
-                    x?.opt("partial")==true&&actual==ExtensionReadback683.PARTIAL->say("GitHub depo izni kısmen bağlı. Yazma yetkisi ayrıca doğrulanmalı.")
+                    x?.opt("connected")==true&&x?.opt("partial")!=true&&actual==ExtensionReadback683.CONNECTED->say("GitHub bağlandı.")
+                    x?.opt("partial")==true&&x?.opt("connected")!=true&&actual==ExtensionReadback683.PARTIAL->say("GitHub depo izni kısmen bağlı. Yazma yetkisi ayrıca doğrulanmalı.")
                     else->say("GitHub bağlantısı yeniden doğrulanamadı. Durumu yenile.",true)
                 }
             }else onOpenGithub(true)}

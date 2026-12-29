@@ -26,11 +26,25 @@ class OwnerConnectionReadback683InstrumentedTest {
         do{nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{n->listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).any{if(exact)it==s else it.contains(s)}}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
         return null
     }
-    private fun expect(s:String,exact:Boolean=false)=assertNotNull("Missing visible fixture label: "+s,find(s,exact=exact))
+    private fun labels()=nodes(inst.uiAutomation.rootInActiveWindow).mapNotNull{it.text?.toString()?:it.contentDescription?.toString()}.take(80)
+    private fun expect(s:String,exact:Boolean=false){if(find(s,exact=exact)==null)error("Missing visible fixture label: "+s+"; labels="+labels())}
+    private fun awaitCount(counter:AtomicInteger,n:Int){val until=SystemClock.elapsedRealtime()+7000;while(counter.get()<n&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100);assertEquals("Fixture request count; labels="+labels(),n,counter.get())}
+    private fun filter(s:String){
+        val field=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable}?:error("Missing search field: "+labels())
+        val args=android.os.Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,s)}
+        assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args))
+        SystemClock.sleep(350)
+    }
     private fun click(s:String){
         val until=SystemClock.elapsedRealtime()+15000
-        do{var n=find(s,500,true);repeat(8){val x=n?:return@repeat;if(x.isClickable&&x.isEnabled&&x.performAction(AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(250);return};n=x.parent};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
-        error("Not clickable: "+s)
+        do{
+            for(item in nodes(inst.uiAutomation.rootInActiveWindow).filter{it.text?.toString()==s||it.contentDescription?.toString()==s}){
+                var n:AccessibilityNodeInfo?=item
+                repeat(8){val x=n?:return@repeat;if(x.isVisibleToUser&&x.isClickable&&x.isEnabled&&x.performAction(AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(350);return};n=x.parent}
+            }
+            SystemClock.sleep(150)
+        }while(SystemClock.elapsedRealtime()<until)
+        error("Not clickable: "+s+"; labels="+labels())
     }
     private fun fixtureExtensions(states:Map<String,String>):JSONObject {
         val rows=JSONArray()
@@ -49,7 +63,7 @@ class OwnerConnectionReadback683InstrumentedTest {
         val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
         val session=OwnerTestSession("apxownertest1."+"Q".repeat(43),System.currentTimeMillis()+1800000)
         val a=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        inst.runOnMainSync{a.setContent{ApexTheme{OwnerExtensionsDialog671(api,session,{},{error("unexpected external GitHub flow")},request,externalOpen={error("unexpected external browser")})}}}
+        inst.runOnMainSync{a.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{},{},fixtureRequest=request)}}}
         return a
     }
     @Test fun githubReceiptNeverClaimsConnectionOrDisconnectWithoutIndependentReadback(){
@@ -76,7 +90,7 @@ class OwnerConnectionReadback683InstrumentedTest {
         }
         val a=launchFixture(request)
         try {
-            click("GitHub Bağla");expect("GitHub bağlantısı yeniden doğrulanamadı");assertEquals(1,connect.get());assertNull(find("GitHub bağlandı.",400,true))
+            expect("Eklentiler");filter("GitHub");click("GitHub Bağla");awaitCount(connect,1);expect("GitHub bağlantısı yeniden doğrulanamadı");assertNull(find("GitHub bağlandı.",400,true))
             click("GitHub Bağla");expect("GitHub bağlantısı yeniden doğrulanamadı");assertEquals(2,connect.get());assertNull(find("GitHub depo izni kısmen bağlı.",400))
             click("GitHub Bağla");expect("GitHub depo izni kısmen bağlı.");expect("GitHub Yönet",true);assertEquals(3,connect.get())
             click("GitHub Yönet");click("Bağlantıyı kes");click("Ayır")
@@ -100,7 +114,7 @@ class OwnerConnectionReadback683InstrumentedTest {
         }
         val a=launchFixture(request)
         try{
-            click("Web araştırması Yönet");click("Bağlantıyı kes");click("Ayır")
+            expect("Eklentiler");filter("Web araştırması");click("Web araştırması Yönet");click("Bağlantıyı kes");click("Ayır");awaitCount(cuts,1)
             expect("Web araştırması bağlantısının kesildiği doğrulanamadı");assertNull(find("Web araştırması ayrıldı.",400,true));assertEquals(1,cuts.get())
             click("Web araştırması Yenile");expect("Web araştırması Yönet",true);assertEquals(1,cuts.get())
             click("Web araştırması Yönet");click("Bağlantıyı kes");click("Ayır")
@@ -122,8 +136,8 @@ class OwnerConnectionReadback683InstrumentedTest {
         }
         val a=launchFixture(request)
         try{
-            click("E-posta");expect("Gmail Yenile",true);assertNull(find("Gmail Kurulum",400,true))
-            click("Gmail Yenile");expect("Gmail Kurulum",true);assertTrue(routes.none{it.startsWith("POST ")})
+            expect("Eklentiler");filter("Gmail");expect("Gmail Yenile",true);assertNull(find("Gmail Kurulum",400,true))
+            click("Gmail Yenile");awaitCount(gets,2);expect("Gmail Kurulum",true);assertTrue(routes.none{it.startsWith("POST ")})
             click("Gmail Kurulum");expect("Google bağlantısı henüz hazır değil. Hesabın bağlı değil.")
             assertEquals(setOf("GET /owner-test/extensions","GET /owner-test/connectors","GET "+googleSetupStatus656),routes.toSet())
         }finally{inst.runOnMainSync{a.finish()}}

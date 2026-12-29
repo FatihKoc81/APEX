@@ -60,7 +60,13 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
         val r=rows.optJSONObject(i)?:return@mapNotNull null;val spec=known[r.optString("id")]?:return@mapNotNull null
         require(seen.add(spec.id));val installed=r.optBoolean("installed");val implemented=spec.implemented&&r.optBoolean("implemented")
         val enabled=installed&&implemented&&r.optBoolean("enabled");val available=implemented&&r.optBoolean("available")
-        val connectionKnown=r.opt("connected") is Boolean&&(spec.id!="github"||!r.has("partial")||r.opt("partial") is Boolean)
+        val rawConnected=r.opt("connected") as? Boolean
+        val rawPartial=r.opt("partial") as? Boolean
+        val declared=r.optString("status")
+        val positive=rawConnected==true||rawPartial==true
+        val connectionKnown=rawConnected!=null&&(spec.id!="github"||!r.has("partial")||rawPartial!=null)&&
+            !(rawConnected==true&&rawPartial==true)&&(!positive||(enabled&&available))&&
+            (declared!="connected"||rawConnected==true)&&(declared!="partial"||rawPartial==true)
         val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")}
         val unreliable=!connectionKnown||extra in setOf("connection_check_failed","authorization_pending","reauthorization_required")
         val connected=enabled&&available&&!unreliable&&r.opt("connected")==true

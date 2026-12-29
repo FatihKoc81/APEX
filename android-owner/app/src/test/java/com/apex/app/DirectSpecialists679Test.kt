@@ -11,8 +11,22 @@ class DirectSpecialists679Test{
   assertNull(parseDirectSpecialists679(JSONObject().put("profile","kimi-subscription-v1")));assertEquals(emptyList<DirectSpecialist679>(),parseDirectSpecialists679(JSONObject()))
  }
  @Test fun olderRegistryNotMisrepresented(){
-  val j=JSONObject().put("revision",0).put("extensions",JSONArray(ownerExtensionCatalog.filter{it.id!="search_console"}.map{JSONObject().put("id",it.id).put("implemented",it.implemented).put("installed",true).put("enabled",true).put("available",false)}))
-  val rows=extRows671(parseOwnerExtensions(j),null,false,false,false).associateBy{it.id}
-  assertEquals("Kurulum",rows.getValue("gmail").action);assertFalse(rows.getValue("gmail").connected);assertEquals("Sunucu güncellemesi",rows.getValue("search_console").action);assertFalse(rows.getValue("search_console").enabled)
+  fun rows(includeConnection:Boolean=false,raw:Any=false,partial:Boolean=false):Map<String,Ext671>{
+   val j=JSONObject().put("revision",0).put("extensions",JSONArray(ownerExtensionCatalog.filter{it.id!="search_console"}.map{
+    JSONObject().put("id",it.id).put("implemented",it.implemented).put("installed",true).put("enabled",true).put("available",partial&&it.id=="github").also{row->
+     if(includeConnection)row.put("connected",if(it.id=="github"&&partial)true else raw)
+     if(it.id=="github"&&partial)row.put("partial",true)
+    }
+   }))
+   return extRows671(parseOwnerExtensions(j),null,false,false,false).associateBy{it.id}
+  }
+  val unknown=rows()
+  assertEquals("Yenile",unknown.getValue("gmail").action);assertFalse(unknown.getValue("gmail").connected)
+  val valid=rows(true)
+  assertEquals("Kurulum",valid.getValue("gmail").action);assertFalse(valid.getValue("gmail").connected)
+  assertEquals("Sunucu güncellemesi",valid.getValue("search_console").action);assertFalse(valid.getValue("search_console").enabled)
+  assertEquals("Yenile",rows(true,"false").getValue("gmail").action)
+  assertEquals("Yenile",rows(true,partial=true).getValue("github").action)
+  assertFalse(rows(true,partial=true).getValue("github").connected)
  }
 }

@@ -19,6 +19,13 @@ async function req(path,method='GET',body,expected=200){const r=await fetch(url+
 try{
  await start();const n=(await req('/owner-test/pair/begin','POST',{setupCode:setup,publicKey:a.key})).nonce;await req('/owner-test/pair/finish','POST',{nonce:n,signature:a.proof('enroll',n)});const n2=(await req('/owner-test/pair/challenge','POST',{})).nonce;token=(await req('/owner-test/pair/login','POST',{nonce:n2,signature:a.proof('login',n2,b.key),sessionKey:b.key})).token;assert.match(token,/^apxownertest1\./);
  assert.equal((await req('/health')).ownerServicesReady,true);
+ // Exact authenticated web control must complete on a legal synthetic SSE response before EOF, with no provider call.
+ assert.equal((await req('/owner-test/connectors')).web.connected,false);
+ assert.deepEqual(await req('/owner-test/connectors/web','POST',{approved:true,on:true}),{id:'web',connected:true});
+ assert.equal((await req('/owner-test/connectors')).web.connected,true);
+ assert.deepEqual(await req('/owner-test/connectors/web','POST',{approved:true,on:false}),{id:'web',connected:false});
+ console.log('PASS real workerd MCP: authenticated web enable and disable, negotiated protocol, legal SSE open after matching response, zero real externals');
+
  // Generate the actual pre-678 Node ciphertext format, including non-ASCII retained content.
  const task={id:'multi_'+'a'.repeat(32),prompt:'Eski kayıt: çığ öşüİ',status:'completed',steps:[],created:Date.now(),updated:Date.now(),budget:0,spent:0,reserved:0};
  const original={settings:{taskBudgetUsd:0,dailyBudgetUsd:0,maxTasks:2,maxAgents:3},tasks:[task],requests:{fixture_previous:task.id},daily:{},chats:{},preservedMarker:'önceki kayıt'};

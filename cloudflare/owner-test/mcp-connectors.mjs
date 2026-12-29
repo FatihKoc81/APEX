@@ -31,7 +31,7 @@ export const SERVICES=Object.freeze({
  thy:{title:'Türk Hava Yolları',job:'Uçuşları ve rezervasyonunu okur',category:'Seyahat',url:'https://mcp.turkishtechlab.com/mcp',hosts:['turkishtechlab.com','turkishairlines.com','thy.com'],name:/türk hava yolları|\bthy\b|turkish airlines/}
 });
 const WEB={url:'https://mcp.exa.ai/mcp?tools=web_search_exa',hosts:['exa.ai']};
-const PROTOCOL='2025-06-18',BATCH=6,RETRY_MS=3*86400000,PENDING_MS=600000,ASK_MS=900000,MAX_BYTES=1500000,MAX_STEPS=6;
+const PROTOCOL='2025-06-18',SUPPORTED_PROTOCOLS=new Set(['2025-03-26','2025-06-18','2025-11-25']),BATCH=6,RETRY_MS=3*86400000,PENDING_MS=600000,ASK_MS=900000,MAX_BYTES=1500000,MAX_STEPS=6;
 const err=code=>Object.assign(Error(code),{code,cost:0});
 const token=()=>randomBytes(32).toString('base64url'),sha=v=>createHash('sha256').update(v).digest('hex'),challenge=v=>createHash('sha256').update(v).digest('base64url');
 const lower=t=>String(t??'').toLocaleLowerCase('tr');
@@ -43,8 +43,29 @@ const json=t=>{try{return JSON.parse(t);}catch{return null;}};
 /** A tool that only reads: the service says so, or it says nothing and the name plainly reads. */
 export const readsOnly=t=>t?.annotations?.readOnlyHint===true||t?.annotations?.readOnlyHint===undefined&&t?.annotations?.destructiveHint!==true&&/(?:^|[-_])(?:search|list|get|fetch|read|find|query|retrieve|view|show|whoami|describe)(?:[-_]|$)/i.test(t?.name??'')&&!/(?:create|update|delete|remove|write|send|add|move|publish|deploy|execute|run)/i.test(t?.name??'');
 
+ // Consume a stream's matching complete JSON-RPC event, not its EOF. The server MAY keep SSE open.
+ // One byte bound and one wall-clock deadline cover all chunks, not each individual chunk.
+export async function readRpcResponse(response,id,{ms=60000}={}){
+  const reader=response.body?.getReader();if(!reader)throw err('connector_answer_invalid');
+  let n=0,timer;const decoder=new TextDecoder(),sse=(response.headers.get('content-type')??'').toLowerCase().includes('text/event-stream');
+  let buffer='',data=[],closed=false;
+  const matched=j=>j?.jsonrpc==='2.0'&&j.id===id&&(Object.hasOwn(j,'result')!==Object.hasOwn(j,'error'));
+  const line=l=>{if(l===''){const j=data.length?json(data.join('\n')):null;data=[];return matched(j)?j:null;}
+   if(l.startsWith('data:'))data.push(l.slice(5).replace(/^ /,''));else if(l==='data')data.push('');return null;};
+  const consume=(chunk,final=false)=>{
+   buffer+=chunk;
+   if(sse){for(;;){const i=buffer.search(/[\r\n]/);if(i<0)break;if(!final&&buffer[i]==='\r'&&i===buffer.length-1)break;
+    const k=buffer[i]==='\r'&&buffer[i+1]==='\n'?2:1,j=line(buffer.slice(0,i));buffer=buffer.slice(i+k);if(j)return j;}}
+   if(final){if(sse)return null;const j=json(buffer);return matched(j)?j:null;}return null;
+  };
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(err('connector_response_timeout')),ms);});
+  try{for(;;){const {done,value}=await Promise.race([reader.read(),deadline]);if(done){closed=true;const j=consume(decoder.decode(),true);if(j)return j;throw err('connector_answer_invalid');}
+   n+=value.byteLength;if(n>MAX_BYTES)throw err('connector_answer_too_large');const j=consume(decoder.decode(value,{stream:true}));if(j)return j;}}
+  finally{clearTimeout(timer);if(!closed)try{void reader.cancel().catch(()=>{});}catch{}}
+ }
+
 export function createMcpConnectors({storage,now=Date.now,fetchImpl=fetch,think=null,services=SERVICES,diagnostic=v=>console.log('[owner-test/connector]',JSON.stringify(v))}){
- let mem={svc:{},pending:{},web:false,ask:null},preparing=null;const tools=new Map(),sessions=new Map(),refreshing=new Map();
+ let mem={svc:{},pending:{},web:false,ask:null},preparing=null;const tools=new Map(),sessions=new Map(),protocols=new Map(),refreshing=new Map();
  const shape=s=>{s.mcp??={};s.mcp.svc??={};s.mcp.pending??={};s.mcp.web??=false;s.mcp.ask??=null;return s.mcp;};
  async function initialize(){mem=structuredClone(shape(await storage.read()));}
  const save=async fn=>{const v=await storage.tx(s=>{const x=shape(s);fn(x);return x;});mem=v;return v;};
@@ -123,22 +144,38 @@ export function createMcpConnectors({storage,now=Date.now,fetchImpl=fetch,think=
   if(id==='web'){if(approved!==true)throw err('connector_request_invalid');await save(v=>{v.web=false;});return {id,connected:false};}
   const d=def(id);if(!d||approved!==true)throw err('connector_request_invalid');const r=row(id),t=r?.tokens;
   if(t&&r.meta?.revoke)await http(r.meta.revoke,d.hosts,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token:t.refresh??t.access,client_id:r.client.id,...(r.client.secret?{client_secret:r.client.secret}:{})}).toString()},8000).then(x=>x.body?.cancel?.()).catch(()=>{});
-  tools.delete(id);sessions.delete(id);await save(v=>{const x=v.svc[id];if(x){delete x.tokens;delete x.state;delete x.connectedAt;}delete v.pending[id];if(v.ask?.id===id)v.ask=null;});return {id,connected:false};
+  tools.delete(id);sessions.delete(id);protocols.delete(id);await save(v=>{const x=v.svc[id];if(x){delete x.tokens;delete x.state;delete x.connectedAt;}delete v.pending[id];if(v.ask?.id===id)v.ask=null;});return {id,connected:false};
  }
 
  // ---- Model Context Protocol (streamable HTTP) --------------------------------------------------------------------------
+ function upstreamError(id,status,hasSession){
+  if(status===404&&hasSession)return err('connector_session_lost');
+  if(id==='web'&&status===403)return err('connector_upstream_forbidden');
+  if(id==='web'&&status===429)return err('connector_upstream_rate_limited');
+  if(status===429)return err('connector_busy');
+  return err('connector_unreachable');
+ }
+ function cancelBody(response){try{void response.body?.cancel?.().catch(()=>{});}catch{}}
  async function exchange(id,url,hosts,payload,ms){
-  const send=async bearer=>http(url,hosts,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':PROTOCOL,...(sessions.get(id)?{'Mcp-Session-Id':sessions.get(id)}:{}),...(bearer?{Authorization:'Bearer '+bearer}:{})},body:JSON.stringify(payload)},ms);
-  const needs=id!=='web';let r=await send(needs?await access(id):null);
-  if(r.status===401&&needs){await r.body?.cancel?.().catch?.(()=>{});r=await send(await access(id,{force:true}));if(r.status===401){await save(v=>{if(v.svc[id]?.tokens)v.svc[id].state='reauth';});throw err('connector_permission_ended');}}
-  const sid=r.headers.get('mcp-session-id');if(sid&&sid.length<=500)sessions.set(id,sid);
-  if(payload.id===undefined){await r.body?.cancel?.().catch?.(()=>{});return null;}
-  const text=await body(r);if(!r.ok)throw err(r.status===404&&sessions.has(id)?'connector_session_lost':r.status===429?'connector_busy':'connector_unreachable');
-  if((r.headers.get('content-type')??'').includes('text/event-stream')){for(const block of text.split(/\r?\n\r?\n/)){const j=json(block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n'));if(j?.id===payload.id)return j;}throw err('connector_answer_invalid');}
-  const j=json(text);if(j?.id!==payload.id)throw err('connector_answer_invalid');return j;
+  const started=Date.now(),remaining=()=>Math.max(1,ms-(Date.now()-started));
+  const send=async bearer=>http(url,hosts,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':protocols.get(id)??PROTOCOL,...(sessions.get(id)?{'Mcp-Session-Id':sessions.get(id)}:{}),...(bearer?{Authorization:'Bearer '+bearer}:{})},body:JSON.stringify(payload)},remaining());
+  const needs=id!=='web';let r;try{r=await send(needs?await access(id):null);}
+  catch(e){throw e?.code?e:err(e?.name==='TimeoutError'||e?.name==='AbortError'?'connector_response_timeout':'connector_unreachable');}
+  if(r.status===401&&needs){cancelBody(r);r=await send(await access(id,{force:true}));if(r.status===401){cancelBody(r);await save(v=>{if(v.svc[id]?.tokens)v.svc[id].state='reauth';});throw err('connector_permission_ended');}}
+  const hasSession=sessions.has(id);
+  if(!r.ok){cancelBody(r);throw upstreamError(id,r.status,hasSession);}
+  const sid=r.headers.get('mcp-session-id');if(sid&&sid.length<=500&&/^[\x21-\x7e]+$/.test(sid))sessions.set(id,sid);
+  if(payload.id===undefined){cancelBody(r);if(r.status!==202)throw err('connector_answer_invalid');return null;}
+  try{return await readRpcResponse(r,payload.id,{ms:remaining()});}
+  catch(e){throw e?.code?e:err(e?.name==='TimeoutError'||e?.name==='AbortError'?'connector_response_timeout':'connector_unreachable');}
  }
  let seq=0;
- async function open(id,url,hosts){sessions.delete(id);const r=await exchange(id,url,hosts,{jsonrpc:'2.0',id:++seq,method:'initialize',params:{protocolVersion:PROTOCOL,capabilities:{},clientInfo:{name:'APEX',version:'671'}}},15000);if(!r?.result)throw err('connector_answer_invalid');await exchange(id,url,hosts,{jsonrpc:'2.0',method:'notifications/initialized'},8000).catch(()=>{});tools.set(id,{at:0,list:null});}
+ async function open(id,url,hosts){sessions.delete(id);protocols.delete(id);tools.delete(id);
+  try{const r=await exchange(id,url,hosts,{jsonrpc:'2.0',id:++seq,method:'initialize',params:{protocolVersion:PROTOCOL,capabilities:{},clientInfo:{name:'APEX',version:'681'}}},15000);
+   const version=r?.result?.protocolVersion;if(!SUPPORTED_PROTOCOLS.has(version))throw err('connector_protocol_unsupported');
+   if(!r?.result?.capabilities||typeof r.result.capabilities!=='object'||!r.result.serverInfo||typeof r.result.serverInfo.name!=='string')throw err('connector_answer_invalid');
+   protocols.set(id,version);await exchange(id,url,hosts,{jsonrpc:'2.0',method:'notifications/initialized'},8000);tools.set(id,{at:0,list:null});
+  }catch(e){sessions.delete(id);protocols.delete(id);tools.delete(id);throw e;}}
  async function rpc(id,method,params,ms=45000){
   const d=id==='web'?WEB:def(id);if(!tools.has(id))await open(id,d.url,d.hosts);
   const once=()=>exchange(id,d.url,d.hosts,{jsonrpc:'2.0',id:++seq,method,params},ms);
@@ -153,8 +190,13 @@ export function createMcpConnectors({storage,now=Date.now,fetchImpl=fetch,think=
  async function useTool(id,name,args){const r=await rpc(id,'tools/call',{name,arguments:args??{}},60000);const text=(Array.isArray(r?.content)?r.content:[]).map(c=>c?.type==='text'?c.text:c?.type==='resource'&&typeof c.resource?.text==='string'?c.resource.text:'').join('\n').trim()||(r?.structuredContent?JSON.stringify(r.structuredContent):'');return {ok:r?.isError!==true,text:text.replace(new RegExp(secret,'g'),'[gizli]').slice(0,12000)};}
 
  // ---- web research: a public search service that needs no account ---------------------------------------------------------
- async function web(query){if(!mem.web)return null;const q=String(query??'').replace(/\s+/g,' ').trim().slice(0,300);if(!q||secret.test(q))return null;const r=await useTool('web','web_search_exa',{query:q,numResults:5});return r.ok&&r.text?r.text:null;}
- async function webControl({approved,on}={}){if(approved!==true||typeof on!=='boolean')throw err('connector_request_invalid');if(on){await save(v=>{v.web=true;});try{if(!await web('APEX test'))throw err('connector_unreachable');}catch(e){await save(v=>{v.web=false;});throw e;}}else await save(v=>{v.web=false;});return {id:'web',connected:mem.web};}
+ async function webQuery(query){const q=String(query??'').replace(/\s+/g,' ').trim().slice(0,300);if(!q||secret.test(q))return null;const r=await useTool('web','web_search_exa',{query:q,numResults:5});return r.ok&&r.text?r.text:null;}
+ async function web(query){return mem.web?webQuery(query):null;}
+ async function webControl({approved,on}={}){if(approved!==true||typeof on!=='boolean')throw err('connector_request_invalid');
+  if(on){try{if(!await webQuery('APEX test'))throw err('connector_answer_invalid');await save(v=>{v.web=true;});}
+   catch(e){await save(v=>{v.web=false;});const code=typeof e?.code==='string'&&/^connector_[a-z_]{3,40}$/.test(e.code)?e.code:'connector_unreachable';
+    try{diagnostic({service:'web',ok:false,reason:code});}catch{}throw err(code);}}
+  else await save(v=>{v.web=false;});return {id:'web',connected:mem.web};}
 
  // ---- the owner's sentence ---------------------------------------------------------------------------------------------
  const mentioned=text=>{const t=lower(text);return Object.keys(services).filter(id=>services[id].name.test(t));};
@@ -177,7 +219,7 @@ export function createMcpConnectors({storage,now=Date.now,fetchImpl=fetch,think=
   }
   return 'Bu isteği '+services[id].title+' içinde sonuçlandıramadım. Daha kısa ve açık yazar mısın?';
  }
- const FAIL={connector_permission_ended:t=>t+' izni sona ermiş. Eklentiler’den Bağla’ya yeniden dokun.',connector_busy:t=>t+' şu an yoğun. Biraz sonra yeniden dene.'};
+ const FAIL={connector_permission_ended:t=>t+' izni sona ermiş. Eklentiler’den Bağla’ya yeniden dokun.',connector_busy:t=>t+' şu an yoğun. Biraz sonra yeniden dene.',connector_upstream_rate_limited:t=>t+' ücretsiz arama sınırına ulaştı. Ücretli arama başlatılmadı; daha sonra dene.',connector_upstream_forbidden:t=>t+' sağlayıcısı ücretsiz bağlantı yolunu reddetti (HTTP 403). Ücretli aramaya geçilmedi.',connector_response_timeout:t=>t+' süre sınırında yanıt vermedi.',connector_protocol_unsupported:t=>t+' ile desteklenen MCP sürümü uyuşmadı.'};
  const failText=(id,e)=>(FAIL[e?.code]??(t=>['provider_rate_limit','provider_not_configured'].includes(e?.code)?'Bugünlük ücretsiz pay doldu. Gece 03:00’te yenilenir.':t+' şu an cevap vermedi. Biraz sonra yeniden dene.'))(id==='web'?'Web araması':services[id].title);
  /** The answer when the sentence is about a connected service, a waiting approval or the web; null leaves it to the usual chat. */
  async function chat(text,{history=[],temporary=false}={}){

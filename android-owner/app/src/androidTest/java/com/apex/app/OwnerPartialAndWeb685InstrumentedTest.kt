@@ -87,7 +87,7 @@ class OwnerPartialAndWeb685InstrumentedTest {
         }
         val a=launchFixture(request){f->assertEquals("writer",f.kind);opened.incrementAndGet()}
         try{
-            expect("Eklentiler");filter("GitHub");expect("Kısmi izin",true);click("GitHub Yönet")
+            expect("Eklentiler");filter("GitHub");click("GitHub Yönet");expect("Kısmi izin",true)
             expect("Yazma iznini tamamla",true);expect("Depolarımı aç",true);assertEquals(0,begin.get())
             click("Yazma iznini tamamla");expect("GitHub depo bilgisi izni doğrulandı.");expect("Seçili depolar için ayrı izin",true)
             assertEquals(0,begin.get());assertEquals(0,opened.get());assertTrue(routes.none{it.startsWith("POST ")})
@@ -97,7 +97,7 @@ class OwnerPartialAndWeb685InstrumentedTest {
             assertEquals(0,begin.get());click("Vazgeç");assertEquals(0,begin.get());assertEquals(0,opened.get())
             click("Seçili depolar için ayrı izin");click("Resmî izin ekranını aç");awaitCount(begin,1);awaitCount(opened,1);awaitCount(polls,1)
             expect("GitHub yetkisi doğrulandı.");click("Eklentilere dön");expect("Eklentiler");filter("GitHub")
-            expect("Bağlı",true);expect("GitHub Yönet",true);assertNull(find("Kısmi izin",300,true))
+            expect("GitHub Yönet",true);click("GitHub Yönet");expect("Bağlı",true);assertNull(find("Kısmi izin",300,true))
             assertEquals(1,begin.get());assertEquals(1,polls.get())
             assertEquals(setOf("GET /owner-test/extensions","GET /owner-test/connectors","GET /owner-test/github/device/status","POST /owner-test/github/device/writer/begin","POST /owner-test/github/device/writer/poll"),routes.toSet())
         }finally{inst.runOnMainSync{a.finish()}}
@@ -117,7 +117,8 @@ class OwnerPartialAndWeb685InstrumentedTest {
         val a=launchFixture(request)
         try{
             expect("Eklentiler");filter("Web araştırması");expect("Web araştırması Yönet",true);click("Yenile");awaitCount(gets,2)
-            expect("Durum doğrulanmadı",true);expect("Web araştırması Yenile",true);assertNull(find("Web araştırması Bağla",300,true));assertEquals(0,posts.get())
+            expect("Web araştırması Yenile",true);assertNull(find("Web araştırması Bağla",300,true));assertEquals(0,posts.get())
+            click("Web araştırması ayrıntıları");expect("Durum doğrulanmadı",true);click("Geri")
             click("Web araştırması Yenile");awaitCount(gets,3);expect("Web araştırması Bağla",true);assertEquals(0,posts.get())
             click("Web araştırması Bağla");awaitCount(posts,1);expect("sağlayıcı HTTP 403");expect("APEX HTTP 409 · connector_upstream_forbidden");assertNull(find("Web araştırması açıldı.",300,true))
             expect("Web araştırması Bağla",true);click("Web araştırması Bağla");awaitCount(posts,2);awaitCount(gets,4)

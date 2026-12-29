@@ -4,3 +4,31 @@ function fixture(){let now=1000000,data={},tail=Promise.resolve(),calls=[],pendi
 test('owner approved device pairing only, no credential outputs, interval, exact repo scope, refresh without PEM/client secret',async()=>{const f=fixture(),g=createGithubDeviceGrant(f.opts);await assert.rejects(()=>g.begin(),/consent_required/);assert.equal(f.calls.length,0);const p=await g.begin({approved:true});assert.equal(p.userCode,'ABCD-EFGH');assert.equal(p.verificationUri,'https://github.com/login/device');assert(!JSON.stringify(p).includes('D'.repeat(40)));assert.equal((await g.begin({approved:true})).flowId,p.flowId);assert.equal(f.calls.length,1);await g.poll({flowId:p.flowId});assert.equal(f.calls.length,1);f.advance(5000);assert.equal((await g.poll({flowId:p.flowId})).status,'authorization_pending');f.advance(5000);f.allow();assert.deepEqual(await g.poll({flowId:p.flowId}),{status:'connected'});assert.equal((await g.status()).connected,true);assert.equal((await g.catalog()).length,1);assert(g.approved(repo));await assert.rejects(()=>g.request('FatihKoc81/private-signer','branches?per_page=100&page=1','GET'));await assert.rejects(()=>g.request(repo,'git/refs/heads/main','PATCH',{sha:'a'.repeat(40),force:false}));assert.deepEqual(await g.request(repo,'branches?per_page=100&page=1','GET'),[{name:'main'}]);f.advance(28800000);const restored=createGithubDeviceGrant(f.opts);assert(await restored.initialize());assert.equal(f.refreshCount(),1);assert.equal((await restored.status()).connected,true);await restored.disconnect({approved:true});assert.equal((await restored.status()).connected,false);await assert.rejects(()=>restored.catalog());});
 test('wrong user or elevated app scope rejected without storing grant, retired catalog cannot be reactivated',async()=>{for(const type of ['wrong','scopeBad']){const f=fixture(),g=createGithubDeviceGrant(f.opts);const p=await g.begin({approved:true});f.advance(5000);f.allow();f[type]();await assert.rejects(()=>g.poll({flowId:p.flowId}),/mismatch/);const st=await f.opts.storage.read();assert(!JSON.stringify(st).includes(access));assert(!JSON.stringify(st).includes(refresh));assert.equal((await g.status()).connected,false);}const f=fixture();assert.throws(()=>createGithubDeviceGrant({...f.opts,kind:'catalog',appId:'6396097',installationId:'197478147'}),/config_invalid/);});
 test('writer-only inventory is explicitly incomplete and metadata-only signer branch denied',async()=>{const f=fixture(),env={APEX_CF_TEST_GITHUB_DEVICE_WRITER_APPROVED:'true',APEX_CF_TEST_GITHUB_DEVICE_WRITER_APP_ID:appId,APEX_CF_TEST_GITHUB_DEVICE_WRITER_INSTALLATION_ID:installationId,APEX_CF_TEST_GITHUB_DEVICE_WRITER_CLIENT_ID:clientId,APEX_CF_TEST_GITHUB_WRITE_REPOS:JSON.stringify([repo])},connections=createDeviceGithubConnections({env,storage:f.opts.storage,now:f.opts.now,fetchImpl:f.opts.fetchImpl});await assert.rejects(()=>connections.catalogView(),/not_connected/);const p=await connections.action('writer','begin',{approved:true});f.allow();f.advance(5000);await connections.action('writer','poll',{flowId:p.flowId});const view=await connections.catalogView();assert.equal(view.catalogComplete,false);assert.equal(view.coverage,'selected_source_only');assert.equal(view.repositories[0].branchAccess,true);assert.equal(view.repositories[0].canWrite,false);await assert.rejects(()=>connections.catalog.listBranches('FatihKoc81/fixture-signer'));assert.deepEqual(await connections.catalog.listBranches(repo),['main']);});
+
+test('an expired writer grant requires explicit consent, can reauthorize instead of returning already_connected, and keeps scope',async()=>{
+ const f=fixture(),g=createGithubDeviceGrant(f.opts),a=await g.begin({approved:true});
+ f.allow();f.advance(5000);await g.poll({flowId:a.flowId});
+ const initial=await f.opts.storage.read(),key=Object.keys(initial.githubDevice)[0];assert.equal(initial.githubDevice[key].grant.refresh,refresh);
+ await assert.rejects(()=>g.begin({approved:true}),/already_connected/);
+ f.advance(15897600000+1);const resumed=createGithubDeviceGrant(f.opts);assert.equal(await resumed.initialize(),false);
+ const expired=await resumed.status();assert.equal(expired.connected,false);assert.equal(expired.requiresReauthorization,true);
+ const calls=f.calls.length;await assert.rejects(()=>resumed.begin(),/consent_required/);assert.equal(f.calls.length,calls);
+ assert.equal((await f.opts.storage.read()).githubDevice[key].grant.refresh,refresh,'no unsolicited delete');
+ const newFlow=await resumed.begin({approved:true});assert.notEqual(newFlow.flowId,a.flowId);
+ assert.equal(f.calls.length,calls+1);assert.equal(f.calls.at(-1).url.endsWith('/device/code'),true);
+ assert.equal((await f.opts.storage.read()).githubDevice[key].grant,undefined);
+ assert.equal((await resumed.begin({approved:true})).flowId,newFlow.flowId,'retry existing flow instead of minting another code');
+ f.advance(5000);assert.deepEqual(await resumed.poll({flowId:newFlow.flowId}),{status:'connected'});
+ assert.equal((await resumed.catalog()).length,1);assert.equal((await resumed.status()).connected,true);
+ await assert.rejects(()=>resumed.request('FatihKoc81/private-signer','branches?per_page=100&page=1','GET'));
+});
+test('active refresh lease cannot be overwritten; abandoned refresh can be replaced with explicit new device consent',async()=>{
+ const f=fixture(),g=createGithubDeviceGrant(f.opts),a=await g.begin({approved:true});f.allow();f.advance(5000);await g.poll({flowId:a.flowId});
+ const key=Object.keys((await f.opts.storage.read()).githubDevice)[0],lease=f.opts.now()+60000;
+ await f.opts.storage.tx(v=>{v.githubDevice[key].refreshing={id:'fixture-lease',until:lease};return null;});
+ const calls=f.calls.length;await assert.rejects(()=>g.begin({approved:true}),/already_connected/);
+ assert.equal(f.calls.length,calls);assert.equal((await f.opts.storage.read()).githubDevice[key].refreshing.until,lease);
+ f.advance(60001);const again=await g.begin({approved:true});assert.notEqual(again.flowId,a.flowId);
+ const row=(await f.opts.storage.read()).githubDevice[key];assert.equal(row.refreshing,undefined);assert.equal(row.grant,undefined);
+ assert.equal((await g.status()).connected,false);f.advance(5000);await g.poll({flowId:again.flowId});assert.equal((await g.status()).connected,true);
+});

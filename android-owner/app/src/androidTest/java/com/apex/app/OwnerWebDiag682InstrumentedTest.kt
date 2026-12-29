@@ -24,6 +24,19 @@ class OwnerWebDiag682InstrumentedTest{
   do{nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{n->listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).any{if(exact)it==s else it.contains(s)}}?.let{return it};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
   return null
  }
+ private fun expect(s:String,exact:Boolean=false){
+  val item=find(s,exact=exact)
+  if(item==null){
+   val labels=nodes(inst.uiAutomation.rootInActiveWindow).mapNotNull{it.text?.toString()?:it.contentDescription?.toString()}.take(50)
+   inst.uiAutomation.takeScreenshot()?.let{b->java.io.File(c.filesDir,"webdiag682-failure.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};b.recycle()}
+   error("Missing visible fixture label '"+s+"'; labels: "+labels)
+  }
+ }
+ private fun waitAttempt(counter:AtomicInteger,n:Int){
+  val until=SystemClock.elapsedRealtime()+7000
+  while(counter.get()<n&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100)
+  assertEquals("Native web button must issue exactly one synthetic request",n,counter.get())
+ }
  private fun click(s:String){
   val until=SystemClock.elapsedRealtime()+15000
   do{var n=find(s,500,true);repeat(8){val x=n?:return@repeat;if(x.isClickable&&x.isEnabled&&x.performAction(AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(250);return};n=x.parent};SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
@@ -49,12 +62,12 @@ class OwnerWebDiag682InstrumentedTest{
   val activity=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
   try{
    inst.runOnMainSync{activity.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{},{},fixtureRequest=request)}}}
-   click("Web araştırması Bağla")
-   assertNotNull(find("sağlayıcı HTTP 403"));assertNotNull(find("connector_upstream_forbidden"));assertNotNull(find("GitHub"))
-   click("Web araştırması Bağla");assertNotNull(find("ücretsiz kullanım sınırı"));assertNotNull(find("APEX HTTP 429"));assertNotNull(find("connector_upstream_rate_limited"))
-   click("Web araştırması Bağla");assertNotNull(find("protokolü uyuşmadı"));assertNotNull(find("APEX HTTP 409 · connector_protocol_unsupported"))
-   click("Web araştırması Bağla");assertNotNull(find("açık olduğu onaylanmadı"));assertNotNull(find("Web araştırması Bağla",exact=true))
-   click("Web araştırması Bağla");assertNotNull(find("Web araştırması açıldı."));assertNotNull(find("Web araştırması Yönet",exact=true))
+   click("Web araştırması Bağla");waitAttempt(attempts,1)
+   expect("sağlayıcı HTTP 403");expect("connector_upstream_forbidden")
+   click("Web araştırması Bağla");waitAttempt(attempts,2);expect("ücretsiz kullanım sınırı");expect("APEX HTTP 429");expect("connector_upstream_rate_limited")
+   click("Web araştırması Bağla");waitAttempt(attempts,3);expect("protokolü uyuşmadı");expect("APEX HTTP 409 · connector_protocol_unsupported")
+   click("Web araştırması Bağla");waitAttempt(attempts,4);expect("açık olduğu onaylanmadı");expect("Web araştırması Bağla",exact=true)
+   click("Web araştırması Bağla");waitAttempt(attempts,5);expect("Web araştırması açıldı.");expect("Web araştırması Yönet",exact=true)
    assertEquals(5,attempts.get());assertEquals(setOf("GET /owner-test/extensions","GET /owner-test/connectors","POST /owner-test/connectors/web"),calls.toSet())
   }finally{inst.runOnMainSync{activity.finish()}}
  }

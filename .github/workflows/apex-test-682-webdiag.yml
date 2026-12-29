@@ -143,6 +143,7 @@ jobs:
           mkdir -p native682
           adb shell am instrument -w -e class com.apex.app.OwnerModel673InstrumentedTest,com.apex.app.OwnerGithubWeb662InstrumentedTest,com.apex.app.OwnerWhisper677InstrumentedTest,com.apex.app.OwnerConnections679InstrumentedTest,com.apex.app.OwnerQueue680InstrumentedTest,com.apex.app.OwnerWebDiag682InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee native682/result.txt
           for f in selector-360 selector-432 drawer-360 drawer-432; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex677-$f.png > native682/$f.png || true; done
+          adb exec-out run-as com.fatihkoc.apexassistant.test cat files/webdiag682-failure.png > native682/webdiag682-failure.png || true
           grep -F 'OK (13 tests)' native682/result.txt
           for f in selector-360 selector-432 drawer-360 drawer-432; do test -s native682/$f.png; done
           NATIVE

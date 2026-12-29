@@ -69,12 +69,13 @@ class OwnerPartialAndWeb685InstrumentedTest {
     @Test fun partialGithubKeepsCatalogAndRequestsWriterOnlyAfterExplicitConfirmation(){
         val writerGranted=java.util.concurrent.atomic.AtomicBoolean(false)
         val begin=AtomicInteger();val polls=AtomicInteger();val opened=AtomicInteger();val routes=CopyOnWriteArrayList<String>()
+        val statusUnavailable=java.util.concurrent.atomic.AtomicBoolean(false)
         val request:ExtensionRequest655={method,path,body->
             routes.add("$method $path")
             when(path){
                 "/owner-test/extensions"->fixtureExtensions(mapOf("github" to if(writerGranted.get())"connected" else "partial"))
                 "/owner-test/connectors"->fixtureConnectors(false)
-                "/owner-test/github/device/status"->JSONObject().put("catalog",JSONObject().put("available",true).put("connected",true).put("directAvailable",true)).put("writer",JSONObject().put("available",true).put("connected",writerGranted.get()))
+                "/owner-test/github/device/status"->{if(statusUnavailable.get())throw OwnerHttpError(503,"connector_state_unavailable");JSONObject().put("catalog",JSONObject().put("available",true).put("connected",true).put("directAvailable",true)).put("writer",JSONObject().put("available",true).put("connected",writerGranted.get()))}
                 "/owner-test/github/device/writer/begin"->{
                     assertEquals("POST",method);assertTrue(body!!.getBoolean("approved"));begin.incrementAndGet()
                     val now=System.currentTimeMillis()
@@ -90,6 +91,8 @@ class OwnerPartialAndWeb685InstrumentedTest {
             expect("Yazma iznini tamamla",true);expect("Depolarımı aç",true);assertEquals(0,begin.get())
             click("Yazma iznini tamamla");expect("GitHub depo bilgisi izni doğrulandı.");expect("Seçili depolar için ayrı izin",true)
             assertEquals(0,begin.get());assertEquals(0,opened.get());assertTrue(routes.none{it.startsWith("POST ")})
+            statusUnavailable.set(true);click("Yenile");expect("GitHub izin durumu");assertNull(find("Seçili depolar için ayrı izin",500,true));assertNull(find("Eklentilere dön",300,true))
+            statusUnavailable.set(false);click("Yenile");expect("Seçili depolar için ayrı izin",true);assertEquals(0,begin.get())
             click("Seçili depolar için ayrı izin");expect("GitHub kaynak erişimi",true);expect("Resmî izin ekranını aç",true)
             assertEquals(0,begin.get());click("Vazgeç");assertEquals(0,begin.get());assertEquals(0,opened.get())
             click("Seçili depolar için ayrı izin");click("Resmî izin ekranını aç");awaitCount(begin,1);awaitCount(opened,1);awaitCount(polls,1)

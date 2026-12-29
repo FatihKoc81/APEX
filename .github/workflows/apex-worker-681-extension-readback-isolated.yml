@@ -1,0 +1,70 @@
+name: APEX Worker681 extension readback candidate (no deployment)
+on:
+  push:
+    branches: [candidate/apex-worker-681-extension-readback-isolated]
+    paths: ['cloudflare/owner-test/worker.mjs','cloudflare/owner-test/extension-readback-isolation.test.mjs','.github/workflows/apex-worker-681-extension-readback-isolated.yml']
+permissions:
+  contents: read
+concurrency:
+  group: apex-worker-681-extension-readback-isolated
+  cancel-in-progress: true
+jobs:
+  server:
+    if: github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install --no-audit --no-fund
+        working-directory: server
+      - run: npm run build && npm test
+        working-directory: server
+      - run: |
+          ln -s ../server/node_modules cloudflare/node_modules || true
+          node --test server/src/ownerTest/*.test.mjs cloudflare/owner-test/*.test.mjs
+  worker:
+    if: github.repository == 'FatihKoc81/APEX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Reproduce prior authenticated aggregate status timeout (expected failure of old route)
+        run: |
+          set -euo pipefail
+          cp cloudflare/owner-test/worker.mjs "$RUNNER_TEMP/new-worker.mjs"
+          trap 'cp "$RUNNER_TEMP/new-worker.mjs" cloudflare/owner-test/worker.mjs' EXIT
+          git show de67cfd6b71f4e471f26d7a6cf732e4f6c1da30c:cloudflare/owner-test/worker.mjs > cloudflare/owner-test/worker.mjs
+          if node --test cloudflare/owner-test/extension-readback-isolation.test.mjs > "$RUNNER_TEMP/old-extension-timeout.txt" 2>&1; then echo 'Old route unexpectedly passed'; exit 1; fi
+          grep -F 'aggregate extension readback exceeded its deadline' "$RUNNER_TEMP/old-extension-timeout.txt"
+      - name: GitHub device reauthorization, actual Worker entry and existing free Web MCP tests
+        run: |
+          set -euo pipefail
+          node --test cloudflare/owner-test/github-device-grant.test.mjs cloudflare/owner-test/github-web-worker.test.mjs cloudflare/owner-test/mcp-web-681.test.mjs cloudflare/owner-test/extension-readback-isolation.test.mjs | tee "$RUNNER_TEMP/github-681-recovery.txt"
+          grep -F 'an expired writer grant requires explicit consent' "$RUNNER_TEMP/github-681-recovery.txt"
+          grep -F 'active refresh lease cannot be overwritten' "$RUNNER_TEMP/github-681-recovery.txt"
+          grep -F 'extension readback isolates deterministic slow' "$RUNNER_TEMP/github-681-recovery.txt"
+      - name: Actual local workerd with SQLite previous ciphertext, auth, both model routes, restart (no cloud calls)
+        run: |
+          set -euo pipefail
+          mkdir /tmp/apex-wrangler && cd /tmp/apex-wrangler && npm init -y >/dev/null && npm i --no-audit --no-fund wrangler@4.177.0 >/dev/null
+          cd "$GITHUB_WORKSPACE"
+          node qa/678/runtime-test.mjs /tmp/apex-wrangler/node_modules/.bin/workerd /tmp/apex-wrangler/node_modules/.bin/esbuild | tee "$RUNNER_TEMP/runtime-681-github-recovery.txt"
+          grep -F 'PASS real workerd MCP' "$RUNNER_TEMP/runtime-681-github-recovery.txt"
+          grep -F 'PASS real workerd SQLite' "$RUNNER_TEMP/runtime-681-github-recovery.txt"
+      - name: Production bundle and unauthenticated local smoke, no deployment
+        run: |
+          set -euo pipefail
+          bash qa/671/worker-smoke.sh /tmp/apex-wrangler/node_modules/.bin/wrangler
+          test -f /tmp/bundle/worker.js
+          printf '%s\n' "$GITHUB_SHA" > /tmp/bundle/source-commit.txt
+          cp "$RUNNER_TEMP/github-681-recovery.txt" "$RUNNER_TEMP/runtime-681-github-recovery.txt" "$RUNNER_TEMP/old-extension-timeout.txt" /tmp/bundle/
+          cd /tmp/bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum worker.js
+      - uses: actions/upload-artifact@v4
+        with: {name: worker-681-extension-readback-isolated-candidate, path: /tmp/bundle, if-no-files-found: error, retention-days: 7}

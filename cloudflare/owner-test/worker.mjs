@@ -66,10 +66,27 @@ const NO_MODEL='Şu anda cevap verecek bağlı bir model yok. Menüden Yapay zek
 /** "Muse araştırır": while web research is on, a research step gets real search results; without it the step works as before. */
 const withWebResearch=(adapter,connectors)=>({...adapter,async call(p,ctx,limit,options){if(ctx?.role==='research'&&p!=='antigravity'&&connectors.webOn()){const webResults=await connectors.web(ctx.instruction??ctx.prompt).catch(()=>null);if(webResults)ctx={...ctx,webResults:webResults.slice(0,9000)};}return adapter.call(p,ctx,limit,options);}});
 const pending=rows=>rows.some(t=>['queued','running'].includes(t.status));
+// Touched only by the authenticated extension-list read. Four in-flight checks leave room
+// for the bridge/DO context. Timed-out rows stay explicitly unknown, never disconnected
+// or connected by assumption; no more queued checks start after the request's deadline.
+async function boundedExtensionReads(entries,budgetMs,waitUntil,maxConcurrent=4){
+ const results=Object.fromEntries(entries.map(e=>[e.id,e.fallback]));
+ let next=0,closed=false,timer;
+ const worker=async()=>{while(!closed){const e=entries[next++];if(!e)return;
+  try{const value=await e.read();if(!closed)results[e.id]=value;}catch{/* this row keeps its unknown fallback */}
+ }};
+ const pending=Promise.allSettled(Array.from({length:Math.min(maxConcurrent,entries.length)},worker));
+ try{await Promise.race([pending,new Promise(done=>{timer=setTimeout(done,budgetMs);})]);}
+ finally{closed=true;clearTimeout(timer);}
+ // Finish already-started guarded permission verifications safely. Never launch a queued
+ // provider after deadline and never mutate the returned snapshot on a late response.
+ if(waitUntil)waitUntil(pending);
+ return results;
+}
 function configuration(e){if(e.APEX_CF_TEST_AUTH_MODE==='paired-device'){if(e.APEX_CF_TEST_GOOGLE_CLIENT_ID||e.APEX_CF_TEST_VERIFIED_EMAIL||e.APEX_CF_TEST_VERIFIED_SUB||e.APEX_CF_TEST_ENROLL_SHA256)throw Error('mixed_owner_auth_modes');const key=Buffer.from(e.APEX_CF_TEST_KEY_B64??'','base64'),sub=e.APEX_CF_TEST_PAIRED_SUB,setupCodeHash=e.APEX_CF_TEST_PAIR_SETUP_SHA256,publicKeyHash=e.APEX_CF_TEST_PAIR_PUBLIC_KEY_SHA256,setupExpiresAt=Number(e.APEX_CF_TEST_PAIR_SETUP_EXPIRES_AT);if(key.length!==32||!/^paired_[A-Za-z0-9_-]{24,90}$/.test(sub??'')||!/^[a-f0-9]{64}$/.test(setupCodeHash??'')||!Number.isSafeInteger(setupExpiresAt)||!/^[a-f0-9]{64}$/.test(publicKeyHash??''))throw Error('paired_config_invalid');return {key,paired:true,sub,setupCodeHash,publicKeyHash,setupExpiresAt};}return validateIsolatedConfig({project:'apex-isolated-test-cf01',database:'(default)',clientId:e.APEX_CF_TEST_GOOGLE_CLIENT_ID,deniedAudiences:String(e.APEX_CF_TEST_DENIED_GOOGLE_CLIENT_IDS??'').split(',').map(v=>v.trim()).filter(Boolean),ownerEmail:e.APEX_CF_TEST_VERIFIED_EMAIL,ownerSub:e.APEX_CF_TEST_VERIFIED_SUB||undefined,enrollHash:e.APEX_CF_TEST_ENROLL_SHA256||undefined,key:Buffer.from(e.APEX_CF_TEST_KEY_B64??'','base64')});}
 // Durable Object single isolated namespace. Only the test Worker binding may invoke it; no public RPC.
 export class ApexOwnerTest {
- constructor(state,env,fixture={}){this.state=state;this.e=env;this.now=fixture.now??Date.now;this.verify=fixture.verify??createGoogleVerifier({now:this.now});this.db=createDurableDb(state.storage);this.fixtureGithubFetch=fixture.githubFetch;this.deviceMode=env.APEX_CF_TEST_GITHUB_DEVICE_MODE==='true';this.rawCatalog=fixture.catalog??(this.deviceMode?{catalog:async()=>{throw Error('github_device_not_connected')},listBranches:async()=>{throw Error('github_device_not_connected')}}:env.APEX_CF_TEST_GITHUB_APP_APPROVED==='true'?createGithubAppCatalog({appId:env.APEX_CF_TEST_GITHUB_APP_ID,installationId:env.APEX_CF_TEST_GITHUB_INSTALLATION_ID,privateKey:env.APEX_CF_TEST_GITHUB_APP_PRIVATE_KEY,now:this.now,fetchImpl:(...args)=>this.extensions.guardedFetch('github')(...args)}):createIsolatedReadCatalog({readToken:env.APEX_CF_TEST_GITHUB_READ_TOKEN,now:this.now,fetchImpl:(...args)=>this.extensions.guardedFetch('github')(...args)}));this.baseAdapter=fixture.adapter??createOwnerMultiAdapter({providerConfigs:()=>this.providerList()});this.catalog=this.rawCatalog;
+ constructor(state,env,fixture={}){this.state=state;this.e=env;this.now=fixture.now??Date.now;this.verify=fixture.verify??createGoogleVerifier({now:this.now});this.db=createDurableDb(state.storage);this.fixtureGithubFetch=fixture.githubFetch;this.extensionReadBudgetMs=fixture.extensionReadBudgetMs??12000;this.deviceMode=env.APEX_CF_TEST_GITHUB_DEVICE_MODE==='true';this.rawCatalog=fixture.catalog??(this.deviceMode?{catalog:async()=>{throw Error('github_device_not_connected')},listBranches:async()=>{throw Error('github_device_not_connected')}}:env.APEX_CF_TEST_GITHUB_APP_APPROVED==='true'?createGithubAppCatalog({appId:env.APEX_CF_TEST_GITHUB_APP_ID,installationId:env.APEX_CF_TEST_GITHUB_INSTALLATION_ID,privateKey:env.APEX_CF_TEST_GITHUB_APP_PRIVATE_KEY,now:this.now,fetchImpl:(...args)=>this.extensions.guardedFetch('github')(...args)}):createIsolatedReadCatalog({readToken:env.APEX_CF_TEST_GITHUB_READ_TOKEN,now:this.now,fetchImpl:(...args)=>this.extensions.guardedFetch('github')(...args)}));this.baseAdapter=fixture.adapter??createOwnerMultiAdapter({providerConfigs:()=>this.providerList()});this.catalog=this.rawCatalog;
  if(!this.deviceMode&&env.APEX_CF_TEST_GITHUB_WRITER_APPROVED==='true'){
   this.approvedWriterRepos=JSON.parse(env.APEX_CF_TEST_GITHUB_WRITE_REPOS??'[]');
   this.ciProfiles=JSON.parse(env.APEX_CF_TEST_GITHUB_CI_PROFILES??'{}');
@@ -252,13 +269,24 @@ const mediaStorage=createEncryptedMultiStore({db:this.db,key:this.config.key,own
  else if(path==='/owner-test/permissions'){result=await this.permissions.list();}
  else if(path==='/owner-test/permissions/control'){result=await this.permissions.control(b,identity);if(!result)return fail(409,'owner_permission_control_rejected');}
  else if(path==='/owner-test/extensions'){
-  // GitHub and Antigravity may come from the older server: ask it first, so the list does not show them as missing.
+  // Keep the existing short bridge wake, then collect each enabled extension independently.
+  // The app's connection-list timeout is 25s; one slow provider must not hide all other cards.
   if(this.bridge.enabled){const p=this.wakeBridge();if(!this.bridge.isReady())await Promise.race([p,new Promise(done=>setTimeout(done,4000))]);}
-  let github={available:!!this.githubDevice||this.e.APEX_CF_TEST_GITHUB_APP_APPROVED==='true'||!!this.e.APEX_CF_TEST_GITHUB_READ_TOKEN,connected:false};if(this.extensions.enabled('github')){try{const g=await this.githubConnectionStatus();github={available:!!(g.catalog?.available||g.writer?.available),connected:g.catalog?.connected===true&&g.writer?.connected===true,partial:g.catalog?.connected===true||g.writer?.connected===true,authorizationPending:g.catalog?.authorizationPending===true||g.writer?.authorizationPending===true,reauthorizationRequired:g.catalog?.requiresReauthorization===true||g.writer?.requiresReauthorization===true,checkFailed:g.catalog?.checkFailed===true||g.writer?.checkFailed===true};}catch{github={available:true,connected:false,checkFailed:true};}}
-  const files={};for(const id of Object.keys(googleFileScopes)){let r={connected:false};if(this.extensions.enabled(id)&&this.filesOAuth)try{r=await this.filesOAuth.verifyStatus(id);}catch{r={connected:false,checkFailed:true};}files[id]={available:!!this.filesOAuth,...r};}
-  const personal={};for(const [id,scope] of [['gmail',GMAIL_METADATA],['calendar',CALENDAR_READ]]){let r={connected:false};if(this.extensions.enabled(id)&&this.personalOAuth)try{r=await this.personalOAuth.verifyStatus(scope);}catch{r={connected:false,checkFailed:true};}personal[id]={available:!!this.personalOAuth,...r};}
-  if(this.personalOAuth)try{Object.assign(this.bots,createPersonalReadBots({grant:await this.personalOAuth.grant(),ownerSub:this.owner,clientId:this.personalClientId,enabled:s=>this.extensions.enabled(s===GMAIL_METADATA?'gmail':'calendar'),now:this.now}));}catch{for(const id of ['gmail','calendar'])personal[id]={available:true,connected:false,checkFailed:true};}
-  result=await this.extensions.list({...files,...personal,github,antigravity:(on=>({available:on,connected:on}))(!!this.antigravity?.enabled||this.bridge.features().antigravity===true)});
+  const checks=[],unknown=available=>({available,connected:false,checkFailed:true}),waitUntil=p=>this.state.waitUntil?.(p);
+  let github={available:!!this.githubDevice||this.e.APEX_CF_TEST_GITHUB_APP_APPROVED==='true'||!!this.e.APEX_CF_TEST_GITHUB_READ_TOKEN,connected:false};
+  if(this.extensions.enabled('github'))checks.push({id:'github',fallback:unknown(true),read:async()=>{const g=await this.githubConnectionStatus();return {available:!!(g.catalog?.available||g.writer?.available),connected:g.catalog?.connected===true&&g.writer?.connected===true,partial:g.catalog?.connected===true||g.writer?.connected===true,authorizationPending:g.catalog?.authorizationPending===true||g.writer?.authorizationPending===true,reauthorizationRequired:g.catalog?.requiresReauthorization===true||g.writer?.requiresReauthorization===true,checkFailed:g.catalog?.checkFailed===true||g.writer?.checkFailed===true};}});
+  const files={};for(const id of Object.keys(googleFileScopes)){files[id]={available:!!this.filesOAuth,connected:false};if(this.extensions.enabled(id)&&this.filesOAuth){const oauth=this.filesOAuth;checks.push({id,fallback:unknown(true),read:async()=>({available:true,...await oauth.verifyStatus(id)})});}}
+  const personal={};for(const [id,scope] of [['gmail',GMAIL_METADATA],['calendar',CALENDAR_READ]]){personal[id]={available:!!this.personalOAuth,connected:false};if(this.extensions.enabled(id)&&this.personalOAuth){const oauth=this.personalOAuth;checks.push({id,fallback:unknown(true),read:async()=>({available:true,...await oauth.verifyStatus(scope)})});}}
+  const actual=await boundedExtensionReads(checks,this.extensionReadBudgetMs,waitUntil);
+  const statuses={...files,...personal,github,...actual};
+  if(this.personalOAuth){const oauth=this.personalOAuth;
+   // Grant read is the last local storage step, not a second remote check. Preserve the
+   // old fail-closed bot behavior without letting this step delay unrelated services.
+   const bot=await boundedExtensionReads([{id:'personalBots',fallback:{ok:false},read:async()=>({ok:true,grant:await oauth.grant()})}],2000,waitUntil,1);
+   try{if(!bot.personalBots.ok)throw Error('personal_bot_state_unknown');Object.assign(this.bots,createPersonalReadBots({grant:bot.personalBots.grant,ownerSub:this.owner,clientId:this.personalClientId,enabled:s=>this.extensions.enabled(s===GMAIL_METADATA?'gmail':'calendar'),now:this.now}));}
+   catch{for(const id of ['gmail','calendar'])statuses[id]=unknown(true);}
+  }
+  result=await this.extensions.list({...statuses,antigravity:(on=>({available:on,connected:on}))(!!this.antigravity?.enabled||this.bridge.features().antigravity===true)});
  }
  else if(path==='/owner-test/extensions/github/disconnect'){const offered=this.bridge.githubOffered();if(!this.githubDevice&&!offered||b.approved!==true)return fail(409,'extension_control_rejected');if(offered)await this.bridge.setGithub(false);result=this.githubDevice?await this.githubDevice.disconnectAll({approved:true}):{connected:false};}
  // The owner's server already holds GitHub's permission: "Bağla" uses it at once. Without it the app opens GitHub's own page.

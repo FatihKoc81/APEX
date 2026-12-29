@@ -54,7 +54,7 @@ class OwnerModel673InstrumentedTest {
     }
     private fun scrollModel(label:String){repeat(8){if(find(label,500)!=null)return;all().firstOrNull{it.isScrollable&&it.actionList.any{q->q.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD}}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);SystemClock.sleep(300)};assertNotNull(find(label))}
     @Test fun actualSelectorGridDrawerAndFreeChoiceAt360And432(){
-        assertEquals(682,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
+        assertEquals(683,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
         for(w in listOf(720,864)){
             shell("wm size ${w}x${w*20/9}");shell("wm density 320");shell("cmd uimode night yes");SystemClock.sleep(900);fixture()
             val activity=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity

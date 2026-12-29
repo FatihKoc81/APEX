@@ -46,13 +46,17 @@ import java.util.Calendar
  * no setting to look for. Only what really works is listed: services the server has checked, and what the phone does by itself.
  * Server side: mcp-connectors.mjs, github-source.mjs, google-file-connectors.mjs.
  */
-internal data class OwnerConnector(val id:String,val title:String,val description:String,val category:String,val connected:Boolean,val reauthorize:Boolean,val host:String)
-internal data class OwnerConnectors(val preparing:Boolean,val services:List<OwnerConnector>,val web:Boolean,val checkFailed:Boolean=false)
+internal data class OwnerConnector(val id:String,val title:String,val description:String,val category:String,val connected:Boolean,val reauthorize:Boolean,val host:String,val connectionKnown:Boolean=true)
+internal data class OwnerConnectors(val preparing:Boolean,val services:List<OwnerConnector>,val web:Boolean,val checkFailed:Boolean=false,val webKnown:Boolean=true)
 /** The domains a permission page may stand on; an address outside them is never opened, whatever the server says. */
 internal val connectorHosts671=mapOf("notion" to setOf("notion.com","notion.so"),"todoist" to setOf("todoist.net","todoist.com"),"linear" to setOf("linear.app"),"airtable" to setOf("airtable.com"),"monday" to setOf("monday.com"),"atlassian" to setOf("atlassian.com"),"asana" to setOf("asana.com"),"calendly" to setOf("calendly.com"),"canva" to setOf("canva.com"),"miro" to setOf("miro.com"),"gamma" to setOf("gamma.app"),"dropbox" to setOf("dropbox.com"),"sentry" to setOf("sentry.dev","sentry.io"),"vercel" to setOf("vercel.com"),"netlify" to setOf("netlify-mcp.netlify.app","netlify.com"),"supabase" to setOf("supabase.com"),"huggingface" to setOf("huggingface.co"),"thy" to setOf("turkishtechlab.com","turkishairlines.com","thy.com"))
 internal fun parseOwnerConnectors(j:JSONObject):OwnerConnectors{
     val rows=j.getJSONArray("services");require(rows.length()<=40)
-    return OwnerConnectors(j.optBoolean("preparing"),(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{it.optString("id") in connectorHosts671}.map{r->OwnerConnector(r.getString("id"),r.getString("title").take(60),r.optString("description").take(160),r.optString("category").take(40),r.optBoolean("connected"),r.optBoolean("reauthorize"),r.optString("host").take(120))}.distinctBy{it.id},j.optJSONObject("web")?.optBoolean("connected")==true,j.optBoolean("checkFailed"))
+    val web=j.optJSONObject("web")?.opt("connected") as? Boolean
+    return OwnerConnectors(j.optBoolean("preparing"),(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.filter{it.optString("id") in connectorHosts671}.map{r->
+        val connected=r.opt("connected") as? Boolean
+        OwnerConnector(r.getString("id"),r.getString("title").take(60),r.optString("description").take(160),r.optString("category").take(40),connected==true,r.optBoolean("reauthorize"),r.optString("host").take(120),connected!=null)
+    }.distinctBy{it.id},web==true,j.optBoolean("checkFailed"),web!=null)
 }
 internal fun connectorUri671(raw:String,id:String):Uri{
     val u=Uri.parse(raw);val host=u.host.orEmpty();require(u.scheme=="https"&&u.userInfo.isNullOrEmpty()&&u.port in setOf(-1,443)&&connectorHosts671[id].orEmpty().any{host==it||host.endsWith(".$it")})
@@ -64,8 +68,8 @@ internal fun openConsent671(c:Context,u:Uri)=c.startActivity(Intent(Intent.ACTIO
 internal enum class ExtKind{GITHUB,ANTIGRAVITY,GOOGLE,CONNECTOR,WEB,CALENDAR,DOCUMENT,MAIL,MAP,PDF,SHARE,WHATSAPP}
 internal data class Ext671(val id:String,val title:String,val detail:String,val category:String,val kind:ExtKind,val connected:Boolean=false,val reauthorize:Boolean=false,val phone:Boolean=false,val enabled:Boolean=true,val partial:Boolean=false,val statusUnknown:Boolean=false,val setupRequired:Boolean=false,val serverUnsupported:Boolean=false){
     val needsConnection get()=!phone||kind==ExtKind.CALENDAR
-    val action get()=when{serverUnsupported->"Sunucu güncellemesi";setupRequired->"Kurulum";connected||partial->"Yönet";reauthorize->"Yeniden bağla";needsConnection->"Bağla";else->"Aç"}
-    val status get()=when{serverUnsupported->"Sunucu güncellenmeli";setupRequired->"Kurulum gerekli";connected->"Bağlı";partial->"Kısmi izin";statusUnknown->"Durum doğrulanmadı";reauthorize->"İzni sona ermiş";needsConnection->"Bağlı değil";else->"Telefonunda hazır"}
+    val action get()=when{serverUnsupported->"Sunucu güncellemesi";statusUnknown->"Yenile";setupRequired->"Kurulum";connected||partial->"Yönet";reauthorize->"Yeniden bağla";needsConnection->"Bağla";else->"Aç"}
+    val status get()=when{serverUnsupported->"Sunucu güncellenmeli";statusUnknown->"Durum doğrulanmadı";setupRequired->"Kurulum gerekli";connected->"Bağlı";partial->"Kısmi izin";reauthorize->"İzni sona ermiş";needsConnection->"Bağlı değil";else->"Telefonunda hazır"}
 }
 private val googleText671=mapOf("gmail" to "Gelen kutunun konu ve tarihlerini okur","calendar" to "Yaklaşan etkinliklerini okur","drive" to "Dosyalarını adıyla arar","docs" to "Seçtiğin belgeyi okur","sheets" to "Seçtiğin tabloyu okur","slides" to "Seçtiğin sunumu okur","search_console" to "Yetkili sitelerini ve izin düzeylerini listeler")
 /** Every row the screen shows. A service that cannot be connected right now has no row, so there is no button that does nothing. */
@@ -73,19 +77,45 @@ internal fun extRows671(server:OwnerExtensionsState?,connectors:OwnerConnectors?
     fun live(id:String)=server?.items?.firstOrNull{it.id==id}
     live("github")?.takeIf{it.available||it.connected||it.status=="partial"||it.status=="connection_check_failed"}?.let{add(Ext671("github","GitHub",if(it.status=="partial")"Depo bilgisi izni var; kod yazma yetkisi ayrıca doğrulanmalı." else "Depolarını okur; yetkili işlerde kodu ayrı dala yazar","Geliştirme",ExtKind.GITHUB,it.connected,it.status=="reauthorization_required",partial=it.status=="partial",statusUnknown=it.status=="connection_check_failed"))}
     add(Ext671("calendar","Takvim","Google Takvim’indeki etkinlikleri okur, yenisini ekler","Takvim",ExtKind.CALENDAR,calendar,phone=true))
-    if(connectors!=null)add(Ext671("web","Web araştırması","Sorunu internette arar; Muse araştırmada kullanır","Web",ExtKind.WEB,connectors.web))
+    if(connectors!=null)add(Ext671("web","Web araştırması","Sorunu internette arar; Muse araştırmada kullanır","Web",ExtKind.WEB,connectors.web,statusUnknown=!connectors.webKnown))
     add(Ext671("documents","Drive ve belgeler","Drive’dan ya da telefondan seçtiğin belgeyi okur","Dosyalar ve belgeler",ExtKind.DOCUMENT,phone=true))
     live("antigravity")?.takeIf{it.connected}?.let{add(Ext671("antigravity","Google Antigravity","Uygulama ve oyun yapar, dosyası İndirilenler’e iner","Yapay zekâ",ExtKind.ANTIGRAVITY,true))}
     for((id,text) in googleText671)if(id!="calendar"&&server!=null){
         val r=live(id);val spec=ownerExtensionCatalog.first{it.id==id};val category=if(id=="gmail")"E-posta" else if(id=="search_console")"Web" else "Dosyalar ve belgeler"
-        add(Ext671(id,spec.title,text,category,ExtKind.GOOGLE,r?.connected==true,r?.status=="reauthorization_required",enabled=r!=null&&r.implemented,statusUnknown=r?.status=="connection_check_failed",setupRequired=r!=null&&!r.available,serverUnsupported=r==null))
+        add(Ext671(id,spec.title,text,category,ExtKind.GOOGLE,r?.connected==true,r?.status=="reauthorization_required",enabled=r!=null&&r.implemented,statusUnknown=r?.status=="connection_check_failed",setupRequired=r?.status=="configuration_required",serverUnsupported=r==null))
     }
-    connectors?.services?.forEach{add(Ext671(it.id,it.title,it.description,it.category,ExtKind.CONNECTOR,it.connected,it.reauthorize))}
+    connectors?.services?.forEach{add(Ext671(it.id,it.title,it.description,it.category,ExtKind.CONNECTOR,it.connected,it.reauthorize,statusUnknown=!it.connectionKnown))}
     add(Ext671("mail","E-posta",if(answer)"Son cevabı e-posta taslağı yapar" else "E-posta taslağı açar","E-posta",ExtKind.MAIL,phone=true))
     add(Ext671("maps","Haritalar","Yeri haritada açar, yol tarifi alırsın","Seyahat",ExtKind.MAP,phone=true))
     add(Ext671("pdf","PDF belge",if(answer)"Son cevabı PDF olarak İndirilenler’e koyar" else "Bu sohbette bir cevap olunca açılır","Dosyalar ve belgeler",ExtKind.PDF,phone=true,enabled=answer))
     add(Ext671("share","Paylaş",if(answer)"Son cevabı başka bir uygulamaya gönderir" else "Bu sohbette bir cevap olunca açılır","Mesajlaşma",ExtKind.SHARE,phone=true,enabled=answer))
     if(whatsapp)add(Ext671("whatsapp","WhatsApp",if(answer)"Son cevabı WhatsApp’ta paylaşır" else "WhatsApp’ı açar","Mesajlaşma",ExtKind.WHATSAPP,phone=true))
+}
+/** A mutation receipt is not evidence that the independently refreshed connection state agrees. */
+internal enum class ExtensionReadback683 { CONNECTED, PARTIAL, DISCONNECTED, UNKNOWN }
+internal fun extensionReadback683(kind:ExtKind,id:String,server:OwnerExtensionsState?,connectors:OwnerConnectors?):ExtensionReadback683 {
+    return when(kind){
+        ExtKind.GITHUB,ExtKind.GOOGLE->{
+            val row=server?.items?.firstOrNull{it.id==id}
+            when{
+                row==null||!row.connectionKnown||row.status in setOf("connection_check_failed","authorization_pending")->ExtensionReadback683.UNKNOWN
+                row.connected&&row.status=="connected"->ExtensionReadback683.CONNECTED
+                row.status=="partial"->ExtensionReadback683.PARTIAL
+                !row.connected&&row.status in setOf("authorization_required","configuration_required","reauthorization_required","disabled","catalog")->ExtensionReadback683.DISCONNECTED
+                else->ExtensionReadback683.UNKNOWN
+            }
+        }
+        ExtKind.WEB->when{
+            connectors==null||!connectors.webKnown->ExtensionReadback683.UNKNOWN
+            connectors.web->ExtensionReadback683.CONNECTED
+            else->ExtensionReadback683.DISCONNECTED
+        }
+        ExtKind.CONNECTOR->{
+            val row=connectors?.services?.firstOrNull{it.id==id}
+            when{row==null||!row.connectionKnown->ExtensionReadback683.UNKNOWN;row.connected->ExtensionReadback683.CONNECTED;else->ExtensionReadback683.DISCONNECTED}
+        }
+        else->ExtensionReadback683.UNKNOWN
+    }
 }
 internal fun extPrompt671(r:Ext671)=when(r.id){"notion"->"Notion’da son düzenlediğim sayfaları göster";"todoist"->"Todoist’te bugünkü görevlerimi göster";"linear"->"Linear’da bana atanmış açık işleri göster";"airtable"->"Airtable’daki tablolarımı listele";"monday"->"monday.com’daki panolarımı listele";"atlassian"->"Jira’da bana atanmış açık işleri göster";"asana"->"Asana’da bugünkü görevlerimi göster";"calendly"->"Calendly’de bu haftaki randevularımı göster"
     "canva"->"Canva’daki son tasarımlarımı göster";"miro"->"Miro’daki panolarımı listele";"gamma"->"Gamma’da kısa bir sunum hazırla: ";"dropbox"->"Dropbox’ta son dosyalarımı göster";"sentry"->"Sentry’de son hataları göster";"vercel"->"Vercel’deki projelerimi listele";"netlify"->"Netlify’daki sitelerimi listele";"supabase"->"Supabase’deki projelerimi listele";"huggingface"->"Hugging Face’te Türkçe konuşma modeli ara";"thy"->"Türk Hava Yolları ile yarın İstanbul’dan Ankara’ya uçuşları göster"
@@ -129,7 +159,7 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
     var server by remember(session.identityKey){mutableStateOf<OwnerExtensionsState?>(null)};var connectors by remember(session.identityKey){mutableStateOf<OwnerConnectors?>(null)}
     var serverOld by remember{mutableStateOf(false)};var loaded by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf<String?>(null)};var bad by remember{mutableStateOf(false)}
-    var pending by remember(session.identityKey){mutableStateOf<String?>(null)};var selected by remember{mutableStateOf<String?>(null)};var cutting by remember{mutableStateOf<Ext671?>(null)}
+    var pending by remember(session.identityKey){mutableStateOf<String?>(null)};var returned by remember(session.identityKey){mutableIntStateOf(0)};var selected by remember{mutableStateOf<String?>(null)};var cutting by remember{mutableStateOf<Ext671?>(null)}
     var calendar by remember{mutableStateOf(PhoneCalendar.connected(context))};var ask by remember{mutableStateOf<String?>(null)};var document by remember{mutableStateOf<PhoneDocument?>(null)};var preview by remember{mutableStateOf<String?>(null)}
     var permissions by remember{mutableStateOf(false)};var models by remember{mutableStateOf(false)};var googleSetup by remember{mutableStateOf(false)}
     val whatsapp=remember{listOf("com.whatsapp","com.whatsapp.w4b").firstOrNull{context.packageManager.getLaunchIntentForPackage(it)!=null}}
@@ -146,17 +176,26 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
     fun run(title:String,block:suspend ()->Unit){if(busy)return;busy=true;say(null);scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){say(extFailure671(e,title),true)}finally{busy=false}}}
     fun go(i:Intent,missing:String){if(runCatching{context.startActivity(i)}.isFailure)say(missing,true)}
     fun consent(u:Uri){if(externalOpen!=null)externalOpen(u)else openConsent671(context,u)}
+    fun pendingConsent(id:String,u:Uri){returned=0;pending=id;try{consent(u)}catch(e:Exception){pending=null;throw e}}
     val calendarPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){PhoneCalendar.set(context,true);calendar=true;say("Takvim bağlandı.")}else say("Takvim izni verilmedi. İstersen Bağla’ya yeniden dokun.",true)}
     val pickDocument=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null&&!busy){busy=true;say(null);scope.launch{try{document=withContext(Dispatchers.IO){readPhoneDocument(context,uri)}}catch(e:CancellationException){throw e}catch(e:Exception){say((e as? DocumentProblem)?.say?:"Dosya okunamadı.",true)}finally{busy=false}}}}
     fun connect(r:Ext671){when(r.kind){
         ExtKind.GITHUB->run(r.title){
             val x=try{request("POST","/owner-test/extensions/github/connect",JSONObject().put("approved",true))}catch(e:OwnerHttpError){if(e.status !in setOf(404,503))throw e;null}
-            if(x?.optBoolean("connected")==true){reload();say("GitHub bağlandı.")}else if(x?.optBoolean("partial")==true){reload();say("GitHub depo izni kısmen bağlı. Yazma yetkisi ayrıca doğrulanmalı.")}else onOpenGithub(true)}
-        ExtKind.CONNECTOR->run(r.title){val x=request("POST","/owner-test/connectors/${r.id}/begin",JSONObject().put("approved",true));val u=connectorUri671(x.getString("url"),r.id);pending=r.id;consent(u)}
+            if(x?.opt("connected")==true||x?.opt("partial")==true){
+                reload()
+                val actual=extensionReadback683(r.kind,r.id,server,connectors)
+                when{
+                    x?.opt("connected")==true&&actual==ExtensionReadback683.CONNECTED->say("GitHub bağlandı.")
+                    x?.opt("partial")==true&&actual==ExtensionReadback683.PARTIAL->say("GitHub depo izni kısmen bağlı. Yazma yetkisi ayrıca doğrulanmalı.")
+                    else->say("GitHub bağlantısı yeniden doğrulanamadı. Durumu yenile.",true)
+                }
+            }else onOpenGithub(true)}
+        ExtKind.CONNECTOR->run(r.title){val x=request("POST","/owner-test/connectors/${r.id}/begin",JSONObject().put("approved",true));val u=connectorUri671(x.getString("url"),r.id);pendingConsent(r.id,u)}
         ExtKind.WEB->run(r.title){
-            val verified=request("POST","/owner-test/connectors/web",JSONObject().put("approved",true).put("on",true)).optBoolean("connected")
+            val verified=request("POST","/owner-test/connectors/web",JSONObject().put("approved",true).put("on",true)).opt("connected")==true
             reload()
-            if(verified&&connectors?.web==true)say("Web araştırması açıldı.")
+            if(verified&&extensionReadback683(r.kind,r.id,server,connectors)==ExtensionReadback683.CONNECTED)say("Web araştırması açıldı.")
             else say("Web araştırmasının bağlantısı yeniden doğrulanamadı; açık olduğu onaylanmadı.",true)
         }
         ExtKind.GOOGLE->if(r.serverUnsupported){say("Search Console için Test sunucusu güncellenmeli.",true)}else if(r.setupRequired){googleSetup=true}else run(r.title){val gmail=r.id=="gmail"
@@ -165,8 +204,14 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
             if(server?.items?.firstOrNull{it.id==r.id}?.installed==false)enableSelected("install")
             if(server?.items?.firstOrNull{it.id==r.id}?.enabled==false)enableSelected("enable")
             require(server?.items?.firstOrNull{it.id==r.id}?.enabled==true)
-            val x=if(gmail)request("POST","/owner-test/personal/oauth/begin",JSONObject().put("approved",true).put("gmail",true).put("calendar",false)) else request("POST","/owner-test/extensions/${r.id}/oauth/begin",JSONObject().put("approved",true))
-            val u=if(gmail)ownerGoogleExtensionUri(x.getString("url"),true,false)else ownerFileExtensionUri(x.getString("url"),r.id);pending=r.id;consent(u)}
+            val x=try{
+                if(gmail)request("POST","/owner-test/personal/oauth/begin",JSONObject().put("approved",true).put("gmail",true).put("calendar",false)) else request("POST","/owner-test/extensions/${r.id}/oauth/begin",JSONObject().put("approved",true))
+            }catch(e:OwnerHttpError){
+                if(e.code !in setOf("personal_oauth_configuration_required","google_files_configuration_required"))throw e
+                // The server says the OAuth application is not configured, not that the user denied consent.
+                reload();googleSetup=true;return@run
+            }
+            val u=if(gmail)ownerGoogleExtensionUri(x.getString("url"),true,false)else ownerFileExtensionUri(x.getString("url"),r.id);pendingConsent(r.id,u)}
         ExtKind.CALENDAR->if(PhoneCalendar.permitted(context)){PhoneCalendar.set(context,true);calendar=true;say("Takvim bağlandı.")}else calendarPermission.launch(android.Manifest.permission.READ_CALENDAR)
         else->{}
     }}
@@ -179,20 +224,21 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
         ExtKind.WHATSAPP->if(plain!=null)go(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,plain).setPackage(whatsapp),"WhatsApp açılamadı.")else context.packageManager.getLaunchIntentForPackage(whatsapp.orEmpty())?.let{go(it,"WhatsApp açılamadı.")}
         else->{}
     }}
-    fun primary(r:Ext671){when(r.action){"Yönet"->selected=r.id;"Aç"->open(r);else->connect(r)}}
+    fun primary(r:Ext671){when(r.action){"Yönet"->selected=r.id;"Aç"->open(r);"Yenile"->run(r.title){reload()};else->connect(r)}}
     fun disconnect(r:Ext671){selected=null;if(r.kind==ExtKind.CALENDAR){PhoneCalendar.set(context,false);calendar=false;say("Takvim ayrıldı. APEX artık okumuyor.");return}
-        run(r.title){val yes=JSONObject().put("approved",true);when(r.kind){
+        run(r.title){val yes=JSONObject().put("approved",true);val result=when(r.kind){
             ExtKind.GITHUB->request("POST","/owner-test/extensions/github/disconnect",yes);ExtKind.CONNECTOR->request("POST","/owner-test/connectors/${r.id}/disconnect",yes);ExtKind.WEB->request("POST","/owner-test/connectors/web",yes.put("on",false))
-            ExtKind.GOOGLE->if(r.id=="gmail")request("POST","/owner-test/personal/oauth/disconnect",yes.put("id","gmail"))else request("POST","/owner-test/extensions/${r.id}/disconnect",yes);else->{}};reload();say(r.title+" ayrıldı.")}}
+            ExtKind.GOOGLE->if(r.id=="gmail")request("POST","/owner-test/personal/oauth/disconnect",yes.put("id","gmail"))else request("POST","/owner-test/extensions/${r.id}/disconnect",yes);else->null};reload()
+            if(result?.opt("connected")==false&&extensionReadback683(r.kind,r.id,server,connectors)==ExtensionReadback683.DISCONNECTED)say(r.title+" ayrıldı.")
+            else say(r.title+" bağlantısının kesildiği doğrulanamadı. Durumu yenile.",true)}}
     LaunchedEffect(session.identityKey){try{reload()}catch(e:CancellationException){throw e}catch(e:Exception){say(ownerConnectorFailureText(e),true)}finally{busy=false}}
     // Services are checked a few at a time on the server; the list grows by itself while this screen is open.
     LaunchedEffect(connectors?.preparing){var turn=0;while(connectors?.preparing==true&&turn++<14){delay(2500);if(!busy)runCatching{connectors=parseOwnerConnectors(request("GET","/owner-test/connectors",null))}}}
     // Back from a permission page: the real state is asked, nothing has to be pressed.
     val owner=remember(context){generateSequence(context){(it as? android.content.ContextWrapper)?.baseContext}.filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()}
-    var returned by remember{mutableIntStateOf(0)}
     if(owner!=null)DisposableEffect(owner){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_RESUME){calendar=PhoneCalendar.connected(context);if(pending!=null)returned++}};owner.lifecycle.addObserver(o);onDispose{owner.lifecycle.removeObserver(o)}}
     LaunchedEffect(returned,pending){if(pending==null)return@LaunchedEffect;repeat(if(returned>0)8 else 90){delay(if(returned>0)1500 else 3500);if(pending==null)return@LaunchedEffect;if(!busy){busy=true;try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){}finally{busy=false}}}
-        val title=rows.firstOrNull{it.id==pending}?.title;if(returned>0&&title!=null&&pending!=null){pending=null;say("$title bağlanmadı. İzin verdiysen Bağla’ya yeniden dokun.",true)}}
+        val title=rows.firstOrNull{it.id==pending}?.title;if(pending!=null){pending=null;say((title?:"Hizmet")+" bağlantısı beklenen sürede doğrulanamadı. Durumu yenile; gerekiyorsa yeniden Bağla’ya dokun.",true)}}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         Surface(color=ApexCanvas,modifier=Modifier.fillMaxSize()){
             OwnerExtensionsCatalog671(rows,loaded,busy,pending,note,bad,serverOld,connectors?.preparing==true,onClose,{run("Eklentiler"){reload()}},{selected=it.id},::primary,{permissions=true},{models=true},motionSample)

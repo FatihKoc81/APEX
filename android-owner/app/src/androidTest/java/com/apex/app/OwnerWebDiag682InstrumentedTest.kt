@@ -43,7 +43,7 @@ class OwnerWebDiag682InstrumentedTest{
   error("Not clickable: "+s)
  }
  @Test fun webRowShowsProviderReasonAndDoesNotClaimConnectionWithoutReadback(){
-  assertEquals(682,BuildConfig.VERSION_CODE)
+  assertEquals(683,BuildConfig.VERSION_CODE)
   val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
   val session=OwnerTestSession("apxownertest1."+"Q".repeat(43),System.currentTimeMillis()+1800000)
   val calls=CopyOnWriteArrayList<String>();val attempts=AtomicInteger();val actual=AtomicBoolean(false)

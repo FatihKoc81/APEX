@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal data class OwnerExtension(val id:String,val title:String,val description:String,val implemented:Boolean,
-    val installed:Boolean=false,val enabled:Boolean=false,val available:Boolean=false,val connected:Boolean=false,val status:String="unknown")
+    val installed:Boolean=false,val enabled:Boolean=false,val available:Boolean=false,val connected:Boolean=false,val status:String="unknown",val connectionKnown:Boolean=true)
 internal val ownerExtensionCatalog=listOf(
     OwnerExtension("github","GitHub","Depolar, dallar ve yetkili aday değişiklikleri",true),
     OwnerExtension("gmail","Gmail","Konu ve tarih · yalnız okuma",true),
@@ -60,9 +60,13 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
         val r=rows.optJSONObject(i)?:return@mapNotNull null;val spec=known[r.optString("id")]?:return@mapNotNull null
         require(seen.add(spec.id));val installed=r.optBoolean("installed");val implemented=spec.implemented&&r.optBoolean("implemented")
         val enabled=installed&&implemented&&r.optBoolean("enabled");val available=implemented&&r.optBoolean("available")
-        val connected=enabled&&available&&r.optBoolean("connected");val partial=enabled&&available&&spec.id=="github"&&r.optBoolean("partial")
-        val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")};val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";connected->"connected";partial->"partial";extra!=null->extra;available->"authorization_required";else->"configuration_required"}
-        spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status)
+        val connectionKnown=r.opt("connected") is Boolean&&(spec.id!="github"||!r.has("partial")||r.opt("partial") is Boolean)
+        val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")}
+        val unreliable=!connectionKnown||extra in setOf("connection_check_failed","authorization_pending","reauthorization_required")
+        val connected=enabled&&available&&!unreliable&&r.opt("connected")==true
+        val partial=enabled&&available&&!unreliable&&spec.id=="github"&&r.opt("partial")==true
+        val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";!connectionKnown->"connection_check_failed";extra!=null->extra;connected->"connected";partial->"partial";available->"authorization_required";else->"configuration_required"}
+        spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status,connectionKnown=connectionKnown)
     }
     require(parsed.map{it.id}.toSet().containsAll(known.keys-"search_console"));return OwnerExtensionsState(revision,parsed)
 }

@@ -97,7 +97,14 @@ internal suspend fun readGoogleClient656(context:Context,uri:Uri,kind:String):JS
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(status?.configured==true){Text("Kurulum hazır. Hesabın henüz bağlı sayılmaz. Her Google hizmetinde Bağla'ya dokun ve resmî izin ekranını tamamla.");Button(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={clear();onImported()}){Text("Eklentilere dön")}}
-                    else if(status?.enabled!=true){Text("Google bağlantısı henüz hazır değil. Hesabın bağlı değil.");Text("Güvenli tek seferlik içe aktarma henüz doğrulanmadı. Kurulum açıldığında iki Google dosyasını buradan seçebileceksin.");OutlinedButton(enabled=!busy,onClick={refreshNow()},modifier=Modifier.fillMaxWidth()){Text("Kurulum durumunu yenile")};TextButton(enabled=!busy,onClick={openOfficial(googleSetupOfficial656)}){Text("Resmî Google kurulumu")}}
+                    else if(status?.enabled!=true){
+                         Text("Google bağlantısı henüz hazır değil. Hesabın bağlı değil.")
+                         if(status==null)Text("APEX Test sunucusundan kurulum durumu alınamadı. Önce durumu yenile.")
+                         else Text("APEX Test sunucusunda güvenli istemci aktarımı henüz etkin değil veya mevcut ayarlarla uyuşmuyor. Yalnızca uygulamayı güncellemek Google iznini açmaz. Önce sunucu kurulumu doğrulanmalı.")
+                         Text("Google hesabının şifresini veya OAuth JSON dosyalarını sohbette paylaşma.")
+                         OutlinedButton(enabled=!busy,onClick={refreshNow()},modifier=Modifier.fillMaxWidth()){Text("Kurulum durumunu yenile")}
+                         TextButton(enabled=!busy,onClick={openOfficial(googleSetupOfficial656)}){Text("Resmî Google kurulumu")}
+                     }
                     else {
                         Text("Bir kez kur, sonra Bağla",style=MaterialTheme.typography.titleLarge)
                         Text("1. Google'da kişisel (Personal) projeni aç. Kredi kartı veya ücretli paket açma. Aynı projede iki Web uygulaması OAuth istemcisi oluştur. Google'ın Personal koşullarını kendin onayla.")
@@ -108,7 +115,7 @@ internal suspend fun readGoogleClient656(context:Context,uri:Uri,kind:String):JS
                         Text("3. İndirdiğin iki dosyayı seç. Şifreli APEX Test sunucusuna yalnız bu OAuth istemci bilgileri gönderilir. Gerçek Google hesabı izni bu aşamada verilmez. Dosyalar cihazda APEX tarafından kalıcı olarak saklanmaz; sohbetle paylaşma.")
                         Button(enabled=!busy,onClick={try{personalPicker.launch(types)}catch(_:Exception){error="Dosya seçici açılamadı."}},modifier=Modifier.fillMaxWidth()){Text(if(personal==null)"Gmail/Takvim JSON seç" else "Gmail/Takvim dosyası seçildi · Değiştir")}
                         Button(enabled=!busy,onClick={try{filesPicker.launch(types)}catch(_:Exception){error="Dosya seçici açılamadı."}},modifier=Modifier.fillMaxWidth()){Text(if(files==null)"Dosyalar JSON seç" else "Dosyalar dosyası seçildi · Değiştir")}
-                        Text("4. İzinler: Gmail konu/tarih bilgisi, takvim etkinlikleri, Drive dosya bilgisi, seçilen Dokümanlar, E-Tablolar ve Slaytlar önizlemesi ve Search Console site mülkleri; yalnız okuma. Search Console API’yi aynı kişisel Google projesinde etkinleştir. Google'da her hizmeti ayrıca Bağla ile onaylarsın. E-posta gönderme, dosya değiştirme veya silme yoktur.")
+                        Text("4. İzinler: Gmail konu/tarih bilgisi, takvim etkinlikleri, Drive dosya bilgisi, seçilen Dokümanlar, E-Tablolar ve Slaytlar önizlemesi ve Search Console site mülkleri; yalnız okuma. Aynı kişisel Google projesinde kullandığın hizmetin API’sini etkinleştir: Gmail, Takvim, Drive, Dokümanlar, E-Tablolar, Slaytlar veya Search Console. Google’da her hizmeti ayrıca Bağla ile onaylarsın. E-posta gönderme, dosya değiştirme veya silme yoktur.")
                         Row(Modifier.fillMaxWidth().toggleable(value=confirmed,enabled=!busy,role=Role.Checkbox,onValueChange={confirmed=it}),verticalAlignment=Alignment.CenterVertically){Checkbox(checked=confirmed,onCheckedChange=null,enabled=!busy);Spacer(Modifier.width(8.dp));Text("Kişisel mod ve aynı Google projesini doğruladım.")}
                         Row(Modifier.fillMaxWidth().toggleable(value=approved,enabled=!busy,role=Role.Checkbox,onValueChange={approved=it}),verticalAlignment=Alignment.CenterVertically){Checkbox(checked=approved,onCheckedChange=null,enabled=!busy);Spacer(Modifier.width(8.dp));Text("İki JSON dosyasını APEX Test'e güvenli aktarmayı onaylıyorum.")}
                         Button(enabled=!busy&&personal!=null&&files!=null&&approved&&confirmed,onClick={busy=true;error=null;scope.launch{try{

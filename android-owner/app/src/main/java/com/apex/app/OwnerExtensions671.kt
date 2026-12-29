@@ -93,6 +93,16 @@ internal fun extRows671(server:OwnerExtensionsState?,connectors:OwnerConnectors?
 }
 /** A mutation receipt is not evidence that the independently refreshed connection state agrees. */
 internal enum class ExtensionReadback683 { CONNECTED, PARTIAL, DISCONNECTED, UNKNOWN }
+/** Immutable attempt identity keeps a new permission flow distinct from an older poll, even for the same service. */
+internal data class ConsentAttempt684(val id:String,val title:String,val kind:ExtKind,val serial:Int)
+internal data class ConsentTiming684(val waitingAttempts:Int=60,val waitingDelayMs:Long=5000L,val returnedAttempts:Int=12,val returnedDelayMs:Long=1500L)
+internal fun consentResult684(title:String,state:ExtensionReadback683,manual:Boolean):String=when(state){
+    ExtensionReadback683.CONNECTED->"$title bağlandı."
+    ExtensionReadback683.PARTIAL->"$title için yalnız kısmi izin doğrulandı. Yönet bölümünü kontrol et."
+    ExtensionReadback683.DISCONNECTED->"$title son denetimde bağlı değildi. "+(if(manual)"Bekleme durduruldu. " else "İzin bekleme süresi doldu. ")+"Bağla veya Kurulum ile tekrar deneyebilirsin."
+    ExtensionReadback683.UNKNOWN->"$title bağlantısı doğrulanamadı. "+(if(manual)"Bekleme durduruldu. " else "İzin bekleme süresi doldu. ")+"Önce Yenile; doğrulanana kadar bağlı sayılmaz."
+}
+
 internal fun extensionReadback683(kind:ExtKind,id:String,server:OwnerExtensionsState?,connectors:OwnerConnectors?):ExtensionReadback683 {
     return when(kind){
         ExtKind.GITHUB,ExtKind.GOOGLE->{
@@ -155,11 +165,14 @@ internal fun extFailure671(e:Throwable,title:String):String=if(title=="Web araş
 internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,val onPrompt:(String)->Unit={},val onAntigravity:()->Unit={},val onTurns:(String,String)->Unit={_,_->})
 
 @Composable internal fun OwnerExtensionsDialog671(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:(Boolean)->Unit,request:ExtensionRequest655,chat:ExtensionChat671=ExtensionChat671(),externalOpen:((Uri)->Unit)?=null,motionSample:((Int,Int,Int)->Unit)?=null){
+    OwnerExtensionsDialog684(api,session,onClose,onOpenGithub,request,chat,externalOpen,motionSample,ConsentTiming684())
+}
+@Composable internal fun OwnerExtensionsDialog684(api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onOpenGithub:(Boolean)->Unit,request:ExtensionRequest655,chat:ExtensionChat671,externalOpen:((Uri)->Unit)?,motionSample:((Int,Int,Int)->Unit)?,timing:ConsentTiming684){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var server by remember(session.identityKey){mutableStateOf<OwnerExtensionsState?>(null)};var connectors by remember(session.identityKey){mutableStateOf<OwnerConnectors?>(null)}
     var serverOld by remember{mutableStateOf(false)};var loaded by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf<String?>(null)};var bad by remember{mutableStateOf(false)}
-    var pending by remember(session.identityKey){mutableStateOf<String?>(null)};var returned by remember(session.identityKey){mutableIntStateOf(0)};var selected by remember{mutableStateOf<String?>(null)};var cutting by remember{mutableStateOf<Ext671?>(null)}
+    var pending by remember(session.identityKey){mutableStateOf<ConsentAttempt684?>(null)};var serial by remember(session.identityKey){mutableIntStateOf(0)};var returned by remember(session.identityKey){mutableIntStateOf(0)};var selected by remember{mutableStateOf<String?>(null)};var cutting by remember{mutableStateOf<Ext671?>(null)}
     var calendar by remember{mutableStateOf(PhoneCalendar.connected(context))};var ask by remember{mutableStateOf<String?>(null)};var document by remember{mutableStateOf<PhoneDocument?>(null)};var preview by remember{mutableStateOf<String?>(null)}
     var permissions by remember{mutableStateOf(false)};var models by remember{mutableStateOf(false)};var googleSetup by remember{mutableStateOf(false)}
     val whatsapp=remember{listOf("com.whatsapp","com.whatsapp.w4b").firstOrNull{context.packageManager.getLaunchIntentForPackage(it)!=null}}
@@ -170,13 +183,23 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
         try{server=parseOwnerExtensions(request("GET","/owner-test/extensions",null))}catch(e:CancellationException){throw e}catch(e:Exception){server=null;failures.add("GitHub ve hesap eklentileri: "+ownerConnectorFailureText(e))}
         try{connectors=parseOwnerConnectors(request("GET","/owner-test/connectors",null));serverOld=false;if(connectors?.checkFailed==true)failures.add("Bazı web eklentilerinin izin kaydı doğrulanamadı.")}catch(e:CancellationException){throw e}catch(e:Exception){connectors=null;serverOld=(e as? OwnerHttpError)?.status==404;if(!serverOld)failures.add("Web ve diğer eklentiler: "+ownerConnectorFailureText(e))}
         loaded=server!=null||connectors!=null
-        val p=pending;if(p!=null&&extRows671(server,connectors,calendar,false,false).any{it.id==p&&it.connected}){pending=null;if(failures.isEmpty())say(extRows671(server,connectors,calendar,false,false).first{it.id==p}.title+" bağlandı.")}
-        if(failures.isNotEmpty())say(failures.joinToString("\n"),true)
+        val p=pending;val verified=p!=null&&extensionReadback683(p.kind,p.id,server,connectors)==ExtensionReadback683.CONNECTED
+        if(verified&&p!=null&&pending==p){pending=null;say(consentResult684(p.title,ExtensionReadback683.CONNECTED,false))}
+        if(failures.isNotEmpty())say((if(verified&&p!=null)consentResult684(p.title,ExtensionReadback683.CONNECTED,false)+"\n" else "")+failures.joinToString("\n"),true)
     }
     fun run(title:String,block:suspend ()->Unit){if(busy)return;busy=true;say(null);scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){say(extFailure671(e,title),true)}finally{busy=false}}}
     fun go(i:Intent,missing:String){if(runCatching{context.startActivity(i)}.isFailure)say(missing,true)}
     fun consent(u:Uri){if(externalOpen!=null)externalOpen(u)else openConsent671(context,u)}
-    fun pendingConsent(id:String,u:Uri){returned=0;pending=id;try{consent(u)}catch(e:Exception){pending=null;throw e}}
+    fun pendingConsent(r:Ext671,u:Uri){
+        returned=0;val attempt=ConsentAttempt684(r.id,r.title,r.kind,++serial);pending=attempt
+        try{consent(u)}catch(e:Exception){if(pending==attempt)pending=null;throw e}
+    }
+    fun finishWaiting(attempt:ConsentAttempt684,manual:Boolean){
+        if(pending!=attempt)return
+        val actual=extensionReadback683(attempt.kind,attempt.id,server,connectors)
+        pending=null
+        say(consentResult684(attempt.title,actual,manual),actual!=ExtensionReadback683.CONNECTED)
+    }
     val calendarPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){PhoneCalendar.set(context,true);calendar=true;say("Takvim bağlandı.")}else say("Takvim izni verilmedi. İstersen Bağla’ya yeniden dokun.",true)}
     val pickDocument=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null&&!busy){busy=true;say(null);scope.launch{try{document=withContext(Dispatchers.IO){readPhoneDocument(context,uri)}}catch(e:CancellationException){throw e}catch(e:Exception){say((e as? DocumentProblem)?.say?:"Dosya okunamadı.",true)}finally{busy=false}}}}
     fun connect(r:Ext671){when(r.kind){
@@ -191,7 +214,7 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
                     else->say("GitHub bağlantısı yeniden doğrulanamadı. Durumu yenile.",true)
                 }
             }else onOpenGithub(true)}
-        ExtKind.CONNECTOR->run(r.title){val x=request("POST","/owner-test/connectors/${r.id}/begin",JSONObject().put("approved",true));val u=connectorUri671(x.getString("url"),r.id);pendingConsent(r.id,u)}
+        ExtKind.CONNECTOR->run(r.title){val x=request("POST","/owner-test/connectors/${r.id}/begin",JSONObject().put("approved",true));val u=connectorUri671(x.getString("url"),r.id);pendingConsent(r,u)}
         ExtKind.WEB->run(r.title){
             val verified=request("POST","/owner-test/connectors/web",JSONObject().put("approved",true).put("on",true)).opt("connected")==true
             reload()
@@ -211,7 +234,7 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
                 // The server says the OAuth application is not configured, not that the user denied consent.
                 reload();googleSetup=true;return@run
             }
-            val u=if(gmail)ownerGoogleExtensionUri(x.getString("url"),true,false)else ownerFileExtensionUri(x.getString("url"),r.id);pendingConsent(r.id,u)}
+            val u=if(gmail)ownerGoogleExtensionUri(x.getString("url"),true,false)else ownerFileExtensionUri(x.getString("url"),r.id);pendingConsent(r,u)}
         ExtKind.CALENDAR->if(PhoneCalendar.permitted(context)){PhoneCalendar.set(context,true);calendar=true;say("Takvim bağlandı.")}else calendarPermission.launch(android.Manifest.permission.READ_CALENDAR)
         else->{}
     }}
@@ -224,7 +247,12 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
         ExtKind.WHATSAPP->if(plain!=null)go(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,plain).setPackage(whatsapp),"WhatsApp açılamadı.")else context.packageManager.getLaunchIntentForPackage(whatsapp.orEmpty())?.let{go(it,"WhatsApp açılamadı.")}
         else->{}
     }}
-    fun primary(r:Ext671){when(r.action){"Yönet"->selected=r.id;"Aç"->open(r);"Yenile"->run(r.title){reload()};else->connect(r)}}
+    fun primary(r:Ext671){
+        if(pending!=null&&r.kind in setOf(ExtKind.GOOGLE,ExtKind.CONNECTOR)&&r.action in setOf("Bağla","Yeniden bağla")){
+            say("Önce mevcut izin beklemesini bitir veya izni tamamla.",true);return
+        }
+        when(r.action){"Yönet"->selected=r.id;"Aç"->open(r);"Yenile"->run(r.title){reload()};else->connect(r)}
+    }
     fun disconnect(r:Ext671){selected=null;if(r.kind==ExtKind.CALENDAR){PhoneCalendar.set(context,false);calendar=false;say("Takvim ayrıldı. APEX artık okumuyor.");return}
         run(r.title){val yes=JSONObject().put("approved",true);val result=when(r.kind){
             ExtKind.GITHUB->request("POST","/owner-test/extensions/github/disconnect",yes);ExtKind.CONNECTOR->request("POST","/owner-test/connectors/${r.id}/disconnect",yes);ExtKind.WEB->request("POST","/owner-test/connectors/web",yes.put("on",false))
@@ -237,11 +265,19 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
     // Back from a permission page: the real state is asked, nothing has to be pressed.
     val owner=remember(context){generateSequence(context){(it as? android.content.ContextWrapper)?.baseContext}.filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()}
     if(owner!=null)DisposableEffect(owner){val o=LifecycleEventObserver{_,e->if(e==Lifecycle.Event.ON_RESUME){calendar=PhoneCalendar.connected(context);if(pending!=null)returned++}};owner.lifecycle.addObserver(o);onDispose{owner.lifecycle.removeObserver(o)}}
-    LaunchedEffect(returned,pending){if(pending==null)return@LaunchedEffect;repeat(if(returned>0)8 else 90){delay(if(returned>0)1500 else 3500);if(pending==null)return@LaunchedEffect;if(!busy){busy=true;try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){}finally{busy=false}}}
-        val title=rows.firstOrNull{it.id==pending}?.title;if(pending!=null){pending=null;say((title?:"Hizmet")+" bağlantısı beklenen sürede doğrulanamadı. Durumu yenile; gerekiyorsa yeniden Bağla’ya dokun.",true)}}
+    LaunchedEffect(returned,pending){
+        val attempt=pending?:return@LaunchedEffect
+        val back=returned>0
+        repeat(if(back)timing.returnedAttempts else timing.waitingAttempts){
+            delay(if(back)timing.returnedDelayMs else timing.waitingDelayMs)
+            if(pending!=attempt)return@LaunchedEffect
+            if(!busy){busy=true;try{reload()}catch(e:CancellationException){throw e}catch(_:Exception){}finally{busy=false}}
+        }
+        finishWaiting(attempt,false)
+    }
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         Surface(color=ApexCanvas,modifier=Modifier.fillMaxSize()){
-            OwnerExtensionsCatalog671(rows,loaded,busy,pending,note,bad,serverOld,connectors?.preparing==true,onClose,{run("Eklentiler"){reload()}},{selected=it.id},::primary,{permissions=true},{models=true},motionSample)
+            OwnerExtensionsCatalog684(rows,loaded,busy,pending?.id,note,bad,serverOld,connectors?.preparing==true,onClose,{run("Eklentiler"){reload()}},{selected=it.id},::primary,{permissions=true},{models=true},motionSample,pending?.title,{pending?.let{finishWaiting(it,true)}})
         }
     }
     selected?.let{id->rows.firstOrNull{it.id==id}?.let{r->Extension671Detail(r,busy,calendar,onClose={selected=null},onPrimary={if(!r.connected&&!r.partial){selected=null;primary(r)}},onCut={cutting=r},
@@ -258,6 +294,9 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
 
 private val categories671=listOf("Tümü","Bağlı","Dosyalar ve belgeler","Takvim","E-posta","Geliştirme","İş ve ekip","Tasarım ve medya","Mesajlaşma","Web","Seyahat","Yapay zekâ")
 @Composable internal fun OwnerExtensionsCatalog671(rows:List<Ext671>,loaded:Boolean,busy:Boolean,pending:String?,note:String?,bad:Boolean,serverOld:Boolean,preparing:Boolean,onClose:()->Unit,onRefresh:()->Unit,onDetail:(Ext671)->Unit,onPrimary:(Ext671)->Unit,onPermissions:()->Unit,onModels:()->Unit,motionSample:((Int,Int,Int)->Unit)?=null){
+    OwnerExtensionsCatalog684(rows,loaded,busy,pending,note,bad,serverOld,preparing,onClose,onRefresh,onDetail,onPrimary,onPermissions,onModels,motionSample,null,null)
+}
+@Composable private fun OwnerExtensionsCatalog684(rows:List<Ext671>,loaded:Boolean,busy:Boolean,pending:String?,note:String?,bad:Boolean,serverOld:Boolean,preparing:Boolean,onClose:()->Unit,onRefresh:()->Unit,onDetail:(Ext671)->Unit,onPrimary:(Ext671)->Unit,onPermissions:()->Unit,onModels:()->Unit,motionSample:((Int,Int,Int)->Unit)?,pendingTitle:String?,onEndPending:(()->Unit)?){
     var tab by remember{mutableStateOf("Tümü")};var search by remember{mutableStateOf("")};var paused by remember{mutableStateOf(false)};var shuffle by remember{mutableIntStateOf(0)}
     val connected=rows.count{it.connected}
     val visible=rows.filter{r->(tab=="Tümü"||tab=="Bağlı"&&r.connected||tab==r.category)&&(search.isBlank()||(r.title+" "+r.detail+" "+r.category).contains(search.trim(),ignoreCase=true))}.sortedByDescending{it.connected}
@@ -282,8 +321,11 @@ private val categories671=listOf("Tümü","Bağlı","Dosyalar ve belgeler","Takv
             categories671.filter{c->c=="Tümü"||c=="Bağlı"||rows.any{it.category==c}}.forEach{label->Surface(onClick={tab=label},shape=RoundedCornerShape(50),color=if(tab==label)Color.White else Color.Transparent){Text(label,color=if(tab==label)Color.Black else TextMain,fontSize=12.sp,modifier=Modifier.padding(horizontal=12.dp,vertical=7.dp))}}
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        val waiting=pending?.let{p->rows.firstOrNull{it.id==p}?.title}
-        if(waiting!=null)Text("$waiting izin sayfasında onayını bekliyor.",color=Glow655,fontSize=13.sp,modifier=Modifier.fillMaxWidth().padding(vertical=5.dp))
+        val waiting=pendingTitle?:pending?.let{p->rows.firstOrNull{it.id==p}?.title}
+        if(waiting!=null)Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("$waiting izin sayfasında onayını bekliyor.",color=Glow655,fontSize=13.sp,modifier=Modifier.weight(1f))
+            if(onEndPending!=null)TextButton(enabled=!busy,onClick=onEndPending){Text("Beklemeyi bitir",fontSize=12.sp)}
+        }
         note?.let{Text(it,color=if(bad)Warn655 else Good655,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.fillMaxWidth().padding(vertical=5.dp))}
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             // A row's semantics and click target must be recreated after the observed connection state changes.

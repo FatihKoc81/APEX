@@ -59,7 +59,7 @@ class OwnerConnectionReadback683InstrumentedTest {
         if(web!=null)it.put("web",JSONObject().put("connected",web))
     }
     private fun launchFixture(request:ExtensionRequest655):MainActivity {
-        assertEquals(683,BuildConfig.VERSION_CODE)
+        assertEquals(684,BuildConfig.VERSION_CODE)
         val api=checkNotNull(OwnerTestApi.create(c.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,c))
         val session=OwnerTestSession("apxownertest1."+"Q".repeat(43),System.currentTimeMillis()+1800000)
         val a=inst.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
@@ -138,7 +138,7 @@ class OwnerConnectionReadback683InstrumentedTest {
         try{
             expect("Eklentiler");filter("Gmail");expect("Gmail Yenile",true);assertNull(find("Gmail Kurulum",400,true))
             click("Gmail Yenile");awaitCount(gets,2);expect("Gmail Kurulum",true);assertTrue(routes.none{it.startsWith("POST ")})
-            click("Gmail Kurulum");expect("Google bağlantısı henüz hazır değil. Hesabın bağlı değil.")
+            click("Gmail Kurulum");expect("Google bağlantısı henüz hazır değil. Hesabın bağlı değil.");expect("APEX Test sunucusunda güvenli istemci aktarımı henüz etkin değil");expect("Google hesabının şifresini veya OAuth JSON dosyalarını sohbette paylaşma.")
             assertEquals(setOf("GET /owner-test/extensions","GET /owner-test/connectors","GET "+googleSetupStatus656),routes.toSet())
         }finally{inst.runOnMainSync{a.finish()}}
     }

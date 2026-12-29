@@ -67,7 +67,7 @@ class OwnerWebDiag682InstrumentedTest{
    click("Web araştırması Bağla");waitAttempt(attempts,2);expect("ücretsiz kullanım sınırı");expect("APEX HTTP 429");expect("connector_upstream_rate_limited")
    click("Web araştırması Bağla");waitAttempt(attempts,3);expect("protokolü uyuşmadı");expect("APEX HTTP 409 · connector_protocol_unsupported")
    click("Web araştırması Bağla");waitAttempt(attempts,4);expect("açık olduğu onaylanmadı");expect("Web araştırması Bağla",exact=true)
-   click("Web araştırması Bağla");waitAttempt(attempts,5);expect("Web araştırması açıldı.");expect("Web araştırması Yönet",exact=true)
+   click("Web araştırması Bağla");waitAttempt(attempts,5);expect("Web araştırması açıldı.");expect("1 bağlı hizmet",exact=true);click("1 bağlı hizmet");expect("Web araştırması Yönet",exact=true)
    assertEquals(5,attempts.get());assertEquals(setOf("GET /owner-test/extensions","GET /owner-test/connectors","POST /owner-test/connectors/web"),calls.toSet())
   }finally{inst.runOnMainSync{activity.finish()}}
  }

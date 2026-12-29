@@ -27,29 +27,23 @@ test('Kimi anahtarla bağlanır: anahtar hiçbir cevapta ve kayıtta açık gör
  const seen=[],x=await open({ai:gemma(),vaultFetch:providers({seen}),storage:memory()});const p='/owner-test/connections';
  assert.equal((await x.req(p)).status,401);assert.equal((await x.req(p,'POST',{account:'kimi',action:'connect',key:KIMI,approved:true})).status,401);
  for(const bad of [{key:KIMI},{key:'abc',approved:true},{approved:true}])assert.equal((await x.req(p,'POST',{account:'kimi',action:'connect',...bad},x.token)).status,409);assert.equal(seen.length,0);
- const r=await x.req(p,'POST',{account:'kimi',action:'connect',key:' '+KIMI+' ',approved:true},x.token);assert.equal(r.status,200);const k=r.body.accounts.find(a=>a.id==='kimi');assert.equal(k.state,'ready');assert.deepEqual(k.balance,{amount:'1.50',currency:'USD'});assert.equal(r.body.budget.monthlyUsd,0);
- const call=seen.find(s=>s.u.endsWith('/chat/completions')).body;assert.equal(call.model,'kimi-k3.1-pro');assert.equal(call.reasoning_effort,'low');assert(call.max_completion_tokens>=4096);
+ const r=await x.req(p,'POST',{account:'kimi',action:'connect',key:' '+KIMI+' ',approved:true},x.token);assert.equal(r.status,200);const k=r.body.accounts.find(a=>a.id==='kimi');assert.equal(k.state,'budget_unverified');assert.deepEqual(k.balance,{amount:'1.50',currency:'USD'});assert.equal(r.body.budget.monthlyUsd,0);
+ const t=await x.req(p,'POST',{account:'kimi',action:'test'},x.token);assert.equal(t.body.last.state,'budget_unverified');
+ assert(!seen.some(s=>s.u.endsWith('/chat/completions')));
  assert(!JSON.stringify(r.body).includes('kkkk'));assert(!JSON.stringify([...x.state.storage.rows]).includes('kkkk'));
  // Connected but no limit chosen: Kimi is not used, the free model answers and says why.
  const c=await x.say('Kısa bir fıkra anlatır mısın?',{provider:'kimi'});assert.match(c.body.text,/Kimi K3\.1 Pro bağlı değil|Kimi K3\.1 Pro/);assert.equal(c.body.provider,'cf_gemma');
- x.restart();assert.equal((await x.req(p,'GET',undefined,x.token)).body.accounts.find(a=>a.id==='kimi').state,'ready');
+ x.restart();assert.equal((await x.req(p,'GET',undefined,x.token)).body.accounts .find(a=>a.id==='kimi').state,'budget_unverified');
  assert.equal((await x.req(p,'POST',{account:'kimi',action:'disconnect',approved:true},x.token)).body.accounts.find(a=>a.id==='kimi').state,'disconnected');
 });
 test('geçersiz anahtar saklanmaz; kredi yoksa bağlantı durur ve öyle yazar',async()=>{
  const p='/owner-test/connections';let x=await open({vaultFetch:providers({refuse:['https://api.moonshot.ai']})});let r=await x.req(p,'POST',{account:'kimi',action:'connect',key:KIMI,approved:true},x.token);assert.equal(r.body.last.state,'invalid_key');assert.equal(r.body.accounts.find(a=>a.id==='kimi').state,'disconnected');
  x=await open({vaultFetch:providers({deepseek:0})});r=await x.req(p,'POST',{account:'deepseek',action:'connect',key:KIMI,approved:true},x.token);assert.equal(r.body.last.state,'no_credit');assert.equal(r.body.accounts.find(a=>a.id==='deepseek').state,'no_credit');
 });
-test('OpenRouter tek izinle Ergo ve Muse’u bağlar; dönüş adresi bir kez geçer',async()=>{
- const seen=[],x=await open({vaultFetch:providers({seen})}),realFetch=globalThis.fetch;globalThis.fetch=providers({seen});try{
- const b=await x.req('/owner-test/connections/openrouter/begin','POST',{approved:true},x.token);const u=new URL(b.body.url);assert.equal(u.origin+u.pathname,'https://openrouter.ai/auth');const state=u.searchParams.get('state');
- const cb='/owner-test/connections/openrouter/callback?state='+state+'&code=abcdefgh12345';const r=await x.raw(cb);assert.equal(r.status,200);assert.match(await r.text(),/Ergo ve Muse/);assert.equal((await x.raw(cb)).status,400);
- const a=(await x.req('/owner-test/connections','GET',undefined,x.token)).body.accounts.find(a=>a.id==='openrouter');assert.equal(a.state,'ready');assert.deepEqual(a.models.map(m=>m.state),['ready','ready']);
- const muse=seen.filter(s=>s.body?.model==='meta/muse-ember-1.1')[0].body;assert.deepEqual(muse.reasoning,{effort:'max'});assert(muse.provider.max_price.completion<=.5);
- }finally{globalThis.fetch=realFetch;}
-});
-test('aylık sınırı yalnız sahibi koyar, 10 doları geçemez ve eski sınırlar ona uyar',async()=>{
- const x=await open({}),p='/owner-test/connections/budget';for(const b of [{monthlyUsd:5,ask:false},{monthlyUsd:11,ask:false,approved:true},{monthlyUsd:'5',ask:false,approved:true}])assert.equal((await x.req(p,'PUT',b,x.token)).status,409);
- const r=await x.req(p,'PUT',{monthlyUsd:5,ask:false,approved:true},x.token);assert.equal(r.body.budget.monthlyUsd,5);const s=(await x.req('/owner-test/task-settings','GET',undefined,x.token)).body;assert.equal(s.monthlyBudgetUsd,5);assert.equal(s.dailyBudgetUsd,5);
+test('Legacy OpenRouter paid OAuth refuses begin and callback before outside key exchange or model call',async()=>{const seen=[],x=await open({vaultFetch:providers({seen})}),realFetch=globalThis.fetch;globalThis.fetch=providers({seen});try{const b=await x.req('/owner-test/connections/openrouter/begin','POST',{approved:true},x.token);assert.equal(b.status,409);assert.equal(b.body.error,'provider_budget_unverified');assert.equal((await x.raw('/owner-test/connections/openrouter/callback?state=invalid&code=abcdefgh12345')).status,400);const r=await x.raw('/owner-test/connections/openrouter/callback?state='+'A'.repeat(43)+'&code=abcdefgh12345');assert.equal(r.status,409);assert.equal(seen.length,0);}finally{globalThis.fetch=realFetch;}});
+test('aylık sınırı yalnız sahibi koyar, 20 doları geçemez ve eski sınırlar ona uyar',async()=>{
+ const x=await open({}),p='/owner-test/connections/budget';for(const b of [{monthlyUsd:5,ask:false},{monthlyUsd:21,ask:false,approved:true},{monthlyUsd:'5',ask:false,approved:true}])assert.equal((await x.req(p,'PUT',b,x.token)).status,409);
+ const r=await x.req(p,'PUT',{monthlyUsd:20,ask:false,approved:true},x.token);assert.equal(r.body.budget.monthlyUsd,20);const s=(await x.req('/owner-test/task-settings','GET',undefined,x.token)).body;assert.equal(s.monthlyBudgetUsd,20);assert.equal(s.dailyBudgetUsd,20);
 });
 // --- older server bridge ---
 test('köprü imzası: yanlış anahtar, eski zaman, değişmiş gövde ve tekrar reddedilir',async()=>{
@@ -67,12 +61,21 @@ test('eski sunucu üzerinden Antigravity, çek, GitHub ve Kimi çalışır; otur
  const mk=async(extra)=>{const kv={read:async()=>kv.s??={},tx:async f=>f(kv.s??={})};const b=createRenderBridge({key:Buffer.alloc(32,5),storage:kv,enabled:true,now:()=>clock.now,fetchImpl:s.fetch});s.key.jwk=await b.publicKey();const x=await open({bridge:b,...extra});return x;};
  const x=await mk({ai:gemma([], 'Ekranın sağ üst köşesinde **Kaydet** düğmesi var.')});clock.now=x.clock.now;
  for(const [p,m] of [['/owner-test/antigravity/status','GET'],['/owner-test/antigravity/jobs','POST'],['/owner-test/screen','POST'],['/owner-test/connections','GET'],['/owner-test/balances','GET']])assert.equal((await x.req(p,m,m==='POST'?{}:undefined)).status,401);assert.deepEqual(s.seen,[]);
- const v=await x.req('/owner-test/connections','GET',undefined,x.token);assert.equal(v.body.server.ready,true);assert.equal(v.body.accounts.find(a=>a.id==='kimi').serverAvailable,true);
+ const v=await x.req('/owner-test/connections','GET',undefined,x.token);assert.equal(v.body.server.ready,true);assert.equal(v.body.accounts.find(a=>a.id==='kimi').serverAvailable,false);
  assert.equal((await x.req('/owner-test/antigravity/status','GET',undefined,x.token)).body.available,true);const st=await x.req('/owner-test/antigravity/jobs','POST',{prompt:'oyun yap'},x.token);assert.equal(st.status,202);assert.equal(st.body.echo,'oyun yap');
  const zip=await x.raw('/owner-test/antigravity/jobs/ag_dosya123/file','GET',undefined,x.token);assert.equal(zip.headers.get('content-type'),'application/zip');assert.equal((await x.req('/owner-test/antigravity/jobs/ag_yok12345/file','GET',undefined,x.token)).status,404);
  assert.equal((await x.req('/owner-test/github/device/status','GET',undefined,x.token)).body.catalog.connected,true);assert.equal((await x.req('/owner-test/repositories','GET',undefined,x.token)).body.repositories[0].fullName,'FatihKoc81/APEX');
  const jpg=Buffer.concat([Buffer.from([255,216,255,224]),Buffer.alloc(300)]).toString('base64');const sc=await x.req('/owner-test/screen','POST',{consent:true,image:jpg,question:'Nereye basayım?'},x.token);assert.equal(sc.body.text,'Sağ üstte.','awake server first');s.down=true;assert.equal((await x.req('/owner-test/screen','POST',{consent:true,image:jpg,question:'Nereye basayım?'},x.token)).body.text,'Ekranın sağ üst köşesinde Kaydet düğmesi var.');s.down=false;
  const y=await mk({});assert.equal((await y.req('/owner-test/connections','GET',undefined,y.token)).status,200);assert.equal((await y.req('/owner-test/screen','POST',{consent:true,image:jpg,question:'Nereye basayım?'},y.token)).body.text,'Sağ üstte.');
- const c=await x.req('/owner-test/connections','POST',{account:'kimi',action:'connect',useServer:true,approved:true},x.token);assert.equal(c.body.accounts.find(a=>a.id==='kimi').state,'ready');assert.equal(c.body.accounts.find(a=>a.id==='kimi').source,'server');
- await x.req('/owner-test/connections/budget','PUT',{monthlyUsd:5,ask:false,approved:true},x.token);const k=await x.say('Kısa bir fıkra anlatır mısın?',{provider:'kimi'});assert.equal(k.body.provider,'kimi');assert.equal(k.body.text,'hazır');assert(!JSON.stringify([...x.state.storage.rows]).includes('kkkk'));
+ const c=await x.req('/owner-test/connections','POST',{account:'kimi',action:'connect',useServer:true,approved:true},x.token);assert.equal(c.body.accounts .find(a=>a.id==='kimi').state,'budget_unverified');assert.equal(c.body.accounts.find(a=>a.id==='kimi').source,'server');
+ await x.req('/owner-test/connections/budget','PUT',{monthlyUsd:5,ask:false,approved:true},x.token);const k=await x.say('Kısa bir fıkra anlatır mısın?',{provider:'kimi'});assert.equal(k.body.provider,'cf_gemma');assert(!used.some(s=>s.u.endsWith('/chat/completions')));assert(!JSON.stringify([...x.state.storage.rows]).includes('kkkk'));
+});
+
+test('real binding path needs Free plan attestation; no misleading connected status',async()=>{const ai=gemma(),x=await open({extra:{AI:ai}});const view=(await x.req('/owner-test/connections','GET',undefined,x.token)).body;assert.equal(view.freeUsage.planVerified,false);assert(view.free.every(r=>!r.ready));await x.say('Türkiye’nin başkenti neresi?');assert.equal(ai.calls.length,0);
+ const y=await open({extra:{AI:ai,APEX_CF_TEST_WORKERS_FREE_PLAN_VERIFIED:'true',APEX_CF_TEST_WORKERS_FREE_PLAN_VALID_UNTIL_MS:String(Date.parse('2026-12-27T16:00Z'))}});const ready=(await y.req('/owner-test/connections','GET',undefined,y.token)).body;assert.equal(ready.freeUsage.planVerified,true);assert(ready.free.every(r=>r.ready));const v=await y.say('Türkiye’nin başkenti neresi?',{provider:'cf_gemma',freeOnly:true});assert.equal(v.body.provider,'cf_gemma');assert.equal(ai.calls.length,1);});
+
+test('exact owner-app free selection and HAZIR literal answer uses selected real binding fixture, no task and no paid fallback',async()=>{const ai=gemma([],'HAZIR'),x=await open({ai});for(const [id,model] of [['cf_gemma','@cf/google/gemma-4-26b-a4b-it'],['cf_gptoss','@cf/openai/gpt-oss-120b']]){const r=await x.say('Sadece HAZIR yaz',{provider:id,freeOnly:true,forceCommand:false,classifyOnly:false,temporary:false,history:[]});assert.equal(r.status,200);assert.equal(r.body.kind,'chat');assert.equal(r.body.provider,id);assert.equal(r.body.text,'HAZIR');assert.equal(ai.calls.at(-1).model,model);}
+ assert.equal(ai.calls.length,2);assert.equal((await x.req('/owner-test/tasks','GET',undefined,x.token)).body.tasks.length,0);
+ const bad=await open({ai:{run:async model=>{if(model.includes('gemma'))throw Error('no such model');throw Error('must not substitute');}}});const v=await bad.say('Sadece HAZIR yaz',{provider:'cf_gemma',freeOnly:true});assert.equal(v.status,503);assert.equal(v.body.error,'provider_model_unavailable');
+ const denied=await open({extra:{AI:gemma()}});const fail=await denied.say('Sadece HAZIR yaz',{provider:'cf_gemma',freeOnly:true});assert.equal(fail.status,503);assert.equal(fail.body.error,'provider_free_plan_unverified');
 });

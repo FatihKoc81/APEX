@@ -45,8 +45,8 @@ internal data class OwnerAccountModel(val id:String,val title:String,val job:Str
 internal data class OwnerAccount(val id:String,val title:String,val oauth:Boolean,val state:String,val source:String?,val balance:String?,val serverAvailable:Boolean,val models:List<OwnerAccountModel>){
     val connected get()=state!="disconnected"
 }
-internal data class OwnerConnections(val monthlyUsd:Double,val ask:Boolean,val maxUsd:Double,val spentUsd:Double,val accounts:List<OwnerAccount>,val freeReady:List<String>,val freeUsedPercent:Int,val serverReady:Boolean,val last:Pair<String,String>?)
-private val accountStates=setOf("disconnected","ready","no_credit","invalid_key","busy","model_unavailable","unreachable")
+internal data class OwnerConnections(val monthlyUsd:Double,val ask:Boolean,val maxUsd:Double,val spentUsd:Double,val accounts:List<OwnerAccount>,val freeReady:List<String>,val freeUsedPercent:Int,val serverReady:Boolean,val last:Pair<String,String>?,val freePlanVerified:Boolean?,val autoAdmission:String?=null,val autoPaidEligible:Boolean=false)
+private val accountStates=setOf("disconnected","ready","no_credit","invalid_key","busy","model_unavailable","unreachable","budget_unverified")
 internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
     val b=j.getJSONObject("budget");val rows=j.getJSONArray("accounts");require(rows.length()<=12)
     val accounts=(0 until rows.length()).map{i->
@@ -57,19 +57,19 @@ internal fun parseOwnerConnections(j:JSONObject):OwnerConnections{
             r.optBoolean("serverAvailable"),(0 until minOf(models.length(),6)).map{k->val m=models.getJSONObject(k);OwnerAccountModel(m.getString("id").take(40),m.getString("title").take(60),m.optString("job").take(120),m.optString("state").takeIf{it in accountStates}?:"disconnected")})
     }
     val free=j.optJSONArray("free");val usage=j.optJSONObject("freeUsage");val limit=usage?.optDouble("limit",0.0)?:0.0
-    return OwnerConnections(b.getDouble("monthlyUsd").coerceIn(0.0,1000.0),b.optBoolean("ask",true),b.optDouble("maxUsd",10.0),j.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,accounts,
+    return OwnerConnections(b.getDouble("monthlyUsd").coerceIn(0.0,1000.0),b.optBoolean("ask",true),b.optDouble("maxUsd",20.0),j.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,accounts,
         (0 until (free?.length()?:0)).mapNotNull{free!!.optJSONObject(it)?.takeIf{f->f.optBoolean("ready")}?.optString("title")?.take(40)},
         if(limit>0)((usage?.optDouble("used",0.0)?:0.0)/limit*100).toInt().coerceIn(0,100)else 0,j.optJSONObject("server")?.optBoolean("ready")==true,
-        j.optJSONObject("last")?.let{it.optString("account") to it.optString("state")})
+        j.optJSONObject("last")?.let{it.optString("account") to it.optString("state")},usage?.takeIf{it.has("planVerified")}?.optBoolean("planVerified"),j.optJSONObject("automaticText")?.optString("admission")?.takeIf{it in setOf("ready","exhausted","local_admission_blocked","plan_unverified","ledger_unavailable")},j.optJSONObject("automaticText")?.let{it.optBoolean("paidFallbackApproved")&&it.optBoolean("paidFallbackEligible")&&it.optBoolean("paidOnlyOnVerifiedFreeExhaustion")}==true)
 }
 internal fun ownerAccountStateText(state:String)=when(state){
     "ready"->"Bağlı";"no_credit"->"Kredi yok";"invalid_key"->"Anahtar geçersiz";"busy"->"Bağlı · şu an yoğun"
-    "model_unavailable"->"Model şu an açık değil";"unreachable"->"Bağlandı, deneme cevabı alınamadı";else->"Bağlı değil"
+    "budget_unverified"->"Sağlayıcı sınırı doğrulanmalı";"model_unavailable"->"Model şu an açık değil";"unreachable"->"Bağlandı, deneme cevabı alınamadı";else->"Bağlı değil"
 }
 internal fun ownerAccountResultText(title:String,state:String)=when(state){
     "ready"->"$title bağlandı ve gerçek bir cevap verdi.";"no_credit"->"$title bağlandı ama kredisi yok. Kredi yükleyip Yeniden dene’ye dokun."
     "invalid_key"->"$title bu anahtarı kabul etmedi. Anahtar saklanmadı.";"busy"->"$title şu an yoğun. Biraz sonra Yeniden dene’ye dokun."
-    "disconnected"->"$title bağlantısı kaldırıldı.";else->"$title bağlandı ama deneme cevabı alınamadı. Yeniden dene’ye dokun."
+    "budget_unverified"->"$title henüz çalışır durumda değil. Resmî sağlayıcı sınırı ve güvenli bağlantı doğrulanmalı. Ücretli deneme yapılmadı."; "disconnected"->"$title bağlantısı kaldırıldı.";else->"$title bağlandı ama deneme cevabı alınamadı. Yeniden dene’ye dokun."
 }
 /** Official pages only; the address never comes from the server. */
 internal val ownerKeyPages=mapOf("kimi" to "https://platform.kimi.ai/console/api-keys","openrouter" to "https://openrouter.ai/settings/keys","deepseek" to "https://platform.deepseek.com/api_keys","openai" to "https://platform.openai.com/api-keys")
@@ -87,7 +87,8 @@ internal fun ownerConnectionFailure(e:Throwable)=when((e as? OwnerHttpError)?.co
     "connection_key_format"->"Bu, beklenen anahtara benzemiyor. Anahtarı sayfadan kopyalayıp yeniden yapıştır."
     "connection_attempt_limit"->"Çok sık denendi. On dakika sonra yeniden dene."
     "connection_server_unavailable"->"Eski sunucudaki hesap şu an bulunamadı. Kendi anahtarınla bağlayabilirsin."
-    "budget_invalid"->"Sınır 0 ile 10 dolar arasında olmalı."
+    "provider_budget_unverified"->"Doğrudan sağlayıcı bağlantısı ve harcama sınırı doğrulanmalı; ücretli deneme yapılmadı."
+    "budget_invalid"->"Sınır 0 ile 20 dolar arasında olmalı."
     "owner_auth_required"->"Kişisel oturum sona erdi. Yeniden giriş yap."
     else->if((e as? OwnerHttpError)?.status==404)"Sunucu bu ekranı henüz bilmiyor; önce sunucunun güncellenmesi gerekiyor." else "Sunucuya ulaşılamadı. İnternetini kontrol edip yenile."
 }
@@ -98,7 +99,7 @@ internal val Line655=Color(0xFF262C3A)
 internal val Good655=Color(0xFF58D79B)
 internal val Warn655=Color(0xFFFFC46B)
 internal val Bad655=Color(0xFFFF9A8B)
-internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit","busy","unreachable","model_unavailable"->Warn655;"invalid_key"->Bad655;else->TextMuted}
+internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit","busy","unreachable","model_unavailable","budget_unverified"->Warn655;"invalid_key"->Bad655;else->TextMuted}
 @Composable internal fun Panel(modifier:Modifier=Modifier,accent:Boolean=false,content:@Composable ColumnScope.()->Unit)=Surface(color=Panel655,shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,if(accent)Glow655.copy(alpha=.55f)else Line655),modifier=modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp),content=content)}
 @Composable internal fun Main655(text:String,enabled:Boolean=true,modifier:Modifier=Modifier,onClick:()->Unit)=Button(onClick,modifier.heightIn(min=46.dp),enabled=enabled,shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF4A5DD8),contentColor=Color.White,disabledContainerColor=Color(0xFF242936),disabledContentColor=TextMuted)){Text(text,fontSize=15.sp,fontWeight=FontWeight.SemiBold)}
 @Composable internal fun Quiet655(text:String,enabled:Boolean=true,modifier:Modifier=Modifier,color:Color=TextMain,onClick:()->Unit)=OutlinedButton(onClick,modifier.heightIn(min=46.dp),enabled=enabled,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Color(0xFF39415A)),colors=ButtonDefaults.outlinedButtonColors(contentColor=color)){Text(text,fontSize=15.sp)}
@@ -118,11 +119,16 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
     var note by remember{mutableStateOf<String?>(null)};var failed by remember{mutableStateOf(false)}
     var keyFor by remember{mutableStateOf<OwnerAccount?>(null)};var budget by remember{mutableStateOf(false)};var removing by remember{mutableStateOf<OwnerAccount?>(null)}
     var waitingBrowser by remember{mutableStateOf(false)}
-    suspend fun load(){data=parseOwnerConnections(api.call("GET","/owner-test/connections",session))}
+    var direct by remember(session.identityKey){mutableStateOf<List<DirectSpecialist679>?>(emptyList())}
+    suspend fun load(){
+        direct=try{parseDirectSpecialists679(api.call("GET","/owner-test/manager-pipeline/status",session))}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+        data=parseOwnerConnections(api.call("GET","/owner-test/connections",session))
+    }
     fun run(label:String?,block:suspend ()->Unit){if(busy)return;busy=true;working=label;note=null;failed=false;scope.launch{try{block();onChanged()}catch(e:CancellationException){throw e}catch(e:Exception){failed=true;note=ownerConnectionFailure(e)}finally{busy=false;working=null}}}
     suspend fun post(body:JSONObject){val v=parseOwnerConnections(api.call("POST","/owner-test/connections",session,body.put("approved",true)));data=v;v.last?.let{(id,state)->failed=state!in setOf("ready","disconnected");note=ownerAccountResultText(v.accounts.firstOrNull{it.id==id}?.title?:id,state)}}
     fun open(url:String?){url?.let{runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(it)))}.onFailure{failed=true;note="Tarayıcı açılamadı."}}}
     fun connect(a:OwnerAccount)=when{
+        direct!=null->Unit
         a.serverAvailable->run(a.id){post(JSONObject().put("account",a.id).put("action","connect").put("useServer",true))}
         a.oauth->run(a.id){val r=api.call("POST","/owner-test/connections/openrouter/begin",session,JSONObject().put("approved",true));waitingBrowser=true;openConsent671(context,ownerConnectUri(r.getString("url")))}
         else->keyFor=a
@@ -138,7 +144,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Glow655,trackColor=Line655)
                 OwnerConnectionsBody(data,busy,working,note,failed,
                     onAll={run("all"){for(a in data?.accounts.orEmpty().filter{it.serverAvailable&&it.id!="openai"}){working=a.id;post(JSONObject().put("account",a.id).put("action","connect").put("useServer",true))};val n=data?.accounts.orEmpty();failed=n.any{it.connected&&it.state!="ready"};note=n.filter{it.connected}.joinToString("\n"){ownerAccountResultText(it.title,it.state)}}},
-                    onConnect=::connect,onOwnKey={keyFor=it},onTest={a->run(a.id){post(JSONObject().put("account",a.id).put("action","test"))}},onCredit={open(ownerCreditPages[it.id])},onRemove={removing=it},onBudget={budget=true})
+                    onConnect=::connect,onOwnKey={if(direct==null)keyFor=it},onTest={a->run(a.id){post(JSONObject().put("account",a.id).put("action","test"))}},onCredit={open(ownerCreditPages[it.id])},onRemove={removing=it},onBudget={budget=true},direct=direct,onOfficial=::open)
             }
         }
     }
@@ -147,33 +153,46 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
     removing?.let{a->AlertDialog(onDismissRequest={removing=null},title={Text("${a.title} kaldırılsın mı?")},text={Text("APEX bu hesabı kullanmayı bırakır ve sakladığı kopyayı siler. Hesabın ve kredin yerinde kalır.")},confirmButton={TextButton(onClick={removing=null;run(a.id){post(JSONObject().put("account",a.id).put("action","disconnect"))}}){Text("Kaldır",color=Bad655)}},dismissButton={TextButton(onClick={removing=null}){Text("Vazgeç")}})}
 }
 
-@Composable internal fun OwnerConnectionsBody(data:OwnerConnections?,busy:Boolean,working:String?,note:String?,failed:Boolean,onAll:()->Unit,onConnect:(OwnerAccount)->Unit,onOwnKey:(OwnerAccount)->Unit,onTest:(OwnerAccount)->Unit,onCredit:(OwnerAccount)->Unit,onRemove:(OwnerAccount)->Unit,onBudget:()->Unit){
+@Composable internal fun OwnerConnectionsBody(data:OwnerConnections?,busy:Boolean,working:String?,note:String?,failed:Boolean,onAll:()->Unit,onConnect:(OwnerAccount)->Unit,onOwnKey:(OwnerAccount)->Unit,onTest:(OwnerAccount)->Unit,onCredit:(OwnerAccount)->Unit,onRemove:(OwnerAccount)->Unit,onBudget:()->Unit,direct:List<DirectSpecialist679>?=null,onOfficial:(String)->Unit={}){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         note?.let{Panel(accent=!failed){Text(it,color=if(failed)Warn655 else Good655,fontSize=15.sp,lineHeight=21.sp)}}
+        if(direct!=null){
+            Panel(accent=true){
+                Text("Negan · doğrudan yapay zekâ sağlayıcıları",fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
+                Text("Her sağlayıcı için resmî hesap, ayrı Test anahtarı ve doğrulanmış harcama sınırı gerekir. Bu ekran canlı deneme başlatmaz. Anahtarlarını sohbete yapıştırma.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+                if(direct.isEmpty()&&!busy)Text("Gerçek sağlayıcı durumları okunamadı. Yenile’ye dokun.",color=Warn655)
+            }
+            direct.forEach{p->Panel{
+                Text(p.title,fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
+                Text(p.model,color=TextMuted,fontSize=13.sp)
+                Chip655(p.label,Warn655)
+                Quiet655("Resmî kurulum",!busy,Modifier.fillMaxWidth()){onOfficial(p.official)}
+            }}
+        }
         if(data==null){if(!busy)Text("Bağlantılar okunamadı.",color=TextMuted);return@Column}
         val ready=data.accounts.filter{it.serverAvailable&&it.id!="openai"}
-        if(ready.size>1)Panel(accent=true){
-            Text("Hesapların hazır",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda duruyor. Anahtar yazmadan bağlanır; her birine küçük bir deneme sorusu gider.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+        if(direct==null&&ready.size>1)Panel(accent=true){
+            Text("Eski hesap bağlantıları",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
+            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda görünüyor. Güvenli sınır doğrulanmadan ücretli deneme yapılmaz.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             Main655(if(working!=null)"Deneniyor…" else "Hepsini bağla",!busy,Modifier.fillMaxWidth(),onAll)
         }
-        val paid=data.accounts.any{it.connected}
+        val paid=direct==null&&data.accounts.any{it.connected}
         Panel(accent=paid&&data.monthlyUsd<=0){
             Text("Aylık harcama",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
             if(data.monthlyUsd>0){
                 Text("${ownerDollar(data.spentUsd)} / ${ownerDollar(data.monthlyUsd)}",fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
                 LinearProgressIndicator(progress={(data.spentUsd/data.monthlyUsd).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),color=Glow655,trackColor=Line655)
-                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Bu sınırın içinde sana sormadan çalışır.",color=TextMuted,fontSize=13.sp)
+                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Doğrulanmış sağlayıcılar bu sınır içinde çalışabilir.",color=TextMuted,fontSize=13.sp)
             }else Text("Sınır seçmeden ücretli modeller çalışmaz. Tutarı sen belirlersin.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             if(data.monthlyUsd>0)Quiet655("Sınırı değiştir",!busy,onClick=onBudget)else Main655("Aylık sınır seç",!busy,Modifier.fillMaxWidth(),onBudget)
         }
-        data.accounts.forEach{a->
+        if(direct==null)data.accounts.forEach{a->
             Panel{
                 Row(verticalAlignment=Alignment.CenterVertically){Text(a.title,fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=TextMain,modifier=Modifier.weight(1f));if(working==a.id)CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=Glow655)else Chip655(ownerAccountStateText(a.state),stateColor655(a.state))}
                 a.models.forEach{m->Row{Text((if(a.models.size>1)m.title+": " else "")+m.job,color=TextMuted,fontSize=14.sp,lineHeight=19.sp,modifier=Modifier.weight(1f));if(a.models.size>1&&a.connected&&m.state!=a.state)Text(ownerAccountStateText(m.state),color=stateColor655(m.state),fontSize=12.sp)}}
                 a.balance?.let{Text("Kalan kredi: $it",color=TextMain,fontSize=14.sp)}
                 if(!a.connected){
-                    Main655(if(a.id=="openai")"Bağla (gerekli değil)" else "Bağla",!busy,Modifier.fillMaxWidth().semantics{contentDescription="${a.title} bağla"}){onConnect(a)}
+                    Main655("Bağla",!busy,Modifier.fillMaxWidth().semantics{contentDescription="${a.title} bağla"}){onConnect(a)}
                     if(a.serverAvailable||a.oauth)TextButton(onClick={onOwnKey(a)},enabled=!busy){Text("Kendi anahtarımla bağla",color=TextMuted,fontSize=13.sp)}
                 }else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     if(a.state=="no_credit")Main655("Kredi yükle",!busy){onCredit(a)}
@@ -184,9 +203,10 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
         }
         Panel{
             Text("Ücretsiz sohbet",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(if(data.freeReady.isEmpty())"Bugünlük ücretsiz pay doldu. Gece 03:00’te yenilenir." else data.freeReady.joinToString(" ve ")+" her zaman hazır. Günlük payın yüzde ${data.freeUsedPercent} kadarı kullanıldı.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            Text(when {data.freePlanVerified==false||data.autoAdmission=="plan_unverified"->"Cloudflare ücretsiz planı doğrulanmalı. Ücretli çağrı yapılmaz.";data.autoAdmission=="exhausted"->"Günlük ücretsiz kota doğrulanmış olarak doldu. Gece 03:00’te yenilenir.";data.autoAdmission=="local_admission_blocked"->"Ücretsiz güvenlik payı bu isteği karşılamıyor. Kota doldu sayılmaz; ücretli modele geçilmez.";data.autoAdmission=="ledger_unavailable"->"Ücretsiz kullanım kaydı doğrulanamadı. Ücretli çağrı yapılmaz.";data.freeReady.isEmpty()->"Ücretsiz modeller şu an hazır değil.";else->data.freeReady.joinToString(" ve ")+" kullanılabilir. APEX yerel güvenlik kullanımı: yüzde ${data.freeUsedPercent}. Hesabın toplam kotası farklı olabilir."},color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            if(data.autoAdmission!=null)Text(if(data.autoPaidEligible)"Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS; yalnız doğrulanmış günlük kota dolduğunda aylık sınır içinde ChatGPT." else "Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS. Ücretli ChatGPT yedeği henüz doğrulanmadı.",color=TextMuted,fontSize=13.sp,lineHeight=18.sp)
         }
-        Text("Anahtarlar sohbete yazılmaz, telefonda saklanmaz ve geri gösterilmez; yalnız kendi sunucunda şifreli durur.",color=TextMuted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(horizontal=6.dp))
+        Text(if(direct==null)"Anahtarlar sohbete yazılmaz, telefonda saklanmaz ve geri gösterilmez; yalnız kendi sunucunda şifreli durur." else "Doğrudan uzman anahtarları sadece ayrı Test sunucusunun güvenli gizli alanında yapılandırılmalıdır.",color=TextMuted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(horizontal=6.dp))
     }
 }
 
@@ -205,7 +225,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
 }
 
 @Composable internal fun OwnerBudgetDialog(data:OwnerConnections?,onClose:()->Unit,onSave:(Double,Boolean)->Unit){
-    val max=data?.maxUsd?:10.0
+    val max=data?.maxUsd?:20.0
     var text by remember{mutableStateOf(data?.monthlyUsd?.takeIf{it>0}?.let{String.format(Locale("tr"),"%.2f",it).removeSuffix(",00")}.orEmpty())};var free by remember{mutableStateOf(data?.monthlyUsd?.let{it>0&&!data.ask}==true)}
     val amount=ownerBudgetInput(text,max)
     AlertDialog(onDismissRequest=onClose,title={Text("Aylık harcama sınırı")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){

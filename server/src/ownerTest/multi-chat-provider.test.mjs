@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createOwnerMultiAdapter} from './multi-adapter.mjs';import {createEncryptedMultiStore,createOwnerMultiEngine} from './multi-engine.mjs';
 const muse='meta/muse-ember-1.1:free',router='openrouter/free',actual='fixture/free-model:free',phrase='selam ne haber duyuyor musun';
-const providerConfigs=()=>[{id:'openai',model:'gpt-4.1-mini',baseUrl:'https://api.openai.com/v1',configured:true,kind:'openai',key:'synthetic-openai-key'},{id:'muse_ember',model:muse,baseUrl:'https://openrouter.ai/api/v1',configured:true,kind:'openai',key:'synthetic-router-key'}];
+const providerConfigs=()=>[{id:'openai',model:'gpt-6-luna',baseUrl:'https://api.openai.com/v1',configured:true,kind:'openai',key:'synthetic-openai-key'},{id:'muse_ember',model:muse,baseUrl:'https://openrouter.ai/api/v1',configured:true,kind:'openai',key:'synthetic-router-key'}];
 const row=(id,pricing={prompt:'0',completion:'0',request:'0',image:'0'})=>({id,pricing});
 const success=(model,text='Merhaba, seni duyuyorum.')=>({model,choices:[{message:{content:text}}],usage:{cost:0}});
 function fixture({freeGeminiKey,catalog=[row(muse),row(router),row(actual)],answer=model=>model===muse?{status:404}:{status:200,data:success(actual)}}={}){

@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal data class OwnerExtension(val id:String,val title:String,val description:String,val implemented:Boolean,
-    val installed:Boolean=false,val enabled:Boolean=false,val available:Boolean=false,val connected:Boolean=false,val status:String="unknown")
+    val installed:Boolean=false,val enabled:Boolean=false,val available:Boolean=false,val connected:Boolean=false,val status:String="unknown",val connectionKnown:Boolean=true)
 internal val ownerExtensionCatalog=listOf(
     OwnerExtension("github","GitHub","Depolar, dallar ve yetkili aday değişiklikleri",true),
     OwnerExtension("gmail","Gmail","Konu ve tarih · yalnız okuma",true),
@@ -49,6 +49,7 @@ internal val ownerExtensionCatalog=listOf(
     OwnerExtension("docs","Google Dokümanlar","Seçilen belge metni · yalnız okuma",true),
     OwnerExtension("sheets","Google E-Tablolar","Seçilen hücre aralığı · yalnız okuma",true),
     OwnerExtension("slides","Google Slaytlar","Seçilen sunum metni · yalnız okuma",true),
+    OwnerExtension("search_console","Google Search Console","Yetkili site mülkleri · yalnız okuma",true),
     OwnerExtension("web","Web araştırması","Ayrı güvenli arama bağlantısı gerekli",false)
 )
 internal data class OwnerExtensionsState(val revision:Int,val items:List<OwnerExtension>)
@@ -59,11 +60,21 @@ internal fun parseOwnerExtensions(json:JSONObject):OwnerExtensionsState{
         val r=rows.optJSONObject(i)?:return@mapNotNull null;val spec=known[r.optString("id")]?:return@mapNotNull null
         require(seen.add(spec.id));val installed=r.optBoolean("installed");val implemented=spec.implemented&&r.optBoolean("implemented")
         val enabled=installed&&implemented&&r.optBoolean("enabled");val available=implemented&&r.optBoolean("available")
-        val connected=enabled&&available&&r.optBoolean("connected");val partial=enabled&&available&&spec.id=="github"&&r.optBoolean("partial")
-        val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")};val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";connected->"connected";partial->"partial";extra!=null->extra;available->"authorization_required";else->"configuration_required"}
-        spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status)
+        val rawConnected=r.opt("connected") as? Boolean
+        val rawPartial=r.opt("partial") as? Boolean
+        val declared=r.optString("status")
+        val positive=rawConnected==true||rawPartial==true
+        val connectionKnown=rawConnected!=null&&(spec.id!="github"||!r.has("partial")||rawPartial!=null)&&
+            !(rawConnected==true&&rawPartial==true)&&(!positive||(enabled&&available))&&
+            (declared!="connected"||rawConnected==true)&&(declared!="partial"||rawPartial==true)
+        val extra=r.optString("status").takeIf{it in setOf("connection_check_failed","authorization_pending","reauthorization_required")}
+        val unreliable=!connectionKnown||extra in setOf("connection_check_failed","authorization_pending","reauthorization_required")
+        val connected=enabled&&available&&!unreliable&&r.opt("connected")==true
+        val partial=enabled&&available&&!unreliable&&spec.id=="github"&&r.opt("partial")==true
+        val status=when{!installed->"catalog";!implemented->"integration_required";!enabled->"disabled";!connectionKnown->"connection_check_failed";extra!=null->extra;connected->"connected";partial->"partial";available->"authorization_required";else->"configuration_required"}
+        spec.copy(implemented=implemented,installed=installed,enabled=enabled,available=available,connected=connected,status=status,connectionKnown=connectionKnown)
     }
-    require(parsed.size==known.size);return OwnerExtensionsState(revision,parsed)
+    require(parsed.map{it.id}.toSet().containsAll(known.keys-"search_console"));return OwnerExtensionsState(revision,parsed)
 }
 internal fun ownerExtensionStatus(row:OwnerExtension)=when(row.status){
     "catalog"->"Kataloğa eklenebilir";"integration_required"->"Entegrasyon gerekli";"disabled"->"Kapalı";"connected"->"Bağlı";
@@ -81,7 +92,7 @@ internal fun ownerGoogleExtensionUri(raw:String,gmail:Boolean,calendar:Boolean):
     require(u.getQueryParameter("scope").orEmpty().split(" ").toSet()==requested)
     return u
 }
-internal val ownerGoogleFileScopes=mapOf("drive" to "https://www.googleapis.com/auth/drive.metadata.readonly","docs" to "https://www.googleapis.com/auth/documents.readonly","sheets" to "https://www.googleapis.com/auth/spreadsheets.readonly","slides" to "https://www.googleapis.com/auth/presentations.readonly")
+internal val ownerGoogleFileScopes=mapOf("drive" to "https://www.googleapis.com/auth/drive.metadata.readonly","docs" to "https://www.googleapis.com/auth/documents.readonly","sheets" to "https://www.googleapis.com/auth/spreadsheets.readonly","slides" to "https://www.googleapis.com/auth/presentations.readonly","search_console" to "https://www.googleapis.com/auth/webmasters.readonly")
 internal fun ownerFileExtensionUri(raw:String,id:String):Uri{
     val requested=setOf("openid","email",checkNotNull(ownerGoogleFileScopes[id]));val u=Uri.parse(raw)
     require(u.scheme=="https"&&u.host=="accounts.google.com"&&u.path=="/o/oauth2/v2/auth"&&u.port in setOf(-1,443)&&u.userInfo.isNullOrEmpty())
@@ -105,13 +116,19 @@ internal fun ownerConnectorFailureText(e:Throwable):String=when(e){
         "github_device_flow_disabled"->"GitHub uygulamanın ayarında cihazla giriş kapalı. GitHub’da Settings, Developer settings, GitHub Apps içinde APEX uygulamasını açıp Enable Device Flow kutusunu işaretle, sonra yeniden Bağla’ya dokun."
         "github_device_client_unknown"->"GitHub bu uygulama kimliğini tanımıyor. Sunucudaki GitHub kimliği yanlış ya da uygulama silinmiş."
         "github_device_transport_failed"->"GitHub şu an cevap vermedi. Biraz sonra yeniden dene."
+        "github_web_state_unavailable"->"GitHub izin oturumu kaydedilemedi. İzin başlatılmadı; Yenile’ye dokun."
+        "github_device_code_invalid","github_device_response_invalid","github_device_response_limit"->"GitHub resmî izin yanıtı doğrulanamadı. Hesap bağlı sayılmadı."
+        "extension_control_rejected"->"Eklenti işlemi doğrulanmadı. Yetki veya durum güncellenmeli; Yenile’ye dokun."
+        "connector_state_unavailable"->"Web ve diğer servislerin bağlantı kaydı okunamadı. GitHub ve telefon takvimi bundan bağımsızdır."
+        "isolated_test_unavailable"->"APEX kişisel bağlantı hizmeti yanıtı hazırlayamadı (HTTP ${e.status}). Yenile’ye dokun."
+        "provider_budget_unverified"->"Ücretli model sınırı doğrulanmadı. GitHub izni için ücretli model gerekmez."
         "bridge_unreachable","bridge_not_ready"->"GitHub bağlantını taşıyan sunucu uyanıyor. Bir dakika sonra Yenile’ye dokun."
         "github_device_busy"->"Mevcut GitHub izin işlemi sürüyor."
         "github_device_consent_required"->"GitHub izni için bu Test cihazının güvenli oturumu doğrulanmalı (HTTP 409). Eski eşleştirmeyi silme; APEX'le yeniden dene."
         "personal_oauth_revoked","google_files_auth_revoked"->"Bu izin kaldırılmış veya süresi dolmuş. Yeniden bağlayabilirsin."
         "personal_oauth_scope_mismatch","google_files_scope_mismatch"->"Resmî izin kapsamı uyuşmadı; bağlantı açılmadı."
         "extension_disabled"->"Bu eklenti kapalı. Önce aç."
-        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı (HTTP ${e.status}). Yenile'ye dokun."
+        else->if(e.status==404)"Test sunucusu bu bağlantı sürümünü desteklemiyor."else if(e.status==401||e.status==403)"APEX Test oturumu veya sağlayıcı yetkisi doğrulanamadı."else"Sunucuya ulaşıldı fakat bağlantı doğrulanamadı (HTTP ${e.status}${e.code.takeIf{it.matches(Regex("[a-z_]{1,60}"))}?.let{" · "+it}.orEmpty()}). Yenile’ye dokun."
     }
     else->"Bağlantı denetlenemedi. İnternetini kontrol edip Yenile'ye dokun; önceki bağlantılar hazır sayılmaz."
 }

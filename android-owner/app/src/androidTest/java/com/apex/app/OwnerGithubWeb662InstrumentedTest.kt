@@ -97,4 +97,26 @@ class OwnerGithubWeb662InstrumentedTest {
      assertEquals(fresh.deviceId,OwnerSessionStore.load(context)?.deviceId)
    }finally{OwnerSessionStore.clear(context);OwnerDeviceProof.clear(key.alias)}
  }
+ @Test fun generic409ShowsSafeStageAndCodeWithoutLegacyRepairOrBrowser(){
+  val old=OwnerTestSession("apxownertest1."+"Z".repeat(43),System.currentTimeMillis()+1800000,deviceId="dev_"+"d".repeat(43))
+  val calls=CopyOnWriteArrayList<String>();val opened=AtomicBoolean(false);val repairs=java.util.concurrent.atomic.AtomicInteger()
+  val request:ExtensionRequest655={_,path,_->calls.add(path);if(path.endsWith("/status"))JSONObject().put("catalog",JSONObject().put("available",true).put("directAvailable",true))else throw OwnerHttpError(409,"unexpected_safe_code")}
+  val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+  try{inst.runOnMainSync{a.setContent{ApexTheme{OwnerGithubConsent655Dialog(old,request,{},openWebOfficial={opened.set(true)},repairLegacySession={repairs.incrementAndGet();null},onRecovered={_,_->error("must not adopt")})}}}
+   assertTrue(waitFor("GitHub resmî giriş izni"));assertTrue(waitFor("HTTP 409 · unexpected_safe_code"));assertFalse(opened.get());assertEquals(0,repairs.get());assertEquals(1,calls.count{it.endsWith("/begin")})
+  }finally{inst.runOnMainSync{a.finish()}}
+ }
+ @Test fun connector503DoesNotHideIndependentGitHubStatusOrLocalCalendar(){
+  val session=OwnerTestSession("apxownertest1."+"Z".repeat(43),System.currentTimeMillis()+1800000)
+  val calls=CopyOnWriteArrayList<String>()
+  val request:ExtensionRequest655={_,path,_->calls.add(path);when(path){
+    "/owner-test/extensions"->JSONObject("""{"revision":0,"extensions":[{"id":"github","installed":true,"enabled":true,"implemented":true,"available":true,"connected":false,"status":"authorization_required"}]}""")
+    "/owner-test/connectors"->throw OwnerHttpError(503,"connector_state_unavailable")
+    else->error("Unexpected route "+path)}}
+  val api=checkNotNull(OwnerTestApi.create(context.packageName,OwnerTestBuild.ORIGIN,OwnerTestBuild.HOST,context))
+  val a=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+  try{inst.runOnMainSync{a.setContent{ApexTheme{OwnerExtensionsHost655(api,session,{},{},fixtureRequest=request)}}}
+   assertTrue(waitFor("Web ve diğer eklentiler"));assertTrue(waitFor("Web ve diğer servislerin bağlantı kaydı okunamadı"));assertTrue(waitFor("GitHub"));assertTrue(waitFor("Takvim"));assertEquals(setOf("/owner-test/extensions","/owner-test/connectors"),calls.toSet())
+  }finally{inst.runOnMainSync{a.finish()}}
+ }
 }

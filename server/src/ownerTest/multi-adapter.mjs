@@ -1,6 +1,6 @@
 // Budget-aware adapter: exact existing owner routes, no dynamic endpoints, no tools or keys in outputs.
 // Rates USD / 1M tokens (provider docs verified 2026-12-24):
-// https://platform.kimi.ai/docs/pricing/chat ; https://developers.openai.com/api/docs/models/gpt-4.1-mini
+// https://platform.kimi.ai/docs/pricing/chat ; https://developers.openai.com/api/docs/models/gpt-6-luna
 // https://api-docs.deepseek.com/quick_start/pricing/ ; https://aws.amazon.com/products/ergo/pricing/
 // OpenRouter paid routes enforce provider.max_price (https://openrouter.ai/docs/guides/routing/provider-selection).
 import {TURKISH_CHAT_SYSTEM,knownBadTurkishReply} from './chat-dialogue.mjs';
@@ -11,7 +11,7 @@ const rate=(cfg)=>{
  if(!cfg?.configured||cfg.kind!=='openai'||!cfg.key||typeof cfg.key!=='string')return null;
  const {id,model,baseUrl}=cfg;
  if(id==='kimi'&&['https://api.moonshot.ai/v1','https://api.kimi.ai/v1'].includes(baseUrl)&&model==='kimi-k3.1-pro')return [2,10];
- if(id==='openai'&&baseUrl==='https://api.openai.com/v1'&&['gpt-4.1-mini','gpt-4.1-mini-2025-04-14'].includes(model))return [.4,1.6];
+ if(id==='openai'&&baseUrl==='https://api.openai.com/v1'&&model==='gpt-6-luna')return [.4,1.6];
  if(id==='amazon_ergo'&&baseUrl==='https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1'&&['global.amazon.ergo-1.0','us.amazon.ergo-1.0'].includes(model))return [1,3];
  if(id==='amazon_ergo'&&baseUrl==='https://openrouter.ai/api/v1'&&model==='amazon/ergo-1.0')return [1,3];
  if(id==='deepseek_v41'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(baseUrl)&&['deepseek-flash','deepseek-v4-flash'].includes(model))return [.3,1.2];
@@ -38,13 +38,14 @@ const ROOM={kimi:{chat:4096,task:16384},deepseek_v41:{chat:4096,task:16384},amaz
 export const outputLimit=(cfg,role,limit)=>cfg?.model?.endsWith(':free')?limit:Math.max(limit,ROOM[cfg?.id]?.[role==='chat'?'chat':'task']??0);
 function thinking(cfg,role){
  const or=cfg.baseUrl==='https://openrouter.ai/api/v1';
+ if(cfg.id==='openai'&&cfg.model==='gpt-6-luna')return {reasoning_effort:'none',service_tier:'default',store:false};
  if(cfg.id==='kimi')return role==='chat'?{reasoning_effort:'low'}:{};
  if(cfg.id==='deepseek_v41')return or?{reasoning:{effort:'low'}}:{reasoning_effort:'low',thinking:{type:'enabled'}};
  if(cfg.id==='amazon_ergo')return or?{reasoning:{effort:'medium'}}:{reasoning_effort:'medium'};
  if(cfg.id==='muse_ember'&&!cfg.model.endsWith(':free'))return {reasoning:{effort:'max'}};
  return {};
 }
-const limitField=(cfg,limit)=>cfg.id==='kimi'?{max_completion_tokens:limit}:{max_tokens:limit};
+const limitField=(cfg,limit)=>(cfg.id==='kimi'||cfg.model==='gpt-6-luna')?{max_completion_tokens:limit}:{max_tokens:limit};
 /** Upper bound in micro USD. One token is at least one byte: a chat turn is fully known, so it reserves its own size, not the 60 KB ceiling. */
 export function quote(cfg,rates,ctx,limit){
  const input=ctx?.role==='chat'?Math.min(MAX_BYTES,Buffer.byteLength(JSON.stringify(ctx)))+3072:MAX_BYTES+1024;
@@ -118,7 +119,7 @@ export function createOwnerMultiAdapter({providerConfigs,freeGeminiKey=()=>'',fe
    const send=()=>fetchImpl(c.baseUrl+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(free&&ctx.role==='chat'?(route==='free-router'?35000:20000):ctx.role==='chat'?125000:280000),headers:{'content-type':'application/json',Authorization:'Bearer '+c.key},body:JSON.stringify(body)});
    try{res=await send();
     // A route that does not know the thinking setting answers 400 about it: ask once more without the setting.
-    if(res.status===400&&Object.keys(effort).length&&/reasoning|effort|thinking/i.test((await res.text()).slice(0,4000))){for(const k of Object.keys(effort))delete body[k];res=await send();}
+    if(c.model!=='gpt-6-luna'&&res.status===400&&Object.keys(effort).length&&/reasoning|effort|thinking/i.test((await res.text()).slice(0,4000))){for(const k of Object.keys(effort))delete body[k];res=await send();}
    }catch{throw error(p,route,'provider_network',null,free?0:undefined);}
    if(!res.ok){const code=await failureCode(res);throw error(p,route,code,res.status,free||['provider_balance','provider_auth','provider_rate_limit'].includes(code)?0:undefined);}
    // A slow free model times out while its body is read: that is a network failure, not a malformed answer.
@@ -130,6 +131,7 @@ export function createOwnerMultiAdapter({providerConfigs,freeGeminiKey=()=>'',fe
    const text=(typeof content==='string'?content:Array.isArray(content)?content.filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join(''):'').trim();
    if(!text||secret.test(text))throw error(p,route,'provider_empty_response',res.status,cost?.cost);
    const actual=data?.model;if(free){if(!safeModel(actual)||!((route==='free-router'||route==='explicit-free-router')?catalog.actual.has(actual):catalog.requested.get(model)?.has(actual)))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);}
+   else if(c.model==='gpt-6-luna'&&(actual!==c.model||!cost||data?.choices?.length!==1||data.choices[0]?.finish_reason!=='stop'))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);
    else if(actual&&openRouter&&(!safeModel(actual)||!actual.startsWith(c.model.replace(/:free$/,''))))throw error(p,route,'provider_model_mismatch',res.status,cost?.cost);
    // Reject the observed malformed Turkish reply before it is shown to the user. The only retry
    // available to an automatic free chat is the already verified zero-price free-router.

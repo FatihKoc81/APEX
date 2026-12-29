@@ -19,7 +19,7 @@ internal data class OwnerIngressRequest(
 ) {
     fun valid() = text.isNotBlank() && text.length<=4000 &&
         source in setOf("text","microphone","realtime") &&
-        (provider=="auto"||provider in ownerTestModelIds||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
+        (provider=="auto"||provider in ownerTestModelIds||provider in ownerFreeModelNames||(dynamicProviderVerified&&provider.matches(Regex("[a-z][a-z0-9_]{1,31}")))) &&
         ownerMultiUuid(requestId) && history.size<=20 &&
         (repository==null||ownerRepoName(repository)) && (sourceBranch==null||repository!=null&&ownerRepoBranch(sourceBranch)) &&
         (pipelineProfile==null||pipelineProfile==OWNER_PIPELINE_PROFILE662&&forceCommand&&!temporary) &&
@@ -28,7 +28,7 @@ internal data class OwnerIngressRequest(
 }
 internal data class OwnerIngressReply(
     val kind:String,val text:String,val id:String?=null,val status:String?=null,
-    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null
+    val provider:String?=null,val requestId:String?=null,val action:String?=null,val receipt:String?=null,val quotaPaidFallback:Boolean=false
 )
 internal data class OwnerTaskApproval(val id:String,val action:String,val description:String)
 internal data class OwnerTaskUsage662(val inputTokens:Long?,val outputTokens:Long?,val costUsd:Double?,val estimated:Boolean)
@@ -139,7 +139,7 @@ internal fun parseOwnerTaskSettings(j:JSONObject):OwnerTaskSettings =
         if(j.has("monthlyLedgerComplete")&&!j.isNull("monthlyLedgerComplete"))j.optBoolean("monthlyLedgerComplete")else null).also{require(it.valid())}
 
 internal suspend fun OwnerTestApi.ingress(
-    session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false
+    session:OwnerTestSession,request:OwnerIngressRequest,approvePaid:Boolean=false,retryNotAfter:Long?=null
 ):OwnerIngressReply{
     require(request.valid())
     val history=boundedOwnerHistory(request.history)
@@ -153,7 +153,7 @@ internal suspend fun OwnerTestApi.ingress(
     request.repository?.let{payload.put("repository",it)}
     request.sourceBranch?.let{payload.put("sourceBranch",it)}
     request.pipelineProfile?.let{payload.put("pipelineProfile",it)}
-    val j=call("POST","/owner-test/ingress",session,payload)
+    val j=call("POST","/owner-test/ingress",session,payload,retryNotAfter)
     val kind=j.getString("kind");require(kind in setOf("chat","command","clarify","approval"))
     val id=j.textOrNull("id",100)
     if(kind=="command"){require(id!=null);ownerMultiTaskPath(id)}
@@ -161,7 +161,7 @@ internal suspend fun OwnerTestApi.ingress(
     val text=j.textOrNull("text",12000).orEmpty()
     require(text.isNotBlank()||(kind=="chat"&&request.classifyOnly))
     return OwnerIngressReply(kind,text,id,j.textOrNull("status",60),
-        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))})
+        j.textOrNull("provider",80),j.textOrNull("requestId",100),j.textOrNull("action",60),j.textOrNull("receipt",128)?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{43,128}"))},j.optString("provider")=="openai"&&j.optBoolean("fallback")&&j.optString("fallbackReason")=="verified_free_quota_exhausted")
 }
 internal data class OwnerTaskPage(val tasks:List<OwnerTaskView>,val nextCursor:String?)
 internal fun ownerTaskArchiveCursor(value:String?):String?{

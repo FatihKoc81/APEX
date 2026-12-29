@@ -45,6 +45,8 @@ export function classifyMessage(text,history=[],legacy){
  if(!t)return {kind:'clarify',text:'Ne yapmamı istiyorsun?'};
  const actionable=command.test(t)||politeCommand.test(t);
  if(explicitAntigravity(t))return {kind:'command',prompt:text};
+ // A short, literal reply request is a chat, not a background task (e.g. Sadece HAZIR yaz).
+ if(t.length<=120&&/^(?:sadece|yalnızca|yalnız) .+ (?:yaz|söyle|de|yanıtla|cevapla)[.!?]*$/u.test(t)&&!project.test(t)&&!unsafe.test(t))return {kind:'chat'};
  if(!actionable&&!unsafe.test(t)&&turkishDialogue(text,history)!==null)return {kind:'chat'};
  // Short followups refer only to the latest user turn, not an unrelated older command.
  if(followup.test(t)){
@@ -75,7 +77,7 @@ export function createEncryptedMultiStore({db,key,ownerSub}){
  const path='apexOwnerTestTasks/'+sha('apex-owner-multi-v1:'+ownerSub),secret=Buffer.from(hkdfSync('sha256',key,Buffer.from('apex-owner-task'),Buffer.from(ownerSub),32)),owner=sha(ownerSub);
  // Backwards compatible aggregate AAD, distinct authenticated path for every archive/request/revocation.
  const indexed=(kind,id)=>'apexOwnerTestTasks/'+sha('apex-owner-multi-v1:'+ownerSub+':'+kind+':'+id);
- const encrypt=(s,p=path,expires)=>{const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',secret,iv);c.setAAD(Buffer.from(p));const bytes=Buffer.concat([c.update(JSON.stringify(s)),c.final()]);const row={owner,payload:Buffer.concat([iv,c.getAuthTag(),bytes]).toString('base64url'),...(Number.isFinite(expires)?{expires}:{})};if(Buffer.byteLength(JSON.stringify(row))>700000)throw Error('owner_multi_document_limit');return row;};
+ const encrypt=(s,p=path,expires)=>{const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',secret,iv);c.setAAD(Buffer.from(p));const bytes=Buffer.concat([c.update(JSON.stringify(s),'utf8'),c.final()]);const row={owner,payload:Buffer.concat([iv,c.getAuthTag(),bytes]).toString('base64url'),...(Number.isFinite(expires)?{expires}:{})};if(Buffer.byteLength(JSON.stringify(row))>700000)throw Error('owner_multi_document_limit');return row;};
  const decrypt=(row,p=path)=>{if(!row)return p===path?baseState():null;if(row.owner!==owner)throw Error('owner_multi_storage_mismatch');const b=Buffer.from(row.payload,'base64url'),d=createDecipheriv('aes-256-gcm',secret,b.subarray(0,12));d.setAAD(Buffer.from(p));d.setAuthTag(b.subarray(12,28));return JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]).toString());};
  const validId=id=>typeof id==='string'&&/^multi_[A-Za-z0-9_-]{32}$/.test(id);
  const validReq=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,90}$/.test(id);
@@ -159,10 +161,10 @@ function view(t){
  const steps=[t.planning,...(t.steps??[]),t.finalizing].filter(Boolean),done=steps.filter(x=>x.status==='completed').length;
  return {id:t.id,prompt:t.prompt,manager:t.manager??null,status:t.status,priority:t.priority,progress:t.status==='completed'?100:Math.min(99,Math.floor(100*done/Math.max(steps.length,1))),pipelineProfile:t.pipelineProfile??null,spentUsd:t.spent/1000000,reservedUsd:t.reserved/1000000,budgetUsd:t.budget/1000000,estimatedSpend:t.estimated===true,steps:steps.map(({id,role,provider,status,attempts,text,branch,error,dependsOn,model,usage,spentMicros,usageLedger})=>({id,role,provider,status,attempts,text,branch,error,dependsOn,model,usage,spentUsd:(spentMicros??0)/1e6,usageLedger})),result:t.result,error:antigravityError650(t),approval:t.approval,created:t.created,updated:t.updated,repository:t.repo??null,sourceBranch:t.sourceRef?.sourceBranch??null,apks:(t.apks??[]).map((a,i)=>({name:a.name,sha256:a.sha256,packageName:a.packageName,versionCode:a.versionCode,versionName:a.versionName,verified:true,url:a.artifactId?'/owner-test/tasks/'+t.id+'/apk/'+i:a.url})),artifacts:steps.filter(x=>x.proof?.artifact?.verified).map(x=>x.proof.artifact),mode:t.mode,...(t.events?.length?{events:t.events}:{}),...(roundsOf(t)?{rounds:t.rounds}:{})};
 }
-export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,strictKimiPipeline=false,specialistPipeline=false,strictPipelineReady=()=>true,freeChat=['openrouter_free','muse_ember'],automaticChat=()=>'openai',paidConsent=()=>false,now=Date.now}){
+export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,strictKimiPipeline=false,specialistPipeline=false,strictPipelineReady=()=>true,freeChat=['openrouter_free','muse_ember'],automaticChat=()=>'openai',automaticTextPolicy=null,paidConsent=()=>false,now=Date.now}){
  const selectedProfile=specialistPipeline?SPECIALIST:strictKimiPipeline?'kimi-subscription-v1':null;
  // A function lets the owner's own stored cap apply at once; the absolute ceiling stays 10 USD a month either way.
- const monthlyCap=()=>{const v=typeof monthlyBudgetUsd==='function'?monthlyBudgetUsd():monthlyBudgetUsd;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10?units(v):0;};
+ const monthlyCap=()=>{const v=typeof monthlyBudgetUsd==='function'?monthlyBudgetUsd():monthlyBudgetUsd;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=20?units(v):0;};
  const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
  const routes={...LANES,manager:hierarchy?.CEO?.providers??LANES.manager,final:hierarchy?.CEO?.providers??LANES.final,writer:[...manager('yazilim'),...LANES.writer],test:[...manager('kalite'),...LANES.test],test_writer:[...manager('sistem'),...LANES.test_writer],research:[...manager('gemini'),...LANES.research],security:[...manager('guvenlik'),...LANES.security],analysis:[...manager('gpt'),...LANES.analysis]};
  // Registry entries come from the authenticated host configuration, never a model's text.
@@ -179,7 +181,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  function requeueExpired(s){for(const [rid,x] of Object.entries(s.chats)){if(x.exp<=now()){if(x.state==='running'){const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=x.cost;}delete s.chats[rid];}}for(const t of s.tasks){if(t.pipelineProfile===SPECIALIST){const expired=[t.planning,t.finalizing,...(t.steps??[])].filter(x=>x?.status==='running'&&x.lease<=now());if(expired.length){for(const x of expired){settle(s,t,x,undefined,true);x.status=t.status==='cancelled'?'cancelled':'failed';x.error='specialist_inflight_uncertain';delete x.lease;delete x.worker;delete x.runId;}if(t.status!=='cancelled'){t.status='failed';t.error='Kesintide ücretli çağrı sonucu doğrulanamadı; aynı çağrı otomatik tekrarlanmadı.';}}continue;}for(const x of t.steps??[])if(x.status==='running'&&x.lease<=now()){settle(s,t,x,undefined,true);x.status='queued';x.error='restart_recovered';delete x.lease;delete x.worker;delete x.runId;}
  if(t.planning?.status==='running'&&t.planning.lease<=now()){settle(s,t,t.planning,undefined,true);t.planning.status='queued';delete t.planning.lease;delete t.planning.worker;delete t.planning.runId;} if(t.finalizing?.status==='running'&&t.finalizing.lease<=now()){settle(s,t,t.finalizing,undefined,true);t.finalizing.status='queued';delete t.finalizing.lease;delete t.finalizing.worker;delete t.finalizing.runId;}}}
  const limitFor=x=>(strictKimiPipeline||specialistPipeline)&&x.role==='manager'?2048:isWriter(x.role)?2048:1024;
- const candidates=(x,t)=>{if(t.pipelineProfile===SPECIALIST){const p=x.role==='writer'&&x.ergoFailures>=2&&adapter.configured('claude_opus')?'claude_opus':specialistRoles[x.role];return p&&specialistPipeline&&adapter.configured(p)&&roleProviders(x.role).includes(p)?[p]:[];}if(t.pipelineProfile==='kimi-subscription-v1'){const p=x.role==='manager'||x.role==='final'?'kimi':isWriter(x.role)?'codex_cli':['review','analysis','research'].includes(x.role)?'claude_code':null;return p&&strictKimiPipeline&&adapter.configured(p)&&roleProviders(x.role).includes(p)?[p]:[];}if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')&&(!modelRegistry||roleProviders(x.role).includes('codex'))?['codex']:[];const assigned=(x.override??x.preferred);if(t.antigravityOnly||x.override==='antigravity')return ['analysis','research'].includes(x.role)&&adapter.configured('antigravity')&&roleProviders(x.role).includes('antigravity')?['antigravity']:[];const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...roleProviders(x.role)])].filter(p=>p!=='codex'&&(!modelRegistry||roleProviders(x.role).includes(p))&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
+ const candidates=(x,t)=>{if(t.pipelineProfile===SPECIALIST){const p=x.role==='test'&&x.dependsOn.some(id=>t.steps?.some(y=>y.id===id&&isWriter(y.role)&&y.provider==='deepseek_v41'))?'amazon_ergo':x.role==='writer'&&x.ergoFailures>=1?(x.deepseekFailures>=1?'claude_opus':'deepseek_v41'):specialistRoles[x.role];return p&&specialistPipeline&&adapter.configured(p)&&roleProviders(x.role).includes(p)?[p]:[];}if(t.pipelineProfile==='kimi-subscription-v1'){const p=x.role==='manager'||x.role==='final'?'kimi':isWriter(x.role)?'codex_cli':['review','analysis','research'].includes(x.role)?'claude_code':null;return p&&strictKimiPipeline&&adapter.configured(p)&&roleProviders(x.role).includes(p)?[p]:[];}if(x.preferred==='codex')return x.role==='analysis'&&adapter.configured('codex')&&(!modelRegistry||roleProviders(x.role).includes('codex'))?['codex']:[];const assigned=(x.override??x.preferred);if(t.antigravityOnly||x.override==='antigravity')return ['analysis','research'].includes(x.role)&&adapter.configured('antigravity')&&roleProviders(x.role).includes('antigravity')?['antigravity']:[];const blocked=x.role==='review'?new Set(x.dependsOn.map(id=>t.steps.find(y=>y.id===id)?.provider)):isWriter(x.role)&&t.mode==='competition'?new Set(t.steps.filter(y=>y!==x&&isWriter(y.role)&&y.provider).map(y=>y.provider)):new Set();const available=[...new Set([...(assigned?[assigned]:[]),...roleProviders(x.role)])].filter(p=>p!=='codex'&&(!modelRegistry||roleProviders(x.role).includes(p))&&!blocked.has(p)&&adapter.configured(p)&&!x.failed?.includes(p));return available;};
  async function archiveOne(s,io){
   requeueExpired(s);
   const rows=s.tasks.filter(t=>FINAL.has(t.status)&&![t.planning,t.finalizing,...(t.steps??[])].some(x=>x?.status==='running')).sort((a,b)=>a.updated-b.updated||a.created-b.created);
@@ -196,7 +198,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
    if(!t.antigravityOnly&&t.steps?.length&&t.steps.every(x=>x.status==='completed')&&!t.finalizing)t.finalizing={id:'final',role:'final',dependsOn:[],status:'queued',attempts:0};};
  function jobs(t){if(t.planning&&t.planning.status!=='completed')return [t.planning];if(t.steps?.some(x=>x.status!=='completed'))return t.steps;if(t.finalizing)return [t.finalizing];return [];}
- function context(t,x){const prior=(t.steps??[]).filter(y=>x.role==='final'&&!t.pipelineProfile||x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,...(x.role==='manager'&&modelRegistry?{availableAgents:registry()}:{}),instruction:x.prompt,ergoFailures:x.ergoFailures??0,creativePending:x.creativePending===true,creativeReference:x.role==='model3d'&&referenceCreative(t.prompt)?prior.find(y=>y.role==='image'&&y.provider==='nano_banana')?.proof?.artifact:undefined,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,provider:y.provider,model:y.model,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof,usage:y.usage})),needRevision:x.needRevision===true,...(x.role==='final'&&!t.pipelineProfile?{canSendBack:roundsOf(t)<MAX_ROUNDS-1}:{}),winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
+ function context(t,x){const prior=(t.steps??[]).filter(y=>x.role==='final'&&!t.pipelineProfile||x.dependsOn.includes(y.id)).map(y=>({id:y.id,role:y.role,provider:y.provider,text:y.text,branch:y.branch,proof:y.proof}));return {prompt:t.prompt,repo:t.repo,mode:t.mode,role:x.role,...(x.role==='manager'&&modelRegistry?{availableAgents:registry()}:{}),instruction:x.prompt,ergoFailures:x.ergoFailures??0,deepseekFailures:x.deepseekFailures??0,independentDeepseekWriter:x.role==='test'&&x.dependsOn.some(id=>t.steps?.some(y=>y.id===id&&isWriter(y.role)&&y.provider==='deepseek_v41')),creativePending:x.creativePending===true,creativeReference:x.role==='model3d'&&referenceCreative(t.prompt)?prior.find(y=>y.role==='image'&&y.provider==='nano_banana')?.proof?.artifact:undefined,files:x.files??[],prior,steps:(t.steps??[]).map(y=>({id:y.id,role:y.role,status:y.status,provider:y.provider,model:y.model,text:y.text?.slice(0,800),branch:y.branch,proof:y.proof,usage:y.usage})),needRevision:x.needRevision===true,...(x.role==='final'&&!t.pipelineProfile?{canSendBack:roundsOf(t)<MAX_ROUNDS-1}:{}),winner:t.winner,strategy:x.attempts>=3?'Önceki yöntemi bırak; kapsamı daralt ve başka yöntemle çöz.':'Normal yöntem'};}
  async function claim(){
    return storage.tx(s=>{
      requeueExpired(s);const eligible=s.tasks.filter(t=>!FINAL.has(t.status)&&t.status!=='paused'&&t.status!=='waiting_approval'),busy=s.tasks.filter(t=>jobs(t).some(j=>j.status==='running'));const active=[...eligible.filter(t=>busy.includes(t)),...eligible.filter(t=>!busy.includes(t)).sort((a,b)=>b.priority-a.priority||a.updated-b.updated).slice(0,Math.max(0,s.settings.maxTasks-busy.length))];
@@ -264,7 +266,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        const seen=await storage.read(),t=seen.tasks.find(x=>x.id===j.taskId);
        if(t?.status!=='running'||t?.finalizing?.runId!==j.runId)throw Object.assign(Error('stopped'),{code:'stopped'});
        const reviewComplete=writers.every(w=>t.steps.some(x=>(x.role==='review'||t.pipelineProfile===SPECIALIST&&['test','repair_test'].includes(x.role))&&x.status==='completed'&&x.dependsOn.includes(w.id)&&x.provider!==w.provider));
-       if(!reviewComplete||t.pipelineProfile===SPECIALIST&&!writers.every(w=>t.steps.some(x=>x.role===(w.role==='repair'?'repair_test':'test')&&x.status==='completed'&&x.dependsOn.includes(w.id)&&x.provider===(w.role==='repair'?'amazon_ergo':'deepseek_v41'))))throw Object.assign(Error('independent_review_required'),{code:'independent_review_required',cost:0});
+       if(!reviewComplete||t.pipelineProfile===SPECIALIST&&!writers.every(w=>t.steps.some(x=>x.role===(w.role==='repair'?'repair_test':'test')&&x.status==='completed'&&x.dependsOn.includes(w.id)&&x.provider===(w.role==='repair'||w.provider==='deepseek_v41'?'amazon_ergo':'deepseek_v41')&&x.provider!==w.provider)))throw Object.assign(Error('independent_review_required'),{code:'independent_review_required',cost:0});
        let chosen=writers;
        if(j.ctx.mode==='competition'&&!j.ctx.winner){const choice=await adapter.call(j.provider,{...j.ctx,instruction:'Yarışan çözümlerden yalnızca bir writer id seç; JSON {"winner":"..."}'},j.limit);if(!writers.some(x=>x.id===choice.data?.winner))throw Object.assign(Error('competition_no_winner'),{code:'competition_no_winner',cost:choice.cost});await storage.tx(s=>{const t=s.tasks.find(x=>x.id===j.taskId);if(t?.finalizing?.runId===j.runId){settle(s,t,t.finalizing,choice.cost,choice.estimated);t.winner=choice.data.winner;t.finalizing.status='queued';delete t.finalizing.runId;delete t.finalizing.lease;delete t.finalizing.worker;t.updated=now();}return null;});return;}
        if(j.ctx.mode==='competition')chosen=writers.filter(x=>x.id===j.ctx.winner);
@@ -288,9 +290,9 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
        if(t.pipelineProfile===SPECIALIST){
          if(code==='verification_pending'){x.waitSince??=now();if(now()-x.waitSince<900000){x.status='queued';x.attempts=Math.max(0,x.attempts-1);x.retryAt=now()+30000;return null;}}
          const selected=code==='manager_requeue_required'?failed.missingSteps:['review_rejected','test_review_rejected'].includes(code)?x.dependsOn.filter(id=>t.steps.some(y=>y.id===id&&isWriter(y.role))):['verification_failed','integration_conflict'].includes(code)?t.steps.filter(y=>isWriter(y.role)).map(y=>y.id):[];
-         if(['review_rejected','test_review_rejected','verification_failed'].includes(code)){for(const y of t.steps.filter(y=>selected.includes(y.id)&&y.provider==='amazon_ergo'&&y.proof?.sha)){y.ergoFailures=(y.ergoFailures??0)+1;}}
+         if(['review_rejected','test_review_rejected','verification_failed'].includes(code)){for(const y of t.steps.filter(y=>selected.includes(y.id)&&y.proof?.sha)){if(y.provider==='amazon_ergo')y.ergoFailures=(y.ergoFailures??0)+1;else if(y.provider==='deepseek_v41'&&y.role==='writer')y.deepseekFailures=(y.deepseekFailures??0)+1;}}
          if(selected.length&&x.attempts<MAX_ATTEMPTS&&selected.every(id=>typeof id==='string'&&t.steps.some(y=>y.id===id&&y.attempts<MAX_ATTEMPTS&&!['image','model3d'].includes(y.role)))){const affected=new Set(selected);for(let i=0;i<t.steps.length;i++)for(const y of t.steps)if(y.dependsOn.some(id=>affected.has(id)))affected.add(y.id);if(t.steps.filter(y=>affected.has(y.id)).every(y=>(y===x||y.status!=='running')&&y.attempts<MAX_ATTEMPTS)){for(const y of t.steps.filter(y=>affected.has(y.id))){y.status='queued';y.needRevision=isWriter(y.role);y.error='manager_or_review_requeue';y.prompt=(y.prompt+'\nDoğrulanmış eksik veya başarısız kontrol: '+code+'. Önceki sonucu düzelt; kapsamı değiştirme.').slice(0,1600);delete y.proof;delete y.text;}if(t.finalizing){t.finalizing.status='queued';delete t.finalizing.waitSince;}x.status='queued';delete t.winner;return null;}}
-         if(['invalid_patch','specialist_result_invalid'].includes(code)&&x.attempts<MAX_ATTEMPTS){if(j.provider==='amazon_ergo'&&Number.isSafeInteger(failed.cost)&&failed.cost>0)x.ergoFailures=(x.ergoFailures??0)+1;x.status='queued';x.needRevision=isWriter(x.role);x.retryAt=now()+1500;return null;}
+         if(x.role==='writer'&&['amazon_ergo','deepseek_v41'].includes(j.provider)&&['invalid_patch','specialist_result_invalid','specialist_provider_unavailable','specialist_quota_reached'].includes(code)&&x.attempts<MAX_ATTEMPTS&&Number.isSafeInteger(failed.cost)&&failed.cost>0){if(j.provider==='amazon_ergo')x.ergoFailures=(x.ergoFailures??0)+1;else x.deepseekFailures=(x.deepseekFailures??0)+1;x.status='queued';x.needRevision=true;x.retryAt=now()+1500;return null;}
          x.status='failed';t.status='failed';t.error='Kimi görev hattı güvenli şekilde durdu: '+code+'. Başka model, otomatik ücretli yeniden çağrı veya doğrulanmamış APK yok.';return null;
        }
        if(t.pipelineProfile==='kimi-subscription-v1'){
@@ -360,6 +362,7 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
  }
  const decision=b.forceCommand===true?{kind:'command',prompt:text}:classifyMessage(text,history,legacyClassify);
  const missing=modelRegistry&&b.provider&&b.provider!=='auto'&&!registered().includes(b.provider)?b.provider:null;
+ if(missing&&['cf_gemma','cf_gptoss'].includes(b.provider)&&decision.kind==='chat')return {status:503,body:{error:'provider_not_configured'}};
  if(missing&&(decision.kind==='command'||missing==='codex'||!freeChat.some(p=>adapter.configured(p))))return {status:200,body:{kind:'clarify',text:'Seçtiğin modelin yetkili bağlantısı artık hazır değil. Otomatik veya bağlı modeli seç.'}};
  if(decision.kind==='clarify')return {status:200,body:decision};
  if(decision.kind==='command'){
@@ -388,43 +391,69 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    });start();return {status:answer.kind==='command'?202:200,body:answer};
  }
  if(b.classifyOnly===true&&b.source==='realtime')return {status:200,body:{kind:'chat',provider:'openai',text:''}};
- const explicit=registered().includes(b.provider)&&!missing,ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
+ const explicit=registered().includes(b.provider)&&!missing,explicitCf=['cf_gemma','cf_gptoss'].includes(b.provider),ctx={role:'chat',prompt:text,history,executionKey:'chat:'+rid};
  const quote=p=>adapter.configured(p)?adapter.estimate(p,ctx,1024):null,free=p=>quote(p)===0;
- const preferred=specialistPipeline?'openai':explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
+ let preferred=explicitCf?b.provider:specialistPipeline?(explicit&&freeChat.includes(b.provider)&&free(b.provider)?b.provider:b.freeOnly===true||!adapter.configured('openai')?freeChat.find(free)??'openai':'openai'):explicit?b.provider:b.freeOnly===true||missing?(freeChat.find(free)??freeChat.at(-1)):automaticChat();
  // Local conversation only in automatic mode. Explicit provider selection remains authoritative.
- const local=!explicit?turkishDialogue(text,history):null;
+ const local=!explicit&&!explicitCf?turkishDialogue(text,history):null;
  if(local!==null)return {status:200,body:{kind:'chat',provider:'apex_local',text:local}};
- if(specialistPipeline&&b.provider&&b.provider!=='auto'&&b.provider!=='openai')return {status:200,body:{kind:'clarify',text:'Bu model Negan görev uzmanıdır; normal sohbet için OpenAI kullanılır.'}};
+ const autoText=!!automaticTextPolicy&&b.source==='text'&&(!b.provider||b.provider==='auto');
+ let quotaFallback=false;
+ const allowQuotaPaid=()=>b.freeOnly!==true&&automaticTextPolicy?.paidFallbackApproved?.()===true&&Number.isSafeInteger(quote('openai'))&&quote('openai')>0;
+ if(autoText){
+   const admission=await automaticTextPolicy.admission();
+   if(admission.state==='ready'&&['cf_gemma','cf_gptoss'].includes(admission.id)){preferred=admission.id;if(!free(preferred))return {status:503,body:{error:'provider_free_plan_unverified'}};}
+   else if(admission.state==='exhausted'){
+     if(!allowQuotaPaid())return {status:429,body:{error:'provider_cf_quota_exhausted'}};
+     preferred='openai';quotaFallback=true;
+   }else{return {status:503,body:{error:admission.state==='plan_unverified'?'provider_free_plan_unverified':admission.state==='local_admission_blocked'?'provider_free_admission_blocked':'provider_free_ledger_unavailable'}};}
+ }
+
+ if(specialistPipeline&&b.provider&&b.provider!=='auto'&&b.provider!=='openai'&&!(freeChat.includes(b.provider)&&free(b.provider)))return {status:200,body:{kind:'clarify',text:'Bu model Negan görev uzmanıdır; normal sohbet için OpenAI kullanılır.'}};
  if(strictKimiPipeline&&!specialistPipeline)return {status:200,body:{kind:'clarify',text:'Kimi yalnız onaylı yönetici görevlerinde kullanılır. Sohbet için ücretli ya da başka model çağrısı başlatılmadı.'}};
  if(b.provider==='codex')return {status:200,body:{kind:'clarify',text:'Codex uzmanı yalnızca onaylı görevlerde çalışır.'}};
  // Fallback is strictly free and known-price. A model the owner picked is replaced only when it cannot answer at all
  // (not connected, no credit, key refused), and the reply says so; a passing error of that model is reported as it is.
  const tried=new Set([preferred]);
- let provider=preferred,cost=quote(provider),fallback=false,replaced=missing?'provider_not_configured':null;
+ let provider=preferred,cost=quote(provider),fallback=quotaFallback,replaced=missing?'provider_not_configured':null;
+ if(explicitCf&&cost!==0)return {status:503,body:{error:adapter.configured(b.provider)?'provider_free_quota_unavailable':'provider_not_configured'}};
  if(b.freeOnly===true&&cost!==0)return {status:409,body:{error:'free_provider_unavailable'}};
  const unusable=new Set(['provider_not_configured','provider_balance','provider_auth','provider_model_unavailable']);
- const switchFree=(reason='provider_not_configured')=>{if(specialistPipeline||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
+ const switchFree=(reason='provider_not_configured')=>{if(autoText||specialistPipeline||explicitCf||explicit&&!unusable.has(reason))return false;const p=freeChat.find(x=>!tried.has(x)&&free(x));if(!p)return false;tried.add(p);provider=p;cost=0;fallback=true;if(explicit)replaced??=reason;return true;};
  if(cost===null&&!switchFree())return {status:adapter.configured(preferred)?409:503,body:{error:adapter.configured(preferred)?'provider_price_unknown':'provider_not_configured'}};
- if(cost>0&&b.approvePaid!==true&&!paidConsent()&&(explicit||!switchFree()))return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
+ if(cost>0&&!quotaFallback&&b.approvePaid!==true&&!paidConsent()&&(explicit||!switchFree()))return {status:200,body:{kind:'approval',text:'Bu sohbet ücretli API kullanır. Onaylıyor musun?',action:'paid_chat',requestId:rid}};
  const reserve=()=>storage.tx(s=>{requeueExpired(s);const d=budgetDay(s,now()),old=s.chats[rid];if(!old&&Object.keys(s.chats).length>=40)return {denied:true};if(old&&old.exp>now())return {duplicate:true};if(cost>0&&(cost>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+cost>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),cost,monthlyCap())))return {denied:true};d.reserved+=cost;s.chats[rid]={state:'running',cost,day:day(now()),exp:now()+LEASE_MS};return {ok:true};});
  let reservation=await reserve();if(reservation.denied&&cost>0&&!explicit&&switchFree())reservation=await reserve();
- if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
- const reservedCost=cost;let actualCost=reservedCost;
+ if(reservation.duplicate)return {status:409,body:{error:'request_already_processed'}};if(reservation.denied&&quotaFallback)return {status:429,body:{error:'provider_cf_quota_exhausted'}};if(reservation.denied)return {status:200,body:{kind:'approval',text:'Harcama sınırı yetersiz; Görevler ayarlarında sınır belirle.',action:'paid_chat',requestId:rid}};
+ let reservedCost=cost;let actualCost=reservedCost;
  const adapterOptions={automatic:!explicit};
- const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,input_too_large_or_secret:400};
+ const errorStatus={provider_auth:502,provider_balance:402,provider_rate_limit:429,provider_model_unavailable:503,provider_upstream:503,provider_network:503,provider_empty_response:502,provider_request_rejected:502,provider_rejected:502,provider_response_invalid:502,provider_response_quality:502,provider_not_configured:503,provider_price_unknown:409,provider_model_mismatch:502,provider_price_mismatch:502,provider_free_ledger_unavailable:503,provider_usage_unverified:502,provider_free_quota_unavailable:429,provider_cf_quota_exhausted:429,provider_free_admission_blocked:503,provider_free_plan_unverified:503,negan_model_unavailable:503,input_too_large_or_secret:400};
  try{
-   let result;try{result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
+   let result;try{if(quotaFallback&&((await automaticTextPolicy.admission()).state!=='exhausted'||!allowQuotaPaid()))throw Object.assign(Error('provider_cf_quota_exhausted'),{code:'provider_cf_quota_exhausted',cost:0});result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):reservedCost;}
    catch(err){
      // Failed paid calls may still be billable; retain known usage or conservative reserved cost.
      actualCost=Number.isSafeInteger(err?.cost)?Math.max(0,err.cost):reservedCost;
      let last=err;
+     // Only verified daily exhaustion can authorize this separate paid reservation, never generic 429,
+     // model/plan errors, timeout, unknown usage, or concurrent local headroom denial.
+     if(autoText&&cost===0&&['cf_gemma','cf_gptoss'].includes(provider)&&err?.code==='provider_cf_quota_exhausted'){
+       const proof=await automaticTextPolicy.admission();
+       if(proof.state==='exhausted'&&allowQuotaPaid()){
+         const paid=quote('openai');
+         const allowed=await storage.tx(s=>{const x=s.chats[rid],d=x&&s.daily[x.day];if(!x||x.state!=='running'||x.cost!==0||x.exp<=now()||!d||paid>units(s.settings.taskBudgetUsd)||d.spent+d.reserved+paid>units(s.settings.dailyBudgetUsd)||!withinMonthly(s,now(),paid,monthlyCap()))return false;d.reserved+=paid;x.cost=paid;return true;});
+         if(allowed){provider='openai';cost=paid;reservedCost=paid;actualCost=paid;fallback=true;
+           try{if((await automaticTextPolicy.admission()).state!=='exhausted'||!allowQuotaPaid())throw Object.assign(Error('provider_cf_quota_exhausted'),{code:'provider_cf_quota_exhausted',cost:0});result=await adapter.call(provider,ctx,1024,adapterOptions);actualCost=Number.isSafeInteger(result?.cost)?Math.max(0,result.cost):paid;}
+           catch(second){actualCost=Number.isSafeInteger(second?.cost)?Math.max(0,second.cost):paid;last=second;}
+         }else last={code:'provider_cf_quota_exhausted',cost:0};
+       }
+     }
      while(!result&&switchFree(last?.code)){
        try{result=await adapter.call(provider,ctx,1024,adapterOptions);if(Number.isSafeInteger(result?.cost)&&result.cost>0)actualCost+=result.cost;}
        catch(second){if(Number.isSafeInteger(second?.cost)&&second.cost>0)actualCost+=second.cost;last=second;if(explicit)last={...second,code:'provider_not_configured'};}
      }
      if(!result)throw last;
    }
-   return {status:200,body:{kind:'chat',text:result.text,provider:['openrouter_free','gemini_free'].includes(result.provider)?result.provider:provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{}),...(replaced?{replaced:{provider:b.provider,reason:replaced}}:{})}};
+   return {status:200,body:{kind:'chat',text:result.text,provider:['openrouter_free','gemini_free'].includes(result.provider)?result.provider:provider,...(result.model?{model:result.model}:{}),...(fallback||result.fallback===true?{fallback:true}:{}),...(autoText&&fallback&&provider==='openai'?{fallbackReason:'verified_free_quota_exhausted'}:{}),...(replaced?{replaced:{provider:b.provider,reason:replaced}}:{})}};
  }catch(err){const code=typeof err?.code==='string'&&Object.hasOwn(errorStatus,err.code)?err.code:'provider_or_tool_failed';if(code==='provider_response_quality')return {status:200,body:{kind:'chat',provider:'apex_local',text:'Yanıtı düzgün oluşturamadım. Tekrar dener misin?'}};return {status:errorStatus[code]??502,body:{error:code}};}
  finally{await storage.tx(s=>{const x=s.chats[rid];if(!x||x.state!=='running')return null;const d=s.daily[x.day]??(s.daily[x.day]={spent:0,reserved:0});d.reserved=Math.max(0,d.reserved-x.cost);d.spent+=actualCost;x.state='done';return null;}).catch(()=>{});}
 

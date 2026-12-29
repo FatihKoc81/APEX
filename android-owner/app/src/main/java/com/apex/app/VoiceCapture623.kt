@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.MediaRecorder
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,7 +51,7 @@ internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_
     fun clear(){buf.fill(0);pos=0;lastActive=0;activeFrames=0;silentMs=0;started=false;overlong=false;waiting=true;floor=8.0}
 }
 /** [brief] also hands over a single short word such as "çek"; the caller decides what it may be used for. */
-internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES,private val maxDurationMs:Long=22000,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
+internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES,private val maxDurationMs:Long=22000,private val communication:Boolean=false,private val requireEchoCancellation:Boolean=false,private val onVoiceActivity:(()->Unit)?=null,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
     init { require(maxSamples in SPEAKER_623_MAX_SAMPLES..960000 && maxDurationMs in 22000..68000) }
     private val stopped=AtomicBoolean(false)
     private val finishRequested=AtomicBoolean(false)
@@ -60,12 +61,14 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
     fun capture():ByteArray? {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
         val minimum=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);check(minimum>0)
-        val r=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(minimum*2,6400))
+        val r=AudioRecord(if(communication)MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(minimum*2,6400))
         record=r;val effects=mutableListOf<AudioEffect>();val collector=UtteranceCollector623(maxSamples=maxSamples,brief=brief);val samples=ShortArray(320);val gain=Realtime621Gain()
         var hardwareGain=false
         fun fx(make:()->AudioEffect?):Boolean=runCatching{val e=make()?:return@runCatching false;effects+=e;e.setEnabled(true)==AudioEffect.SUCCESS&&e.enabled}.getOrDefault(false)
         try {
             check(r.state==AudioRecord.STATE_INITIALIZED&&!stopped.get())
+            val echo=communication&&fx{if(AcousticEchoCanceler.isAvailable())AcousticEchoCanceler.create(r.audioSessionId)else null}
+            if(requireEchoCancellation&&!echo)throw IllegalStateException("echo_cancellation_unavailable")
             fx{if(NoiseSuppressor.isAvailable())NoiseSuppressor.create(r.audioSessionId)else null}
             hardwareGain=fx{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(r.audioSessionId)else null}
             r.startRecording();check(r.recordingState==AudioRecord.RECORDSTATE_RECORDING)
@@ -76,7 +79,8 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
                 val now=android.os.SystemClock.elapsedRealtime()
                 if(onLevel!=null&&now-lastLevel>=80){lastLevel=now;var q=0.0;repeat(n){q+=samples[it].toDouble()*samples[it]};val rms=sqrt(q/n);runCatching{onLevel?.invoke((ln(1.0+rms)/9.0).toFloat().coerceIn(0f,1f))}}
                 val pcm=ByteArray(n*2);repeat(n){val v=samples[it].toInt();pcm[it*2]=v.toByte();pcm[it*2+1]=(v shr 8).toByte()}
-                val out=try{collector.feed(pcm)}finally{pcm.fill(0)}
+                val wasWaiting=collector.waiting;val out=try{collector.feed(pcm)}finally{pcm.fill(0)}
+                if(wasWaiting&&!collector.waiting)runCatching{onVoiceActivity?.invoke()}
                 if(out!=null)return if(stopped.get()){out.fill(0);null}else out
                 if(finishRequested.get()){val done=collector.finish();return if(stopped.get()){done.fill(0);null}else done}
                 if(collector.waiting&&android.os.SystemClock.elapsedRealtime()-began>=8000)return null

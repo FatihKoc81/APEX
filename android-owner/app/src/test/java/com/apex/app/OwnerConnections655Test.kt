@@ -14,6 +14,13 @@ class OwnerConnections655Test {
         assertEquals(listOf("Gemma 4"),v.freeReady);assertEquals(10,v.freeUsedPercent);assertEquals("kimi" to "ready",v.last);assertEquals(.42,v.spentUsd,.0001)
         assertTrue(runCatching{parseOwnerConnections(JSONObject(view.replace("\"kimi\",\"title\"","\"../x\",\"title\"")))}.isFailure)
     }
+    @Test fun unverifiedProviderIsNeverShownAsReady(){
+        val v=parseOwnerConnections(JSONObject(view.replace("\"ready\"","\"budget_unverified\"")))
+        assertEquals("budget_unverified",v.accounts[0].state)
+        assertNotEquals("Bağlı",ownerAccountStateText(v.accounts[0].state))
+        assertTrue(ownerAccountResultText("Kimi","budget_unverified").contains("Ücretli deneme yapılmadı"))
+        assertEquals(20.0,ownerBudgetInput("20",20.0)!!,0.001);assertNull(ownerBudgetInput("20.01",20.0))
+    }
     @Test fun everyAccountHasOfficialPagesAndPlainWords(){
         val hosts=mapOf("kimi" to "platform.kimi.ai","openrouter" to "openrouter.ai","deepseek" to "platform.deepseek.com","openai" to "platform.openai.com")
         for((id,host) in hosts){assertTrue(ownerKeyPages.getValue(id).startsWith("https://$host/"));assertTrue(ownerCreditPages.getValue(id).startsWith("https://$host/"))}
@@ -39,5 +46,19 @@ class OwnerConnections655Test {
     @Test fun smallAmountsAndTimesReadNaturally(){
         assertEquals("0,0012 $",ownerDollar(.0012));assertEquals("5,00 $",ownerDollar(5.0));assertEquals("0,00 $",ownerDollar(.0))
         assertEquals("az önce",teamAgo(1000,2000));assertEquals("3 saat önce",teamAgo(0,3*3600000L+5));assertEquals("4 gün önce",teamAgo(0,4*86400000L))
+    }
+    @Test fun freePlanVerificationIsExplicitAndOldServerCompatible(){
+        assertNull(parseOwnerConnections(JSONObject(view)).freePlanVerified)
+        assertEquals(false,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":false"))).freePlanVerified)
+        assertEquals(true,parseOwnerConnections(JSONObject(view.replace("\"limit\":9000","\"limit\":9000,\"planVerified\":true"))).freePlanVerified)
+    }
+
+    @Test fun automaticQuotaFallbackHonesty(){
+        val json=JSONObject(view);json.put("automaticText",JSONObject().put("admission","local_admission_blocked").put("paidFallbackApproved",true).put("paidFallbackEligible",false).put("paidOnlyOnVerifiedFreeExhaustion",true))
+        val v=parseOwnerConnections(json);assertEquals("local_admission_blocked",v.autoAdmission);assertFalse(v.autoPaidEligible)
+        assertTrue(ownerFailureText(OwnerHttpError(503,"provider_free_admission_blocked")).contains("ücretli modele geçilmedi"))
+        assertTrue(ownerFailureText(OwnerHttpError(429,"provider_cf_quota_exhausted")).contains("ücretli çağrı yapılmadı"))
+        json.getJSONObject("automaticText").put("admission","exhausted").put("paidFallbackEligible",true)
+        assertTrue(parseOwnerConnections(json).autoPaidEligible)
     }
 }

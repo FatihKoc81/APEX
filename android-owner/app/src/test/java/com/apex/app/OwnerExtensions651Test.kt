@@ -20,7 +20,7 @@ class OwnerExtensions651Test {
         assertEquals(ownerPlannedExtensions.size,ownerPlannedExtensions.map{it.id}.distinct().size)
         val known=ownerExtensionCatalog.filter{it.implemented}.map{it.id}.toSet()
         assertTrue(ownerPlannedExtensions.none{it.id in known})
-        assertEquals(9,ownerExtensionCatalog.size) // existing strict server registry is unmodified
+        assertEquals(10,ownerExtensionCatalog.size) // Search Console is now implemented
         assertTrue(ownerPlannedExtensions.none{it.id.contains("openrouter",ignoreCase=true)})
     }
 }

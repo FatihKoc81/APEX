@@ -8,6 +8,7 @@ const defs=Object.freeze({
  drive:{title:'Google Drive',description:'Dosya adıyla arama ve metadata · yalnız okuma',implemented:true},
  docs:{title:'Google Dokümanlar',description:'Seçilen belgenin metin önizlemesi · yalnız okuma',implemented:true},
  sheets:{title:'Google E-Tablolar',description:'Seçilen hücre aralığı · yalnız okuma',implemented:true},
+ search_console:{title:'Google Search Console',description:'Yetkili site mülkleri ve izin düzeyi · yalnız okuma',implemented:true,defaultInstalled:true,defaultEnabled:true},
  slides:{title:'Google Slaytlar',description:'Seçilen sunum metni · yalnız okuma',implemented:true},
  web:{title:'Web araştırması',description:'Güvenli arama bağlantısı · henüz yapılandırılmadı',implemented:false}
 });

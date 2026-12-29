@@ -4,7 +4,7 @@ import {approvedKimiKey} from './provider-onboarding.mjs';
 export function isolatedProviders(e,ownerFreeOpenRouterKey,ownKey=()=>''){return [
  {id:'kimi',model:'kimi-k3.1-pro',baseUrl:'https://api.moonshot.ai/v1',key:approvedKimiKey(e)},
  {id:'amazon_ergo',model:'amazon/ergo-1.0',baseUrl:'https://openrouter.ai/api/v1',key:e.APEX_CF_TEST_AMAZON_ERGO_KEY},
- {id:'openai',model:'gpt-4.1-mini',baseUrl:'https://api.openai.com/v1',key:e.APEX_CF_TEST_OPENAI_KEY},
+ {id:'openai',model:'gpt-6-luna',baseUrl:'https://api.openai.com/v1',key:e.APEX_CF_TEST_OPENAI_KEY},
  {id:'deepseek_v41',model:'deepseek-flash',baseUrl:'https://api.deepseek.com/v1',key:e.APEX_CF_TEST_DEEPSEEK_KEY},
  {id:'muse_ember',model:e.APEX_CF_TEST_OPENROUTER_FREE_KEY?'meta/muse-ember-1.1:free':'meta/muse-ember-1.1',baseUrl:'https://openrouter.ai/api/v1',key:e.APEX_CF_TEST_OPENROUTER_FREE_KEY},
  {id:'openrouter_free',model:'openrouter/free',baseUrl:'https://openrouter.ai/api/v1',key:ownerFreeOpenRouterKey}

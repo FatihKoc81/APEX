@@ -1338,7 +1338,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                     PlayMenuButton { openDrawer() }
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { if (testModels) {transientPanels.chooseModel = true;scope.launch{try{refresh()}catch(e:CancellationException){throw e}catch(_:Exception){}}} else transientPanels.chooseModel = true }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("APEX", color = TextMain, fontSize = 22.sp,fontWeight=FontWeight.Medium)
-                        Text(" " + (if(ownerTaskMode) "Ekibe iş" else if (testModels && chosen == "auto") "Otomatik" else if(owner!=null&&chosen!="auto")providers.firstOrNull{it.id==chosen}?.label?:chosen.orEmpty() else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                        Text(" " + (if(ownerTaskMode) "Ekibe iş" else if (chosen == "auto") "Otomatik" else if(owner!=null&&chosen!="auto")providers.firstOrNull{it.id==chosen}?.label?:chosen.orEmpty() else active?.label ?: "Otomatik"), color = TextMain, fontSize = 21.sp, maxLines = 1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                         Icon(Icons.Default.KeyboardArrowDown, "Model seç", tint = TextMuted, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(5.dp))

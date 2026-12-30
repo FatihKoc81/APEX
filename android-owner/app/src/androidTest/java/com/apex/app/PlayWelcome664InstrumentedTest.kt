@@ -161,7 +161,7 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Ayarlar"))
             assertNotNull(find("Fatih KOÇ"))
             screenshot("04-modern-settings")
-            text("Güncellemeleri denetle"); assertNotNull(find("664"))
+            text("Güncellemeleri denetle"); assertNotNull(find("693"))
             text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
             text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
             text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))

@@ -22,9 +22,7 @@ jobs:
         with: {packages: 'platform-tools platforms;android-36 build-tools;36.0.0'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.11.1'}
-      - name: Install scoped private QA client config
-        env:
-          FK_METRICS_CONFIG: ${{ secrets.FK_METRICS_APEX_QA_CONFIG }}
+      - name: Install approved scoped client SDK options
         run: |
           set +x
           set -euo pipefail
@@ -83,7 +81,6 @@ jobs:
         with: {gradle-version: '8.11.1'}
       - name: Install scoped private QA client config
         env:
-          FK_METRICS_CONFIG: ${{ secrets.FK_METRICS_APEX_QA_CONFIG }}
         run: |
           set +x
           set -euo pipefail

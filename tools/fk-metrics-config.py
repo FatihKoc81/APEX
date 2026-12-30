@@ -1,5 +1,5 @@
 import json,os,sys,re,pathlib
-p=pathlib.Path(sys.argv[1]);q=json.loads(os.environ['FK_METRICS_CONFIG'])
+p=pathlib.Path(sys.argv[1]);q=json.loads((pathlib.Path(__file__).resolve().parent/'fk-metrics-public-options.json').read_text())
 assert set(q)=={'enabled','namespace','slug','packageName','projectId','databaseUrl','applicationId','apiKey'}
 assert q['enabled'] is True and q['namespace']=='test' and q['slug']==sys.argv[2] and q['packageName']==sys.argv[3]
 assert q['projectId']=='fk-play-panel-metrics' and q['databaseUrl']=='https://fk-play-panel-metrics-default-rtdb.europe-west1.firebasedatabase.app'

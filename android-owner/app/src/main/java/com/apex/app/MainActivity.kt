@@ -124,9 +124,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        com.fk.presence.FkPresenceAndroid.install(this,"apex")
         if (savedInstanceState == null) { OwnerAgWatch.request(intent?.getStringExtra(OwnerAgWatch.EXTRA_JOB)) }
         setContent { PlayAccountGate(this) }
     }
+
+    override fun onResume() { super.onResume(); com.fk.presence.FkPresenceAndroid.foreground(true) }
+    override fun onPause() { com.fk.presence.FkPresenceAndroid.foreground(false); super.onPause() }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

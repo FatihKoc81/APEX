@@ -1,0 +1,2 @@
+# FK metrics QA-only compile candidate
+APEX Test691 exact parent, 692 successor candidate. No project client JSON, keys, live network, API provider requests, signing or publication in this CI. Old Firebase/default auth unaffected. Build refuses Play variant. To enable in separate authorized build, inject only exact per-app client config as private asset fk-presence-test.json without committing/logging; owner-approved same signer and genuine native opt-in validation remain mandatory. Do not distribute default-disabled config-free validation artifact as working telemetry.

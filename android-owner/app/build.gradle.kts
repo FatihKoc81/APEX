@@ -11,6 +11,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+require(System.getenv("APEX_PLAY_BUILD") != "true") { "FK Presence candidate is test-source only; Play build refused." }
 val pairedOwnerTest = System.getenv("APEX_OWNER_PAIRED_TEST") == "true"
 val ownerVersionCode = System.getenv("APEX_OWNER_TEST_VERSION_CODE")?.toIntOrNull()
 require(ownerVersionCode == null || ownerVersionCode > 0) { "Set a positive owner Test version code." }
@@ -177,6 +178,9 @@ android {
 tasks.named("preBuild").configure { dependsOn(prepareWakeAsset,prepareSpeaker623) }
 
 dependencies {
+    implementation("com.google.firebase:firebase-auth:24.0.1")
+    implementation("com.google.firebase:firebase-database:22.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation(files(speaker623Aar).builtBy(prepareSpeaker623))

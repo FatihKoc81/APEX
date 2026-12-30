@@ -32,6 +32,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal val realtime621Voices=listOf(
@@ -209,7 +211,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
         }catch(_:Exception){stop(id,"Kişisel oturum sona erdi veya bağlantı hazır değil.")}
     }
 }
-@Composable internal fun Realtime621Dialog(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onUseFree:(Boolean)->Unit,onCommandAccepted:(OwnerIngressReply)->Unit){
+@Composable internal fun Realtime621Dialog(activity:ComponentActivity,api:OwnerTestApi,session:OwnerTestSession,onClose:()->Unit,onUseFree:(Boolean)->Unit,fixtureStatus:(suspend ()->JSONObject)?=null,onCommandAccepted:(OwnerIngressReply)->Unit){
     val latestAccepted by rememberUpdatedState(onCommandAccepted)
     val controller=remember(activity,session.identityKey){Realtime621Controller(activity,api,session){latestAccepted(it)}}
     var status by remember(session.identityKey){mutableStateOf<Realtime621Status?>(null)}
@@ -217,16 +219,22 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
     var voice by remember{mutableStateOf("Kore")}
     var selecting by remember{mutableStateOf(false)}
     var denied by remember{mutableStateOf(false)}
+    var handedOff by remember(session.identityKey){mutableStateOf(false)}
+    fun routeLocal(){if(!handedOff){handedOff=true;controller.destroy();onUseFree(false)}}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok&&status!=null)controller.start(voice)else denied=true}
     LaunchedEffect(session.identityKey){
-        val response=runCatching{api.realtimeStatus(session)}.getOrNull()
+        val response=try{if(BuildConfig.DEBUG&&fixtureStatus!=null)fixtureStatus.invoke()else api.realtimeStatus(session)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        if(handedOff)return@LaunchedEffect
         status=response?.let{parseStatus621(it)}
         status?.let{if(voice !in it.voices)voice=it.voices.first()}
         checked=true
         // No Gemini Live on this server: open the working free voice chat at once instead of a screen that cannot start.
-        if(status==null){controller.destroy();onUseFree(true)}
+        if(status==null)routeLocal()
     }
-    LaunchedEffect(controller.handover){if(controller.handover){controller.destroy();onUseFree(true)}}
+    // The UI must hand off even if device authentication renewal or DNS is slow.
+    // No microphone starts on fallback; the owner chooses a local turn explicitly.
+    LaunchedEffect(session.identityKey){delay(3500);if(!checked&&!controller.active)routeLocal()}
+    LaunchedEffect(controller.handover){if(controller.handover)routeLocal()}
     fun end(){controller.destroy();onClose()}
     DisposableEffect(controller,activity){val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP)controller.end("Uygulama arka plana geçti; sesli oturum kapatıldı.")};activity.lifecycle.addObserver(observer);onDispose{activity.lifecycle.removeObserver(observer);controller.destroy()}}
     val summary="Mikrofon yalnız oturum boyunca dinler. Ses Google Gemini'ye iletilir; ücretsiz planda içerikler geliştirme ve inceleme için kullanılabilir. Ücretli modele geçilmez."
@@ -239,7 +247,7 @@ private class Realtime621Controller(private val activity:ComponentActivity,priva
             startLabel="Ücretsiz Gemini Live başlat",canStart=status!=null&&checked,
             onMute=if(controller.ready){{controller.toggleMute()}}else null,
             choice=realtime621Voices.firstOrNull{it.first==voice}?.second?:voice,onChoice={selecting=true},
-            secondaryLabel="Ücretsiz Android sesli sohbet",onSecondary={controller.destroy();onUseFree(false)},
+            secondaryLabel="Ücretsiz Android sesli sohbet",onSecondary={routeLocal()},
             effect=controller.effectText,consentSummary=summary,disclosure=disclosure,denied=denied)
     }
     if(selecting)AlertDialog(onDismissRequest={selecting=false},title={Text("Ses seç")},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){

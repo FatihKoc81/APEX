@@ -889,7 +889,13 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
             else -> android.widget.Toast.makeText(activity,"Bu paket için güvenli güncelleme kanalı bulunamadı.",android.widget.Toast.LENGTH_LONG).show()
         }
     }
-    fun openVoice(){if(busy||!sessionActive())return; if(owner!=null&&!temporary)realtimeOpen=true else if(providers.any{it.configured&&(if(owner!=null)it.free else it.id=="groq")})voiceOpen=true else notice="Hazır sesli model yok."}
+    fun openVoice(){
+        if(!sessionActive()){notice="Sesli sohbet için kişisel oturumunu doğrula.";return}
+        if(busy){notice="Devam eden yanıt tamamlanınca sesli sohbeti açabilirsin.";return}
+        // Owner local STT remains available even with unavailable remote providers; temporary chat never uses Gemini live.
+        if(owner!=null){voiceAutoStart=false;if(!temporary)realtimeOpen=true else voiceOpen=true}
+        else if(providers.any{it.configured&&it.id=="groq"})voiceOpen=true else notice="Hazır sesli model yok."
+    }
     fun toggleTemporary(){if(busy||ownerDispatches.any{it.request.temporary})return
         if(!temporary){stashDraft();temporary=true;tempChat=MemberChat();input="";temporaryInfo=true}
         else{temporary=false;tempChat=MemberChat();input=if(owner!=null)ownerDrafts[chatId].orEmpty() else ""}

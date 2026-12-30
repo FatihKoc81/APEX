@@ -237,7 +237,7 @@ internal suspend fun OwnerTestApi.screenGuide(session:OwnerTestSession,jpegBase6
 
 /** A picture or 3D model carries the order's own words as its name: "kirmizi-kale-gorseli.png". */
 internal fun ownerCreativeName(prompt:String,a:OwnerCreativeArtifact664):String{
-    val words=prompt.lowercase(java.util.Locale("tr")).map{when(it){'ı','î'->'i';'ş'->'s';'ğ'->'g';'ü','û'->'u';'ö'->'o';'ç'->'c';'â'->'a';in 'a'..'z',in '0'..'9'->it;else->' '}}.joinToString("").split(' ').filter{it.length>1&&it !in setOf("bir","bana","icin","ve","ile","yap","uret","olustur","hazirla","ciz","tasarla")}
+    val words=prompt.lowercase(java.util.Locale("tr")).map{when(it){'ı','î'->'i';'ş'->'s';'ğ'->'g';'ü','û'->'u';'ö'->'o';'ç'->'c';'â'->'a';in 'a'..'z',in '0'..'9'->it;else->' '}}.joinToString("").split(' ').filter{it.length>1&&it !in setOf("bir","bana","icin","ve","ile","yap","uret","olustur","hazirla","ciz","tasarla","3d","3b","glb")&&!it.startsWith("gorsel")&&!it.startsWith("model")}.distinct()
     val base=words.take(4).joinToString("-").take(40).trim('-').ifBlank{"apex"}
     return base+if(a.mime=="model/gltf-binary")"-3d.glb" else if(a.mime=="image/jpeg")"-gorsel.jpg" else "-gorsel.png"
 }
@@ -255,5 +255,4 @@ internal suspend fun OwnerTestApi.downloadCreative664(session:OwnerTestSession,a
     val bytes=data.toByteArray();require(bytes.size==a.size)
     val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
     require(digest==a.sha256);return bytes
-}
 }

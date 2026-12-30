@@ -12,7 +12,7 @@ const creativeIntent=(p,r)=>/(?:oluştur|üret|çiz|tasarla|generate|yap|hazırl
 const referenceCreative=p=>creativeIntent(p,'image')&&creativeIntent(p,'model3d')&&/(?:referans (?:görsel|resim|image)(?:i|ini)?[^.!?]{0,40}(?:oluştur|üret|çiz|tasarla|generate)|(?:oluştur|üret|çiz|tasarla|generate)[^.!?]{0,40}referans (?:görsel|resim|image))/iu.test(p);
 // Steps the rest of an order can go on without: what is missing is told in the result instead of stopping everything.
 const CREATIVE_ROLES=new Set(['image','model3d']),CAN_MISS=new Set(['image','model3d','research','analysis','security','test']);
-const GAP={provider_not_configured:'bağlı değil',no_provider:'bu işi yapacak model bağlı değil',provider_balance:'kredisi yetmedi',provider_auth:'anahtarı geçmedi',provider_rate_limit:'çok yoğundu',budget:'aylık harcama sınırına takıldı',creative_timeout:'on beş dakikada bitmedi',creative_refused:'isteği geri çevirdi, ücret alınmadı',creative_file_unusable:'gelen dosya bozuktu',creative_uncertain:'cevabı yarıda kaldı, ikinci kez ücret çıkmasın diye yeniden istenmedi'};
+const GAP={provider_not_configured:'bağlı değil',no_provider:'bu işi yapacak model bağlı değil ya da aylık sınır 0',provider_balance:'kredisi yetmedi',provider_auth:'anahtarı geçmedi',provider_rate_limit:'çok yoğundu',budget:'aylık harcama sınırına takıldı',creative_timeout:'on beş dakikada bitmedi',creative_refused:'isteği geri çevirdi, ücret alınmadı',creative_file_unusable:'gelen dosya bozuktu',creative_uncertain:'cevabı yarıda kaldı, ikinci kez ücret çıkmasın diye yeniden istenmedi'};
 const WHAT={image:'Görsel',model3d:'3D model',research:'Araştırma',analysis:'İnceleme',security:'Güvenlik bakışı',test:'Deneme adımı'};
 const gapText=(role,code)=>(WHAT[role]??'Bu adım')+' yapılamadı: '+(GAP[code]??'model cevap vermedi')+'.';
 const MODES=['single','pipeline','parallel','write_review','competition'];
@@ -207,6 +207,8 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
   for(const [rid,id] of Object.entries(s.requests))if(id===t.id){io.putRequest(rid,{id:t.id});delete s.requests[rid];}
   s.tasks=s.tasks.filter(x=>x.id!==t.id);return true;
  }
+ /** What a yes would also buy later in the same order. */
+ const extras=t=>t.pipelineProfile?'':[...CREATIVE_ROLES].filter(r=>creativeIntent(t.prompt,r)).map(r=>[r,roleProviders(r).map(p=>adapter.estimate(p,{role:r},0)).find(c=>c>0)]).filter(x=>x[1]).map(([r,c])=>' '+WHAT[r]+' için en çok '+(c/1e6).toFixed(2)+' USD.').join('');
  const waitApproval=(t,action,description)=>{t.status='waiting_approval';t.approval={id:uid(),action,description};t.updated=now();};
  const prepTask=(t,s)=>{if(FINAL.has(t.status)||t.status==='paused'||t.status==='waiting_approval')return;if(t.approval)return;if(!t.antigravityOnly&&(t.pipelineProfile??null)!==selectedProfile){t.status='paused';t.error='Yönetici profili değişti. Yeni onaylı görev oluştur; eski görev otomatik başka modele geçirilmedi.';t.updated=now();return;}if(isAntigravityTask(t)&&!t.antigravityOnly){t.status='failed';t.error='Eski Antigravity görevinin kapsamı doğrulanamadı. Başka model kullanılmadı; yeni Antigravity isteği oluştur.';t.updated=now();return;}t.status='running';
    if(!t.steps&& !t.planning)t.planning={id:'plan',role:'manager',dependsOn:[],status:'queued',attempts:0};
@@ -239,8 +241,8 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
          p=option;cost=c;break;}
        if(p&&limited&&!ask)note(t,'limit',x,{from:limited,to:p});
        if(p&&ask){// A free model could do it, but the owner has a better paid one waiting for a yes: ask once, before anything is spent.
-         settle(s,t,x,0,false);waitApproval(t,'paid_task','Ücretli model kullanımı gerekli. İlk çağrı üst sınırı '+(ask.c/1000000).toFixed(4)+' USD; görev bütçesi '+(t.budget/1000000).toFixed(2)+' USD.');continue;}
-       if(!p&&ask){waitApproval(t,'paid_task',(referenceCreative(t.prompt)?'Bu görevde yalnız Nano Banana tarafından üretilmiş doğrulanmış referans PNG, 3B üretimi için Tripo’ya gönderilecek. ':'')+'Ücretli model kullanımı gerekli. İlk çağrı üst sınırı '+(ask.c/1000000).toFixed(4)+' USD; görev bütçesi '+(t.budget/1000000).toFixed(2)+' USD.');continue;}
+         settle(s,t,x,0,false);waitApproval(t,'paid_task','Ücretli model kullanımı gerekli. İlk çağrı üst sınırı '+(ask.c/1000000).toFixed(4)+' USD; görev bütçesi '+(t.budget/1000000).toFixed(2)+' USD.'+extras(t));continue;}
+       if(!p&&ask){waitApproval(t,'paid_task',(referenceCreative(t.prompt)?'Bu görevde yalnız Nano Banana tarafından üretilmiş doğrulanmış referans PNG, 3B üretimi için Tripo’ya gönderilecek. ':'')+'Ücretli model kullanımı gerekli. İlk çağrı üst sınırı '+(ask.c/1000000).toFixed(4)+' USD; görev bütçesi '+(t.budget/1000000).toFixed(2)+' USD.'+extras(t));continue;}
        if(!p&&limited&&CREATIVE_ROLES.has(x.role)&&goOnWithout(t,x,'budget'))continue;
        if(!p&&limited){waitApproval(t,'budget','Görev, günlük veya aylık harcama sınırına ulaşıldı. Aylık sınırı Yapay zekâ bağlantıları ekranından sen belirlersin.');continue;}
        if(!p){x.attempts++;continue;}

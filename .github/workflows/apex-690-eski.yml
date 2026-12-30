@@ -3,7 +3,7 @@ name: APEX 690 öbür çalışmanın ekran denemeleri
 on:
   push:
     branches: [claude/apex-son-hal]
-    paths: ['.github/workflows/apex-690-eski.yml', 'android-owner/app/src/androidTest/**']
+    paths: ['.github/workflows/apex-690-eski.yml', 'android-owner/**']
 permissions: {contents: read}
 concurrency: {group: 'apex-690-eski-${{ github.sha }}'}
 jobs:

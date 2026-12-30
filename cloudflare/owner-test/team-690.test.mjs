@@ -4,13 +4,13 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {open,gemma,providers,server,TRIPO,PNG,glb} from './fixture-655.mjs';import {createRenderBridge} from './render-bridge.mjs';
 const J=o=>JSON.stringify(o),KEY='sk-'+'k'.repeat(48),OPUS='anthropic/claude-opus-5.6',ERGO='amazon/ergo-1.0';
 const role=b=>/ekibinin (\w+) ajanısın/.exec(b.messages[0].content)?.[1]??'chat';
-async function team({budget=5,repo,tripoOn=true,...p}={}){
+async function team({budget=5,ask=false,repo,tripoOn=true,...p}={}){
  const seen=[],clock={now:0},fetchImpl=providers({seen,...p}),real=globalThis.fetch;globalThis.fetch=fetchImpl;
  const s=server({clock,repoAdapter:repo??{catalog:async()=>[]},antigravity:{status:async()=>({available:false})}}),kv={},b=createRenderBridge({key:Buffer.alloc(32,5),storage:{read:async()=>kv,tx:async f=>f(kv)},enabled:true,now:()=>clock.now,fetchImpl:s.fetch});s.key.jwk=await b.publicKey();
  const x=await open({ai:gemma([],J({done:true,answer:'ücretsiz sonuç'})),bridge:b,vaultFetch:fetchImpl});Object.defineProperty(clock,'now',{get:()=>x.clock.now});
  const c='/owner-test/connections';await x.req(c,'GET',undefined,x.token);
  for(const [account,key] of [['kimi',KEY],['deepseek',KEY],['openrouter','sk-or-v1-'+'a'.repeat(64)],...(tripoOn?[['tripo',TRIPO]]:[])])await x.req(c,'POST',{account,action:'connect',key,approved:true},x.token);
- await x.req(c+'/budget','PUT',{monthlyUsd:budget,ask:false,approved:true},x.token);if(repo)await x.req('/owner-test/permissions/control','POST',{id:'github_candidate_write',scope:'FatihKoc81/F_TV',action:'grant',revision:0,approved:true},x.token);seen.length=0;
+ await x.req(c+'/budget','PUT',{monthlyUsd:budget,ask,approved:true},x.token);if(repo)await x.req('/owner-test/permissions/control','POST',{id:'github_candidate_write',scope:'FatihKoc81/F_TV',action:'grant',revision:0,approved:true},x.token);seen.length=0;
  return {x,seen,done:()=>{globalThis.fetch=real;},hits:end=>seen.filter(r=>r.u.endsWith(end)).length,task:async id=>(await x.req('/owner-test/tasks/'+id,'GET',undefined,x.token)).body,
   async order(text,rounds){const r=await x.say(text);assert.equal(r.status,202,J(r.body));await x.run(rounds);return (await x.req('/owner-test/tasks/'+r.body.id,'GET',undefined,x.token)).body;},
   async file(a){const parts=[];for(let i=0;i<a.chunks;i++)parts.push(Buffer.from((await x.req(a.downloadPath+'/'+i,'GET',undefined,x.token)).body.data,'base64'));return Buffer.concat(parts);}};
@@ -60,6 +60,10 @@ test('Tripo bağlı değilse öbür işler yapılır ve sebep yazar; yalnız 3D 
  let plan=both,asked;const t=await team({tripoOn:false,reply:b=>{if(role(b)==='manager')asked=JSON.parse(b.messages[1].content).askedButNotConnected;return plain(plan)(b);}});
  try{const d=await t.order(ASK);assert.equal(d.status,'completed',J(d));assert.deepEqual(asked,['model3d']);assert.equal(d.steps.find(s=>s.id==='kale').gap,'no_provider');assert.equal(d.artifacts.length,1);
  plan=J({mode:'single',steps:[{id:'kale',role:'model3d',prompt:'castle',dependsOn:[]}]});const e=await t.order('Bana bir 3D kale modeli üret');assert.equal(e.status,'failed');assert.match(e.error,/bağlı değil.*Yapay zekâ bağlantıları/);assert.equal(e.spentUsd<.01,true);}finally{t.done();}
+});
+test('her seferinde sor açıksa tek onay görselin ve 3D modelin tutarını da söyler; sınır 0 iken bağlı modeller ayrıca bildirilir',async()=>{
+ const t=await team({ask:true,reply:plain(both)});try{const r=await t.x.say(ASK);await t.x.run(4);let d=await t.task(r.body.id);assert.equal(d.status,'waiting_approval');assert.match(d.approval.description,/Görsel için en çok 0\.12 USD.*3D model için en çok 1\.10 USD/);assert.equal(t.seen.filter(s=>s.body?.model).length,0);
+ await t.x.req('/owner-test/connections/budget','PUT',{monthlyUsd:0,ask:true,approved:true},t.x.token);const v=(await t.x.req('/owner-test/team','GET',undefined,t.x.token)).body;assert.equal(v.lanes.model3d,null);for(const id of ['kimi','amazon_ergo','claude_opus','nano_banana','tripo'])assert(v.linked.includes(id),id);}finally{t.done();}
 });
 test('aylık sınır 3D modele yetmezse model alınmaz, gerisi biter',async()=>{
  const t=await team({budget:.8,reply:plain(both)});try{const d=await t.order(ASK);assert.equal(d.status,'completed',J(d));assert.equal(d.steps.find(s=>s.id==='kale').gap,'budget');assert.equal(t.hits('/text-to-model'),0);assert(d.spentUsd<=.8);}finally{t.done();}

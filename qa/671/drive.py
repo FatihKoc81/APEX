@@ -209,19 +209,20 @@ if MODE=='duzen':
     def boxes(state=''):
         home();menu('^Ekibim$');wait('Opus 5.6, Ergo',40,False);l='\n'.join(labels());miss=[b for b in BOXES if b not in l];assert not miss,miss
         if state:assert l.count(state)>=8,(state,l.count(state))
+        return l
     def empty():boxes('Bağlı değil');shot('sema-bagli-degil')
     step('690 şema: sekiz kutu, hiçbiri bağlı değilken açıkça yazar',empty)
     def connect():
         home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('sonra-baglantilar');tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);wait('OpenRouter bağlandı ve gerçek',40,False);shot('sonra-hepsi-baglandi')
         scroll_to('^Tripo bağla$',14);shot('sonra-tripo');tap('^Tripo bağla$');wait('Tripo anahtarı',10,False);write('yanlis');wait('anahtarına benzemiyor',5,False);assert find('^Bağla ve dene$') is None;adb('shell','input','text','tsk_'+'t'*40)
         x=[q for q in tree().iter('node') if q.attrib.get('class')=='android.widget.EditText'][0];assert 'tsk_' not in x.attrib.get('text','') ,'anahtar açık görünüyor'
-        tap('^Bağla ve dene$');time.sleep(3);[swipe(False) for _ in range(5)];wait('Tripo bağlandı, kredin',30,False);shot('sonra-tripo-baglandi')
+        tap('^Bağla ve dene$');time.sleep(3);[swipe(False) for _ in range(5)];wait('Tripo bağlandı, kredin',30,False);shot('sonra-tripo-baglandi');back();boxes('Aylık sınır seçilmeli');shot('sema-sinir-bekler');home();menu('Yapay zekâ|bağlantıları');wait('Aylık sınır seç',30,False)
     step('690 Bağla düğmeleri açık: Kimi, OpenRouter, DeepSeek ve Tripo bağlanır',connect)
     def limit():
         for _ in range(6):
             if find('^Aylık sınır seç$') is not None:break
             swipe(False)
-        tap('^Aylık sınır seç$');time.sleep(1);write('5');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);boxes();shot('sonra-ekibim')
+        tap('^Aylık sınır seç$');time.sleep(1);write('5');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);l=boxes();assert 'Bağlı değil' not in l and 'seçilmeli' not in l,l[:600];shot('sonra-ekibim')
     step('690 aylık sınır ve hepsi bağlı şema',limit)
     def watch(order,looks,need,end_text,secs=150):
         home();say(order);time.sleep(2);menu('^Ekibim$');seen=set();end=time.time()+secs

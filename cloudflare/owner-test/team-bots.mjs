@@ -37,6 +37,8 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
    ...(night?[{id:'ftv_gece',title:'F TV Gece Bakımı',job:'Her gece 03:00’te F TV hatalarını düzeltir, denemelerden geçerse yayınlar.',money:false,ready:true,on:night.status!=='paused',state:night.status==='paused'?'off':'on',everyMinutes:1440,nextAt:null,last:{at:night.updated||null,ok:true,count:0,text:night.result.split('\n\n')[0]}}]:[])],
    // Who does what right now: the first connected model of every role, and the running steps.
    lanes:{...Object.fromEntries(['manager','writer','test_writer','review','research','image','model3d'].map(role=>[role,teamOrder[role].find(p=>adapter.configured(p))??null])),hard:adapter.configured('claude_opus')?'claude_opus':null},
+   // Connected and answering, even while no monthly limit is chosen: the screen then says what is missing.
+   linked:vault.view().accounts.flatMap(a=>a.models).filter(m=>m.state==='ready').map(m=>m.id),
    work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status,gap})=>({id,role,provider,status,...(gap?{gap}:{})})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
  }
  async function control({id,on,approved}={}){

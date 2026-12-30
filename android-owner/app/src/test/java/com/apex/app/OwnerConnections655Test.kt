@@ -41,9 +41,9 @@ class OwnerConnections655Test {
       "work":[{"id":"multi_1","prompt":"Düğmeyi düzelt","status":"running","progress":50,"spentUsd":0.0123,"steps":[{"id":"m","role":"manager","provider":"kimi","status":"completed"},{"id":"a","role":"writer","provider":"openai","status":"running"},{"id":"b","role":"test_writer","provider":"deepseek_v41","status":"completed"},{"id":"c","role":"review","provider":null,"status":"queued"}],"events":[{"type":"takeover","role":"writer","from":"amazon_ergo","to":"openai","reason":"provider_balance"}]}]}"""
     @Test fun drawingShowsOnlyWhatTheServerReports(){
         val v=parseTeam(JSONObject(team));val n=teamNodes(v)
-        assertEquals(listOf("Kimi K3.1 Pro","OpenAI","DeepSeek V4.1","Nano Banana 3","Tripo P2","Muse","Opus 5.6","Kimi K3.1 Pro"),n.map{it.title});assertEquals(listOf("done","running","done","idle","off","waiting","idle","idle"),n.map{it.state})
+        assertEquals(listOf("Kimi K3.1 Pro","Ergo 1.0","DeepSeek V4.1","Nano Banana 3","Tripo P2","Muse","Opus 5.6","Kimi K3.1 Pro"),n.map{it.title});assertEquals(listOf("done","running","done","idle","off","waiting","idle","idle"),n.map{it.state});assertEquals("OpenAI",n[1].by);assertTrue(n.filterIndexed{i,_->i!=1}.all{it.by==null})
         assertEquals("Ergo kredisi bitti, OpenAI devraldı.",teamEventText(v.work[0].events[0]));assertTrue(v.bots[0].alarm);assertFalse(v.bots[1].on);assertTrue(v.bots[1].money)
-        val idle=teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":null},"work":[]}""")));assertEquals(8,idle.size);assertTrue(idle.all{it.state=="off"});assertEquals("Ergo 1.0",idle[1].title)
+        val idle=teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":null},"work":[]}""")));assertEquals(8,idle.size);assertEquals("limit",teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":"cf_gptoss","writer":"cf_gptoss"},"linked":["kimi"],"work":[]}""")))[0].state);assertEquals("GPT-OSS (ücretsiz)",teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"writer":"cf_gptoss"},"work":[]}""")))[1].by);assertTrue(idle.all{it.state=="off"});assertEquals("Ergo 1.0",idle[1].title)
     }
     @Test fun hardCodeMovesToOpusAndMissingPiecesAreTold(){
         val steps="""[{"id":"a","role":"writer","provider":"claude_opus","status":"running"},{"id":"g","role":"image","provider":"nano_banana","status":"completed"},{"id":"m","role":"model3d","provider":"tripo","status":"completed","gap":"creative_refused"}]"""
@@ -54,7 +54,7 @@ class OwnerConnections655Test {
     }
     @Test fun madeFilesCarryTheOrdersOwnWords(){
         val png=OwnerCreativeArtifact664("a".repeat(64),"nano-banana.png","image/png","b".repeat(64),1,1)
-        assertEquals("oyunum-gokyuzu-kalesi-gorseli-gorsel.png",ownerCreativeName("Oyunum için bir gökyüzü kalesi görseli çiz!",png));assertEquals("apex-3d.glb",ownerCreativeName("??",png.copy(name="tripo.glb",mime="model/gltf-binary")))
+        assertEquals("oyunum-gokyuzu-kalesi-gorsel.png",ownerCreativeName("Oyunum için bir gökyüzü kalesi görseli çiz!",png));assertEquals("apex-3d.glb",ownerCreativeName("??",png.copy(name="tripo.glb",mime="model/gltf-binary")))
         assertEquals("1,5 MB",ownerFileSize690(1572864));assertEquals("1 KB",ownerFileSize690(10))
     }
     @Test fun smallAmountsAndTimesReadNaturally(){

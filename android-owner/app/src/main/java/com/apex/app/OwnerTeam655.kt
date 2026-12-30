@@ -39,7 +39,7 @@ internal data class TeamEvent(val type:String,val role:String,val from:String,va
 internal data class TeamWork(val id:String,val prompt:String,val status:String,val progress:Int,val spentUsd:Double,val steps:List<TeamStep>,val events:List<TeamEvent>,val result:String?=null){
     val live get()=status in setOf("queued","running","waiting_approval")
 }
-internal data class TeamView(val bots:List<TeamBot>,val lanes:Map<String,String?>,val work:List<TeamWork>)
+internal data class TeamView(val bots:List<TeamBot>,val lanes:Map<String,String?>,val work:List<TeamWork>,val linked:Set<String> =emptySet())
 private fun JSONArray?.rows(max:Int)=(0 until minOf(this?.length()?:0,max)).mapNotNull{this!!.optJSONObject(it)}
 internal fun parseTeamEvents(a:JSONArray?)=a.rows(20).map{TeamEvent(it.optString("type"),it.optString("role"),it.optString("from"),it.optString("to"),it.optString("by"),it.optString("reason"))}
 internal fun parseTeam(j:JSONObject):TeamView{
@@ -48,7 +48,8 @@ internal fun parseTeam(j:JSONObject):TeamView{
         listOf("manager","writer","test_writer","review","research","image","model3d","hard").associateWith{lanes?.optString(it)?.takeIf{v->v.isNotBlank()&&v!="null"}},
         j.optJSONArray("work").rows(4).map{w->TeamWork(w.getString("id"),w.optString("prompt").take(160),w.optString("status"),w.optInt("progress").coerceIn(0,100),w.optDouble("spentUsd",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,
             w.optJSONArray("steps").rows(14).map{TeamStep(it.optString("id"),it.optString("role"),it.optString("provider"),it.optString("status"),it.optString("gap").let{g->g.isNotBlank()&&g!="null"})},
-            parseTeamEvents(w.optJSONArray("events")),w.optString("result").takeIf{it.isNotBlank()&&it!="null"}?.take(700))})
+            parseTeamEvents(w.optJSONArray("events")),w.optString("result").takeIf{it.isNotBlank()&&it!="null"}?.take(700))},
+        j.optJSONArray("linked").let{a->(0 until minOf(a?.length()?:0,20)).map{i->a!!.optString(i)}.toSet()})
 }
 internal val ownerFreeModelNames=mapOf("cf_gemma" to "Gemma 4","cf_gptoss" to "GPT-OSS 120B")
 internal fun ownerModelJob(id:String)=when(id){"kimi"->"Bağlı · yönetir ve denetler";"amazon_ergo"->"Bağlı · kod yazar";"deepseek_v41"->"Bağlı · test yazar ve dener";"muse_ember"->"Bağlı · araştırır ve inceler";"claude_opus"->"Bağlı · zor kodu çözer";"nano_banana"->"Bağlı · görsel yapar";"tripo"->"Bağlı · 3D model yapar";"openai"->"Bağlı · yedek";"cf_gemma","cf_gptoss","openrouter_free"->"Ücretsiz";else->null}
@@ -56,18 +57,19 @@ internal fun ownerModelTitle(id:String?)=when(id){"kimi"->"Kimi";"amazon_ergo"->
 internal fun teamEventText(e:TeamEvent):String{
     val why=when(e.reason){"provider_balance"->"kredisi bitti";"provider_auth"->"anahtarı geçmedi";"provider_rate_limit"->"yoğundu";"invalid_plan"->"planı tutmadı";"invalid_patch"->"yazdığı kod oturmadı";else->"cevap vermedi"}
     return when(e.type){"takeover"->"${ownerModelTitle(e.from)} $why, ${ownerModelTitle(e.to)} devraldı.";"escalate"->"${ownerModelTitle(e.from)} iki kez çözemedi, iş ${ownerModelTitle(e.to)} modeline geçti."
-        "gap"->when(e.role){"image"->"Görsel";"model3d"->"3D model";"research"->"Araştırma";"security"->"Güvenlik bakışı";"test"->"Deneme adımı";else->"Bir adım"}+" yapılamadı ("+when(e.reason){"no_provider","provider_not_configured"->"model bağlı değil";"budget"->"aylık sınır yetmedi";"provider_balance"->"kredi yetmedi";"creative_timeout"->"çok uzun sürdü";"creative_refused"->"istek geri çevrildi, ücret alınmadı";else->"cevap gelmedi"}+"), öbür işler sürüyor."
+        "gap"->when(e.role){"image"->"Görsel";"model3d"->"3D model";"research"->"Araştırma";"security"->"Güvenlik bakışı";"test"->"Deneme adımı";else->"Bir adım"}+" yapılamadı ("+when(e.reason){"no_provider","provider_not_configured"->"model bağlı değil ya da aylık sınır 0";"budget"->"aylık sınır yetmedi";"provider_balance"->"kredi yetmedi";"creative_timeout"->"çok uzun sürdü";"creative_refused"->"istek geri çevrildi, ücret alınmadı";else->"cevap gelmedi"}+"), öbür işler sürüyor."
         "limit"->"Aylık sınır dolduğu için ${ownerModelTitle(e.to)} çalışıyor.";"sent_back"->"${ownerModelTitle(e.by)} eksik buldu, işi geri gönderdi.";else->""}
 }
-/** One box of the drawing. The state comes only from the steps the server reports, never from a guess. */
-internal data class TeamNode(val title:String,val job:String,val state:String)
+/** One box of the drawing. The state comes only from the steps the server reports, never from a guess; by: who stands in for the named model. */
+internal data class TeamNode(val title:String,val job:String,val state:String,val by:String?=null)
 /** The owner's drawing (2026-12-29): Kimi, six specialists two by two, Kimi again. Always eight boxes, in this order. */
 internal fun teamNodes(v:TeamView):List<TeamNode>{
     val steps=v.work.firstOrNull{it.status=="running"}?.steps?:v.work.firstOrNull()?.steps.orEmpty()
     fun named(id:String?)=when(id){"kimi"->"Kimi K3.1 Pro";"amazon_ergo"->"Ergo 1.0";"deepseek_v41"->"DeepSeek V4.1";else->ownerModelTitle(id)}
     fun node(job:String,lane:String,usual:String,pick:(TeamStep)->Boolean):TeamNode{
-        val s=steps.filter(pick);val who=(s.firstOrNull{it.status=="running"}?:s.lastOrNull{it.provider.isNotBlank()&&it.provider!="null"})?.provider?.takeIf{it.isNotBlank()&&it!="null"}
-        return TeamNode(named(who?:v.lanes[lane]?:usual),job,when{s.any{it.status=="running"}->"running";s.isNotEmpty()&&s.all{it.status=="completed"}->if(s.any{it.gap})"gap" else "done";s.isNotEmpty()->"waiting";v.lanes[lane]==null->"off";else->"idle"})}
+        val s=steps.filter(pick);val who=(s.firstOrNull{it.status=="running"}?:s.lastOrNull{it.provider.isNotBlank()&&it.provider!="null"})?.provider?.takeIf{it.isNotBlank()&&it!="null"};val now=v.lanes[lane]
+        val state=when{s.any{it.status=="running"}->"running";s.isNotEmpty()&&s.all{it.status=="completed"}->if(s.any{it.gap})"gap" else "done";s.isNotEmpty()->"waiting";now==usual->"idle";usual in v.linked->"limit";else->"off"}
+        return TeamNode(named(usual),job,state,(if(s.isNotEmpty()&&state!="gap")who else if(state=="off")now else null)?.takeIf{it!=usual}?.let(::ownerModelTitle))}
     val opus={x:TeamStep->x.role=="writer"&&x.provider=="claude_opus"}
     return listOf(node("İşi böler, uygun uzmanı seçer","manager","kimi"){it.role=="manager"},
         node("Asıl kodu yazar","writer","amazon_ergo"){it.role=="writer"&&!opus(it)}.let{n->if(steps.any(opus)&&n.state !in setOf("running","waiting"))n.copy(state="handed")else n},node("Test ve küçük düzeltme","test_writer","deepseek_v41"){it.role in setOf("test_writer","test","repair")},
@@ -75,7 +77,7 @@ internal fun teamNodes(v:TeamView):List<TeamNode>{
         node(if(steps.any{it.role=="review"}&&steps.none{it.role=="research"})"Yazılanı inceler" else "Araştırır","research","muse_ember"){it.role in setOf("review","research","analysis","security")},node("Ergo takılırsa zor kodu çözer","hard","claude_opus",opus),
         node("Kontrol eder, eksikse geri gönderir","manager","kimi"){it.role=="final"})
 }
-private fun nodeText(state:String)=when(state){"running"->"Çalışıyor";"done"->"Bitti";"waiting"->"Sırada";"off"->"Bağlı değil";"handed"->"Opus’a geçti";"gap"->"Yapılamadı";else->""}
+private fun nodeText(n:TeamNode)=when(n.state){"running"->"Çalışıyor";"done"->"Bitti";"waiting"->"Sırada";"off"->"Bağlı değil";"limit"->"Aylık sınır seçilmeli";"handed"->"Opus’a geçti";"gap"->"Yapılamadı";else->""}+(n.by?.let{if(n.state=="off")", yerine $it" else ", $it"}?:"")
 /** Colors of the owner's drawing, one per specialist. */
 private enum class NodeTone(val fill:Color,val edge:Color,val title:Color){
     KIMI(Color(0xFF2B2A55),Color(0xFF6A67C8),Color(0xFFD9D5FF)),ERGO(Color(0xFF152B42),Color(0xFF3F8FD6),Color(0xFF8CC8FF)),DEEPSEEK(Color(0xFF113730),Color(0xFF2FA37F),Color(0xFF63E0B2)),
@@ -84,12 +86,12 @@ private enum class NodeTone(val fill:Color,val edge:Color,val title:Color){
 private val Wire690=Color(0xFF6F7A92)
 @Composable private fun NodeBox(n:TeamNode,modifier:Modifier=Modifier,tone:NodeTone){
     val pulse by rememberInfiniteTransition(label="ekip").animateFloat(.45f,1f,infiniteRepeatable(tween(900),RepeatMode.Reverse),label="ışık")
-    val off=n.state=="off";val line=when(n.state){"running"->tone.title.copy(alpha=pulse);"done"->Good655;"gap"->Warn655;"off"->tone.edge.copy(alpha=.35f);else->tone.edge.copy(alpha=.8f)}
-    Surface(color=if(off)tone.fill.copy(alpha=.55f)else tone.fill,shape=RoundedCornerShape(16.dp),border=BorderStroke(if(n.state=="running")2.dp else 1.dp,line),modifier=modifier.semantics{contentDescription="${n.title}, ${n.job}. ${nodeText(n.state)}"}){
+    val off=n.state=="off"||n.state=="limit";val line=when(n.state){"running"->tone.title.copy(alpha=pulse);"done"->Good655;"gap"->Warn655;"off","limit"->tone.edge.copy(alpha=.35f);else->tone.edge.copy(alpha=.8f)}
+    Surface(color=if(off)tone.fill.copy(alpha=.55f)else tone.fill,shape=RoundedCornerShape(16.dp),border=BorderStroke(if(n.state=="running")2.dp else 1.dp,line),modifier=modifier.semantics{contentDescription="${n.title}, ${n.job}. ${nodeText(n)}"}){
         Column(Modifier.padding(horizontal=8.dp,vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
             Text(n.title,color=if(off)tone.title.copy(alpha=.6f)else tone.title,fontSize=16.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text(n.job,color=if(off)TextMuted else Color(0xFFE3E7F1),fontSize=13.sp,textAlign=TextAlign.Center,lineHeight=17.sp)
-            if(n.state!="idle")Text(nodeText(n.state),color=when(n.state){"running"->tone.title;"done"->Good655;"gap"->Warn655;else->Color(0xFFB4B8C6)},fontSize=12.sp,fontWeight=FontWeight.Medium)
+            if(n.state!="idle")Text(nodeText(n),color=when(n.state){"running"->tone.title;"done"->Good655;"gap","limit"->Warn655;else->Color(0xFFB4B8C6)},fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium,textAlign=TextAlign.Center)
         }
     }
 }
@@ -147,7 +149,7 @@ internal fun teamAgo(at:Long,now:Long=System.currentTimeMillis()):String{val m=(
         error?.let{Panel{Text(it,color=Warn655,fontSize=14.sp)}}
         val v=view?:return@Column
         TeamScheme(v)
-        if(v.lanes["manager"]!="kimi")Panel(accent=true){Text(if(v.lanes["manager"]==null)"Yönetecek model bağlı değil." else "Kimi bağlı değil; işleri şimdilik ${ownerModelTitle(v.lanes["manager"])} yönetiyor.",color=TextMain,fontSize=14.sp,lineHeight=20.sp);Main655("Modelleri bağla",modifier=Modifier.fillMaxWidth(),onClick=onConnections)}
+        if(v.lanes["manager"]!="kimi")Panel(accent=true){Text(if("kimi" in v.linked)"Kimi bağlı. Aylık sınırı seçince işleri o yönetir." else if(v.lanes["manager"]==null)"Yönetecek model bağlı değil." else "Kimi bağlı değil; işleri şimdilik ${ownerModelTitle(v.lanes["manager"])} yönetiyor.",color=TextMain,fontSize=14.sp,lineHeight=20.sp);Main655(if("kimi" in v.linked)"Aylık sınır seç" else "Modelleri bağla",modifier=Modifier.fillMaxWidth(),onClick=onConnections)}
         if(v.work.none{it.live})Text("Şu an süren iş yok. Sohbete bir iş yazınca burada kimin ne yaptığını görürsün.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(horizontal=6.dp))
         v.work.forEach{w->Panel(accent=w.status=="running"){
             Text(w.prompt,color=TextMain,fontSize=15.sp,maxLines=3,overflow=TextOverflow.Ellipsis,lineHeight=20.sp)

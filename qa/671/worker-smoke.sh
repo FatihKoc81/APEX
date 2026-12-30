@@ -20,7 +20,8 @@ check 401 -X POST -d '{}' $U/screen
 check 401 -X POST -d '{"text":"selam"}' $U/ingress
 check 400 "$U/connections/openrouter/callback?state=x&code=y"
 grep -q '"error":"connection_callback_invalid"' /tmp/out
-check 409 "$U/connections/openrouter/callback?state=$(printf '%043d' 0)&code=mock-code"
-grep -q '"error":"provider_budget_unverified"' /tmp/out
+# An unknown permission answer connects nothing and leads back to the app.
+check 400 "$U/connections/openrouter/callback?state=$(printf '%043d' 0)&code=mock-code"
+grep -q 'Bağlantı tamamlanmadı' /tmp/out
 check 200 -X POST -d '{}' $U/challenge
 echo OK

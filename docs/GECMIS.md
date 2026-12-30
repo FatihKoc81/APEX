@@ -1106,3 +1106,12 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   sohbette "onayla" bekler. Takvim telefondan okunur (`READ_CALENDAR`, yalnız Test); Drive ve telefondaki belge seçiciden okunur, sorusu bir kez sorulur,
   saklanmaz; web araştırması hesapsızdır ve Muse'un araştırma adımında da kullanılır. Gmail'i okumak Google'da sahibin kendi uygulama kaydını ister.
   Deneme: `qa/671` (664'ün üstüne kurulum, her eklenti için bağlan, iş yap, kapat aç, ayır; ayrıca canlıdaki eski sunucuyla).
+- **2026-12-30, yeni düzen** (sahip, dört şemayla: "Apex böyle olsun. Ya da varda başka önerin. Çok iyi incele."): APEX Test 690, öbür çalışmanın 685'inin üstüne.
+  Birinci şema + ikincinin hata yakalaması: Kimi K3.1 Pro böler ve denetler, Ergo 1.0 yazar, DeepSeek V4.1 dener, Muse araştırır ve inceler, Opus 5.6 (düşük düşünme) yalnız
+  aynı kod iki kez geri dönerse yazar (`stuck`, `multi-engine.mjs`), Nano Banana 3 görsel (`openrouter-image.mjs`), Tripo P2 GLB (`creative-team.mjs`). Ergo yalnız susarsa DeepSeek devralır.
+  Ergo, Muse, Opus ve Nano Banana tek OpenRouter hesabından; Tripo'nun kendi hesabı var (`provider-vault.mjs`). Aylık sınırı sahip seçer, 0'dan başlar.
+  Görsel/3D yalnız sahibin cümlesi isterse, birer kez; sipariş gönderilmeden yazılır, yeniden başlatmada ikinci kez ödenmez. Tripo'nun yapamadığı modelin parası sayaçtan geri düşer.
+  Yardımcı adım (görsel, 3D, araştırma, inceleme, deneme) olmazsa `gap` olur, iş sürer, Kimi eksiği söyler. Kod yazma ve bağımsız inceleme atlanamaz.
+  Öbür çalışmanın 672'de kapattığı "Bağla" yolu (`provider_budget_unverified`) ekip düzeninde yeniden açık; onun `kimi-specialists-v2` hattı değişmedi, kapalı durur.
+  Ücretsiz modellerin 7 günlük bitiş tarihi kalktı (3 Ocak 2027'de sohbeti susturacaktı); yerel 9.000 nöron/gün sınırı her planda ücretsiz olan 10.000'in altında.
+  Deneme: `cloudflare/owner-test/team-690.test.mjs`, `qa/671` "duzen" bölümü (önce 685 + canlı Worker, sonra 690). Gerçek ücretli çağrı yapılmadı.

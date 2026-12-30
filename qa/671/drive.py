@@ -85,7 +85,7 @@ if MODE=='eski':
     # The new app with the server that is live today: nothing may crash, and what the server cannot do is said plainly.
     adb('install','-r','-g',NEW,t=180);step('700 eski sunucuyla eşleştirme ve ana ekran',pair);step('700 eski sunucuyla sohbet',ask_old)
     def ext_old():
-        home();menu('^Eklentiler$');wait('Takvim ayrıntıları',40,False);shot('700-eski-eklentiler-ust');[swipe() for _ in range(3)];scroll_to('^Notion ayrıntıları$|APEX sunucusu güncellenince',18);shot('700-eski-eklentiler')
+        home();menu('^Eklentiler$');wait('Takvim ayrıntıları',40,False);shot('700-eski-eklentiler-ust');[swipe() for _ in range(3)];scroll_to('^Notion ayrıntıları$|^Paylaş ayrıntıları$',18);shot('700-eski-eklentiler')
     step('700 eski sunucuyla Eklentiler telefonda çalışanları gösterir',ext_old)
     def conn_old():home();menu('Yapay zekâ|bağlantıları');time.sleep(5);shot('700-eski-baglantilar')
     step('700 eski sunucuyla bağlantılar',conn_old);walk('700-eski');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
@@ -153,7 +153,7 @@ def one(title):
 def denied():
     exts();only('Todoist');tap(button('Todoist','Bağla'));time.sleep(5);adb('shell','am','start','-n',PKG+'/com.apex.app.MainActivity');time.sleep(2);wait('Todoist son denetimde bağlı değildi',70,False);shot('700-izin-verilmedi')
 def link_github():
-    exts();only('GitHub');tap(button('GitHub','Bağla'));print('   ',consent('GitHub'));wait('^Eklentilere dön$',60);wait('seçili kaynak yetkileri doğrulandı',5,False);tap('^Eklentilere dön$')
+    exts();only('GitHub');tap(button('GitHub','Bağla'));print('   ',consent('GitHub'));wait('^Eklentilere dön$',60);wait('seçili kaynak yetkileri doğrulandı',15,False);tap('^Eklentilere dön$')
     wait('eklentide ara',30,False);only('GitHub');wait(button('GitHub','Yönet'),30)
 def github():
     link_github();cut('GitHub');shot('700-github-ayrildi');reopen();exts();only('GitHub');link_github();shot('700-github-bagli-eklenti');tap(button('GitHub','Yönet'));tap('^Depolarımı aç$');wait('FatihKoc81/F_TV',40,False)
@@ -226,18 +226,18 @@ if MODE=='duzen':
         tap('^Aylık sınır seç$');time.sleep(1);write('5');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);l=boxes();assert 'Bağlı değil' not in l and 'seçilmeli' not in l,l[:600];shot('sonra-ekibim')
     step('700 aylık sınır ve hepsi bağlı şema',limit)
     def watch(order,looks,need,end_text,secs=150):
-        home();say(order);time.sleep(2);menu('^Ekibim$');seen=set();end=time.time()+secs
+        home();say(order);time.sleep(2);menu('^Ekibim$');seen=set();begun=time.time();end=begun+secs
         while time.time()<end and 'son' not in seen:
             l=' \n'.join(labels())
-            for k,p in looks+[('son','Tamamlandı')]:
-                if k not in seen and re.search(p,l):seen.add(k);shot('canli-'+k)
+            for k,p in looks+[('son','Sonuç, [^\n]*Bitti')]:
+                if k not in seen and re.search(p,l) and (k!='son' or time.time()-begun>8):seen.add(k);shot('canli-'+k)
             time.sleep(1)
         assert set(need)|{'son'}<=seen,'görülen: '+str(seen);swipe();wait(end_text,20,False);shot('canli-'+need[0]+'-sonuc')
     def hard():
         link_github();control('/grant');watch('F TV uygulamasinda zor kumanda hatasini duzelt kod yaz',[('ergo','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('opus','Opus 5.6, Ergo takılırsa zor kodu çözer. Çalışıyor'),('gecti','Opus’a geçti')],['opus','ergo'],'Ergo iki kez çözemedi')
     step('700 Ergo iki kez çözemeyince iş Opus’a geçer',hard)
     def make():
-        watch('Oyunum icin kale logosu ve 3D kale modeli yap',[('gorsel','Nano Banana 3, 2D görsel üretir. Çalışıyor'),('model','Tripo P2, 3D model üretir. (Çalışıyor|Sırada)')],['gorsel'],'3D kale modeli ve tanıtım')
+        watch('Oyunum icin kale logosu ve 3D kale modeli yap',[('gorsel','Nano Banana 3, 2D görsel üretir. Çalışıyor'),('model','Tripo P2, 3D model üretir. Çalışıyor')],['gorsel','model'],'3D kale modeli ve tanıtım')
         scroll_to('^Ayrıntı$');tap('^Ayrıntı$');time.sleep(3)
         if find('Görseli indir',False) is None:tap('kale logosu',20);time.sleep(2)
         scroll_to('Görseli indir',14);tap('Görseli indir');wait('İndirilenler klasöründe',40,False);time.sleep(1);shot('gorsel-indi');scroll_to('3D modeli indir',4);tap('3D modeli indir');time.sleep(6);shot('model-indi')
@@ -280,7 +280,7 @@ def work():
     seen=set();end=time.time()+100
     while time.time()<end:
         l=' '.join(labels())
-        for k,p in [('kimi','Kimi K3.1 Pro, İşi böler, uygun uzmanı seçer. Çalışıyor'),('yaz','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('incele','Muse, Yazılanı inceler. Çalışıyor'),('bitir','Kimi K3.1 Pro, Kontrol eder, eksikse geri gönderir. Çalışıyor'),('son','Tamamlandı')]:
+        for k,p in [('kimi','Kimi K3.1 Pro, İşi böler, uygun uzmanı seçer. Çalışıyor'),('yaz','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('incele','Muse, Yazılanı inceler. Çalışıyor'),('bitir','Kimi K3.1 Pro, Kontrol eder, eksikse geri gönderir. Çalışıyor'),('son','harcanan parayla. Bitti')]:
             if k not in seen and p in l:seen.add(k);shot('700-canli-'+k)
         if 'son' in seen:break
         time.sleep(1)

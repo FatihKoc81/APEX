@@ -62,6 +62,7 @@ private fun polygon(vararg xy:Float)=Path().apply{moveTo(xy[0],xy[1]);for(i in 2
                         }
                     }
                     "whatsapp"->{drawCircle(Color(0xFF25D366),11f,Offset(12f,12f));drawPath(polygon(3f,20f,2f,23f,7f,21f),Color(0xFF25D366));drawArc(Color.White,20f,300f,false,Offset(5f,5f),Size(14f,14f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f));drawLine(Color.White,Offset(8f,8f),Offset(10f,13f),2.6f,StrokeCap.Round);drawLine(Color.White,Offset(10f,13f),Offset(15f,15f),2.6f,StrokeCap.Round)}
+                    "search_console"->{drawCircle(Color(0xFF4285F4),6.5f,Offset(10f,10f),style=androidx.compose.ui.graphics.drawscope.Stroke(2.6f));drawLine(Color(0xFFFBBC04),Offset(15f,15f),Offset(20.5f,20.5f),3f,cap=StrokeCap.Round);drawLine(Color(0xFF34A853),Offset(7.5f,12f),Offset(7.5f,10f),1.8f);drawLine(Color(0xFFEA4335),Offset(10f,12f),Offset(10f,8f),1.8f);drawLine(Color(0xFF34A853),Offset(12.5f,12f),Offset(12.5f,9f),1.8f)}
                     "canva"->drawCircle(Color(0xFF13AAB8),11f,Offset(12f,12f))
                     "spotify"->{drawCircle(Color(0xFF1ED760),11f,Offset(12f,12f));for(y in listOf(8f,12f,16f))drawArc(Color(0xFF151515),205f,130f,false,Offset(4f,y-3f),Size(16f,9f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5f,cap=StrokeCap.Round))}
                     "slack"->{for((idx,col) in listOf(Color(0xFF36C5F0),Color(0xFF2EB67D),Color(0xFFECB22E),Color(0xFFE53935)).withIndex()){val x=if(idx%2==0)3f else 13f;val y=if(idx<2)3f else 13f;drawRoundRect(col,Offset(x,y),Size(8f,8f),CornerRadius(2f))}}

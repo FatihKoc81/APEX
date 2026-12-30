@@ -39,7 +39,7 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
    lanes:{...Object.fromEntries(['manager','writer','test_writer','review','research','image','model3d'].map(role=>[role,teamOrder[role].find(p=>adapter.configured(p))??null])),hard:adapter.configured('claude_opus')?'claude_opus':null},
    // Connected and answering, even while no monthly limit is chosen: the screen then says what is missing.
    linked:vault.view().accounts.flatMap(a=>a.models).filter(m=>m.state==='ready').map(m=>m.id),
-   work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status,gap})=>({id,role,provider,status,...(gap?{gap}:{})})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
+   work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status,gap,waiting})=>({id,role,provider,status:waiting&&live(t)?'running':status,...(gap?{gap}:{})})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
  }
  async function control({id,on,approved}={}){
   if(approved!==true||typeof on!=='boolean')return null;

@@ -26,7 +26,7 @@ export function providers({image,picture=PNG,tripo=25,order,status=()=>({status:
  if(u==='https://api.deepseek.com/user/balance')return Response.json({is_available:deepseek>0,balance_infos:[{currency:'USD',total_balance:String(deepseek)}]});
  if(u==='https://openrouter.ai/api/v1/key')return Response.json({data:{limit_remaining:null}});if(u==='https://openrouter.ai/api/v1/credits')return Response.json({data:{total_credits:openrouter,total_usage:0}});
  if(u==='https://openrouter.ai/api/v1/auth/keys')return Response.json({key:OR});
- if(u==='https://openrouter.ai/api/v1/images')return image?.(JSON.parse(o.body))??Response.json({created:1,data:[{b64_json:picture.toString('base64'),media_type:'image/png'}],usage:{cost:0.034}});
+ if(u==='https://openrouter.ai/api/v1/images')return await image?.(JSON.parse(o.body))??Response.json({created:1,data:[{b64_json:picture.toString('base64'),media_type:'image/png'}],usage:{cost:0.034}});
  if(u==='https://openapi.tripo3d.ai/v3/account/balance')return Response.json({code:0,data:{balance:tripo*100,frozen:0,balance_amount:tripo.toFixed(2)}});
  if(u==='https://openapi.tripo3d.ai/v3/generation/text-to-model')return order?.(JSON.parse(o.body))??Response.json({code:0,data:{task_id:TASK}});
  if(u==='https://openapi.tripo3d.ai/v3/tasks/'+TASK){const s=status();if(s instanceof Response)return s;return Response.json({code:0,data:{task_id:TASK,progress:s.status==='success'?100:40,...(s.status==='success'?{output:{model_url:'https://cdn.tripo3d.ai/out/model.glb?sig=x'}}:{}),...s}});}

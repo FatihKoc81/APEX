@@ -122,7 +122,7 @@ private fun clearGithubCode655(c:Context,code:String){
     suspend fun pollWeb(){
         val f=web
         val actual=status();val cat=actual.optJSONObject("catalog")
-        if(githubVerified655(actual,"catalog")){web=null;webAwaiting=false;verified=true;notice="GitHub depo bilgisi izni doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç.";return}
+        if(githubVerified655(actual,"catalog")){web=null;webAwaiting=false;verified=true;notice=if(githubVerified655(actual,"writer"))"GitHub depo bilgisi ve seçili kaynak yetkileri doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç." else "GitHub depo bilgisi izni doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç.";return}
         if((f!=null&&System.currentTimeMillis()>=f.expires)||cat?.optBoolean("requiresReauthorization")==true||cat?.optBoolean("authorizationPending")!=true){web=null;webAwaiting=false;notice="GitHub izni tamamlanmadı. Yeni resmî izin ekranını açabilirsin.";return}
         notice="GitHub resmî izin onayı bekleniyor."
     }

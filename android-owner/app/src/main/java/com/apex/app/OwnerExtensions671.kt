@@ -77,7 +77,8 @@ internal fun extRows671(server:OwnerExtensionsState?,connectors:OwnerConnectors?
     fun live(id:String)=server?.items?.firstOrNull{it.id==id}
     live("github")?.takeIf{it.available||it.connected||it.status=="partial"||it.status=="connection_check_failed"}?.let{add(Ext671("github","GitHub",if(it.status=="partial")"Depo bilgisi izni var; kod yazma yetkisi ayrıca doğrulanmalı." else "Depolarını okur; yetkili işlerde kodu ayrı dala yazar","Geliştirme",ExtKind.GITHUB,it.connected,it.status=="reauthorization_required",partial=it.status=="partial",statusUnknown=it.status=="connection_check_failed"))}
     add(Ext671("calendar","Takvim","Google Takvim’indeki etkinlikleri okur, yenisini ekler","Takvim",ExtKind.CALENDAR,calendar,phone=true))
-    if(connectors!=null)add(Ext671("web","Web araştırması","Sorunu internette arar; Muse araştırmada kullanır","Web",ExtKind.WEB,connectors.web,statusUnknown=!connectors.webKnown))
+    // A failed /connectors status request is UNKNOWN, not absence or a disconnected result. Keep the recovery control available.
+    add(Ext671("web","Web araştırması","Sorunu internette arar; Muse araştırmada kullanır","Web",ExtKind.WEB,connectors?.web==true,statusUnknown=connectors?.webKnown!=true))
     add(Ext671("documents","Drive ve belgeler","Drive’dan ya da telefondan seçtiğin belgeyi okur","Dosyalar ve belgeler",ExtKind.DOCUMENT,phone=true))
     live("antigravity")?.takeIf{it.connected}?.let{add(Ext671("antigravity","Google Antigravity","Uygulama ve oyun yapar, dosyası İndirilenler’e iner","Yapay zekâ",ExtKind.ANTIGRAVITY,true))}
     for((id,text) in googleText671)if(id!="calendar"&&server!=null){
@@ -281,6 +282,7 @@ internal class ExtensionChat671(val title:String="APEX",val answer:String?=null,
         }
     }
     selected?.let{id->rows.firstOrNull{it.id==id}?.let{r->Extension671Detail(r,busy,calendar,onClose={selected=null},onPrimary={if(!r.connected&&!r.partial){selected=null;primary(r)}},onCut={cutting=r},
+         onCompletePartial=if(r.kind==ExtKind.GITHUB&&r.partial){{selected=null;onOpenGithub(true)}}else null,
         onChat=extPrompt671(r).takeIf{it.isNotBlank()&&(r.connected||r.partial)}?.let{p->{selected=null;chat.onPrompt(p)}},
         onExtra=when{!r.connected&&!r.partial->null;r.kind==ExtKind.GITHUB->"Depolarımı aç" to {selected=null;onOpenGithub(false)};r.kind==ExtKind.ANTIGRAVITY->"Antigravity’yi aç" to {selected=null;chat.onAntigravity()};r.kind==ExtKind.CALENDAR->"Etkinlik ekle" to {ask="calendar"};r.kind==ExtKind.GOOGLE&&r.id!="gmail"->(if(r.id=="drive")"Dosya ara" else if(r.id=="search_console")"Sitelerimi listele" else "Belge oku") to {preview=r.id};else->null})}}
     cutting?.let{r->AlertDialog(onDismissRequest={cutting=null},title={Text("${r.title} ayrılsın mı?")},text={Text(if(r.kind==ExtKind.CALENDAR)"APEX takvimini okumayı bırakır. Etkinliklerin yerinde kalır." else "APEX bu hesabı kullanmayı bırakır ve iznini siler. Hesabındaki hiçbir şey silinmez.")},confirmButton={TextButton(onClick={cutting=null;disconnect(r)}){Text("Ayır")}},dismissButton={TextButton(onClick={cutting=null}){Text("Vazgeç")}})}
@@ -356,7 +358,7 @@ private val categories671=listOf("Tümü","Bağlı","Dosyalar ve belgeler","Takv
     }
 }
 
-@Composable private fun Extension671Detail(r:Ext671,busy:Boolean,calendar:Boolean,onClose:()->Unit,onPrimary:()->Unit,onCut:()->Unit,onChat:(()->Unit)?,onExtra:Pair<String,()->Unit>?){
+@Composable private fun Extension671Detail(r:Ext671,busy:Boolean,calendar:Boolean,onClose:()->Unit,onPrimary:()->Unit,onCut:()->Unit,onChat:(()->Unit)?,onExtra:Pair<String,()->Unit>?,onCompletePartial:(()->Unit)?){
     val context=LocalContext.current;var events by remember{mutableStateOf<List<PhoneEvent>?>(null)}
     if(r.kind==ExtKind.CALENDAR&&calendar)LaunchedEffect(Unit){while(true){events=withContext(Dispatchers.IO){runCatching{val n=System.currentTimeMillis();PhoneCalendar.events(context,n,n+7*86400000L,12)}.getOrDefault(emptyList())};delay(4000)}}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
@@ -374,7 +376,10 @@ private val categories671=listOf("Tümü","Bağlı","Dosyalar ve belgeler","Takv
                 onChat?.let{Main655("Sohbette dene",!busy,Modifier.fillMaxWidth(),it)}
                 onExtra?.let{(label,act)->Quiet655(label,!busy,Modifier.fillMaxWidth(),onClick=act)}
                 if(!r.connected&&!r.partial)Main655(r.action,!busy&&r.enabled,Modifier.fillMaxWidth(),onPrimary)
-                else if(r.kind!=ExtKind.ANTIGRAVITY)Quiet655("Bağlantıyı kes",!busy,Modifier.fillMaxWidth(),color=TextMuted,onClick=onCut)
+                else {
+                    onCompletePartial?.let{Main655("Yazma iznini tamamla",!busy&&r.enabled,Modifier.fillMaxWidth(),it)}
+                    if(r.kind!=ExtKind.ANTIGRAVITY)Quiet655("Bağlantıyı kes",!busy,Modifier.fillMaxWidth(),color=TextMuted,onClick=onCut)
+                }
             }
         }}
     }

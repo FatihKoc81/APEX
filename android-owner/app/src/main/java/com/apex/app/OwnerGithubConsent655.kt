@@ -83,7 +83,11 @@ private fun clearGithubCode655(c:Context,code:String){
         require(System.currentTimeMillis()<f.expires)
         if(openWebOfficial!=null)openWebOfficial(f.uri) else openConsent671(context,f.uri)
     }
-    suspend fun status():JSONObject{stage="GitHub izin durumu";return activeRequest("GET","/owner-test/github/device/status",null).also{state=it}}
+    suspend fun status():JSONObject{
+        stage="GitHub izin durumu"
+        return try{activeRequest("GET","/owner-test/github/device/status",null).also{state=it}}
+        catch(e:CancellationException){throw e}catch(e:Exception){state=null;verified=false;throw e}
+    }
     suspend fun begin(kind:String){
         stage="GitHub resmî cihaz izni"
         val r=activeRequest("POST","/owner-test/github/device/$kind/begin",JSONObject().put("approved",true))
@@ -127,11 +131,18 @@ private fun clearGithubCode655(c:Context,code:String){
         return githubVerified655(actual,kind)
     }
     suspend fun prepare(auto:Boolean){
+        // Re-evaluate from the fresh response, never retain a previous verification across a failed or changed readback.
+        verified=false
         val actual=status()
         val cat=actual.optJSONObject("catalog")
         val writer=actual.optJSONObject("writer")
         if(githubVerified655(actual,"catalog")){
-            verified=true;notice="GitHub depo metadata yetkisi doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç."
+            verified=true
+            notice=when{
+                githubVerified655(actual,"writer")->"GitHub depo bilgisi ve seçili kaynak yetkileri doğrulandı. Eklentilere dön; depoları yalnız Yönet ile aç."
+                writer?.optBoolean("available")==true&&!writer.optBoolean("checkFailed")->"GitHub depo bilgisi izni doğrulandı. Yazma yetkisi ayrı; mevcut depo iznini silmeden seçili depolar için izin isteyebilirsin."
+                else->"GitHub depo metadata yetkisi doğrulandı. Yazma yetkisi doğrulanmadı. Eklentilere dön; depoları yalnız Yönet ile aç."
+            }
         }else if(cat?.optBoolean("available")==true&&!cat.optBoolean("checkFailed")){
             if(cat.optBoolean("directAvailable")){
                 if(cat.optBoolean("authorizationPending")){webAwaiting=true;notice="Önceki resmî GitHub izni bekleniyor. İzni kontrol et; mevcut izin süresi dolunca yeniden bağlanabilirsin."}
@@ -197,14 +208,19 @@ private fun clearGithubCode655(c:Context,code:String){
             OutlinedButton(enabled=!busy&&System.currentTimeMillis()<f.expires,onClick={try{openWeb(f)}catch(_:Exception){notice="Resmî tarayıcı açılamadı."}},modifier=Modifier.fillMaxWidth()){Text("GitHub girişini tekrar aç")}
             TextButton(enabled=!busy,onClick={action{pollWeb()}}){Text("İzni kontrol et")}
         }
-        if(flow==null&&web==null&&!verified){
-            val cat=state?.optJSONObject("catalog");val wr=state?.optJSONObject("writer")
-            if(webAwaiting){TextButton(enabled=!busy,onClick={action{pollWeb()}}){Text("İzni kontrol et")}} else if(cat?.optBoolean("available")==true&&!cat.optBoolean("checkFailed")){
+        if(flow==null&&web==null){
+            val actual=state?:JSONObject();val cat=actual.optJSONObject("catalog");val wr=actual.optJSONObject("writer")
+            val catalogVerified=githubVerified655(actual,"catalog")
+            val writerEligible=wr?.optBoolean("available")==true&&!wr.optBoolean("checkFailed")&&!githubVerified655(actual,"writer")
+            // If the catalog already works, its successful verification does not hide the distinct writer approval.
+            // Do not request writer automatically, on opening, or on a status read. The existing confirmation is mandatory.
+            if(webAwaiting){TextButton(enabled=!busy,onClick={action{pollWeb()}}){Text("İzni kontrol et")}}
+            else if(!verified&&cat?.optBoolean("available")==true&&!cat.optBoolean("checkFailed")){
                 OutlinedButton(enabled=!busy,onClick={action{prepare(true)}},modifier=Modifier.fillMaxWidth()){Text(if(cat.optBoolean("directAvailable"))"GitHub hesabınla giriş yap" else "GitHub cihaz koduyla bağlan")}
-            }else if(wr?.optBoolean("available")==true&&!wr.optBoolean("checkFailed")&&!githubVerified655(state?:JSONObject(),"writer")){
+            }else if(writerEligible&&(catalogVerified||!verified)){
                 OutlinedButton(enabled=!busy,onClick={writerApproval=true},modifier=Modifier.fillMaxWidth()){Text("Seçili depolar için ayrı izin")}
             }
-            TextButton(enabled=!busy,onClick={action{prepare(false)}}){Text("Yenile")}
+            if(!verified||catalogVerified&&!githubVerified655(actual,"writer"))TextButton(enabled=!busy,onClick={action{prepare(false)}}){Text("Yenile")}
         }
     }},confirmButton={TextButton(enabled=!busy,onClick=onClose){Text(if(verified)"Eklentilere dön" else "Kapat")}})
     if(writerApproval)AlertDialog(onDismissRequest={writerApproval=false},title={Text("GitHub kaynak erişimi")},text={Text("Bu izin yalnız önceden seçilmiş normal kaynak depolarında ayrı aday dalında kod ve taslak görev işlemlerini yapmaya izin verir. Tüm depo kataloğu, imza depoları, ana dal, Play ve güvenlik ayarları değişmez. Resmî GitHub ekranında onaylayabilirsin.")},confirmButton={TextButton(onClick={writerApproval=false;action{begin("writer")}}){Text("Resmî izin ekranını aç")}},dismissButton={TextButton(onClick={writerApproval=false}){Text("Vazgeç")}})

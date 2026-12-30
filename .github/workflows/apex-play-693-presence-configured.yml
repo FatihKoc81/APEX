@@ -5,6 +5,9 @@ on:
     paths: ['.github/workflows/apex-play-693-presence-configured.yml']
 permissions:
   contents: read
+concurrency:
+  group: apex-play-693-merged-register-fix
+  cancel-in-progress: true
 jobs:
   play:
     if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-play-693-presence-configured'
@@ -172,7 +175,7 @@ jobs:
           grep -F 'OK (1 test)' "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
           adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=693'
           NAV
-      - name: Verify actual current Play693 public-member UI and privacy-safe upgrade screenshots
+      - name: Verify split Compose Play693 public-member UI and privacy-safe upgrade screenshots
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30

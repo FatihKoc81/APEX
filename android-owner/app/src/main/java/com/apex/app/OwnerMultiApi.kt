@@ -123,7 +123,7 @@ internal fun parseOwnerTaskView(j:JSONObject):OwnerTaskView{
     }
     val creative=j.optJSONArray("artifacts")?.objects(8).orEmpty().mapNotNull{a->
         val aid=a.optString("id");val name=a.optString("name");val mime=a.optString("mime");val digest=a.optString("sha256");val size=a.optInt("size");val chunks=a.optInt("chunks")
-        if(a.optBoolean("verified")&&aid.matches(Regex("[a-f0-9]{64}"))&&digest.matches(Regex("[a-f0-9]{64}"))&&size in 1..16777216&&chunks==(size+327679)/327680&&((name=="nano-banana.png"&&mime=="image/png")||(name=="tripo.glb"&&mime=="model/gltf-binary"))&&a.optString("downloadPath")=="/owner-test/creative-artifacts/$aid")
+        if(a.optBoolean("verified")&&aid.matches(Regex("[a-f0-9]{64}"))&&digest.matches(Regex("[a-f0-9]{64}"))&&size in 1..33554432&&chunks==(size+327679)/327680&&((name=="nano-banana.png"&&mime=="image/png")||(name=="nano-banana.jpg"&&mime=="image/jpeg")||(name=="tripo.glb"&&mime=="model/gltf-binary"))&&a.optString("downloadPath")=="/owner-test/creative-artifacts/$aid")
             OwnerCreativeArtifact664(aid,name,mime,digest,size,chunks) else null
     }
     val progress=j.optDouble("progress",Double.NaN).takeIf{it.isFinite()&&it in 0.0..100.0}?.toInt()
@@ -235,8 +235,14 @@ internal suspend fun OwnerTestApi.screenGuide(session:OwnerTestSession,jpegBase6
     return call("POST","/owner-test/screen",session,body).getString("text").trim().take(1200).also{require(it.isNotEmpty())}
 }
 
-// Retrieve only the exact authenticated chunks and verify complete digest before writing the user's chosen document.
-internal suspend fun OwnerTestApi.downloadCreative664(context:android.content.Context,session:OwnerTestSession,a:OwnerCreativeArtifact664,uri:android.net.Uri){
+/** A picture or 3D model carries the order's own words as its name: "kirmizi-kale-gorseli.png". */
+internal fun ownerCreativeName(prompt:String,a:OwnerCreativeArtifact664):String{
+    val words=prompt.lowercase(java.util.Locale("tr")).map{when(it){'ı','î'->'i';'ş'->'s';'ğ'->'g';'ü','û'->'u';'ö'->'o';'ç'->'c';'â'->'a';in 'a'..'z',in '0'..'9'->it;else->' '}}.joinToString("").split(' ').filter{it.length>1&&it !in setOf("bir","bana","icin","ve","ile","yap","uret","olustur","hazirla","ciz","tasarla")}
+    val base=words.take(4).joinToString("-").take(40).trim('-').ifBlank{"apex"}
+    return base+if(a.mime=="model/gltf-binary")"-3d.glb" else if(a.mime=="image/jpeg")"-gorsel.jpg" else "-gorsel.png"
+}
+// Retrieve only the exact authenticated chunks and verify the complete digest before anything reaches the owner's Download folder.
+internal suspend fun OwnerTestApi.downloadCreative664(session:OwnerTestSession,a:OwnerCreativeArtifact664):ByteArray{
     val data=java.io.ByteArrayOutputStream(a.size)
     for(i in 0 until a.chunks){
         val chunk=call("GET","/owner-test/creative-artifacts/${a.id}/$i",session)
@@ -248,6 +254,6 @@ internal suspend fun OwnerTestApi.downloadCreative664(context:android.content.Co
     }
     val bytes=data.toByteArray();require(bytes.size==a.size)
     val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
-    require(digest==a.sha256)
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){context.contentResolver.openOutputStream(uri,"w")?.use{it.write(bytes)}?:error("document_unavailable")}
+    require(digest==a.sha256);return bytes
+}
 }

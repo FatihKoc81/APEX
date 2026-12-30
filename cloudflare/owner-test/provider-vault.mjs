@@ -9,8 +9,9 @@ export const CONNECT_CALLBACK='https://apex-owner-test-isolated.fatihkoc7.worker
 export const MONTHLY_MAX_USD=20;
 export const ACCOUNTS=Object.freeze({
  kimi:{title:'Kimi',providers:['kimi'],key:/^sk-[A-Za-z0-9_-]{20,200}$/,baseUrl:'https://api.moonshot.ai/v1'},
- openrouter:{title:'OpenRouter',providers:['amazon_ergo','muse_ember'],key:/^sk-or-v1-[A-Za-z0-9_-]{32,130}$/,baseUrl:'https://openrouter.ai/api/v1',oauth:true},
+ openrouter:{title:'OpenRouter',providers:['amazon_ergo','muse_ember','claude_opus','nano_banana'],key:/^sk-or-v1-[A-Za-z0-9_-]{32,130}$/,baseUrl:'https://openrouter.ai/api/v1',oauth:true},
  deepseek:{title:'DeepSeek',providers:['deepseek_v41'],key:/^sk-[A-Za-z0-9_-]{20,200}$/,baseUrl:'https://api.deepseek.com/v1'},
+ tripo:{title:'Tripo',providers:['tripo'],key:/^(?!sk-or-|gh[pousr]_|AIza)[A-Za-z0-9][A-Za-z0-9_-]{19,200}$/,baseUrl:'https://openapi.tripo3d.ai/v3'},
  openai:{title:'OpenAI',providers:['openai'],key:/^sk-[A-Za-z0-9_-]{20,250}$/,baseUrl:'https://api.openai.com/v1'}
 });
 export const MODELS=Object.freeze({
@@ -18,6 +19,9 @@ export const MODELS=Object.freeze({
  amazon_ergo:{title:'Amazon Ergo 1.0',job:'Kodu yazar',model:'amazon/ergo-1.0'},
  deepseek_v41:{title:'DeepSeek V4.1',job:'Testleri yazar, dener',model:'deepseek-flash'},
  muse_ember:{title:'Muse Ember 1.1',job:'Araştırır, yazılanı inceler',model:'meta/muse-ember-1.1'},
+ claude_opus:{title:'Opus 5.6',job:'Ergo’nun çözemediği zor kodu yazar',model:'anthropic/claude-opus-5.6'},
+ nano_banana:{title:'Nano Banana 3',job:'Görsel yapar',model:'google/gemini-nano-banana-3'},
+ tripo:{title:'Tripo P2',job:'3D model yapar (GLB)',model:'P2-20260801'},
  openai:{title:'OpenAI',job:'Yedek',model:'gpt-6-luna'}
 });
 const accountOf=p=>Object.keys(ACCOUNTS).find(a=>ACCOUNTS[a].providers.includes(p));
@@ -32,7 +36,7 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
  const save=async fn=>{const v=await storage.tx(s=>{const x=shape(s);fn(x);return x;});mem=v;return v;};
  const row=a=>Object.hasOwn(mem.accounts,a)?mem.accounts[a]:null;
  const keyOf=p=>{const a=row(accountOf(p));return a&&a.source!=='server'&&a.state!=='invalid_key'?a.key??'':'';};
- const viaServer=p=>{const a=row(accountOf(p));return a?.source==='server'&&a.state!=='invalid_key'&&bridge?.has(p)===true;};
+ const viaServer=p=>{const a=row(accountOf(p));return a?.source==='server'&&a.state!=='invalid_key'&&(p==='nano_banana'?bridge?.features?.()?.image===true:bridge?.has(p)===true);};
  const monthlyUsd=()=>mem.budget.monthlyUsd;
  function limited(){attempts=attempts.filter(t=>t>now()-600000);if(attempts.length>=20)throw err('connection_attempt_limit');attempts.push(now());}
  /** probe(provider,source,key): one real, very small answer. Returns {cost} or throws an adapter error. */
@@ -42,9 +46,14 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
   else credit=await providerCredit({id:def.providers[0],baseUrl:def.baseUrl,key,fetchImpl});
   if(['invalid_key','no_credit'].includes(credit.state))return {state:credit.state,balance:credit.balance,models:Object.fromEntries(def.providers.map(p=>[p,credit.state])),cost:0};
   let cost=0;const models={};
-  await Promise.all(def.providers.map(async p=>{try{const r=await probe(p,{source,key});cost+=Number.isSafeInteger(r?.cost)?r.cost:0;models[p]='ready';}
+  // Tripo has no small question to ask: its free account page says whether the key works and a model can be paid.
+  if(account==='tripo'){const state=credit.state==='ok'?'ready':'unreachable';return {state,balance:credit.balance,models:{tripo:state},cost};}
+  await Promise.all(def.providers.filter(p=>p!=='nano_banana').map(async p=>{if(source==='server'&&!bridge.has(p)){models[p]='unreachable';return;}try{const r=await probe(p,{source,key});cost+=Number.isSafeInteger(r?.cost)?r.cost:0;models[p]='ready';}
    catch(e){cost+=Number.isSafeInteger(e?.cost)?e.cost:0;models[p]=STATE[e?.code]??'unreachable';}}));
-  const all=Object.values(models),state=all.includes('ready')?'ready':all.includes('no_credit')?'no_credit':all.every(x=>x==='invalid_key')?'invalid_key':all[0];
+  const all=Object.values(models);
+  // A trial picture would cost money for nothing. It hangs on the same key and credit as the others.
+  if(def.providers.includes('nano_banana'))models.nano_banana=source==='server'&&bridge.features?.().image!==true?'unreachable':all.includes('ready')?'ready':all[0];
+  const state=all.includes('ready')?'ready':all.includes('no_credit')?'no_credit':all.every(x=>x==='invalid_key')?'invalid_key':all[0];
   return {state,balance:credit.balance,models,cost};
  }
  const stored=(source,key,r)=>({source,...(key?{key}:{}),state:r.state,models:r.models,...(r.balance?{balance:r.balance}:{}),checkedAt:now(),enabledAt:now()});
@@ -80,7 +89,7 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
  /** Balances only, from the providers' free account pages; no model is called. */
  async function refreshCredit(){
   for(const id of Object.keys(mem.accounts)){const a=row(id),def=ACCOUNTS[id];const c=a.source==='server'?await bridge.rpc('credit',{id:def.providers[0]}).catch(()=>({state:'unknown'})):await providerCredit({id:def.providers[0],baseUrl:def.baseUrl,key:a.key,fetchImpl});
-   if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state='unreachable';x.models=Object.fromEntries(def.providers.map(p=>[p,'unreachable']));}x.checkedAt=now();});}
+   if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state=id==='tripo'?'ready':'unreachable';x.models=Object.fromEntries(def.providers.map(p=>[p,x.state]));}x.checkedAt=now();});}
   return Object.entries(mem.accounts).map(([id,a])=>({id,title:ACCOUNTS[id].title,state:a.state,balance:a.balance??null}));
  }
  return {initialize,refreshCredit,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,
@@ -89,5 +98,5 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
   connected:p=>!!row(accountOf(p))&&(keyOf(p)!==''||viaServer(p)),
   mark(p,code){const a=accountOf(p),s=STATE[code];if(!row(a)||!['invalid_key','no_credit'].includes(s)||row(a).models?.[p]===s)return null;return save(v=>{const x=v.accounts[a];if(x){x.models={...x.models,[p]:s};x.state=Object.values(x.models).some(y=>y==='ready')?'ready':s;x.checkedAt=now();}});},
   ok(p){const a=accountOf(p);if(!row(a)||row(a).models?.[p]==='ready')return null;return save(v=>{const x=v.accounts[a];if(x){x.models={...x.models,[p]:'ready'};x.state='ready';x.checkedAt=now();}});},
-  view:()=>({budget:{monthlyUsd:mem.budget.monthlyUsd,ask:mem.budget.ask!==false,maxUsd:MONTHLY_MAX_USD},accounts:Object.entries(ACCOUNTS).map(([id,d])=>{const a=row(id);return {id,title:d.title,oauth:d.oauth===true,state:a?.state??'disconnected',source:a?.source??null,checkedAt:a?.checkedAt??null,balance:a?.balance??null,serverAvailable:!a&&d.providers.some(p=>bridge?.has(p)===true),models:d.providers.map(p=>({id:p,title:MODELS[p].title,job:MODELS[p].job,model:MODELS[p].model,state:a?a.models?.[p]??a.state:'disconnected'}))};})})};
+  view:()=>({budget:{monthlyUsd:mem.budget.monthlyUsd,ask:mem.budget.ask!==false,maxUsd:MONTHLY_MAX_USD},accounts:Object.entries(ACCOUNTS).map(([id,d])=>{const a=row(id);return {id,title:d.title,oauth:d.oauth===true,state:a?.state??'disconnected',source:a?.source??null,checkedAt:a?.checkedAt??null,balance:a?.balance??null,serverAvailable:!a&&id!=='tripo'&&d.providers.some(p=>bridge?.has(p)===true),models:d.providers.map(p=>({id:p,title:MODELS[p].title,job:MODELS[p].job,model:MODELS[p].model,state:a?a.models?.[p]??a.state:'disconnected'}))};})})};
 }

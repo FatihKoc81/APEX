@@ -3,12 +3,14 @@ package com.apex.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +27,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,7 +40,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 private val TasksCanvas=Color(0xff101114)
@@ -51,11 +60,11 @@ internal fun ownerTaskStateTitle(status:String)=when(status){
 }
 private fun ownerTaskProviderTitle(id:String)=when(id){
     "antigravity"->"Google Antigravity · Free";"kimi"->"Kimi";"openai"->"OpenAI";"codex"->"Codex (OpenAI Agents API)";"amazon_ergo"->"Amazon Ergo"
-    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"cf_gemma","cf_gptoss"->ownerModelTitle(id);"claude_opus"->"Claude Opus 5.6";"nano_banana"->"Nano Banana 3";"tripo"->"Tripo H3.5"
+    "deepseek_v41"->"DeepSeek V4.1 Flash";"muse_ember"->"Muse Ember 1.1";"cf_gemma","cf_gptoss"->ownerModelTitle(id);"claude_opus"->"Claude Opus 5.6";"nano_banana"->"Nano Banana 3";"tripo"->"Tripo P2"
     else->id.ifBlank{"Henüz atanmadı"}
 }
 private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
-    "image"->"Görsel üretimi";"model3d"->"3B model üretimi";"repair"->"Sınırlı onarım";"repair_test"->"Bağımsız onarım testi";
+    "image"->"Görsel";"model3d"->"3D model";"repair"->"Sınırlı onarım";"repair_test"->"Bağımsız onarım testi";
     "plan","planner","manager","lead","ceo"->"Yönetici / plan"
     "code","coder","writer","executor","coding"->"Kodlama"
     "test","tester","testing","test_writer"->"Test"
@@ -68,6 +77,7 @@ private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
     "delivery","deliver"->"Teslim"
     else->role.ifBlank{"Görev adımı"}
 }
+internal fun ownerFileSize690(bytes:Int)=if(bytes>=1048576)String.format(Locale("tr"),"%.1f MB",bytes/1048576.0)else "${(bytes/1024).coerceAtLeast(1)} KB"
 internal fun ownerTaskDollars(value:Double?)=value?.let{String.format(Locale.US,if(it>0&&it<0.0001)"$%.8f" else "$%.4f",it)}?:"Doğrulanmadı"
 
 @Composable
@@ -81,16 +91,18 @@ internal fun OwnerTasksDialog(
     var detail by remember(session.identityKey){mutableStateOf<OwnerTaskView?>(null)}
     var localError by remember(session.identityKey){mutableStateOf<String?>(null)}
     var controlBusy by remember(session.identityKey){mutableStateOf(false)}
-    var creativePending by remember(session.identityKey){mutableStateOf<OwnerCreativeArtifact664?>(null)}
-    val creativeSave=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
-        val artifact=creativePending;creativePending=null
-        if(uri!=null&&artifact!=null){
-            controlBusy=true;localError=null
-            scope.launch{try{api.downloadCreative664(activity,session,artifact,uri)}
-                catch(e:CancellationException){throw e}
-                catch(_:Exception){localError="Dosya indirilemedi veya SHA-256 doğrulaması başarısız."}
-                finally{controlBusy=false}}
-        }
+    // One tap puts the file into Download under its own name; no folder question. A picture is shown right away.
+    var creativeBusy by remember(session.identityKey){mutableStateOf<String?>(null)}
+    val creativeSaved=remember(session.identityKey){mutableStateMapOf<String,String>()}
+    val creativeShown=remember(session.identityKey){mutableStateMapOf<String,ImageBitmap>()}
+    fun saveCreative(prompt:String,artifact:OwnerCreativeArtifact664){
+        if(creativeBusy!=null)return;creativeBusy=artifact.id;localError=null
+        scope.launch{try{
+            val bytes=api.downloadCreative664(session,artifact);val name=ownerCreativeName(prompt,artifact)
+            withContext(Dispatchers.IO){val f=File.createTempFile("apex",null,activity.cacheDir);try{f.writeBytes(bytes);OwnerAgFiles.toDownloads(activity,f,name,artifact.mime)}finally{f.delete()}}
+            if(artifact.mime.startsWith("image/"))withContext(Dispatchers.Default){BitmapFactory.decodeByteArray(bytes,0,bytes.size)}?.let{creativeShown[artifact.id]=it.asImageBitmap()}
+            creativeSaved[artifact.id]=name
+        }catch(e:CancellationException){throw e}catch(_:Exception){localError="Dosya indirilemedi. İnternetini kontrol edip yeniden dokun."}finally{creativeBusy=null}}
     }
     var archiveRows by remember(session.identityKey){mutableStateOf(emptyList<OwnerTaskView>())}
     var archiveStarted by remember(session.identityKey){mutableStateOf(false)}
@@ -282,10 +294,12 @@ internal fun OwnerTasksDialog(
                     task.error?.let{message->item("err"){TaskBox{Text("Durma nedeni",color=Color(0xffffb4a9),fontWeight=FontWeight.SemiBold);Text(message,color=Color.White)}}}
                     task.result?.let{summary->item("result"){TaskBox{Text(if(task.status=="completed")"Sonuç"else"Şu ana kadarki sonuç",color=Color.White,fontWeight=FontWeight.SemiBold);Text(summary,color=Color.White)}}}
                     if(task.creativeArtifacts.isNotEmpty())item("creative-artifacts"){TaskBox{
-                        Text("Doğrulanmış görsel / 3B dosyalar",color=Color.White,fontWeight=FontWeight.SemiBold)
+                        Text(if(task.creativeArtifacts.size>1)"Dosyaların hazır" else "Dosyan hazır",color=Color.White,fontWeight=FontWeight.SemiBold)
                         task.creativeArtifacts.forEach{artifact->
-                            TextButton(enabled=!controlBusy&&creativePending==null,onClick={creativePending=artifact;creativeSave.launch(artifact.name)}){Text(artifact.name+" · İndir")}
-                            Text("SHA-256: "+artifact.sha256,fontSize=11.sp,color=TasksMuted)
+                            val picture=artifact.mime.startsWith("image/");val saved=creativeSaved[artifact.id]
+                            creativeShown[artifact.id]?.let{Image(it,"Üretilen görsel",Modifier.fillMaxWidth().heightIn(max=320.dp).clip(RoundedCornerShape(16.dp)),contentScale=ContentScale.Fit)}
+                            Button(enabled=creativeBusy==null,onClick={saveCreative(task.prompt,artifact)},shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()){Text(if(creativeBusy==artifact.id)"İniyor…" else (if(picture)"Görseli indir" else "3D modeli indir")+" · "+ownerFileSize690(artifact.size))}
+                            if(saved!=null)Text("İndirilenler klasöründe: $saved",fontSize=13.sp,color=TasksMuted)
                         }
                     }}
                     if(task.apks.isNotEmpty())item("apks"){TaskBox{

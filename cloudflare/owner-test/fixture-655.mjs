@@ -15,13 +15,22 @@ export async function open({extra={},...fixture}={}){
 }
 export const gemma=(calls=[],text='Ankara Türkiye’nin başkentidir.')=>({calls,run:async(model,b)=>{calls.push({model,b});return {choices:[{message:{content:typeof text==='function'?text(model,b):text}}],usage:{prompt_tokens:120,completion_tokens:20}};}});
 export const KIMI='sk-'+'k'.repeat(48),OR='sk-or-v1-'+'a'.repeat(64);
-/** Pretend providers; answers only exact official addresses. */
-export function providers({kimi=1.5,openrouter=9,deepseek=4.2,refuse=[],reply=()=>'hazır',seen=[]}={}){return async(url,o={})=>{
+/** The smallest real picture and 3D file the checks accept. */
+export const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
+export function glb(size=12){const d=Buffer.from(JSON.stringify({asset:{version:'2.0'},meshes:[{primitives:[{attributes:{POSITION:0}}]}],buffers:[{byteLength:size}]})),n=Math.ceil(d.length/4)*4,b=Buffer.alloc(28+n+size,32);b.write('glTF');b.writeUInt32LE(2,4);b.writeUInt32LE(b.length,8);b.writeUInt32LE(n,12);b.write('JSON',16);d.copy(b,20);b.writeUInt32LE(size,20+n);b.writeUInt32LE(0x004e4942,24+n);b.fill(0,28+n);return b;}
+export const TRIPO='tsk_'+'t'.repeat(40),TASK='1a2b3c4d-0000-4000-8000-1234567890ab';
+/** Pretend providers; answers only exact official addresses. image / tripo / model may return their own Response. */
+export function providers({image,picture=PNG,tripo=25,order,status=()=>({status:'success'}),model=glb(),kimi=1.5,openrouter=9,deepseek=4.2,refuse=[],reply=()=>'hazır',seen=[]}={}){return async(url,o={})=>{
  const u=String(url),auth=o.headers?.Authorization??'';seen.push({u,auth,body:o.body?JSON.parse(o.body):null});if(refuse.some(x=>u.startsWith(x)))return new Response('{}',{status:401});
  if(u==='https://api.moonshot.ai/v1/users/me/balance')return Response.json({data:{available_balance:kimi}});
  if(u==='https://api.deepseek.com/user/balance')return Response.json({is_available:deepseek>0,balance_infos:[{currency:'USD',total_balance:String(deepseek)}]});
  if(u==='https://openrouter.ai/api/v1/key')return Response.json({data:{limit_remaining:null}});if(u==='https://openrouter.ai/api/v1/credits')return Response.json({data:{total_credits:openrouter,total_usage:0}});
  if(u==='https://openrouter.ai/api/v1/auth/keys')return Response.json({key:OR});
+ if(u==='https://openrouter.ai/api/v1/images')return image?.(JSON.parse(o.body))??Response.json({created:1,data:[{b64_json:picture.toString('base64'),media_type:'image/png'}],usage:{cost:0.034}});
+ if(u==='https://openapi.tripo3d.ai/v3/account/balance')return Response.json({code:0,data:{balance:tripo*100,frozen:0,balance_amount:tripo.toFixed(2)}});
+ if(u==='https://openapi.tripo3d.ai/v3/generation/text-to-model')return order?.(JSON.parse(o.body))??Response.json({code:0,data:{task_id:TASK}});
+ if(u==='https://openapi.tripo3d.ai/v3/tasks/'+TASK){const s=status();if(s instanceof Response)return s;return Response.json({code:0,data:{task_id:TASK,progress:s.status==='success'?100:40,...(s.status==='success'?{output:{model_url:'https://cdn.tripo3d.ai/out/model.glb?sig=x'}}:{}),...s}});}
+ if(u.startsWith('https://cdn.tripo3d.ai/'))return new Response(model,{headers:{'content-type':'model/gltf-binary'}});
  if(u.endsWith('/chat/completions')){const b=JSON.parse(o.body),a=await reply(b);if(a instanceof Response)return a;return Response.json({model:b.model,choices:[{message:{content:a}}],usage:{prompt_tokens:200,completion_tokens:60,...(u.includes('openrouter')?{cost:0.0001}:{})}});}
  throw Error('unexpected '+u);};}
 

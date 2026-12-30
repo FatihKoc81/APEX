@@ -102,14 +102,14 @@ internal object OwnerAgFiles {
     }
 
     /** Straight into Download, no subfolder. */
-    private fun toDownloads(context: Context, source: File, name: String): Uri {
+    internal fun toDownloads(context: Context, source: File, name: String, mime: String = "application/zip"): Uri {
         if (Build.VERSION.SDK_INT < 29) {
             val dir = checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)); val out = File(dir, name)
             source.copyTo(out, overwrite = true); return androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".paylas", out)
         }
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+            put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS); put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))

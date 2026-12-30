@@ -66,15 +66,15 @@ internal fun ownerAccountStateText(state:String)=when(state){
     "ready"->"Bağlı";"no_credit"->"Kredi yok";"invalid_key"->"Anahtar geçersiz";"busy"->"Bağlı · şu an yoğun"
     "budget_unverified"->"Sağlayıcı sınırı doğrulanmalı";"model_unavailable"->"Model şu an açık değil";"unreachable"->"Bağlandı, deneme cevabı alınamadı";else->"Bağlı değil"
 }
-internal fun ownerAccountResultText(title:String,state:String)=when(state){
+internal fun ownerAccountResultText(title:String,state:String)=if(title=="Tripo"&&state=="ready")"Tripo bağlandı, kredin en az bir 3D modele yetiyor." else if(title=="Tripo"&&state=="no_credit")"Tripo bağlandı ama kredisi bir 3D modele yetmiyor (1,10 $). Kredi yükleyip Yeniden dene’ye dokun." else when(state){
     "ready"->"$title bağlandı ve gerçek bir cevap verdi.";"no_credit"->"$title bağlandı ama kredisi yok. Kredi yükleyip Yeniden dene’ye dokun."
     "invalid_key"->"$title bu anahtarı kabul etmedi. Anahtar saklanmadı.";"busy"->"$title şu an yoğun. Biraz sonra Yeniden dene’ye dokun."
     "budget_unverified"->"$title henüz çalışır durumda değil. Resmî sağlayıcı sınırı ve güvenli bağlantı doğrulanmalı. Ücretli deneme yapılmadı."; "disconnected"->"$title bağlantısı kaldırıldı.";else->"$title bağlandı ama deneme cevabı alınamadı. Yeniden dene’ye dokun."
 }
 /** Official pages only; the address never comes from the server. */
-internal val ownerKeyPages=mapOf("kimi" to "https://platform.kimi.ai/console/api-keys","openrouter" to "https://openrouter.ai/settings/keys","deepseek" to "https://platform.deepseek.com/api_keys","openai" to "https://platform.openai.com/api-keys")
-internal val ownerCreditPages=mapOf("kimi" to "https://platform.kimi.ai/console/pay","openrouter" to "https://openrouter.ai/settings/credits","deepseek" to "https://platform.deepseek.com/top_up","openai" to "https://platform.openai.com/settings/organization/billing")
-internal fun ownerKeyShape(account:String,key:String)=key.trim().matches(if(account=="openrouter")Regex("sk-or-v1-[A-Za-z0-9_-]{32,130}")else Regex("sk-[A-Za-z0-9_-]{20,250}"))
+internal val ownerKeyPages=mapOf("kimi" to "https://platform.kimi.ai/console/api-keys","openrouter" to "https://openrouter.ai/settings/keys","deepseek" to "https://platform.deepseek.com/api_keys","tripo" to "https://developers.tripo3d.ai/tr/keys","openai" to "https://platform.openai.com/api-keys")
+internal val ownerCreditPages=mapOf("kimi" to "https://platform.kimi.ai/console/pay","openrouter" to "https://openrouter.ai/settings/credits","deepseek" to "https://platform.deepseek.com/top_up","tripo" to "https://developers.tripo3d.ai/tr/pricing?action=topup","openai" to "https://platform.openai.com/settings/organization/billing")
+internal fun ownerKeyShape(account:String,key:String)=key.trim().matches(when(account){"openrouter"->Regex("sk-or-v1-[A-Za-z0-9_-]{32,130}");"tripo"->Regex("(?!sk-or-|gh[pousr]_|AIza)[A-Za-z0-9][A-Za-z0-9_-]{19,200}");else->Regex("sk-[A-Za-z0-9_-]{20,250}")})
 internal fun ownerConnectUri(raw:String):Uri{
     val u=Uri.parse(raw);require(u.scheme=="https"&&u.host=="openrouter.ai"&&u.port in setOf(-1,443)&&u.path=="/auth"&&u.userInfo.isNullOrEmpty())
     require(u.getQueryParameter("callback_url")=="https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/connections/openrouter/callback"&&u.getQueryParameter("code_challenge_method")=="S256")
@@ -172,8 +172,8 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
         if(data==null){if(!busy)Text("Bağlantılar okunamadı.",color=TextMuted);return@Column}
         val ready=data.accounts.filter{it.serverAvailable&&it.id!="openai"}
         if(direct==null&&ready.size>1)Panel(accent=true){
-            Text("Eski hesap bağlantıları",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda görünüyor. Güvenli sınır doğrulanmadan ücretli deneme yapılmaz.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            Text("Hesapların hazır",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
+            Text(ready.joinToString(", "){it.title}+" eski APEX sunucunda duruyor. Anahtar yazmadan bağlanır; her birine küçük bir deneme sorusu gider.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             Main655(if(working!=null)"Deneniyor…" else "Hepsini bağla",!busy,Modifier.fillMaxWidth(),onAll)
         }
         val paid=direct==null&&data.accounts.any{it.connected}
@@ -182,7 +182,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
             if(data.monthlyUsd>0){
                 Text("${ownerDollar(data.spentUsd)} / ${ownerDollar(data.monthlyUsd)}",fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
                 LinearProgressIndicator(progress={(data.spentUsd/data.monthlyUsd).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),color=Glow655,trackColor=Line655)
-                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Doğrulanmış sağlayıcılar bu sınır içinde çalışabilir.",color=TextMuted,fontSize=13.sp)
+                Text(if(data.ask)"Ücretli işten önce sana sorulur." else "Bu sınırın içinde sana sormadan çalışır.",color=TextMuted,fontSize=13.sp)
             }else Text("Sınır seçmeden ücretli modeller çalışmaz. Tutarı sen belirlersin.",color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
             if(data.monthlyUsd>0)Quiet655("Sınırı değiştir",!busy,onClick=onBudget)else Main655("Aylık sınır seç",!busy,Modifier.fillMaxWidth(),onBudget)
         }
@@ -192,7 +192,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
                 a.models.forEach{m->Row{Text((if(a.models.size>1)m.title+": " else "")+m.job,color=TextMuted,fontSize=14.sp,lineHeight=19.sp,modifier=Modifier.weight(1f));if(a.models.size>1&&a.connected&&m.state!=a.state)Text(ownerAccountStateText(m.state),color=stateColor655(m.state),fontSize=12.sp)}}
                 a.balance?.let{Text("Kalan kredi: $it",color=TextMain,fontSize=14.sp)}
                 if(!a.connected){
-                    Main655("Bağla",!busy,Modifier.fillMaxWidth().semantics{contentDescription="${a.title} bağla"}){onConnect(a)}
+                    Main655(if(a.id=="openai")"Bağla (gerekli değil)" else "Bağla",!busy,Modifier.fillMaxWidth().semantics{contentDescription="${a.title} bağla"}){onConnect(a)}
                     if(a.serverAvailable||a.oauth)TextButton(onClick={onOwnKey(a)},enabled=!busy){Text("Kendi anahtarımla bağla",color=TextMuted,fontSize=13.sp)}
                 }else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     if(a.state=="no_credit")Main655("Kredi yükle",!busy){onCredit(a)}
@@ -203,8 +203,9 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
         }
         Panel{
             Text("Ücretsiz sohbet",fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=TextMain)
-            Text(when {data.freePlanVerified==false||data.autoAdmission=="plan_unverified"->"Cloudflare ücretsiz planı doğrulanmalı. Ücretli çağrı yapılmaz.";data.autoAdmission=="exhausted"->"Günlük ücretsiz kota doğrulanmış olarak doldu. Gece 03:00’te yenilenir.";data.autoAdmission=="local_admission_blocked"->"Ücretsiz güvenlik payı bu isteği karşılamıyor. Kota doldu sayılmaz; ücretli modele geçilmez.";data.autoAdmission=="ledger_unavailable"->"Ücretsiz kullanım kaydı doğrulanamadı. Ücretli çağrı yapılmaz.";data.freeReady.isEmpty()->"Ücretsiz modeller şu an hazır değil.";else->data.freeReady.joinToString(" ve ")+" kullanılabilir. APEX yerel güvenlik kullanımı: yüzde ${data.freeUsedPercent}. Hesabın toplam kotası farklı olabilir."},color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
-            if(data.autoAdmission!=null)Text(if(data.autoPaidEligible)"Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS; yalnız doğrulanmış günlük kota dolduğunda aylık sınır içinde ChatGPT." else "Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS. Ücretli ChatGPT yedeği henüz doğrulanmadı.",color=TextMuted,fontSize=13.sp,lineHeight=18.sp)
+            Text(when {data.freePlanVerified==false||data.autoAdmission=="plan_unverified"->"Ücretsiz sohbet şu an kapalı. Ücretli çağrı yapılmaz.";data.autoAdmission=="exhausted"->"Bugünlük ücretsiz pay doldu. Gece 03:00’te yenilenir.";data.autoAdmission=="local_admission_blocked"->"Bugünkü ücretsiz pay bitmek üzere. Gece 03:00’te yenilenir.";data.autoAdmission=="ledger_unavailable"->"Ücretsiz kullanım kaydı doğrulanamadı. Ücretli çağrı yapılmaz.";data.freeReady.isEmpty()->"Ücretsiz modeller şu an hazır değil.";else->data.freeReady.joinToString(" ve ")+" hazır. Bugünkü ücretsiz payın yüzde ${data.freeUsedPercent} kadarı kullanıldı."},color=TextMuted,fontSize=14.sp,lineHeight=20.sp)
+            if(direct==null)Text("Sohbette hep önce ücretsiz model cevaplar"+if(data.monthlyUsd>0&&!data.ask&&data.accounts.any{it.id=="kimi"&&it.connected})"; günlük pay biterse sınırının içinde Kimi." else ".",color=TextMuted,fontSize=13.sp,lineHeight=18.sp)
+            else if(data.autoAdmission!=null)Text(if(data.autoPaidEligible)"Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS; yalnız doğrulanmış günlük kota dolduğunda aylık sınır içinde ChatGPT." else "Otomatik yazılı sohbet: önce Gemma 4 / GPT-OSS. Ücretli ChatGPT yedeği henüz doğrulanmadı.",color=TextMuted,fontSize=13.sp,lineHeight=18.sp)
         }
         Text(if(direct==null)"Anahtarlar sohbete yazılmaz, telefonda saklanmaz ve geri gösterilmez; yalnız kendi sunucunda şifreli durur." else "Doğrudan uzman anahtarları sadece ayrı Test sunucusunun güvenli gizli alanında yapılandırılmalıdır.",color=TextMuted,fontSize=12.sp,lineHeight=17.sp,modifier=Modifier.padding(horizontal=6.dp))
     }

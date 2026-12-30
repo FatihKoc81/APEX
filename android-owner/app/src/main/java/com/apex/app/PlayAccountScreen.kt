@@ -1562,7 +1562,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
     if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, modifier=Modifier.fillMaxWidth(.92f), properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false), title = { Text("Model seç",fontWeight=FontWeight.SemiBold,fontSize=21.sp) }, text = {
         // The list grows with every connected model; what is under it must not leave the screen.
         Column{Column(Modifier.weight(1f,fill=false).heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Apex619ModelCard("Otomatik",if(owner!=null)"Önce ücretsiz · ChatGPT yalnız kota dolunca" else "APEX uygun modeli seçer",chosen=="auto",active!=null) {
+            Apex619ModelCard("Otomatik",if(owner!=null)"Önce hep ücretsiz model cevaplar" else "APEX uygun modeli seçer",chosen=="auto",active!=null) {
                 chosen = "auto"; ownerTaskMode=false; chooseModel = false
             }
             listedProviders.forEach { provider ->

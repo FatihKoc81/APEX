@@ -1,10 +1,10 @@
-name: APEX 671 server and Worker checks
+name: APEX 690 server and Worker checks
 on:
   push:
     branches: [claude/apex-son-hal, claude/apex-kopru]
-    paths: ['server/**', 'cloudflare/owner-test/**', '.github/workflows/apex-671-server.yml']
+    paths: ['server/**', 'cloudflare/owner-test/**', '.github/workflows/apex-690-server.yml']
 permissions: {contents: read}
-concurrency: {group: 'apex-671-server-${{ github.ref }}', cancel-in-progress: true}
+concurrency: {group: 'apex-690-server-${{ github.ref }}', cancel-in-progress: true}
 jobs:
   server:
     runs-on: ubuntu-latest
@@ -38,8 +38,8 @@ jobs:
           mkdir /tmp/w && cd /tmp/w && npm init -y >/dev/null && npm i --silent wrangler@latest >/dev/null 2>&1; cd -
           bash qa/671/worker-smoke.sh /tmp/w/node_modules/.bin/wrangler
       - uses: actions/upload-artifact@v4
-        with: {name: worker-671, path: /tmp/bundle, retention-days: 7}
+        with: {name: worker-690, path: /tmp/bundle, retention-days: 7}
       - name: The exact bundle to this work's own branch
         run: |
           mkdir -p /tmp/paket; f=$(find /tmp/bundle -name '*.js' | head -1); cp "$f" /tmp/paket/worker.js; gzip -9 -n -c "$f" | base64 -w0 > /tmp/paket/worker.txt; echo "$GITHUB_SHA" > /tmp/paket/kaynak.txt; (cd /tmp/paket && sha256sum worker.js worker.txt | tee SHA256SUMS; ls -la)
-          bash qa/671/branch.sh claude/apex-671-paket /tmp/paket
+          bash qa/671/branch.sh claude/apex-690-paket /tmp/paket

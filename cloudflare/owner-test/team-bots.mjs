@@ -24,7 +24,7 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
    const s=await engine.settings(),spent=(s.monthlySpentUsd??0),cap=s.monthlyBudgetUsd??0;if(cap>0&&spent>=cap*.8)low.push('bu ayki harcama '+spent.toFixed(2)+' dolar, sınırın '+cap.toFixed(2)+' dolar');
    return {count:low.length,summary:(low.length?low.join('. ')+'.':'Krediler yeterli.'+(seen.length?' '+seen.join(', ')+'.':'')).slice(0,700)};}},
   task_finisher:{ready:()=>true,async read(){
-   const tried=(await storage.read()).finisher??{},list=(await engine.list()).tasks.filter(t=>t.status==='failed'&&now()-t.updated<86400000&&(tried[t.id]??0)<2&&!/onay|izin|bütçe|sınır|Antigravity|Codex/iu.test(t.error??'')).slice(0,2),names=[];
+   const tried=(await storage.read()).finisher??{},list=(await engine.list()).tasks.filter(t=>t.status==='failed'&&now()-t.updated<86400000&&(tried[t.id]??0)<2&&!/onay|izin|bütçe|sınır|bağlayabilirsin|Görsel yapılamadı|3D model yapılamadı|Antigravity|Codex/iu.test(t.error??'')).slice(0,2),names=[];
    for(const t of list){await storage.tx(s=>{s.finisher??={};s.finisher[t.id]=(s.finisher[t.id]??0)+1;const k=Object.keys(s.finisher);for(const old of k.slice(0,-50))delete s.finisher[old];return null;});if(await engine.control(t.id,{action:'retry'}))names.push(t.prompt.replace(/\s+/g,' ').slice(0,80));}
    return {count:names.length,summary:names.length?'Yeniden başlatıldı: '+names.join(' · '):'Yarıda kalan iş yok.'};}}
  };
@@ -36,8 +36,8 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
   return {bots:[...Object.entries(TEAM).map(([id,d])=>{const r=rows[id];return {id,title:d.title,job:d.job,money:d.money,ready:bots[id].ready(),on:r?.status==='active',state:r?.status==='blocked'?'blocked':r?.status==='active'?'on':'off',everyMinutes:r?.everyMinutes??d.every,nextAt:r?.status==='active'?r.nextAt:null,last:r?.last?{at:r.last.at,ok:r.last.status==='completed',count:r.last.count??0,text:r.last.summary??'Bakılamadı, kendisi yeniden deneyecek.'}:null};}),
    ...(night?[{id:'ftv_gece',title:'F TV Gece Bakımı',job:'Her gece 03:00’te F TV hatalarını düzeltir, denemelerden geçerse yayınlar.',money:false,ready:true,on:night.status!=='paused',state:night.status==='paused'?'off':'on',everyMinutes:1440,nextAt:null,last:{at:night.updated||null,ok:true,count:0,text:night.result.split('\n\n')[0]}}]:[])],
    // Who does what right now: the first connected model of every role, and the running steps.
-   lanes:Object.fromEntries(['manager','writer','test_writer','review','research'].map(role=>[role,teamOrder[role].find(p=>adapter.configured(p))??null])),
-   work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status})=>({id,role,provider,status})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
+   lanes:{...Object.fromEntries(['manager','writer','test_writer','review','research','image','model3d'].map(role=>[role,teamOrder[role].find(p=>adapter.configured(p))??null])),hard:adapter.configured('claude_opus')?'claude_opus':null},
+   work:shown.map(t=>({id:t.id,prompt:t.prompt.slice(0,160),status:t.status,progress:t.progress,spentUsd:t.spentUsd,steps:t.steps.map(({id,role,provider,status,gap})=>({id,role,provider,status,...(gap?{gap}:{})})),events:(t.events??[]).slice(-3),...(live(t)?{}:{result:(t.result??t.error??'').slice(0,700)})}))};
  }
  async function control({id,on,approved}={}){
   if(approved!==true||typeof on!=='boolean')return null;

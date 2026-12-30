@@ -22,12 +22,14 @@ class OwnerConnections655Test {
         assertEquals(20.0,ownerBudgetInput("20",20.0)!!,0.001);assertNull(ownerBudgetInput("20.01",20.0))
     }
     @Test fun everyAccountHasOfficialPagesAndPlainWords(){
-        val hosts=mapOf("kimi" to "platform.kimi.ai","openrouter" to "openrouter.ai","deepseek" to "platform.deepseek.com","openai" to "platform.openai.com")
+        val hosts=mapOf("kimi" to "platform.kimi.ai","openrouter" to "openrouter.ai","deepseek" to "platform.deepseek.com","openai" to "platform.openai.com","tripo" to "developers.tripo3d.ai")
         for((id,host) in hosts){assertTrue(ownerKeyPages.getValue(id).startsWith("https://$host/"));assertTrue(ownerCreditPages.getValue(id).startsWith("https://$host/"))}
         assertEquals("Kredi yok",ownerAccountStateText("no_credit"));assertEquals("Anahtar geçersiz",ownerAccountStateText("invalid_key"));assertTrue(ownerAccountResultText("Kimi","invalid_key").contains("saklanmadı"))
     }
     @Test fun keyShapeAndBudgetInput(){
         assertTrue(ownerKeyShape("kimi"," sk-"+"a".repeat(48)+" "));assertFalse(ownerKeyShape("kimi","şifrem123"));assertFalse(ownerKeyShape("openrouter","sk-"+"a".repeat(48)));assertTrue(ownerKeyShape("openrouter","sk-or-v1-"+"a".repeat(64)))
+        assertTrue(ownerKeyShape("tripo","tsk_"+"a".repeat(40)));assertTrue(ownerKeyShape("tripo","sk-"+"a".repeat(40)));assertFalse("an OpenRouter key never goes to Tripo",ownerKeyShape("tripo","sk-or-v1-"+"a".repeat(64)));assertFalse(ownerKeyShape("tripo","kısa"))
+        assertTrue(ownerAccountResultText("Tripo","ready").contains("3D modele"));assertFalse(ownerAccountResultText("Tripo","ready").contains("gerçek bir cevap"))
         assertEquals(7.5,ownerBudgetInput("7,5",10.0)!!,.0001);assertEquals(0.0,ownerBudgetInput("0",10.0)!!,.0001);for(bad in listOf("","11","-1","5 dolar","1e1"))assertNull(bad,ownerBudgetInput(bad,10.0))
     }
     @Test fun errorsSayWhatToDo(){
@@ -35,13 +37,25 @@ class OwnerConnections655Test {
         assertTrue(ownerConnectorFailureText(OwnerHttpError(503,"github_device_flow_disabled")).contains("Enable Device Flow"))
     }
     private val team="""{"bots":[{"id":"repo_health","title":"Depo Nöbetçisi","job":"Bakar","money":false,"ready":true,"on":true,"state":"active","last":{"at":1,"ok":true,"count":1,"text":"F_TV: derleme kaldı"}},{"id":"task_finisher","title":"İş Toparlayıcı","job":"Sürdürür","money":true,"ready":true,"on":false,"state":"off","last":null}],
-      "lanes":{"manager":"kimi","writer":"amazon_ergo","test_writer":"deepseek_v41","review":"muse_ember","research":null},
+      "lanes":{"manager":"kimi","writer":"amazon_ergo","test_writer":"deepseek_v41","review":"muse_ember","research":"muse_ember","image":"nano_banana","model3d":null,"hard":"claude_opus"},
       "work":[{"id":"multi_1","prompt":"Düğmeyi düzelt","status":"running","progress":50,"spentUsd":0.0123,"steps":[{"id":"m","role":"manager","provider":"kimi","status":"completed"},{"id":"a","role":"writer","provider":"openai","status":"running"},{"id":"b","role":"test_writer","provider":"deepseek_v41","status":"completed"},{"id":"c","role":"review","provider":null,"status":"queued"}],"events":[{"type":"takeover","role":"writer","from":"amazon_ergo","to":"openai","reason":"provider_balance"}]}]}"""
     @Test fun drawingShowsOnlyWhatTheServerReports(){
         val v=parseTeam(JSONObject(team));val n=teamNodes(v)
-        assertEquals(listOf("Kimi","OpenAI","DeepSeek","Muse","Kimi"),n.map{it.title});assertEquals(listOf("done","running","done","waiting","idle"),n.map{it.state})
+        assertEquals(listOf("Kimi K3.1 Pro","OpenAI","DeepSeek V4.1","Nano Banana 3","Tripo P2","Muse","Opus 5.6","Kimi K3.1 Pro"),n.map{it.title});assertEquals(listOf("done","running","done","idle","off","waiting","idle","idle"),n.map{it.state})
         assertEquals("Ergo kredisi bitti, OpenAI devraldı.",teamEventText(v.work[0].events[0]));assertTrue(v.bots[0].alarm);assertFalse(v.bots[1].on);assertTrue(v.bots[1].money)
-        val idle=teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":null},"work":[]}""")));assertTrue(idle.all{it.state=="idle"&&it.title=="Bağlı değil"})
+        val idle=teamNodes(parseTeam(JSONObject("""{"bots":[],"lanes":{"manager":null},"work":[]}""")));assertEquals(8,idle.size);assertTrue(idle.all{it.state=="off"});assertEquals("Ergo 1.0",idle[1].title)
+    }
+    @Test fun hardCodeMovesToOpusAndMissingPiecesAreTold(){
+        val steps="""[{"id":"a","role":"writer","provider":"claude_opus","status":"running"},{"id":"g","role":"image","provider":"nano_banana","status":"completed"},{"id":"m","role":"model3d","provider":"tripo","status":"completed","gap":"creative_refused"}]"""
+        val v=parseTeam(JSONObject(team.replace(Regex("\"steps\":\\[.*?\\],\"events\""),"\"steps\":"+steps.replace("\\","\\\\")+",\"events\"")));val n=teamNodes(v)
+        assertEquals(listOf("handed","done","gap","running"),listOf(n[1],n[3],n[4],n[6]).map{it.state});assertEquals("Ergo 1.0",n[1].title)
+        val e=parseTeamEvents(org.json.JSONArray("""[{"type":"escalate","role":"writer","from":"amazon_ergo","to":"claude_opus","reason":"manager_or_review_requeue"},{"type":"gap","role":"model3d","reason":"budget"}]"""))
+        assertEquals("Ergo iki kez çözemedi, iş Opus 5.6 modeline geçti.",teamEventText(e[0]));assertEquals("3D model yapılamadı (aylık sınır yetmedi), öbür işler sürüyor.",teamEventText(e[1]))
+    }
+    @Test fun madeFilesCarryTheOrdersOwnWords(){
+        val png=OwnerCreativeArtifact664("a".repeat(64),"nano-banana.png","image/png","b".repeat(64),1,1)
+        assertEquals("oyunum-gokyuzu-kalesi-gorseli-gorsel.png",ownerCreativeName("Oyunum için bir gökyüzü kalesi görseli çiz!",png));assertEquals("apex-3d.glb",ownerCreativeName("??",png.copy(name="tripo.glb",mime="model/gltf-binary")))
+        assertEquals("1,5 MB",ownerFileSize690(1572864));assertEquals("1 KB",ownerFileSize690(10))
     }
     @Test fun smallAmountsAndTimesReadNaturally(){
         assertEquals("0,0012 $",ownerDollar(.0012));assertEquals("5,00 $",ownerDollar(5.0));assertEquals("0,00 $",ownerDollar(.0))

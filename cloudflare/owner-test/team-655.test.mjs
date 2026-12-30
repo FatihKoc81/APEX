@@ -6,7 +6,7 @@ const J=o=>JSON.stringify(o),KIMI='sk-'+'k'.repeat(48);
 async function team({reply,repo,budget=5,ask=false,ai=gemma([],J({done:true,answer:'ücretsiz sonuç'})),...p}={}){
  const seen=[],clock={now:0},fetchImpl=providers({seen,reply,...p}),real=globalThis.fetch;globalThis.fetch=fetchImpl;
  const s=server({clock,repoAdapter:repo??{catalog:async()=>[]},antigravity:{status:async()=>({available:false})}}),kv={};const b=createRenderBridge({key:Buffer.alloc(32,5),storage:{read:async()=>kv,tx:async f=>f(kv)},enabled:true,now:()=>clock.now,fetchImpl:s.fetch});s.key.jwk=await b.publicKey();
- const x=await open({ai,bridge:b,vaultFetch:fetchImpl,legacyPaid:true});Object.defineProperty(clock,'now',{get:()=>x.clock.now});
+ const x=await open({ai,bridge:b,vaultFetch:fetchImpl});Object.defineProperty(clock,'now',{get:()=>x.clock.now});
  const c='/owner-test/connections';await x.req(c,'GET',undefined,x.token);
  for(const [account,key] of [['kimi',KIMI],['deepseek',KIMI],['openrouter','sk-or-v1-'+'a'.repeat(64)]])await x.req(c,'POST',{account,action:'connect',key,approved:true},x.token);
  await x.req(c+'/budget','PUT',{monthlyUsd:budget,ask,approved:true},x.token);seen.length=0;
@@ -48,7 +48,9 @@ test('aylık sınır dolunca iş ücretsiz modelle sürer; sınır hiç aşılma
 });
 test('basit sohbet tek model çağırır; “sorma” kapalıyken ücretsiz kalır',async()=>{
  const calls=[],t=await team({ai:gemma(calls),ask:true});try{const r=await t.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'cf_gemma');assert.equal(calls.length,1);assert.equal(t.seen.length,0);}finally{t.done();}
- const u=await team({reply:()=>'Ankara.'});try{const r=await u.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'kimi');assert.equal(u.models().length,1);}finally{u.done();}
+ // Allowed to spend: still the free model first; Kimi only when the free share is gone.
+ const u=await team({reply:()=>'Ankara.'});try{const r=await u.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'cf_gemma');assert.equal(u.models().length,0);}finally{u.done();}
+ const w=await team({ai:null,reply:()=>'Ankara.'});try{const r=await w.x.say('Türkiye’nin başkenti neresi?');assert.equal(r.body.provider,'kimi');assert.equal(w.models().length,1);}finally{w.done();}
 });
 test('botlar: ücretsiz ikisi açık gelir ve gerçekten çalışır, para harcatabilecek olan kapalı gelir; sohbette sorulur',async()=>{
  const kv=new Map(),health=[{repo:'F_TV',run:'Android derleme',ok:false,at:'2026-12-26T14:00:00Z'},{repo:'APEX',run:'Build',ok:true,at:'2026-12-26T15:00:00Z'}],t=await team({repo:{catalog:async()=>[{fullName:'FatihKoc81/F_TV'}],health:async()=>health},reply:()=>'x'});

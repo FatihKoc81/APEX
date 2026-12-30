@@ -109,7 +109,7 @@ class OwnerSettings638InstrumentedTest {
         assertTrue(OwnerSessionStore.save(context,session))
         val chat=MemberChat("fixture-old-642",listOf(MemberTurn("user","Eski sohbet korunuyor")))
         val draft=MemberChat("fixture-draft-642")
-        val queued=OwnerDispatchEntry(chat.id,OwnerIngressRequest("Korunan görev taslağı","text","auto",requestId="00000000-0000-4000-a000-000000000642"),status="retry",attempts=3,error="Beklemede")
+        val queued=OwnerDispatchEntry(chat.id,OwnerIngressRequest("Korunan görev taslağı","text","auto",requestId="00000000-0000-4000-a000-000000000642"),status="retry",attempts=1,error="Beklemede",firstAttemptAt=System.currentTimeMillis())
         assertTrue(OwnerWorkspaceStore.saveChats(context,listOf(chat,draft),chat.id,listOf(queued)))
         assertTrue(OwnerWorkspaceStore.saveDrafts(context,mapOf(chat.id to "Eski taslak korunuyor",draft.id to "Ayrı taslak korunuyor")))
         OwnerWorkspaceStore.saveConfig(context,JSONObject("""{"providers":[],"creative":[],"manager":"Negan"}"""))

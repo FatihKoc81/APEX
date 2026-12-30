@@ -1106,7 +1106,7 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   sohbette "onayla" bekler. Takvim telefondan okunur (`READ_CALENDAR`, yalnız Test); Drive ve telefondaki belge seçiciden okunur, sorusu bir kez sorulur,
   saklanmaz; web araştırması hesapsızdır ve Muse'un araştırma adımında da kullanılır. Gmail'i okumak Google'da sahibin kendi uygulama kaydını ister.
   Deneme: `qa/671` (664'ün üstüne kurulum, her eklenti için bağlan, iş yap, kapat aç, ayır; ayrıca canlıdaki eski sunucuyla).
-- **2026-12-30, yeni düzen** (sahip, dört şemayla: "Apex böyle olsun. Ya da varda başka önerin. Çok iyi incele."): APEX Test 690, öbür çalışmanın 685'inin üstüne.
+- **2026-12-30, yeni düzen** (sahip, dört şemayla: "Apex böyle olsun. Ya da varda başka önerin. Çok iyi incele."): APEX Test 700, öbür çalışmanın 685'inin üstüne.
   Birinci şema + ikincinin hata yakalaması: Kimi K3.1 Pro böler ve denetler, Ergo 1.0 yazar, DeepSeek V4.1 dener, Muse araştırır ve inceler, Opus 5.6 (düşük düşünme) yalnız
   aynı kod iki kez geri dönerse yazar (`stuck`, `multi-engine.mjs`), Nano Banana 3 görsel (`openrouter-image.mjs`), Tripo P2 GLB (`creative-team.mjs`). Ergo yalnız susarsa DeepSeek devralır.
   Ergo, Muse, Opus ve Nano Banana tek OpenRouter hesabından; Tripo'nun kendi hesabı var (`provider-vault.mjs`). Aylık sınırı sahip seçer, 0'dan başlar.
@@ -1114,4 +1114,8 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   Yardımcı adım (görsel, 3D, araştırma, inceleme, deneme) olmazsa `gap` olur, iş sürer, Kimi eksiği söyler. Kod yazma ve bağımsız inceleme atlanamaz.
   Öbür çalışmanın 672'de kapattığı "Bağla" yolu (`provider_budget_unverified`) ekip düzeninde yeniden açık; onun `kimi-specialists-v2` hattı değişmedi, kapalı durur.
   Ücretsiz modellerin 7 günlük bitiş tarihi kalktı (3 Ocak 2027'de sohbeti susturacaktı); yerel 9.000 nöron/gün sınırı her planda ücretsiz olan 10.000'in altında.
-  Deneme: `cloudflare/owner-test/team-690.test.mjs`, `qa/671` "duzen" bölümü (önce 685 + canlı Worker, sonra 690). Gerçek ücretli çağrı yapılmadı.
+  Deneme: `cloudflare/owner-test/team-690.test.mjs`, `qa/671` "duzen" bölümü (önce 692 + canlı Worker, sonra 700). Gerçek ücretli çağrı yapılmadı.
+  Aynı gün öbür çalışmanın 691 (ses yolu) ve 692'si (isteğe bağlı anonim sayım, kapalı gelir) alındı; kod 700. İlk sanal telefon koşusunda üç gerçek hata bulundu
+  ve düzeltildi: mesaj isteği uyuyan eski bağlantıyı kullanıp "Görev bağlantısı doğrulanamadı" diyordu (`OwnerTestApi.ownPool`); GitHub'ın resmî izni yalnız depo
+  adlarını gösterdiği için ekip hiçbir depoya kod yazamıyordu, artık izin verilen depolarda yazmayı eski sunucu yapar (`github-source.mjs`, izin yoksa hiç sorulmaz);
+  "Calendly'deki randevularım" telefon takvimine gidiyordu.

@@ -51,6 +51,8 @@ internal data class CalendarAsk(val from:Long,val to:Long,val title:String)
 /** "Yarın randevum var mı?", "bu hafta takvimimde ne var": the days that are asked, or null when the sentence is about something else. */
 internal fun calendarAsk(text:String,now:Calendar=Calendar.getInstance()):CalendarAsk?{
     val t=plain671(text.trim());if(t.length>140)return null
+    // "Calendly’de bu haftaki randevularım" is about that service, not about the phone's calendar.
+    if(Regex("calendly|notion|todoist|airtable|asana|\\bjira|monday\\.com|\\btrello").containsMatchIn(t))return null
     if(!Regex("takvim(?:im|de)|randevu(?:m|lar)|etkinli(?:gim|klerim)|toplanti(?:m|lar)|program(?:im|imda)|ajanda(?:m|da)").containsMatchIn(t))return null
     if(!Regex("\\bne\\b|neler|\\bvar\\b|hangi|goster|listele|soyle|kacta|ne zaman|\\?").containsMatchIn(t)||Regex("\\bekle\\b|olustur|duzelt|\\bkod|uygulama|ekran").containsMatchIn(t))return null
     val day=(now.clone() as Calendar).apply{set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}

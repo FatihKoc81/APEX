@@ -28,7 +28,7 @@ class OwnerExtensions671Test {
     @Test fun readsWhichDaysAreAsked(){
         assertEquals("Yarın|12-28 00:00|12-29 00:00",ask("Yarın takvimimde ne var?"));assertEquals("Yarın|12-28 00:00|12-29 00:00",ask("yarin randevum var mi"));assertEquals("Bugün|12-27 00:00|12-28 00:00",ask("bugün toplantılarım neler"))
         assertEquals("Bu hafta|12-27 19:00|12-28 00:00",ask("Bu hafta takvimimde ne var?"));assertEquals("Gelecek hafta|12-28 00:00|01-04 00:00",ask("gelecek hafta programım ne"));assertEquals("Önümüzdeki yedi gün|12-27 19:00|01-03 00:00",ask("Takvimimi göster"))
-        for(x in listOf("Türkiye’nin başkenti neresi?","takvim uygulaması yap","Takvimime ekle: yarın 15:30 dişçi","F TV’de takvim ekranı ne durumda","toplantı notlarını yaz"))assertNull(x,ask(x))
+        for(x in listOf("Türkiye’nin başkenti neresi?","takvim uygulaması yap","Takvimime ekle: yarın 15:30 dişçi","F TV’de takvim ekranı ne durumda","toplantı notlarını yaz","Calendly’de bu haftaki randevularımı göster","Notion’daki toplantı notlarım neler"))assertNull(x,ask(x))
     }
     @Test fun addsToTheCalendarFromOneSentence(){
         fun add(t:String)=calendarAdd(t,now)?.let{it.title+"|"+SimpleDateFormat("MM-dd HH:mm",Locale.ROOT).format(it.start)}

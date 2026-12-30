@@ -66,7 +66,7 @@ class OwnerWelcome659InstrumentedTest {
         error("Local chat history missing from encrypted store")
     }
     @Test fun repeatedNewChatSameWelcomeProfileNoPeriodAndHistoryRetained(){
-        assertEquals(690,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
+        assertEquals(700,BuildConfig.VERSION_CODE);assertEquals("com.fatihkoc.apexassistant.test",c.packageName);assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")
         session("Deniz Örnek.")
         val original=MemberChat("fixture-welcome-659-old",listOf(MemberTurn("user","Eski korunan konuşma"),MemberTurn("assistant","Önceki yanıt")))

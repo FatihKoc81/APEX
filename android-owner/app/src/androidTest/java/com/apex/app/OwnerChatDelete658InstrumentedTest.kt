@@ -59,7 +59,7 @@ class OwnerChatDelete658InstrumentedTest {
         error("Encrypted local history was not updated")
     }
     @Test fun longPressCancelDeleteInactiveDraftAndActiveChatPersistAcrossRestart(){
-        assertEquals(671,BuildConfig.VERSION_CODE)
+        assertEquals(700,BuildConfig.VERSION_CODE)
         assertEquals("com.fatihkoc.apexassistant.test",c.packageName)
         assertTrue(BuildConfig.PAIRED_OWNER_TEST)
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("input keyevent 82")
@@ -109,7 +109,7 @@ class OwnerChatDelete658InstrumentedTest {
         OwnerWorkspaceStore.clear(c)
         val a=MemberChat("fixture-pending-658-a",listOf(MemberTurn("user","Bekleyen sohbet")))
         val b=MemberChat("fixture-pending-658-b",listOf(MemberTurn("user","Ayrı sohbet")))
-        val req=OwnerDispatchEntry(a.id,OwnerIngressRequest("Bekleyen görev","text","auto",requestId="00000000-0000-4000-a000-000000000658"),status="retry",attempts=1)
+        val req=OwnerDispatchEntry(a.id,OwnerIngressRequest("Bekleyen görev","text","auto",requestId="00000000-0000-4000-a000-000000000658"),status="retry",attempts=1,firstAttemptAt=System.currentTimeMillis())
         val rows=listOf(a,b);val d=mapOf(a.id to "Bekleyen taslak",b.id to "Diğer taslak")
         assertTrue(OwnerWorkspaceStore.saveChats(c,rows,a.id,listOf(req)));assertTrue(OwnerWorkspaceStore.saveDrafts(c,d))
         assertFalse(OwnerWorkspaceStore.deleteChat(c,a.id,rows,b.id,listOf(req),d))

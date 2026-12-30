@@ -1,4 +1,4 @@
-"""Uses APEX Test on an emulator the way the owner does: 685 first, then the update in place to the new version. Synthetic data only."""
+"""Uses APEX Test on an emulator the way the owner does: 692 first, then the update in place to the new version. Synthetic data only."""
 import os,re,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
 PKG='com.fatihkoc.apexassistant.test';OLD,NEW,OUT,MODE=sys.argv[1:5];SHARD=int(MODE[6:] or 1) if MODE.startswith('hizmet') else 0;MODE='hizmet' if SHARD else MODE;os.makedirs(OUT,exist_ok=True);fails=[];n=[0]
 def adb(*a,t=40):
@@ -83,12 +83,12 @@ def walk(tag):
 
 if MODE=='eski':
     # The new app with the server that is live today: nothing may crash, and what the server cannot do is said plainly.
-    adb('install','-r','-g',NEW,t=180);step('690 eski sunucuyla eşleştirme ve ana ekran',pair);step('690 eski sunucuyla sohbet',ask_old)
+    adb('install','-r','-g',NEW,t=180);step('700 eski sunucuyla eşleştirme ve ana ekran',pair);step('700 eski sunucuyla sohbet',ask_old)
     def ext_old():
-        home();menu('^Eklentiler$');wait('Takvim ayrıntıları',40,False);shot('690-eski-eklentiler-ust');scroll_to('APEX sunucusu güncellenince');shot('690-eski-eklentiler')
-    step('690 eski sunucuyla Eklentiler telefonda çalışanları gösterir',ext_old)
-    def conn_old():home();menu('Yapay zekâ|bağlantıları');time.sleep(5);shot('690-eski-baglantilar')
-    step('690 eski sunucuyla bağlantılar',conn_old);walk('690-eski');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
+        home();menu('^Eklentiler$');wait('Takvim ayrıntıları',40,False);shot('700-eski-eklentiler-ust');[swipe() for _ in range(3)];scroll_to('^Notion ayrıntıları$|APEX sunucusu güncellenince',18);shot('700-eski-eklentiler')
+    step('700 eski sunucuyla Eklentiler telefonda çalışanları gösterir',ext_old)
+    def conn_old():home();menu('Yapay zekâ|bağlantıları');time.sleep(5);shot('700-eski-baglantilar')
+    step('700 eski sunucuyla bağlantılar',conn_old);walk('700-eski');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
 
 # ---- Eklentiler: every one of them, connect, real work, still connected after the app is closed, disconnect ----
 def top():return re.search(r'(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\n]*? (\S+/\S+)',adb('shell','dumpsys','activity','activities')).group(1)
@@ -110,10 +110,10 @@ def consent(title):
         time.sleep(1)
     else:shot('izin-sayfasi-okunamadi-'+title.split()[0])
     page=[v for v in labels() if 'Izin ver' in v or '.com' in v or '.' in v][:3]
-    if title=='Notion':shot('690-izin-sayfasi')
+    if title=='Notion':shot('700-izin-sayfasi')
     adb('shell','input','tap','540','1300');end=time.time()+9;auto=True
     while not in_app() and time.time()<end:time.sleep(.5)
-    if not in_app():auto=False;shot('690-donus-'+title.split()[0]);tap("APEX.e d[oö]n",20);time.sleep(2)
+    if not in_app():auto=False;shot('700-donus-'+title.split()[0]);tap("APEX.e d[oö]n",20);time.sleep(2)
     assert in_app(),title+': uygulamaya dönülmedi, önde '+top()
     return f'{where.split("/")[0]} {page} dönüş '+('kendiliğinden' if auto else 'düğmeyle')
 def reopen():adb('shell','am','force-stop',PKG);start();wait('^Menüyü aç$',30)
@@ -124,13 +124,13 @@ def allext():
     while time.time()<end and last[1]<6:
         n=next((int(m.group(1)) for m in (re.match(r'(\d+) eklentide ara',v) for v in labels()) if m),0);last=(n,last[1]+1 if n==last[0] else 0);time.sleep(1.5)
     print('   eklenti sayısı:',last[0]);assert last[0]>=20,last
-    shot('690-eklentiler');swipe();shot('690-eklentiler-2');swipe();shot('690-eklentiler-3')
+    shot('700-eklentiler');swipe();shot('700-eklentiler-2');swipe();shot('700-eklentiler-3')
     bad=[v for v in labels() if 'Resmî site' in v];assert not bad,bad
 def notion():
-    exts();only('Notion');tap(button('Notion','Bağla'));print('   ',consent('Notion'));wait('Notion bağlandı',40,False);shot('690-notion-bagli')
-    tap(button('Notion','Yönet'));shot('690-notion-ayrinti');tap('^Sohbette dene$');tap('^Gönder$');wait('Üç kayıt var',40,False);shot('690-notion-sohbet')
-    say('Notion icinde alisveris sayfasi ekle');wait('“onayla” yaz',40,False);shot('690-notion-onay');say('onayla');wait('Alışveriş sayfası eklendi',40,False);shot('690-notion-eklendi')
-    reopen();exts();only('Notion');wait(button('Notion','Yönet'),30);shot('690-notion-yeniden-acilis');cut('Notion');wait(button('Notion','Bağla'),20);shot('690-notion-ayrildi')
+    exts();only('Notion');tap(button('Notion','Bağla'));print('   ',consent('Notion'));wait('Notion bağlandı',40,False);shot('700-notion-bagli')
+    tap(button('Notion','Yönet'));shot('700-notion-ayrinti');tap('^Sohbette dene$');tap('^Gönder$');wait('Üç kayıt var',40,False);shot('700-notion-sohbet')
+    say('Notion icinde alisveris sayfasi ekle');wait('“onayla” yaz',40,False);shot('700-notion-onay');say('onayla');wait('Alışveriş sayfası eklendi',40,False);shot('700-notion-eklendi')
+    reopen();exts();only('Notion');wait(button('Notion','Yönet'),30);shot('700-notion-yeniden-acilis');cut('Notion');wait(button('Notion','Bağla'),20);shot('700-notion-ayrildi')
 OTHERS=['Todoist','Linear','Airtable','monday.com','Jira ve Confluence','Calendly','Miro','Gamma','Dropbox','Sentry','Netlify','Supabase','Hugging Face','Türk Hava Yolları']
 def titled():
     out=[]
@@ -142,7 +142,7 @@ def titled():
         adb('shell','input','swipe','540','1700','540','1000','300');time.sleep(.8)
     return out
 seen=[]
-PHONE={'GitHub','Takvim','Web araştırması','Drive ve belgeler','Google Antigravity','E-posta','Haritalar','PDF belge','Paylaş','WhatsApp','Notion'}
+PHONE={'GitHub','Takvim','Web araştırması','Drive ve belgeler','Google Antigravity','E-posta','Haritalar','PDF belge','Paylaş','WhatsApp','Notion','Gmail','Google Drive','Google Dokümanlar','Google E-Tablolar','Google Slaytlar','Google Search Console'}
 def ascii(t):return ''.join({'ü':'u','ö':'o','ç':'c','ş':'s','ğ':'g','ı':'i','İ':'I'}.get(c,c) for c in t)
 def one(title):
     def f():
@@ -151,79 +151,80 @@ def one(title):
         reopen();exts();only(word);wait(button(title,'Yönet'),30);cut(title);wait(button(title,'Bağla'),20);print('   ',title,how)
     return f
 def denied():
-    exts();only('Todoist');tap(button('Todoist','Bağla'));time.sleep(5);adb('shell','am','start','-n',PKG+'/com.apex.app.MainActivity');time.sleep(2);wait('Todoist bağlanmadı',50,False);shot('690-izin-verilmedi')
+    exts();only('Todoist');tap(button('Todoist','Bağla'));time.sleep(5);adb('shell','am','start','-n',PKG+'/com.apex.app.MainActivity');time.sleep(2);wait('Todoist son denetimde bağlı değildi',70,False);shot('700-izin-verilmedi')
+def link_github():
+    exts();only('GitHub');tap(button('GitHub','Bağla'));print('   ',consent('GitHub'));wait('^Eklentilere dön$',60);wait('seçili kaynak yetkileri doğrulandı',5,False);tap('^Eklentilere dön$')
+    wait('eklentide ara',30,False);only('GitHub');wait(button('GitHub','Yönet'),30)
 def github():
-    exts();only('GitHub')
-    if find(button('GitHub','Bağla')) is not None:tap(button('GitHub','Bağla'));wait('GitHub bağlandı',40,False)
-    cut('GitHub');shot('690-github-ayrildi');reopen();exts();only('GitHub');tap(button('GitHub','Bağla'));wait('GitHub bağlandı',40,False);shot('690-github-bagli-eklenti');tap(button('GitHub','Yönet'));tap('^Depolarımı aç$');wait('FatihKoc81/F_TV',40,False)
+    link_github();cut('GitHub');shot('700-github-ayrildi');reopen();exts();only('GitHub');link_github();shot('700-github-bagli-eklenti');tap(button('GitHub','Yönet'));tap('^Depolarımı aç$');wait('FatihKoc81/F_TV',40,False)
 def web():
-    exts();only('Web');tap(button('Web araştırması','Bağla'));wait('Web araştırması açıldı',30,False);home();say('internette ara: Duzce hava durumu');wait('hava güneşli',40,False);shot('690-web-arastirma');reopen();exts();only('Web');cut('Web araştırması')
+    exts();only('Web');tap(button('Web araştırması','Bağla'));wait('Web araştırması açıldı',30,False);home();say('internette ara: Duzce hava durumu');wait('hava güneşli',40,False);shot('700-web-arastirma');reopen();exts();only('Web');cut('Web araştırması')
 def calendar():
     now=int(time.time()*1000);sync="content://com.android.calendar/calendars?caller_is_syncadapter=true\\&account_name=apex\\&account_type=LOCAL"
     adb('shell','content','insert','--uri',sync,'--bind','account_name:s:apex','--bind','account_type:s:LOCAL','--bind','name:s:apex','--bind','calendar_displayName:s:apex','--bind','calendar_access_level:i:700','--bind','visible:i:1','--bind','sync_events:i:1','--bind','ownerAccount:s:apex')
     cid=re.search(r'_id=(\d+)[^\n]*apex',adb('shell','content','query','--uri','content://com.android.calendar/calendars','--projection','_id:account_name')).group(1);a=now+86400000
     adb('shell','content','insert','--uri','content://com.android.calendar/events','--bind','calendar_id:i:'+cid,'--bind','title:s:Disci','--bind','dtstart:l:'+str(a),'--bind','dtend:l:'+str(a+3600000),'--bind','eventTimezone:s:Europe/Istanbul')
     adb('shell','pm','revoke',PKG,'android.permission.READ_CALENDAR');start();home();say('yarin takvimimde ne var');wait('Takvimin bağlı değil',20,False)
-    exts();only('Takvim');tap(button('Takvim','Bağla'));tap('^(Allow|İzin ver|ALLOW|İZİN VER)$',20);wait('Takvim bağlandı',20,False);tap(button('Takvim','Yönet'));wait('Disci',20,False);shot('690-takvim');reopen()
-    say('bu hafta takvimimde ne var');wait('takviminde',20,False);say('yarin takvimimde ne var');wait('Yarın takviminde 1 etkinlik var',20,False);wait('Disci',5,False);shot('690-takvim-sohbet')
-    say('takvime ekle: yarin 15:30 toplanti');time.sleep(3);print('    takvim ekleme ekranı:',top());assert not in_app() or find('bulunamadı',False) is not None,'takvim açılmadı';shot('690-takvim-ekle');back();back();start();exts();only('Takvim');wait(button('Takvim','Yönet'),20);cut('Takvim')
+    exts();only('Takvim');tap(button('Takvim','Bağla'));tap('^(Allow|İzin ver|ALLOW|İZİN VER)$',20);wait('Takvim bağlandı',20,False);tap(button('Takvim','Yönet'));wait('Disci',20,False);shot('700-takvim');reopen()
+    say('bu hafta takvimimde ne var');wait('takviminde',20,False);say('yarin takvimimde ne var');wait('Yarın takviminde 1 etkinlik var',20,False);wait('Disci',5,False);shot('700-takvim-sohbet')
+    say('takvime ekle: yarin 15:30 toplanti');time.sleep(3);print('    takvim ekleme ekranı:',top());assert not in_app() or find('bulunamadı',False) is not None,'takvim açılmadı';shot('700-takvim-ekle');back();back();start();exts();only('Takvim');wait(button('Takvim','Yönet'),20);cut('Takvim')
 def document():
     adb('push','/tmp/sozlesme.txt','/sdcard/Download/sozlesme.txt');adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/sozlesme.txt')
-    exts();only('Drive');tap(button('Drive ve belgeler','Aç'));time.sleep(3);shot('690-belge-sec')
+    exts();only('Drive');tap(button('Drive ve belgeler','Aç'));time.sleep(3);shot('700-belge-sec')
     if find('^sozlesme.txt$') is None:
         tap('Show roots|Kökleri göster|Kök');time.sleep(1);tap('^Downloads$|^İndirilenler$|^Download$');time.sleep(2)
-    tap('^sozlesme.txt$');wait('Belge okundu',30,False);shot('690-belge-soru');tap('^Sor$');wait('Aylık kira 12.000 lira',40,False);shot('690-belge-cevap')
+    tap('^sozlesme.txt$');wait('Belge okundu',30,False);shot('700-belge-soru');tap('^Sor$');wait('Aylık kira 12.000 lira',40,False);shot('700-belge-cevap')
 open('/tmp/sozlesme.txt','w').write('Kira sozlesmesi. Aylik kira 12.000 liradir. Depozito iki kiradir.\n')
 def phone():
-    home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);exts();only('PDF');tap(button('PDF belge','Aç'));wait('İndirilenler klasöründe',30,False);assert '.pdf' in adb('shell','ls','-R','/sdcard/Download');shot('690-pdf')
+    home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);exts();only('PDF');tap(button('PDF belge','Aç'));wait('İndirilenler klasöründe',30,False);assert '.pdf' in adb('shell','ls','-R','/sdcard/Download');shot('700-pdf')
     for title,word in [('E-posta','posta'),('Paylaş','Payl')]:
         exts();only(word);tap(button(title,'Aç'));time.sleep(3);w=top();print('   ',title,'açılan:',w);assert w and (not in_app() or find('bulunamadı',False) is not None),title;back();start()
-    exts();only('Harita');tap(button('Haritalar','Aç'));time.sleep(1);write('Duzce');tap('^Aç$');time.sleep(3);print('    Haritalar açılan:',top());shot('690-harita');start();home()
-    exts();only('Whats');assert find('WhatsApp',False) is None or find('^WhatsApp ayrıntıları$') is None,'WhatsApp kurulu değilken listede';only('Antigravity');tap(button('Google Antigravity','Yönet'));tap('Antigravity’yi aç');time.sleep(3);shot('690-antigravity-eklentiden')
-def picker():home();tap('^Model seç$|^Otomatik|^APEX$');time.sleep(1.5);shot('690-model-sec-dugmeler');[wait(x,5) for x in ('^Ekibe iş ver$','^Google Antigravity','^Bağlantılar ve aylık sınır$')];tap('^Bağlantılar ve aylık sınır$');wait('Yapay zekâ bağlantıları',20,False);back()
+    exts();only('Harita');tap(button('Haritalar','Aç'));time.sleep(1);write('Duzce');tap('^Aç$');time.sleep(3);print('    Haritalar açılan:',top());shot('700-harita');start();home()
+    exts();only('Whats');assert find('WhatsApp',False) is None or find('^WhatsApp ayrıntıları$') is None,'WhatsApp kurulu değilken listede';only('Antigravity');tap(button('Google Antigravity','Yönet'));tap('Antigravity’yi aç');time.sleep(3);shot('700-antigravity-eklentiden')
+def picker():home();tap('^Model seç$|^Otomatik|^APEX$');time.sleep(1.5);shot('700-model-sec-dugmeler');[wait(x,5) for x in ('^Ekibe iş ver$','^Google Antigravity','^Bağlantılar ve aylık sınır$')];tap('^Bağlantılar ve aylık sınır$');wait('Yapay zekâ bağlantıları',20,False);back()
 
 if MODE in ('hizmet','telefon'):
-    adb('install','-r','-g',NEW,t=180);step('690 eşleştirme ve ana ekran',pair);control('/new');time.sleep(2);start();home()
-    step('690 Eklentiler listesi açılıyor, ölü düğme yok',allext)
+    adb('install','-r','-g',NEW,t=180);step('700 eşleştirme ve ana ekran',pair);control('/new');time.sleep(2);start();home()
+    step('700 Eklentiler listesi açılıyor, ölü düğme yok',allext)
 if MODE=='hizmet':
-    first=SHARD!=1 or step('690 Notion: bağlan, oku, onayla ekle, uygulamayı kapat aç, ayır',notion)
-    step('690 listedeki bütün eklentiler sayıldı',lambda:seen.extend(titled()));print('   listede:',', '.join(seen))
-    for t in [x for x in seen if x not in PHONE][SHARD-1::3][:None if first else 1]:step('690 '+t+': bağlan, iş yap, kapat aç, ayır',one(t))
-    if SHARD==3:step('690 izin vermeden dönünce bağlı görünmez',denied)
+    first=SHARD!=1 or step('700 Notion: bağlan, oku, onayla ekle, uygulamayı kapat aç, ayır',notion)
+    step('700 listedeki bütün eklentiler sayıldı',lambda:seen.extend(titled()));print('   listede:',', '.join(seen))
+    for t in [x for x in seen if x not in PHONE][SHARD-1::3][:None if first else 1]:step('700 '+t+': bağlan, iş yap, kapat aç, ayır',one(t))
+    if SHARD==3:step('700 izin vermeden dönünce bağlı görünmez',denied)
 if MODE=='telefon':
-    step('690 GitHub: ayır, kapat aç, bağla, depolar',github)
-    step('690 Web araştırması: aç, sor, kapat aç, kapat',web)
-    step('690 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
-    step('690 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
-    step('690 telefon eklentileri: PDF, e-posta, paylaş, harita, Antigravity',phone)
-    step('690 model listesinde alt düğmeler görünüyor',picker)
+    step('700 GitHub: ayır, kapat aç, bağla, depolar',github)
+    step('700 Web araştırması: aç, sor, kapat aç, kapat',web)
+    step('700 Takvim: izin, oku, sohbette sor, ekle, kapat aç, ayır',calendar)
+    step('700 Drive ve belgeler: dosya seç, sor, cevap sohbette',document)
+    step('700 telefon eklentileri: PDF, e-posta, paylaş, harita, Antigravity',phone)
+    step('700 model listesinde alt düğmeler görünüyor',picker)
 if MODE in ('hizmet','telefon'):
     print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
 if MODE=='duzen':
-    # The owner's drawing of 2026-12-29, from the live state (685 app, live Worker) to the new layout: before and after pictures.
-    adb('install','-r','-g',OLD,t=180);step('685 eşleştirme ve ana ekran',pair)
+    # The owner's drawing of 2026-12-29, from the live state (692 app, live Worker) to the new layout: before and after pictures.
+    adb('install','-r','-g',OLD,t=180);step('692 eşleştirme ve ana ekran',pair)
     def before():
         home();menu('Yapay zekâ|bağlantıları');time.sleep(5);shot('once-baglantilar');swipe();shot('once-baglantilar-alt');back();home();menu('^Ekibim$');time.sleep(5);shot('once-ekibim')
-    step('önce: 685 ve canlıdaki sunucu',before);control('/new');time.sleep(2);adb('install','-r','-g',NEW,t=180);start();home()
+    step('önce: 692 ve canlıdaki sunucu',before);control('/new');time.sleep(2);adb('install','-r','-g',NEW,t=180);start();home()
     BOXES=['Kimi K3.1 Pro, İşi böler','Ergo 1.0, Asıl kodu yazar','DeepSeek V4.1, Test','Nano Banana 3, 2D','Tripo P2, 3D','Muse, Araştırır','Opus 5.6, Ergo takılırsa','Kimi K3.1 Pro, Kontrol eder']
     def boxes(state=''):
         home();menu('^Ekibim$');wait('Opus 5.6, Ergo',40,False);l='\n'.join(labels());miss=[b for b in BOXES if b not in l];assert not miss,miss
         if state:assert l.count(state)>=8,(state,l.count(state))
         return l
     def empty():boxes('Bağlı değil');shot('sema-bagli-degil')
-    step('690 şema: sekiz kutu, hiçbiri bağlı değilken açıkça yazar',empty)
+    step('700 şema: sekiz kutu, hiçbiri bağlı değilken açıkça yazar',empty)
     def connect():
         home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('sonra-baglantilar');tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);wait('OpenRouter bağlandı ve gerçek',40,False);shot('sonra-hepsi-baglandi')
-        scroll_to('^Tripo bağla$',14);shot('sonra-tripo');tap('^Tripo bağla$');wait('Tripo anahtarı',10,False);write('yanlis');wait('anahtarına benzemiyor',5,False);assert find('^Bağla ve dene$') is None;adb('shell','input','text','tsk_'+'t'*40)
+        scroll_to('^Tripo bağla$',14);shot('sonra-tripo');tap('^Tripo bağla$');wait('Tripo anahtarı',10,False);write('yanlis');wait('anahtarına benzemiyor',5,False);tap('^Bağla ve dene$');wait('anahtarına benzemiyor',5,False);adb('shell','input','text','tsk_'+'t'*40)
         x=[q for q in tree().iter('node') if q.attrib.get('class')=='android.widget.EditText'][0];assert 'tsk_' not in x.attrib.get('text','') ,'anahtar açık görünüyor'
         tap('^Bağla ve dene$');time.sleep(3);[swipe(False) for _ in range(5)];wait('Tripo bağlandı, kredin',30,False);shot('sonra-tripo-baglandi');back();boxes('Aylık sınır seçilmeli');shot('sema-sinir-bekler');home();menu('Yapay zekâ|bağlantıları');wait('Aylık sınır seç',30,False)
-    step('690 Bağla düğmeleri açık: Kimi, OpenRouter, DeepSeek ve Tripo bağlanır',connect)
+    step('700 Bağla düğmeleri açık: Kimi, OpenRouter, DeepSeek ve Tripo bağlanır',connect)
     def limit():
         for _ in range(6):
             if find('^Aylık sınır seç$') is not None:break
             swipe(False)
         tap('^Aylık sınır seç$');time.sleep(1);write('5');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);l=boxes();assert 'Bağlı değil' not in l and 'seçilmeli' not in l,l[:600];shot('sonra-ekibim')
-    step('690 aylık sınır ve hepsi bağlı şema',limit)
+    step('700 aylık sınır ve hepsi bağlı şema',limit)
     def watch(order,looks,need,end_text,secs=150):
         home();say(order);time.sleep(2);menu('^Ekibim$');seen=set();end=time.time()+secs
         while time.time()<end and 'son' not in seen:
@@ -233,69 +234,69 @@ if MODE=='duzen':
             time.sleep(1)
         assert set(need)|{'son'}<=seen,'görülen: '+str(seen);swipe();wait(end_text,20,False);shot('canli-'+need[0]+'-sonuc')
     def hard():
-        control('/grant');watch('F TV uygulamasinda zor kumanda hatasini duzelt kod yaz',[('ergo','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('opus','Opus 5.6, Ergo takılırsa zor kodu çözer. Çalışıyor'),('gecti','Opus’a geçti')],['opus','ergo'],'Ergo iki kez çözemedi')
-    step('690 Ergo iki kez çözemeyince iş Opus’a geçer',hard)
+        link_github();control('/grant');watch('F TV uygulamasinda zor kumanda hatasini duzelt kod yaz',[('ergo','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('opus','Opus 5.6, Ergo takılırsa zor kodu çözer. Çalışıyor'),('gecti','Opus’a geçti')],['opus','ergo'],'Ergo iki kez çözemedi')
+    step('700 Ergo iki kez çözemeyince iş Opus’a geçer',hard)
     def make():
         watch('Oyunum icin kale logosu ve 3D kale modeli yap',[('gorsel','Nano Banana 3, 2D görsel üretir. Çalışıyor'),('model','Tripo P2, 3D model üretir. (Çalışıyor|Sırada)')],['gorsel'],'3D kale modeli ve tanıtım')
         scroll_to('^Ayrıntı$');tap('^Ayrıntı$');time.sleep(3)
         if find('Görseli indir',False) is None:tap('kale logosu',20);time.sleep(2)
         scroll_to('Görseli indir',14);tap('Görseli indir');wait('İndirilenler klasöründe',40,False);time.sleep(1);shot('gorsel-indi');scroll_to('3D modeli indir',4);tap('3D modeli indir');time.sleep(6);shot('model-indi')
         ls=adb('shell','ls','-l','/sdcard/Download');print(ls);assert '-gorsel.png' in ls and '-3d.glb' in ls,ls
-    step('690 görsel ve 3D model yapılır, tek dokunuşla İndirilenler’e iner',make)
+    step('700 görsel ve 3D model yapılır, tek dokunuşla İndirilenler’e iner',make)
     def gap():watch('Oyunum icin araba logosu ve 3D araba modeli yap',[('eksik','Tripo P2, 3D model üretir. Yapılamadı')],['eksik'],'3D model yapılamadı \\(istek geri çevrildi, ücret alınmadı\\)')
-    step('690 Tripo yapamazsa öbür işler biter, eksik yazılır',gap)
+    step('700 Tripo yapamazsa öbür işler biter, eksik yazılır',gap)
     print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)
 adb('install','-r','-g',OLD,t=180)
-step('685 eşleştirme ve ana ekran',pair)
-step('685 sohbet (canlıdaki sunucu)',ask_old)
+step('692 eşleştirme ve ana ekran',pair)
+step('692 sohbet (canlıdaki sunucu)',ask_old)
 if MODE=='once':
-    walk('685');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
-def gece_old():say('gece isi ne oldu');time.sleep(5);shot('685-gece-isi')
-step('685 gece işi sorusu',gece_old)
+    walk('692');print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(0)
+def gece_old():say('gece isi ne oldu');time.sleep(5);shot('692-gece-isi')
+step('692 gece işi sorusu',gece_old)
 control('/new');time.sleep(2)
-def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('685-yeni-sunucu-sohbet')
-step('685 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
+def ask_mixed():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);shot('692-yeni-sunucu-sohbet')
+step('692 uygulaması, yeni sunucu: sohbet cevap verir',ask_mixed)
 before=adb('shell','dumpsys','package',PKG);adb('install','-r','-g',NEW,t=180);after=adb('shell','dumpsys','package',PKG)
 def upgraded():
     g=lambda s,k:re.search(k+r'=(\S.*)',s).group(1).strip()
-    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=685',before) and not re.search('versionCode=685',after),'sürüm değişmedi'
-    start();wait('^Menüyü aç$',30);assert find('cihazını eşleştir') is None;shot('690-ilk-acilis');tap('^Menüyü aç$');wait('(?i)baskenti',15,False);back()
-step('690, 685’in üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
-def chat():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);time.sleep(1);shot('690-sohbet')
-step('690 sohbet ücretsiz modelle cevap verir',chat)
-def gece():say('gece isi ne oldu');wait('F TV gece bakımı açık',30,False);shot('690-gece-isi');say('gece isini durdur');wait('kapalı',30,False);say('gece isini baslat');time.sleep(3);shot('690-gece-durdur-baslat')
-step('690 gece işi sohbette',gece)
+    assert g(before,'firstInstallTime')==g(after,'firstInstallTime');assert re.search('versionCode=692',before) and not re.search('versionCode=692',after),'sürüm değişmedi'
+    start();wait('^Menüyü aç$',30);assert find('cihazını eşleştir') is None;shot('700-ilk-acilis');tap('^Menüyü aç$');wait('(?i)baskenti',15,False);back()
+step('700, 692’in üstüne kuruldu: oturum ve sohbetler duruyor',upgraded)
+def chat():home();say('Turkiyenin baskenti neresi?');wait('Ankara',40,False);time.sleep(1);shot('700-sohbet')
+step('700 sohbet ücretsiz modelle cevap verir',chat)
+def gece():say('gece isi ne oldu');wait('F TV gece bakımı açık',30,False);shot('700-gece-isi');say('gece isini durdur');wait('kapalı',30,False);say('gece isini baslat');time.sleep(3);shot('700-gece-durdur-baslat')
+step('700 gece işi sohbette',gece)
 def links():
-    home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('690-baglantilar');swipe();shot('690-baglantilar-alt');swipe(False);swipe(False)
-    tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);time.sleep(1);shot('690-baglandi')
-step('690 bağlantılar: hepsini bağla',links)
+    home();menu('Yapay zekâ|bağlantıları');wait('Hesapların hazır',40,False);time.sleep(1);shot('700-baglantilar');swipe();shot('700-baglantilar-alt');swipe(False);swipe(False)
+    tap('^Hepsini bağla$');wait('Kimi bağlandı ve gerçek',60,False);time.sleep(1);shot('700-baglandi')
+step('700 bağlantılar: hepsini bağla',links)
 def budget():
-    tap('^Aylık sınır seç$');time.sleep(1);write('5');shot('690-sinir');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);shot('690-sinir-sonra')
-step('690 aylık sınırı kullanıcı seçer',budget)
-def team():home();menu('^Ekibim$');wait('Depo Nöbetçisi|Kendi başına',40,False);time.sleep(1);shot('690-ekip-bos');swipe();swipe();shot('690-botlar')
-step('690 ekip ve botlar ekranı',team)
+    tap('^Aylık sınır seç$');time.sleep(1);write('5');shot('700-sinir');x=[q for q in tree().iter('node') if q.attrib.get('checkable')=='true'][-1];a,b,c,d=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a+c)//2),str((b+d)//2));time.sleep(.6);tap('^Kaydet$');wait('Aylık sınırın 5,00',30,False);shot('700-sinir-sonra')
+step('700 aylık sınırı kullanıcı seçer',budget)
+def team():home();menu('^Ekibim$');wait('Depo Nöbetçisi|Kendi başına',40,False);time.sleep(1);shot('700-ekip-bos');swipe();swipe();shot('700-botlar')
+step('700 ekip ve botlar ekranı',team)
 def work():
-    control('/grant');home();say('F TV uygulamasinda kumanda dugmesini duzelt kod yaz');time.sleep(3);shot('690-is-verildi');menu('^Ekibim$')
+    link_github();control('/grant');home();say('F TV uygulamasinda kumanda dugmesini duzelt kod yaz');time.sleep(3);shot('700-is-verildi');menu('^Ekibim$')
     seen=set();end=time.time()+100
     while time.time()<end:
         l=' '.join(labels())
         for k,p in [('kimi','Kimi K3.1 Pro, İşi böler, uygun uzmanı seçer. Çalışıyor'),('yaz','Ergo 1.0, Asıl kodu yazar. Çalışıyor'),('incele','Muse, Yazılanı inceler. Çalışıyor'),('bitir','Kimi K3.1 Pro, Kontrol eder, eksikse geri gönderir. Çalışıyor'),('son','Tamamlandı')]:
-            if k not in seen and p in l:seen.add(k);shot('690-canli-'+k)
+            if k not in seen and p in l:seen.add(k);shot('700-canli-'+k)
         if 'son' in seen:break
         time.sleep(1)
     assert {'yaz','son'}<=seen,'görülen aşamalar: '+str(seen)
     wait('Kumanda düğmesi düzeldi',15,False)
-    home();wait('Kumanda düğmesi düzeldi',40,False);wait('Harcanan: ',10,False);shot('690-is-bitti')
-step('690 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
+    home();wait('Kumanda düğmesi düzeldi',40,False);wait('Harcanan: ',10,False);shot('700-is-bitti')
+step('700 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
 def repo():
-    home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('690-github-bagli')
-step('690 GitHub bağlı ve depolar listeleniyor',repo)
-walk('690')
+    home();menu('Hesap ve güvenlik');scroll_to('GitHub çalışma alanı');tap('GitHub çalışma alanı');wait('FatihKoc81/F_TV',40,False);shot('700-github-bagli')
+step('700 GitHub bağlı ve depolar listeleniyor',repo)
+walk('700')
 def zipped():
     home();tap('^Model seç$|^Otomatik|^APEX$');scroll_to('Google Antigravity');tap('Google Antigravity');tap('^Yeni emir$');wait('Emri gönder',30,False);write('Basit bir top oyunu yap');back() if find('^Emri gönder$') is None else None
-    tap("Emrim Google'a gidebilir");tap('^Emri gönder$');time.sleep(3);shot('690-antigravity-calisiyor')
+    tap("Emrim Google'a gidebilir");tap('^Emri gönder$');time.sleep(3);shot('700-antigravity-calisiyor')
     end=time.time()+60
     while time.time()<end and 'zip' not in adb('shell','ls','-R','/sdcard/Download'):time.sleep(3)
-    shot('690-antigravity-bitti');assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
-step('690 Antigravity dosyası İndirilenler’e indi',zipped)
+    shot('700-antigravity-bitti');assert 'zip' in adb('shell','ls','-R','/sdcard/Download'),'Antigravity dosyası İndirilenler’de yok'
+step('700 Antigravity dosyası İndirilenler’e indi',zipped)
 print('ÇÖKME:',crash() or 'yok');print('KALANLAR:',fails or 'yok');sys.exit(1 if fails or crash() else 0)

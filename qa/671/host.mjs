@@ -4,7 +4,7 @@
 // usage: node host.mjs <new worker dir> <old worker dir|-> <crt> <key> [port]
 import http from 'node:http';import https from 'node:https';import {readFileSync,appendFileSync} from 'node:fs';import {createHash,randomBytes} from 'node:crypto';import {resolve} from 'node:path';import {pathToFileURL} from 'node:url';
 const [,,newDir,oldDir,crt,keyFile,port='18443']=process.argv,HOST='apex-owner-test-isolated.fatihkoc7.workers.dev',load=(d,f)=>import(pathToFileURL(resolve(d,f)));
-const fx=await load(newDir,'fixture-655.mjs'),{pretendService}=await load(newDir,'fixture-671.mjs'),{SERVICES}=await load(newDir,'mcp-connectors.mjs'),svc=pretendService(),svcHosts=new Set(Object.values(SERVICES).map(x=>new URL(x.url).hostname)),{createRenderBridge}=await load(newDir,'render-bridge.mjs'),sha=v=>createHash('sha256').update(v).digest('hex'),wait=ms=>new Promise(r=>setTimeout(r,ms));
+const fx=await load(newDir,'fixture-655.mjs'),{pretendService}=await load(newDir,'fixture-671.mjs'),{SERVICES}=await load(newDir,'mcp-connectors.mjs'),svc=pretendService(),svcHosts=new Set(['github.com',...Object.values(SERVICES).map(x=>new URL(x.url).hostname)]),{createRenderBridge}=await load(newDir,'render-bridge.mjs'),sha=v=>createHash('sha256').update(v).digest('hex'),wait=ms=>new Promise(r=>setTimeout(r,ms));
 const log=t=>{const l=new Date().toISOString().slice(11,19)+' '+t;console.log(l);};
 let worker=null,current=oldDir==='-'?'new':'old',pairing=null,lastToken=null,timer=null;
 const mem=fx.memory(),storage={...mem,setAlarm:async t=>{await mem.setAlarm(t);clearTimeout(timer);timer=setTimeout(ring,Math.max(20,t-Date.now()));}};
@@ -41,6 +41,8 @@ async function start(){
  const fixture={};
  if(current==='new'){
   fixture.connectorFetch=async(u,o)=>{log('SVC '+(o?.method??'GET')+' '+String(u).split('?')[0]);return svc.fetch(u,o);};
+  // GitHub's own consent lists the owner's repositories; writing stays with the pretend older server (repoAdapter above).
+  fixture.githubFetch=async u=>{u=String(u);log('GITHUB '+u.split('?')[0]);const who={login:'FatihKoc81',type:'User'};if(u.endsWith('/oauth/access_token'))return Response.json({access_token:'ghu_'+'a'.repeat(36),refresh_token:'ghr_'+'b'.repeat(60),expires_in:28800,refresh_token_expires_in:15897600,scope:'',token_type:'bearer'});if(u.endsWith('/user'))return Response.json(who);if(u.includes('/user/installations?'))return Response.json({total_count:1,installations:[{id:67890,app_id:12345,account:who,target_type:'User',repository_selection:'all',permissions:{metadata:'read'}}]});if(u.includes('/repositories?'))return Response.json({total_count:3,repositories:['F_TV','APEX','Hiz'].map(n=>({full_name:'FatihKoc81/'+n,owner:who,default_branch:'main'}))});throw Error('no outside access: '+u);};
   fixture.ai=fx.gemma([],(m,b)=>{const t=b.messages.at(-1).content,sys=b.messages[0].content;log('FREE '+m);
    if(/onayladığı işlem/.test(sys))return 'Alışveriş sayfası eklendi: https://notion.so/yeni';if(/Arama sonuçları/.test(t))return 'Düzce’de hava güneşli (mgm.gov.tr).';
    if(/bağlısın/.test(sys))return /^Araç sonucu/.test(t)?J({answer:'Üç kayıt var: süt, fatura, dişçi'}):J(/ekle/.test(t)?{tool:'notion-create-page',args:{title:'Alışveriş',body:'süt, ekmek'}}:{tool:'notion-search',args:{query:'son'}});
@@ -57,8 +59,8 @@ async function handle(req,res){
  const named=String(req.headers.host??HOST).split(':')[0];
  if(svcHosts.has(named)){
   // The service's own permission page, as the phone's browser shows it. The whole page is the one link "İzin ver".
-  if(!req.url.startsWith('/authorize?')){res.writeHead(404);return res.end();}
-  const u=new URL('https://'+named+req.url),back=u.searchParams.get('redirect_uri')+'?code='+svc.consent(String(u))+'&state='+u.searchParams.get('state');log('PAGE '+named);
+  if(!req.url.startsWith(named==='github.com'?'/login/oauth/authorize?':'/authorize?')){res.writeHead(404);return res.end();}
+  const u=new URL('https://'+named+req.url),back=named==='github.com'?u.searchParams.get('redirect_uri')+'?code=fixturecode123&state='+u.searchParams.get('state'):u.searchParams.get('redirect_uri')+'?code='+svc.consent(String(u))+'&state='+u.searchParams.get('state');log('PAGE '+named);
   res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});return res.end('<!doctype html><meta name=viewport content="width=device-width"><title>'+named+'</title><body style="margin:0;font:24px sans-serif"><a style="display:block;height:100vh;padding:35vh 0 0;text-align:center;box-sizing:border-box" href="'+back.replaceAll('&','&amp;')+'">'+named+' Izin ver</a>');
  }
  const chunks=[];for await(const c of req)chunks.push(c);const body=Buffer.concat(chunks),path=req.url;

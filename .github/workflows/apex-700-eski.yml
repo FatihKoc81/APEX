@@ -1,11 +1,11 @@
-name: APEX 690 öbür çalışmanın ekran denemeleri
+name: APEX 700 öbür çalışmanın ekran denemeleri
 # 663'ün kendi ekran denemeleri (hoş geldin, sohbet menüsü, silme, GitHub izni) birleşik uygulamada, internetsiz.
 on:
   push:
     branches: [claude/apex-son-hal]
-    paths: ['.github/workflows/apex-690-eski.yml', 'android-owner/**']
+    paths: ['.github/workflows/apex-700-eski.yml', 'android-owner/**']
 permissions: {contents: read}
-concurrency: {group: 'apex-690-eski-${{ github.sha }}'}
+concurrency: {group: 'apex-700-eski-${{ github.sha }}'}
 jobs:
   welcome-test:
     runs-on: ubuntu-24.04
@@ -42,7 +42,7 @@ jobs:
       - name: Compile native welcome/deletion regression fixtures
         working-directory: android-owner
         env:
-          APEX_OWNER_TEST_VERSION_CODE: '690'
+          APEX_OWNER_TEST_VERSION_CODE: '700'
           APEX_OWNER_PAIRED_TEST: "true"
         run: |
           set -euo pipefail
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eski-denemeler-690
+          name: eski-denemeler-700
           path: media-662/**
           if-no-files-found: warn
           retention-days: 7
@@ -111,7 +111,7 @@ jobs:
 # Recheck unchanged Test663 product after incrementing the three legacy native fixture version pins.
 
 # Await actual accessible row removal after verified persisted delete, no assertion dropped.
-  # The other agent's own screen checks of 672-685, unchanged, on the merged app.
+  # The other agent's own screen checks of 672-692, unchanged, on the merged app.
   native-ui:
     if: github.repository == 'FatihKoc81/APEX'
     runs-on: ubuntu-24.04
@@ -125,6 +125,11 @@ jobs:
         with: {packages: 'platform-tools platforms;android-36 build-tools;36.0.0'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.11.1'}
+      - name: Install approved scoped client SDK options
+        run: |
+          set +x
+          set -euo pipefail
+          python tools/fk-metrics-config.py android-owner/app/src/main/assets/fk-presence-test.json apex com.fatihkoc.apexassistant.test
       - name: Exact licensed offline runtime
         run: |
           set -euo pipefail
@@ -138,17 +143,17 @@ jobs:
           printf 'APEX_SPEAKER_AAR=%s\nAPEX_SPEAKER_MODEL=%s\nAPEX_TURKISH_ASR_MODEL=%s\nAPEX_WAKE_MODEL_ARCHIVE=%s\n' "$p/sherpa.aar" "$p/speaker.onnx" "$p/tr.zip" "$p/wake.zip" >> "$GITHUB_ENV"
       - name: Preserve old native assertions against the new candidate version
         run: |
-          find android-owner/app/src/androidTest -name '*.kt' -type f -print0 | xargs -0 sed -i 's/assertEquals(68[345],BuildConfig.VERSION_CODE)/assertEquals(690,BuildConfig.VERSION_CODE)/g'
+          find android-owner/app/src/androidTest -name '*.kt' -type f -print0 | xargs -0 sed -i 's/assertEquals(68[345],BuildConfig.VERSION_CODE)/assertEquals(700,BuildConfig.VERSION_CODE)/g'
       - name: Build native selector test APK
         working-directory: android-owner
-        env: {APEX_OWNER_TEST_VERSION_CODE: '690', APEX_OWNER_PAIRED_TEST: 'true'}
+        env: {APEX_OWNER_TEST_VERSION_CODE: '700', APEX_OWNER_PAIRED_TEST: 'true'}
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator KVM and prepare offline test
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          cat > "$RUNNER_TEMP/model685.sh" <<'NATIVE'
+          cat > "$RUNNER_TEMP/model691.sh" <<'NATIVE'
           set -euo pipefail
           adb shell cmd connectivity airplane-mode enable || true
           adb shell svc wifi disable
@@ -158,12 +163,12 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP || true
           adb shell wm dismiss-keyguard || true
           adb shell input keyevent 82 || true
-          mkdir -p native685
-          adb shell am instrument -w -e class com.apex.app.OwnerModel673InstrumentedTest,com.apex.app.OwnerGithubWeb662InstrumentedTest,com.apex.app.OwnerWhisper677InstrumentedTest,com.apex.app.OwnerConnections679InstrumentedTest,com.apex.app.OwnerQueue680InstrumentedTest,com.apex.app.OwnerWebDiag682InstrumentedTest,com.apex.app.OwnerConnectionReadback683InstrumentedTest,com.apex.app.OwnerConsentReconcile684InstrumentedTest,com.apex.app.OwnerPartialAndWeb685InstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee native685/result.txt
-          for f in selector-360 selector-432 drawer-360 drawer-432; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex677-$f.png > native685/$f.png || true; done
-          adb exec-out run-as com.fatihkoc.apexassistant.test cat files/webdiag682-failure.png > native685/webdiag682-failure.png || true
-          grep -F 'OK (20 tests)' native685/result.txt
-          for f in selector-360 selector-432 drawer-360 drawer-432; do test -s native685/$f.png; done
+          mkdir -p native691
+          adb shell am instrument -w -e class com.apex.app.OwnerModel673InstrumentedTest,com.apex.app.OwnerGithubWeb662InstrumentedTest,com.apex.app.OwnerWhisper677InstrumentedTest,com.apex.app.OwnerConnections679InstrumentedTest,com.apex.app.OwnerQueue680InstrumentedTest,com.apex.app.OwnerWebDiag682InstrumentedTest,com.apex.app.OwnerConnectionReadback683InstrumentedTest,com.apex.app.OwnerConsentReconcile684InstrumentedTest,com.apex.app.OwnerPartialAndWeb685InstrumentedTest,com.apex.app.OwnerVoice691InstrumentedTest,com.apex.app.FkPresenceOfflineInstrumentedTest com.fatihkoc.apexassistant.test.test/androidx.test.runner.AndroidJUnitRunner | tee native691/result.txt
+          for f in selector-360 selector-432 drawer-360 drawer-432; do adb exec-out run-as com.fatihkoc.apexassistant.test cat files/apex677-$f.png > native691/$f.png || true; done
+          adb exec-out run-as com.fatihkoc.apexassistant.test cat files/webdiag682-failure.png > native691/webdiag682-failure.png || true
+          grep -F 'OK (24 tests)' native691/result.txt
+          for f in selector-360 selector-432 drawer-360 drawer-432; do test -s native691/$f.png; done
           NATIVE
       - name: Verify native 360 and 432 dp dark selector and drawer
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
@@ -174,7 +179,7 @@ jobs:
           profile: pixel_4
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save
-          script: bash "$RUNNER_TEMP/model685.sh"
+          script: bash "$RUNNER_TEMP/model691.sh"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: eski-ekranlar-685, path: native685, if-no-files-found: warn, retention-days: 7}
+        with: {name: eski-ekranlar-692, path: native691, if-no-files-found: warn, retention-days: 7}

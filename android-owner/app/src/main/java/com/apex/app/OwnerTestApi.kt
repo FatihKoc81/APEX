@@ -54,8 +54,9 @@ internal class OwnerTestApi private constructor(private val origin: HttpUrl,priv
     // Cold-start verification has a bounded deadline; ordinary task calls retain their existing timeouts.
     // These two never repeat a request by themselves, so they also never start on an idle connection that the network has
     // already dropped: that showed "internetini kontrol et" on a healthy phone (found with 653 on the emulator, 2026-12-26).
-    private val ingressHttp=http.newBuilder().retryOnConnectionFailure(false).build()
-    private val whisperHttp=http.newBuilder().retryOnConnectionFailure(false).readTimeout(38,TimeUnit.SECONDS).callTimeout(45,TimeUnit.SECONDS).build()
+    private val ownPool=okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)
+    private val ingressHttp=http.newBuilder().retryOnConnectionFailure(false).connectionPool(ownPool).build()
+    private val whisperHttp=http.newBuilder().retryOnConnectionFailure(false).connectionPool(ownPool).readTimeout(38,TimeUnit.SECONDS).callTimeout(45,TimeUnit.SECONDS).build()
     // Status-only checks must never hold the local microphone UI behind a 160-second task timeout.
     private val voiceStatusHttp=http.newBuilder().retryOnConnectionFailure(false).connectionPool(okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)).connectTimeout(4,TimeUnit.SECONDS).readTimeout(6,TimeUnit.SECONDS).callTimeout(8,TimeUnit.SECONDS).build()
     private val freshPool=okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)

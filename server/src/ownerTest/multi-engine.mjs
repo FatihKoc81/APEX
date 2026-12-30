@@ -401,12 +401,13 @@ export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassi
    const previous=(await storage.read()).requests[rid];
    if(!previous&&repoAdapter?.resolveTarget&&(needsRepo||b.repository||!standaloneCreative&&adapter.repo(prompt))&&!unsafe.test(normalize(prompt))){
      try{target=await repoAdapter.resolveTarget(prompt,b.repository,b.sourceBranch);}
-     catch{target={kind:'unavailable'};}
+     catch(e){target={kind:e?.message==='github_device_not_connected'?'unlinked':'unavailable'};}
    }
 
    const answer=await storage.tx(async(s,io)=>{
      const accepted=await findAccepted(s,io);if(accepted)return accepted;
      if(s.tasks.length>=MAX_TASKS&&!await archiveOne(s,io))return {kind:'clarify',text:'Görev kuyruğu dolu. Önce bir görevi durdur.'};
+     if(target?.kind==='unlinked')return {kind:'clarify',text:'GitHub bağlı değil. Menüden Eklentiler’i aç, GitHub’ın yanındaki Bağla’ya dokun, sonra aynı isteği yeniden gönder. Hiçbir kod değişikliği yapılmadı.'};
      if(target?.kind==='unavailable')return {kind:'clarify',text:'GitHub sahibi veya depo envanteri doğrulanamadı. Hiçbir kod değişikliği yapılmadı.'};
      if(target&&target.kind!=='matched'&&target.kind!=='none')return {kind:'clarify',text:target.kind==='permission_required'?'Bu depo için aday kod değişikliği izni yok. Eklentiler > Yetkiler ve izinler bölümünden kapsamı seç. Hiçbir model çağrısı veya kod değişikliği yapılmadı.':target.kind==='ambiguous'?'Birden fazla depo eşleşti. GitHub çalışma alanından birini seç.':target.kind==='readonly'?'Eşleşen depo yazmaya açık değil. Hiçbir kod değişikliği yapılmadı.':'Depo veya kaynak dalı doğrulanamadı. GitHub çalışma alanından seç.'};
      const repo=standaloneCreative?null:target?target.repo:adapter.repo(prompt);if(selectedProfile&&!unsafe.test(normalize(prompt))&&(!strictPipelineReady({repo:repo??null})||repo&&(!target?.sourceRef||!repoAdapter?.write||!repoAdapter?.integrate)))return {kind:'clarify',text:'Kimi yönetici veya gerekli uzman sağlayıcılar/bütçe ve doğrulanmış Git kaynak/CI kapsamı henüz hazır değil. Model çağrısı başlatılmadı.'};if(needsRepo&&!repo&&!unsafe.test(normalize(prompt)))return {kind:'clarify',text:'Hangi GitHub deposunda çalışmamı istiyorsun?'};const t={id:'multi_'+uid(),prompt,repo:repoRe.test(repo??'')?repo:undefined,sourceRef:target?.sourceRef,override,...(selectedProfile?{pipelineProfile:selectedProfile}:{}),manager:managerName??undefined,priority:5,status:'queued',budget:units(s.settings.taskBudgetUsd),spent:0,reserved:0,created:now(),updated:now(),apks:[]};

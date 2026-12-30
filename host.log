@@ -1,0 +1,93 @@
+01:41:32 READY
+01:42:07 WORKER old
+01:42:07 200 POST /owner-test/pair/begin
+01:42:07 200 POST /owner-test/pair/finish
+01:42:07 200 POST /owner-test/pair/challenge
+01:42:07 200 POST /owner-test/pair/login
+01:42:07 200 GET /owner-test/models
+01:42:08 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+01:42:08 200 GET /owner-test/manager-pipeline/status
+01:42:08 200 GET /owner-test/tasks
+01:42:14 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+01:42:24 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+01:42:25 200 GET /owner-test/manager-pipeline/status
+01:42:25 200 GET /owner-test/connections
+01:42:44 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+01:42:48 200 GET /owner-test/team
+01:42:56 WORKER new
+01:43:04 200 GET /owner-test/manager-pipeline/status
+01:43:04 200 GET /owner-test/tasks
+01:43:04 200 GET /owner-test/models
+01:43:04 200 GET /owner-test/antigravity/status
+01:43:05 200 GET /owner-test/antigravity/jobs
+01:43:20 200 GET /owner-test/team
+01:43:40 200 GET /owner-test/manager-pipeline/status
+01:43:41 200 GET /owner-test/connections
+01:43:50 MODEL kimi-k3.1-pro chat
+01:43:50 200 POST /owner-test/connections
+01:43:51 MODEL meta/muse-ember-1.1 chat
+01:43:51 MODEL amazon/ergo-1.0 chat
+01:43:51 MODEL anthropic/claude-opus-5.6 chat
+01:43:52 200 POST /owner-test/connections
+01:43:52 MODEL deepseek-flash chat
+01:43:53 200 POST /owner-test/connections
+01:43:53 200 GET /owner-test/models
+01:44:04 200 GET /owner-test/tasks
+01:45:04 200 GET /owner-test/tasks
+01:45:21 GRANT 409 {"error":"owner_permission_control_rejected"}
+01:45:48 200 POST /owner-test/ingress
+01:45:57 200 GET /owner-test/team
+01:46:04 200 GET /owner-test/tasks
+01:46:27 200 GET /owner-test/team
+01:46:57 200 GET /owner-test/team
+01:47:05 200 GET /owner-test/tasks
+01:47:27 200 GET /owner-test/team
+01:47:57 200 GET /owner-test/team
+01:48:05 200 GET /owner-test/tasks
+01:48:27 200 GET /owner-test/team
+01:48:53 202 POST /owner-test/ingress
+01:48:53 200 GET /owner-test/tasks
+01:48:54 FREE @cf/openai/gpt-oss-120b
+01:48:56 200 GET /owner-test/tasks
+01:48:59 200 GET /owner-test/tasks
+01:49:02 200 GET /owner-test/team
+01:49:02 200 GET /owner-test/tasks
+01:49:04 FREE @cf/openai/gpt-oss-120b
+01:49:04 FREE @cf/openai/gpt-oss-120b
+01:49:06 200 GET /owner-test/tasks
+01:49:06 200 GET /owner-test/team
+01:49:09 200 GET /owner-test/tasks
+01:49:10 200 GET /owner-test/team
+01:49:12 200 GET /owner-test/tasks
+01:49:14 FREE @cf/openai/gpt-oss-120b
+01:49:14 200 GET /owner-test/team
+01:49:15 200 GET /owner-test/tasks
+01:49:44 200 GET /owner-test/team
+01:50:14 200 GET /owner-test/team
+01:50:15 200 GET /owner-test/tasks
+01:50:44 200 GET /owner-test/team
+01:51:14 200 GET /owner-test/team
+01:51:15 200 GET /owner-test/tasks
+01:51:59 202 POST /owner-test/ingress
+01:51:59 200 GET /owner-test/tasks
+01:52:00 FREE @cf/openai/gpt-oss-120b
+01:52:02 200 GET /owner-test/tasks
+01:52:05 200 GET /owner-test/tasks
+01:52:08 200 GET /owner-test/tasks
+01:52:08 200 GET /owner-test/team
+01:52:10 FREE @cf/openai/gpt-oss-120b
+01:52:10 FREE @cf/openai/gpt-oss-120b
+01:52:11 200 GET /owner-test/tasks
+01:52:12 200 GET /owner-test/team
+01:52:14 200 GET /owner-test/tasks
+01:52:16 200 GET /owner-test/team
+01:52:17 200 GET /owner-test/tasks
+01:52:20 FREE @cf/openai/gpt-oss-120b
+01:52:20 200 GET /owner-test/tasks
+01:52:20 200 GET /owner-test/team
+01:52:50 200 GET /owner-test/team
+01:53:20 200 GET /owner-test/tasks
+01:53:20 200 GET /owner-test/team
+01:53:50 200 GET /owner-test/team
+01:54:20 200 GET /owner-test/tasks
+01:54:20 200 GET /owner-test/team

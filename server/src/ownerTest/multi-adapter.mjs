@@ -19,6 +19,8 @@ const rate=(cfg)=>{
  if(id==='muse_ember'&&baseUrl==='https://openrouter.ai/api/v1'&&model==='meta/muse-ember-1.1:free')return [0,0];
  // Listed at 0.07 / 0.35 (openrouter.ai/meta/muse-ember-1.1, 2026-12-26); the ceiling is also sent as provider.max_price.
  if(id==='muse_ember'&&baseUrl==='https://openrouter.ai/api/v1'&&model==='meta/muse-ember-1.1')return [.1,.5];
+ // Hard code only, when Ergo could not solve it (openrouter.ai/anthropic/claude-opus-5.6, 2026-12-30).
+ if(id==='claude_opus'&&baseUrl==='https://openrouter.ai/api/v1'&&model==='anthropic/claude-opus-5.6')return [4,20];
  if(id==='openrouter_free'&&baseUrl==='https://openrouter.ai/api/v1'&&model==='openrouter/free')return [0,0];
  return null;
 };
@@ -34,7 +36,7 @@ async function failureCode(res){
 // Thinking levels the owner fixed: "Deepseek Low, Muse Max modda çalışacak. Sabit." (2026-12-21); Kimi thinks at its own
 // maximum in tasks (2026-12-07) and at its lowest level in chat, where an answer is awaited. Thinking is paid out of the
 // output limit, so each model gets the room it needs; with the former 1024 tokens Kimi's visible answer came back empty.
-const ROOM={kimi:{chat:4096,task:16384},deepseek_v41:{chat:4096,task:16384},amazon_ergo:{chat:8192,task:24576},muse_ember:{chat:32768,task:32768}};
+const ROOM={kimi:{chat:4096,task:16384},deepseek_v41:{chat:4096,task:16384},amazon_ergo:{chat:8192,task:24576},muse_ember:{chat:32768,task:32768},claude_opus:{chat:2048,task:24576}};
 export const outputLimit=(cfg,role,limit)=>cfg?.model?.endsWith(':free')?limit:Math.max(limit,ROOM[cfg?.id]?.[role==='chat'?'chat':'task']??0);
 function thinking(cfg,role){
  const or=cfg.baseUrl==='https://openrouter.ai/api/v1';
@@ -42,6 +44,7 @@ function thinking(cfg,role){
  if(cfg.id==='deepseek_v41')return or?{reasoning:{effort:'low'}}:{reasoning_effort:'low',thinking:{type:'enabled'}};
  if(cfg.id==='amazon_ergo')return or?{reasoning:{effort:'medium'}}:{reasoning_effort:'medium'};
  if(cfg.id==='muse_ember'&&!cfg.model.endsWith(':free'))return {reasoning:{effort:'max'}};
+ if(cfg.id==='claude_opus')return {reasoning:{effort:'low'}};
  return {};
 }
 const limitField=(cfg,limit)=>cfg.id==='kimi'?{max_completion_tokens:limit}:{max_tokens:limit};
@@ -56,10 +59,10 @@ export function explicitRepo(prompt){
  const p=prompt.toLocaleLowerCase("tr").normalize("NFKD").replace(/\p{M}/gu,"").replace(/ı/g,"i");const name=repoNames.find(n=>new RegExp('(?:^|[^a-z0-9])'+n.toLowerCase().replace(/[-_]/g,'[-_ ]?')+'(?:[^a-z0-9]|$)','i').test(p));return name?'FatihKoc81/'+name:undefined;
 }
 const schemas={
- manager:'You lead the team listed in availableAgents. Split the owner\'s order into the fewest steps that finish it and give each to the right specialist. JSON only: {"mode":"single|pipeline|parallel|write_review|competition","steps":[{"id":"short-id","role":"writer|test_writer|test|research|review|security|analysis","prompt":"concrete task","dependsOn":["id"],"files":["exact repo path"],"provider":"optional configured id"}]}. Use 1-8 acyclic steps; steps without dependsOn run at the same time. A plain question or short text is mode single with one step. Write every step prompt in Turkish, complete on its own, with what a good result contains. Code needs a writer and distinct review, actual CI; let a test_writer add tests in a separate file while the writer works. For no repository, omit writer; analyze only. If task needs code but repository or exact paths unavailable, return an invalid plan instead of pretending. Do not invent file paths: use provided repo file inventory. Only existing named repo; no secrets, deletion, payments, external posts.',
+ manager:'You lead the team listed in availableAgents. Split the owner\'s order into the fewest steps that finish it and give each to the right specialist. JSON only: {"mode":"single|pipeline|parallel|write_review|competition","steps":[{"id":"short-id","role":"writer|test_writer|test|research|review|security|analysis|image|model3d","prompt":"concrete task","dependsOn":["id"],"files":["exact repo path"],"provider":"optional configured id"}]}. Use 1-8 acyclic steps; steps without dependsOn run at the same time. A plain question or short text is mode single with one step. Write every step prompt in Turkish, complete on its own, with what a good result contains. Code needs a writer and distinct review, actual CI; let a test_writer add tests in a separate file while the writer works. For no repository, omit writer; analyze only. If task needs code but repository or exact paths unavailable, return an invalid plan instead of pretending. Do not invent file paths: use provided repo file inventory. If availableAgents lists a role image or model3d AND the owner asked for a picture or a 3D model, add one step with that role, no files, its prompt a complete visual description (subject, style, colors, background) of what to make; never add these roles otherwise, they cost money. A step whose prior result says it could not be done is a gap to report, not a reason to stop. Only existing named repo; no secrets, deletion, payments, external posts.',
  writer:'JSON only: {"patch":[{"path":"one exact allowed path","old":"exact unique source text to replace (empty only for genuinely new file)","new":"replacement text"}],"summary":"Turkish summary"}. No unscoped file, workflow, secrets, destructive deletion, post, tool or deployment. Read supplied content and exact edit. Do not claim tests.',
  review:'JSON only: {"approved":true|false,"summary":"Türkçe somut bulgu: hangi dosyada ne eksik ya da yanlış"}. Review observed actual change evidence independently; no fabricated checks. Reject unsafe, missing or incorrect work.',
- final:'You are the manager closing the owner\'s order. Compare every result in prior with the order. If canSendBack is true and something the owner asked for is missing or wrong, return JSON {"done":false,"redo":[{"id":"step id","reason":"Türkçe: ne eksik"}]}. Otherwise return JSON {"done":true,"answer":"..."}: the finished work itself in Turkish, complete and plain, without describing the process. Rely only on available evidence and never say tests passed without deterministic CI evidence. If winner selection requested, return JSON {"winner":"writer id"}.',
+ final:'You are the manager closing the owner\'s order. Compare every result in prior with the order. If canSendBack is true and something the owner asked for is missing or wrong, return JSON {"done":false,"redo":[{"id":"step id","reason":"Türkçe: ne eksik"}]}. Otherwise return JSON {"done":true,"answer":"..."}: the finished work itself in Turkish, complete and plain, without describing the process. A step marked gap could not be done: say in one sentence what is missing and why, do not send it back. A picture or 3D file is attached by the app; name it, never write a link. Rely only on available evidence and never say tests passed without deterministic CI evidence. If winner selection requested, return JSON {"winner":"writer id"}.',
 };
 function parse(text){try{return JSON.parse(text.replace(/^\s*\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60\s*$/,''));}catch{return undefined;}}
 function usageCost(cfg,u){

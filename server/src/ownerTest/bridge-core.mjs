@@ -4,6 +4,7 @@
 import {createPublicKey,verify} from 'node:crypto';
 import {createOwnerMultiAdapter} from './multi-adapter.mjs';
 import {providerCredit} from './provider-credit.mjs';
+import {openrouterImage} from './openrouter-image.mjs';
 export const WORKER_KEY_URL='https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/bridge/key';
 const REPO=new Set(['health','catalog','branches','resolveTarget','list','read','write','review','resumeWrite','integrate']);
 const SKEW=120000;
@@ -25,7 +26,9 @@ export function createBridgeAuth({fetchImpl=fetch,now=Date.now,url=WORKER_KEY_UR
 }
 export function createBridgeRpc({providerConfigs,repoAdapter,antigravity,screen,fetchImpl=fetch}){
  // The free Muse route left OpenRouter's list; with the owner's credit the same key serves the paid one.
- const configs=()=>providerConfigs().map(c=>c.id==='muse_ember'&&c.key&&c.baseUrl==='https://openrouter.ai/api/v1'?{...c,model:'meta/muse-ember-1.1',alternates:[]}:c);
+ // Opus and the picture model use that same OpenRouter key; no new secret is needed here.
+ const openRouterKey=()=>providerConfigs().find(c=>c.id==='muse_ember'&&c.key&&c.baseUrl==='https://openrouter.ai/api/v1')?.key??'';
+ const configs=()=>{const key=openRouterKey();return [...providerConfigs().map(c=>c.id==='muse_ember'&&key?{...c,model:'meta/muse-ember-1.1',alternates:[]}:c),...(key?[{id:'claude_opus',model:'anthropic/claude-opus-5.6',baseUrl:'https://openrouter.ai/api/v1',key,kind:'openai',configured:true}]:[])];};
  const adapter=createOwnerMultiAdapter({providerConfigs:configs,fetchImpl});
  const usable=()=>configs().filter(c=>c.configured&&adapter.rates(c.id));
  const agent={status:()=>antigravity.status(),list:()=>antigravity.list(),start:a=>antigravity.start(a.body??{}),detail:a=>antigravity.detail(a.id),cancel:a=>antigravity.cancel(a.id),file:a=>antigravity.file(a.id)};
@@ -33,9 +36,10 @@ export function createBridgeRpc({providerConfigs,repoAdapter,antigravity,screen,
   // One question tells the Worker everything this server can offer; the repository list is read to prove the GitHub access.
   if(method==='hello'){
    const [github,agentStatus]=await Promise.all([Promise.resolve(repoAdapter?.catalog?.()).then(r=>Array.isArray(r)?{ok:true,count:r.length}:{ok:false},e=>({ok:false,code:/^[a-z0-9_]{1,60}$/.test(e?.code??'')?e.code:'github_unavailable'})),Promise.resolve(antigravity?.status()).catch(()=>null)]);
-   return {models:usable().map(c=>({id:c.id,...adapter.rates(c.id)})),github,antigravity:agentStatus?.available===true,screen:!!screen};
+   return {models:usable().map(c=>({id:c.id,...adapter.rates(c.id)})),github,antigravity:agentStatus?.available===true,screen:!!screen,image:!!openRouterKey()};
   }
   if(method==='credit'){const c=usable().find(x=>x.id===args.id);if(!c)throw Object.assign(Error('provider_not_configured'),{code:'provider_not_configured'});return providerCredit({id:c.id,baseUrl:c.baseUrl,key:c.key,fetchImpl});}
+  if(method==='image')return openrouterImage({key:openRouterKey(),prompt:args.prompt,fetchImpl});
   if(method==='call')return adapter.call(String(args.provider),args.ctx,args.limit,args.options);
   if(method==='screen'&&screen)return screen.answer(args);
   if(method==='repo.apk'&&typeof repoAdapter?.downloadVerifiedApk==='function'){const r=await repoAdapter.downloadVerifiedApk(args.item);return r?.apk?{file:r.apk,type:'application/vnd.android.package-archive'}:null;}

@@ -1334,7 +1334,7 @@ private fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, o
                 if(owner!=null&&!temporary&&ownerTaskError==null&&ownerActiveTaskCount(ownerTaskRows)>0)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                     val activeCount=ownerActiveTaskCount(ownerTaskRows)
                     val approvalCount=ownerTaskRows.count{it.status=="waiting_approval"}
-                    Text("${ownerManagerName} yönetici · $activeCount çalışan/sırada"+(if(approvalCount>0)" · $approvalCount onay bekliyor"else "")+(if(ownerDispatches.isNotEmpty())" · "+ownerDispatches.size+" gönderim"else ""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
+                    Text("Ekip · $activeCount iş sürüyor"+(if(approvalCount>0)" · $approvalCount onay bekliyor"else "")+(if(ownerDispatches.isNotEmpty())" · "+ownerDispatches.size+" gönderim"else ""),modifier=Modifier.weight(1f),color=TextMuted,fontSize=12.sp)
                     TextButton(onClick={ownerTeam=true}){Text("Kim çalışıyor?")}
                     TextButton(onClick={ownerTaskScreen=true;ownerTaskRefresh++}){Text("Görevler")}
                 }

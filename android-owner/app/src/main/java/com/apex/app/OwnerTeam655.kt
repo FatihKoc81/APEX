@@ -154,7 +154,7 @@ internal fun teamAgo(at:Long,now:Long=System.currentTimeMillis()):String{val m=(
         v.work.forEach{w->Panel(accent=w.status=="running"){
             Text(w.prompt,color=TextMain,fontSize=15.sp,maxLines=3,overflow=TextOverflow.Ellipsis,lineHeight=20.sp)
             LinearProgressIndicator(progress={w.progress/100f},modifier=Modifier.fillMaxWidth().height(5.dp),color=Glow655,trackColor=Line655)
-            Text("${ownerTaskStateTitle(w.status)} · şu ana kadar ${ownerDollar(w.spentUsd)}",color=if(w.status=="waiting_approval")Warn655 else TextMuted,fontSize=13.sp)
+            Text("${ownerTaskStateTitle(w.status)} · ${if(w.live)"şu ana kadar" else "harcanan"} ${ownerDollar(w.spentUsd)}",color=if(w.status=="waiting_approval")Warn655 else TextMuted,fontSize=13.sp)
             w.events.map(::teamEventText).filter{it.isNotBlank()}.distinct().takeLast(3).forEach{Text(it,color=Glow655,fontSize=13.sp,lineHeight=18.sp)}
             w.result?.let{ApexAnswer(it)}
             Quiet655(if(w.status=="waiting_approval")"Onayla ya da durdur" else "Ayrıntı",modifier=Modifier.fillMaxWidth(),onClick=onTasks)

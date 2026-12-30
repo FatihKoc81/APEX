@@ -71,6 +71,7 @@ private fun ownerTaskRoleTitle(role:String)=when(role.lowercase(Locale.ROOT)){
     "review","reviewer","validation","verify"->"Bağımsız denetim"
     "final","final_review"->"Son inceleme / tekrar kararı"
     "research","researcher"->"Araştırma"
+    "analysis"->"Fikir ve yazı"
     "security","security_review"->"Güvenlik"
     "fix","fixer"->"Hata düzeltme"
     "merge","integration"->"Birleştirme"

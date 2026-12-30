@@ -240,7 +240,7 @@ if MODE=='duzen':
         watch('Oyunum icin kale logosu ve 3D kale modeli yap',[('gorsel','Nano Banana 3, 2D görsel üretir. Çalışıyor'),('model','Tripo P2, 3D model üretir. Çalışıyor')],['gorsel','model'],'3D kale modeli ve tanıtım')
         scroll_to('^Ayrıntı$');tap('^Ayrıntı$');time.sleep(3)
         if find('Görseli indir',False) is None:tap('kale logosu',20);time.sleep(2)
-        scroll_to('Görseli indir',14);tap('Görseli indir');wait('İndirilenler klasöründe',40,False);time.sleep(1);shot('gorsel-indi');scroll_to('3D modeli indir',4);tap('3D modeli indir');time.sleep(6);shot('model-indi')
+        scroll_to('Görseli indir',14);tap('Görseli indir');time.sleep(4);scroll_to('İndirilenler klasöründe',8);shot('gorsel-indi');scroll_to('3D modeli indir',4);tap('3D modeli indir');time.sleep(6);shot('model-indi')
         ls=adb('shell','ls','-l','/sdcard/Download');print(ls);assert '-gorsel.png' in ls and '-3d.glb' in ls,ls
     step('700 görsel ve 3D model yapılır, tek dokunuşla İndirilenler’e iner',make)
     def gap():watch('Oyunum icin araba logosu ve 3D araba modeli yap',[('eksik','Tripo P2, 3D model üretir. Yapılamadı')],['eksik'],'3D model yapılamadı \\(istek geri çevrildi, ücret alınmadı\\)')
@@ -285,7 +285,7 @@ def work():
         if 'son' in seen:break
         time.sleep(1)
     assert {'yaz','son'}<=seen,'görülen aşamalar: '+str(seen)
-    wait('Kumanda düğmesi düzeldi',15,False)
+    swipe();wait('Kumanda düğmesi düzeldi',15,False);shot('700-canli-sonuc')
     home();wait('Kumanda düğmesi düzeldi',40,False);wait('Harcanan: ',10,False);shot('700-is-bitti')
 step('700 tek cümle: Kimi böler, Ergo yazar, DeepSeek dener, Muse inceler',work)
 def repo():

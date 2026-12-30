@@ -63,7 +63,7 @@ class OwnerSettings638InstrumentedTest {
         assertTrue(OwnerWorkspaceStore.saveManagerAlias(context,""))
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try{
-            assertNull("Idle owner should not show a task strip",find("çalışan/sırada",750))
+            assertNull("Idle owner should not show a task strip",find("iş sürüyor",750))
             click("Ekle")
             assertNotNull(find("Sohbete ekle"));assertNotNull(find("Kamera"));assertNotNull(find("Fotoğraflar"));assertNotNull(find("Dosyalar"));assertNotNull(find("en fazla 20"));assertNull(find("Diğer araçlar",400));capture("sheet")
             val bounds=android.graphics.Rect();checkNotNull(find("Kamera")).getBoundsInScreen(bounds)

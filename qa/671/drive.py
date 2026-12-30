@@ -61,7 +61,9 @@ def home():
     start()
 def control(path):urllib.request.urlopen('http://127.0.0.1:18444'+path,timeout=20).read()
 def menu(item):tap('^Menüyü aç$');tap(item)
-def crash():return [l for l in adb('logcat','-d','-s','AndroidRuntime:E').splitlines() if 'FATAL' in l or 'Exception' in l][:6]
+def crash():
+    # Only the app itself; the emulator's own screen reader tool (uiautomator) may fall over without meaning anything.
+    l=adb('logcat','-d','-s','AndroidRuntime:E').splitlines();return [x for i,x in enumerate(l) if 'Process: '+PKG+',' in x or i and 'Process: '+PKG+',' in l[i-1]][:6]
 
 def pair():
     start();shot('giris');tap('cihazını eşleştir');tap('Kurulum isteği oluştur');time.sleep(2);tap('Sunucu hazır, eşleştir');wait('^Menüyü aç$',40);shot('ana-ekran')

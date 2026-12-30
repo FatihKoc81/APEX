@@ -102,12 +102,12 @@ jobs:
       - name: Checkout exact Play660 shipping source for synthetic same-key upgrade
         uses: actions/checkout@v4
         with:
-          ref: 090f1b247ebfee5786b815b63d435843c12d581e
+          ref: b610edff0cbcbb297edf2199c2e66990b5203260
           path: baseline-play660
           persist-credentials: false
       - name: Build exact old Play debug from source with the same local Android debug signer
         env:
-          APEX_OWNER_TEST_VERSION_CODE: '664'
+          APEX_OWNER_TEST_VERSION_CODE: '660'
         run: |
           set -euo pipefail
           cp android-owner/app/src/androidTest/java/com/apex/app/Play664UpgradeFixture.kt baseline-play660/android-owner/app/src/androidTest/java/com/apex/app/

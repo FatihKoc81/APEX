@@ -12,7 +12,7 @@ class Play664UpgradeFixture {
     private val second="00000000-0000-4000-8000-000000000662"
     @Test fun seed660() {
         assertEquals("com.fatihkoc.apexassistant",ctx.packageName)
-        assertEquals(664,BuildConfig.VERSION_CODE)
+        assertEquals(660,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(ctx)
         assertTrue(PlaySessionStore.save(ctx,session))
         assertTrue(PlayMemberCache.save(ctx,session,PlayMemberSnapshot(listOf(MemberChat(kept,listOf(MemberTurn("user","legacy user"),MemberTurn("assistant","legacy answer")),"Persisted name",true),MemberChat(second,listOf(MemberTurn("user","other chat")))),kept,mapOf(second to "retained draft"),System.nanoTime())))

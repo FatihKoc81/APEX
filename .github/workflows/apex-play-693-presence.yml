@@ -165,7 +165,7 @@ jobs:
           for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do test -s "$RUNNER_TEMP/play664-screens/$s.png"; done
           adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=693'
           NAV
-      - name: Verify actual public-member modern UI and capture screenshots
+      - name: Verify actual current Play693 public-member UI and privacy-safe upgrade screenshots
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30

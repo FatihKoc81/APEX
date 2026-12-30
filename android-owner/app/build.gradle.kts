@@ -177,6 +177,10 @@ android {
 tasks.named("preBuild").configure { dependsOn(prepareWakeAsset,prepareSpeaker623) }
 
 dependencies {
+    implementation("com.google.firebase:firebase-auth:24.0.1")
+    implementation("com.google.firebase:firebase-database:22.0.0")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity:19.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation(files(speaker623Aar).builtBy(prepareSpeaker623))

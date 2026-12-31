@@ -89,18 +89,13 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP || true
           adb shell wm dismiss-keyguard || true
           adb shell am start -W -n com.fatihkoc.apexassistant/com.apex.app.MainActivity
-          ok=0
-          for i in $(seq 1 15); do
-            sleep 2
-            adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || continue
-            adb exec-out cat /sdcard/u.xml > "$out/ui.xml"
-            if grep -qE 'text="(İzin ver|İZ[İI]N VER)"' "$out/ui.xml"; then ok=1; break; fi
-          done
-          adb exec-out screencap -p > "$out/01-tek-seferlik-soru.png"
-          if [ "$ok" != 1 ]; then echo 'Tek seferlik izin sorusu görünmedi'; grep -oE 'text="[^"]+"' "$out/ui.xml" | head -40; adb logcat -d | grep -iE 'playpresence|FkPlay|AndroidRuntime|FATAL|apexassistant' | tail -60; adb shell run-as com.fatihkoc.apexassistant ls -la shared_prefs files no_backup || true; exit 1; fi
-          b=$(python3 -c "import re,sys;x=open(sys.argv[1],encoding='utf-8').read();m=re.search(r'text=\"(?:İzin ver|İZ[İI]N VER)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',x);a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)" "$out/ui.xml")
-          adb shell input tap $b
-          echo 'İzin ver dokunuldu, ilk deneme için bekleniyor'
+          sleep 6
+          adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true
+          adb exec-out cat /sdcard/u.xml > "$out/ui.xml" || true
+          adb exec-out screencap -p > "$out/01-acilis.png"
+          # İzin sorusu artık yok
+          ! grep -qiE 'izin ver|Anonim kullanım' "$out/ui.xml"
+          echo 'Soru çıkmadı, ilk sayım denemesi bekleniyor'
           st=""
           for i in $(seq 1 30); do
             sleep 3
@@ -111,19 +106,11 @@ jobs:
           adb exec-out screencap -p > "$out/02-izin-sonrasi.png"
           sed -E 's/name="boundUid">[^<]*/name="boundUid">GIZLI/' "$out/prefs.xml" > "$out/prefs-safe.xml"; rm -f "$out/prefs.xml"
           cat "$out/prefs-safe.xml"
-          grep -F '<boolean name="consent" value="true" />' "$out/prefs-safe.xml"
+          ! grep -F 'name="consent" value="false"' "$out/prefs-safe.xml"
           echo "SON_DURUM=$st" | tee "$out/SONUC.txt"
           test -n "$st"
           # Sanal telefon Play Integrity geçemez; üretim veritabanına yazılmamış olmalı
           test "$st" != "ok"
-          # Tek seferlik soru ikinci açılışta gelmez
-          adb shell am force-stop com.fatihkoc.apexassistant
-          adb shell am start -W -n com.fatihkoc.apexassistant/com.apex.app.MainActivity
-          sleep 8
-          adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true
-          adb exec-out cat /sdcard/u.xml > "$out/ui2.xml" || true
-          ! grep -q 'Anonim kullanım ölçümüne izin ver' "$out/ui2.xml"
-          adb exec-out screencap -p > "$out/03-ikinci-acilis.png"
           NAV
       - name: Emulator check
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d

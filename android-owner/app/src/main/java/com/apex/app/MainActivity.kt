@@ -127,7 +127,6 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         com.fk.playpresence.FkPlayPresence.install(this,"apex","com.fatihkoc.apexassistant")
-        if (savedInstanceState == null) window.decorView.postDelayed({ if (!isFinishing) com.fk.playpresence.FkPlayPresence.offerOnce(this) }, 2500)
         if (savedInstanceState == null) { OwnerAgWatch.request(intent?.getStringExtra(OwnerAgWatch.EXTRA_JOB)) }
         setContent { PlayAccountGate(this) }
     }

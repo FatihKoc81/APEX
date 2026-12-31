@@ -402,7 +402,7 @@ internal fun PlayAccountGate(activity: ComponentActivity) {
                     if (reviewAvailable&&ownerApi?.supportsIsolatedPairing!=true) TextButton(enabled = !busy, onClick = { reviewCode = ""; error = null; googleHelp = false; reviewDialog = true }) { Text("Google Play inceleme girişi", color = TextMuted) }
                     if (!PlayAccountApi.configured&&ownerApi?.supportsIsolatedPairing!=true) Text("Google ile giriş ayarı hazır değil.", color = MaterialTheme.colorScheme.error)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp)) }
-                    if (!testPackage && com.fk.playpresence.FkPlayPresence.available()) TextButton(onClick = { com.fk.playpresence.FkPlayPresence.showConsent(activity) }) { Text("Anonim kullanım ölçümü") }
+                    if (!testPackage && com.fk.playpresence.FkPlayPresence.available()) TextButton(onClick = { com.fk.playpresence.FkPlayPresence.showConsent(activity) }) { Text("Anonim kullanım sayımı") }
                     if (googleHelp) TextButton(onClick = {
                         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/auth/clients?project=apex-play-c9ea6"))) }
                             .onFailure { error = "Google Cloud istemci sayfası açılamadı." }

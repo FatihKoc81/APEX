@@ -200,3 +200,4 @@ jobs:
 # Confirm the synchronous public member pin/unpin persistence contract before reporting success.
 # Tek FirebaseInitProvider kaldırma satırı.
 # Yalnız Test ölçümü bu ağaçtan çıkarıldı.
+# Çift yaşam döngüsü satırları kaldırıldı.

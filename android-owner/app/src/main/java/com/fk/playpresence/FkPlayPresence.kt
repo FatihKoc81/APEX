@@ -53,6 +53,8 @@ private class Prefs(private val p:SharedPreferences):PlayPresenceState{
  var resetIdentity:Boolean get()=p.getBoolean("resetIdentity",false);set(v){check(p.edit().putBoolean("resetIdentity",v).commit())}
  // Local-only diagnostics: which step of the last attempt failed. Never sent anywhere.
  var lastStatus:String get()=p.getString("lastStatus","")?:"";set(v){p.edit().putString("lastStatus",v).putLong("lastStatusMs",System.currentTimeMillis()).apply()}
+ // Local-only: the error text Google returned for the failed step, so the owner can read it on the phone.
+ var lastDetail:String get()=p.getString("lastDetail","")?:"";set(v){p.edit().putString("lastDetail",v.take(200)).apply()}
  val lastStatusMs:Long get()=p.getLong("lastStatusMs",0)
  var offered:Boolean get()=p.getBoolean("offered",false);set(v){p.edit().putBoolean("offered",v).apply()}
  fun revoke(){check(p.edit().putBoolean("consent",false).putBoolean("deletePending",true).commit())}
@@ -67,13 +69,15 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
  private var db:FirebaseDatabase?=null
  private var creating:Task<*>?=null
  var stage:String="start"
+ var detail:String=""
+ private fun why(t:Task<*>):String=t.exception?.let{(it.javaClass.simpleName+": "+(it.message?:"")).replace(Regex("\\s+")," ").take(200)}?:(if(t.isComplete)"" else "zaman aşımı")
  override val uid:String? get()=auth?.currentUser?.takeIf{it.isAnonymous}?.uid
  private fun ref(kind:String):DatabaseReference? {
   val u=uid?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{1,128}"))}?:return null
   return db?.getReference(if(kind=="installApp")"v1/play/installApp/$u" else "v1/play/lastSeen/${cfg.slug}/$u")
  }
  override suspend fun open(allowNewUser:Boolean):Boolean{
-  stage="start"
+  stage="start";detail=""
   if(!allowed())return false
   if(app==null){
    val options=FirebaseOptions.Builder().setApplicationId(cfg.id).setApiKey(cfg.key).setProjectId(PROJECT).setDatabaseUrl(cfg.url).build()
@@ -88,7 +92,7 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
   // Fail closed: no Auth sign-in or database operation without an attestation succeeded in this attempt.
   stage="integrity"
   val token=checkProvider?.getAppCheckToken(false)?:return false
-  if(!token.ok(20_000)||token.result?.token.isNullOrBlank()||!allowed())return false
+  if(!token.ok(20_000)||token.result?.token.isNullOrBlank()||!allowed()){detail=why(token);return false}
   stage="auth"
   if(auth==null)auth=FirebaseAuth.getInstance(app!!)
   val a=auth!!
@@ -96,7 +100,7 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
   if(a.currentUser?.isAnonymous==false)return false
   if(a.currentUser==null && allowNewUser && prefs.consent && !prefs.deletePending && allowed()){
    val t=creating?:a.signInAnonymously().also{creating=it}
-   if(!t.ok(20_000))return false
+   if(!t.ok(20_000)){detail=why(t);return false}
    creating=null
   }
   if(creating?.isComplete==false && !allowNewUser)return false
@@ -158,7 +162,7 @@ object FkPlayPresence {
   loop=scope.launch{
    while(isActive&&foreground&&(p.consent||p.deletePending)){
     val result=lock.withLock{engine?.step()?:PlayPresenceResult.OFF}
-    when(result){PlayPresenceResult.RECORDED->p.lastStatus="ok";PlayPresenceResult.UNAVAILABLE->p.lastStatus=transport?.stage?:"start";else->{}}
+    when(result){PlayPresenceResult.RECORDED->{p.lastDetail="";p.lastStatus="ok"};PlayPresenceResult.UNAVAILABLE->{p.lastDetail=transport?.detail?:"";p.lastStatus=transport?.stage?:"start"};else->{}}
     if(result==PlayPresenceResult.DELETED||result==PlayPresenceResult.OFF)break
     delay(60_000)
    }
@@ -168,6 +172,7 @@ object FkPlayPresence {
  private fun statusLine(p:Prefs,turkish:Boolean):String{
   fun l(tr:String,en:String)=if(turkish)tr else en
   val t=p.lastStatusMs.takeIf{it>0}?.let{java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.ROOT).format(java.util.Date(it))}?:""
+  val d=p.lastDetail.takeIf{it.isNotBlank()&&p.lastStatus!="ok"}?.let{"\n"+l("Ayrıntı: ","Detail: ")+it}?:""
   return when(p.lastStatus){
    "ok"->l("Son ölçüm gönderildi: $t","Last measurement sent: $t")
    "integrity"->l("Son deneme gönderilemedi ($t): cihaz doğrulaması (Play Integrity / App Check) alınamadı.","Last attempt not sent ($t): device check (Play Integrity / App Check) failed.")
@@ -175,7 +180,7 @@ object FkPlayPresence {
    "write"->l("Son deneme gönderilemedi ($t): sunucu kaydı kabul etmedi.","Last attempt not sent ($t): server did not accept the record.")
    "start"->l("Son deneme gönderilemedi ($t): ölçüm başlatılamadı.","Last attempt not sent ($t): measurement could not start.")
    else->l("Henüz ölçüm denemesi yapılmadı. Uygulama açıkken bir dakika içinde denenir.","No attempt yet. It runs within a minute while the app is open.")
-  }
+  }+d
  }
  @JvmStatic fun showConsent(a:Activity,turkish:Boolean){
   val p=prefs?:return

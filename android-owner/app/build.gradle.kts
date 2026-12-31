@@ -11,7 +11,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-require(System.getenv("APEX_PLAY_BUILD") != "true") { "FK Presence candidate is test-source only; Play build refused." }
+// The Test-only measurement source (com.fk.presence) is not part of this Play tree; the build refuses if it ever comes back.
+require(System.getenv("APEX_PLAY_BUILD") != "true" || !file("src/main/java/com/fk/presence").exists()) { "FK Presence candidate is test-source only; Play build refused." }
 val pairedOwnerTest = System.getenv("APEX_OWNER_PAIRED_TEST") == "true"
 val ownerVersionCode = System.getenv("APEX_OWNER_TEST_VERSION_CODE")?.toIntOrNull()
 require(ownerVersionCode == null || ownerVersionCode > 0) { "Set a positive owner Test version code." }

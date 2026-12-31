@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
         setContent { PlayAccountGate(this) }
     }
 
-    override fun onResume() { super.onResume();  }
+    override fun onResume() { super.onResume() }
     override fun onPause() { super.onPause() }
 
     override fun onNewIntent(intent: Intent) {

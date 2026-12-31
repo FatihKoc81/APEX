@@ -33,5 +33,6 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.paylas" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/apex_paylas"/>
         </provider>
+    <provider android:name="com.google.firebase.provider.FirebaseInitProvider" tools:node="remove" />
     </application>
 </manifest>

@@ -17,13 +17,14 @@ jobs:
           set -euo pipefail
           A=$(find in -name APEX-Play-702-unsigned.aab); echo 'b1a3b14ad852cc615ed10110928404719118f2d3306306914e39af49cc4cb41e  '"$A" | sha256sum -c
           mkdir x; (cd x && unzip -q "../$A")
-          echo "== .so files"; find x -name '*.so' | sort | while read f; do
-            al=$(readelf -lW "$f" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
-            min=$(readelf -lW "$f" | awk '$1=="LOAD"{print strtonum($NF)}' | sort -n | head -1)
-            st=OK; [ "$min" -lt 16384 ] && st=BAD
+          echo "== .so files"; set +e; find x -name '*.so' | sort | while read f; do
+            if ! head -c4 "$f" | grep -q 'ELF'; then echo "NOTELF ${f#x/} size=$(stat -c%s "$f")"; continue; fi
+            al=$(readelf -lW "$f" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
+            min=$(for a in $al; do echo $((a)); done | sort -n | head -1)
+            st=OK; [ -z "$min" ] && st=NOLOAD; [ -n "$min" ] && [ "$min" -lt 16384 ] && st=BAD
             echo "$st ${f#x/} align=[$al] size=$(stat -c%s "$f")"
           done | tee so.txt
-          echo "== BAD count: $(grep -c '^BAD' so.txt || true) / $(wc -l < so.txt)"
+          echo "== BAD count: $(grep -c '^BAD' so.txt) / $(wc -l < so.txt)"
       - name: DEX size
         run: |
           ls -la x/base/dex/; echo "total dex bytes: $(cat x/base/dex/*.dex | wc -c)"

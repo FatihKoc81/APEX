@@ -94,11 +94,11 @@ jobs:
             sleep 2
             adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || continue
             adb exec-out cat /sdcard/u.xml > "$out/ui.xml"
-            if grep -qE 'text="(İzin ver|İZİN VER)"' "$out/ui.xml"; then ok=1; break; fi
+            if grep -qE 'text="(İzin ver|İZ[İI]N VER)"' "$out/ui.xml"; then ok=1; break; fi
           done
           adb exec-out screencap -p > "$out/01-tek-seferlik-soru.png"
           if [ "$ok" != 1 ]; then echo 'Tek seferlik izin sorusu görünmedi'; grep -oE 'text="[^"]+"' "$out/ui.xml" | head -40; adb logcat -d | grep -iE 'playpresence|FkPlay|AndroidRuntime|FATAL|apexassistant' | tail -60; adb shell run-as com.fatihkoc.apexassistant ls -la shared_prefs files no_backup || true; exit 1; fi
-          b=$(python3 -c "import re,sys;x=open(sys.argv[1],encoding='utf-8').read();m=re.search(r'text=\"(?:İzin ver|İZİN VER)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',x);a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)" "$out/ui.xml")
+          b=$(python3 -c "import re,sys;x=open(sys.argv[1],encoding='utf-8').read();m=re.search(r'text=\"(?:İzin ver|İZ[İI]N VER)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',x);a=list(map(int,m.groups()));print((a[0]+a[2])//2,(a[1]+a[3])//2)" "$out/ui.xml")
           adb shell input tap $b
           echo 'İzin ver dokunuldu, ilk deneme için bekleniyor'
           st=""

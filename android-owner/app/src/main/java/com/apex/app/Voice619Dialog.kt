@@ -42,8 +42,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sin
@@ -58,9 +60,16 @@ private class Voice619Controller(private val activity:ComponentActivity,private 
  var level by mutableStateOf(0f);private set
  private val main=Handler(Looper.getMainLooper());private var recognizer:SpeechRecognizer?=null;private var tts:TextToSpeech?=null
  private var ttsReady=false;private var ttsFailed=false;private var closed=false;private var epoch=0L;private var request:Job?=null;private var silenceRetries=0;private val turns=mutableListOf<Voice619Turn>()
+ private var barge:BargeInCapture702?=null
  private fun valid(id:Long)=!closed&&id==epoch
+ private fun dropBarge(){val old=barge;barge=null;old?.close()}
+ /** The answer stops as soon as the person starts to talk. This only notices a voice: nothing is kept, sent or recognised here. */
+ private fun watchVoice(id:Long){
+  dropBarge();val watch=BargeInCapture702(activity,brief=true,onBarge={main.post{if(valid(id)&&phase==Voice619Phase.SPEAKING)interrupt()}},detectOnly=true);barge=watch
+  scope.launch{try{withContext(Dispatchers.IO){watch.capture()?.fill(0)}}catch(e:CancellationException){throw e}catch(_:Exception){}finally{watch.close();if(barge===watch)barge=null}}
+ }
  private fun dropRecognizer(){val old=recognizer;recognizer=null;runCatching{old?.cancel()};runCatching{old?.destroy()}}
- private fun invalidate(){++epoch;request?.cancel();request=null;dropRecognizer();runCatching{tts?.stop()};level=0f}
+ private fun invalidate(){++epoch;dropBarge();request?.cancel();request=null;dropRecognizer();runCatching{tts?.stop()};level=0f}
  fun pause(message:String="Duraklatıldı"){if(closed)return;invalidate();phase=Voice619Phase.PAUSED;detail=message}
  fun stop(){if(closed)return;closed=true;invalidate();turns.clear();heard="";answer="";runCatching{tts?.shutdown()};tts=null;ttsReady=false;main.removeCallbacksAndMessages(null)}
  fun begin(){
@@ -80,7 +89,7 @@ private class Voice619Controller(private val activity:ComponentActivity,private 
   }}}catch(_:Exception){ttsFailed=true;pause("Android seslendirme başlatılamadı.")}
  }
  fun interrupt(){if(closed)return;invalidate();phase=Voice619Phase.PREPARING;detail="Seni dinlemeye hazırlanıyor…";silenceRetries=0;rearm()}
- private fun rearm(){if(closed)return;val id=epoch;phase=Voice619Phase.PREPARING;detail="Seni dinlemeye hazırlanıyor…";main.postDelayed({if(valid(id)&&phase==Voice619Phase.PREPARING)listen()},350)}
+ private fun rearm(){if(closed)return;dropBarge();val id=epoch;phase=Voice619Phase.PREPARING;detail="Seni dinlemeye hazırlanıyor…";main.postDelayed({if(valid(id)&&phase==Voice619Phase.PREPARING)listen()},350)}
  private fun listen(){
   if(closed)return;if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){pause("Mikrofon izni gerekli.");return}
   if(!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){pause("Uygulamaya dön ve devam et.");return}
@@ -111,7 +120,7 @@ private class Voice619Controller(private val activity:ComponentActivity,private 
  }
  private fun speak(text:String,id:Long){if(!valid(id))return;val engine=tts;if(engine==null||!ttsReady){pause("Seslendirme kullanılamıyor; yanıt ekranda.");return};phase=Voice619Phase.SPEAKING;detail="APEX konuşuyor"
   val maxChars=minOf(3000,TextToSpeech.getMaxSpeechInputLength()-64).coerceAtLeast(500);val short=if(text.length>maxChars)text.take(maxChars-48)+". Yanıtın devamı ekranda."else text
-  val ok=runCatching{engine.speak(short,TextToSpeech.QUEUE_FLUSH,Bundle(),"voice619:$id:last")}.getOrDefault(TextToSpeech.ERROR);if(ok!=TextToSpeech.SUCCESS)pause("Yanıt okunamadı; yanıt ekranda.")else main.postDelayed({if(valid(id)&&phase==Voice619Phase.SPEAKING)pause("Seslendirme duraklatıldı.")},180000)
+  val ok=runCatching{engine.speak(short,TextToSpeech.QUEUE_FLUSH,Bundle(),"voice619:$id:last")}.getOrDefault(TextToSpeech.ERROR);if(ok!=TextToSpeech.SUCCESS)pause("Yanıt okunamadı; yanıt ekranda.")else{watchVoice(id);main.postDelayed({if(valid(id)&&phase==Voice619Phase.SPEAKING)pause("Seslendirme duraklatıldı.")},180000)}
  }
 }
 @Composable internal fun Voice619Dialog(activity:ComponentActivity,onClose:()->Unit,autoStart:Boolean=false,showFreeLabel:Boolean=false,reply:suspend(List<Voice619Turn>)->String){

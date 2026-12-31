@@ -1124,3 +1124,7 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   (sahip kendi seçtiyse o kalır), ücretli iş yine önce sorar. Durdurunca sınır 0 olur, tutar `lastUsd` ile hatırlanır; tavan 20'den 100 dolara çıktı ki "artır" çalışsın.
   Ayarlar > Harcama sınırı: aç/durdur, −5, +5, elle tutar (`OwnerSharedBudget701`). Bu Worker canlıya alınmadan canlıda tavan 20, ilk değer 0 kalır; düğmeler eski Worker ile de çalışır.
   Uygulamanın görünen adı ve yayın dosyası APEX; güncelleyici eski sürümler için `APEX-Test.apk` adını da ister.
+- **2026-12-31 öğleden sonra** (sahip: "Open Router kartında kaldır seçeneği yok ki. Yeniden bağlayayım. Ayrıca Apex'te sesli sohbette ben konuşunca susmuyor."): APEX 702.
+  Hesap kartında üçüncü düğme ("Kaldır") büyük yazıda ekran dışında kalıyordu; satırda en çok iki düğme var, "Hesabıma girip yeniden bağla" eski anahtarın yerine geçer.
+  Söz kesme (`BargeIn702.kt`): önceden yalnız kayıtlı ses profili + donanım yankı önleme varken ve yalnız ilk 8 saniye çalışıyordu. Artık iki uygulamada da yanıt boyunca
+  dinlenir; APEX kendi sesinin yankı düzeyini öğrenir, belirgin yüksek ve süren ses gelince susar. Canlı Worker 31 Aralık 00:36 UTC'den beri 700.

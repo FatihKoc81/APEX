@@ -1,10 +1,10 @@
-name: APEX 701 app build and emulator run
+name: APEX 702 app build and emulator run
 on:
   push:
-    branches: [claude/apex-701]
-    paths: ['android-owner/**', 'cloudflare/owner-test/**', 'server/src/ownerTest/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-701-app.yml']
+    branches: [claude/apex-702]
+    paths: ['android-owner/**', 'cloudflare/owner-test/**', 'server/src/ownerTest/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-702-app.yml']
 permissions: {contents: read}
-concurrency: {group: 'apex-701-app-${{ github.sha }}'}
+concurrency: {group: 'apex-702-app-${{ github.sha }}'}
 jobs:
   apk:
     strategy:
@@ -13,8 +13,8 @@ jobs:
         include:
           # Published 692 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
           - {name: '692', ref: 868a1990259fbbb8aaea7b623fcc88f5fcba35c4, code: '692'}
-          - {name: '701', ref: '', code: '701'}
-          - {name: 'telefon', ref: '', code: '701'}
+          - {name: '702', ref: '', code: '702'}
+          - {name: 'telefon', ref: '', code: '702'}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -57,7 +57,7 @@ jobs:
           if [ '${{ matrix.name }}' = telefon ]; then
             "$SDK/aapt" dump xmltree "$RUNNER_TEMP/a.apk" AndroidManifest.xml > "$RUNNER_TEMP/m.txt"
             ! grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/m.txt"; grep -qF 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/m.txt"
-            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-701-unsigned.apk"
+            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-702-unsigned.apk"
           fi
       - name: Throwaway signature for the emulator
         if: matrix.name != 'telefon' && steps.eski.outputs.cache-hit != 'true'
@@ -81,13 +81,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - uses: actions/download-artifact@v4
-        with: {pattern: 'apk-[67][09][12]', path: '${{ runner.temp }}/apk', merge-multiple: true}
+        with: {pattern: 'apk-[67][09]2', path: '${{ runner.temp }}/apk', merge-multiple: true}
       - name: One throwaway signature for both, KVM
         run: |
           set -euo pipefail
           SDK="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"; cd "$RUNNER_TEMP/apk"; ls -la
           keytool -genkeypair -keystore k.jks -alias t -storepass runner-only -keypass runner-only -keyalg RSA -keysize 2048 -validity 1 -dname CN=Emulator 2>/dev/null
-          for f in 692 701; do "$SDK/apksigner" sign --ks k.jks --ks-key-alias t --ks-pass pass:runner-only --key-pass pass:runner-only $f.apk; done
+          for f in 692 702; do "$SDK/apksigner" sign --ks k.jks --ks-key-alias t --ks-pass pass:runner-only --key-pass pass:runner-only $f.apk; done
           cd - && git worktree add -q "$RUNNER_TEMP/olddir" 874b861 && mkdir -p "$RUNNER_TEMP/shots"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
@@ -106,4 +106,4 @@ jobs:
         with: {name: 'ekranlar-${{ matrix.bolum }}', path: '${{ runner.temp }}/shots', retention-days: 7}
       - name: Screens to this work's own branch (synthetic data only)
         if: always()
-        run: bash qa/671/branch.sh claude/apex-701-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"
+        run: bash qa/671/branch.sh claude/apex-702-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"

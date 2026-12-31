@@ -128,10 +128,12 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
     suspend fun post(body:JSONObject){val v=parseOwnerConnections(api.call("POST","/owner-test/connections",session,body.put("approved",true)));data=v;v.last?.let{(id,state)->failed=state!in setOf("ready","disconnected");note=ownerAccountResultText(v.accounts.firstOrNull{it.id==id}?.title?:id,state)}}
     fun spend(amount:Double,ask:Boolean)=run("budget"){data=parseOwnerConnections(api.call("PUT","/owner-test/connections/budget",session,JSONObject().put("monthlyUsd",amount).put("ask",ask).put("approved",true)));note=if(amount>0)"Ortak sınırın ${ownerDollar(amount)} oldu." else "Ücretli modeller durduruldu. Ücretsiz modeller çalışmaya devam eder."}
     fun open(url:String?){url?.let{runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(it)))}.onFailure{failed=true;note="Tarayıcı açılamadı."}}}
+    // The provider's own page asks which account to use, so this also leaves an old key behind.
+    fun consent(a:OwnerAccount)=run(a.id){val r=api.call("POST","/owner-test/connections/openrouter/begin",session,JSONObject().put("approved",true));waitingBrowser=true;openConsent671(context,ownerConnectUri(r.getString("url")))}
     fun connect(a:OwnerAccount)=when{
         direct!=null->Unit
         a.serverAvailable->run(a.id){post(JSONObject().put("account",a.id).put("action","connect").put("useServer",true))}
-        a.oauth->run(a.id){val r=api.call("POST","/owner-test/connections/openrouter/begin",session,JSONObject().put("approved",true));waitingBrowser=true;openConsent671(context,ownerConnectUri(r.getString("url")))}
+        a.oauth->consent(a)
         else->keyFor=a
     }
     LaunchedEffect(session.identityKey){try{load()}catch(e:CancellationException){throw e}catch(e:Exception){failed=true;note=ownerConnectionFailure(e)}finally{busy=false}}
@@ -145,7 +147,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Glow655,trackColor=Line655)
                 OwnerConnectionsBody(data,busy,working,note,failed,
                     onAll={run("all"){for(a in data?.accounts.orEmpty().filter{it.serverAvailable&&it.id!="openai"}){working=a.id;post(JSONObject().put("account",a.id).put("action","connect").put("useServer",true))};val n=data?.accounts.orEmpty();failed=n.any{it.connected&&it.state!="ready"};note=n.filter{it.connected}.joinToString("\n"){ownerAccountResultText(it.title,it.state)}}},
-                    onConnect=::connect,onOwnKey={if(direct==null)keyFor=it},onTest={a->run(a.id){post(JSONObject().put("account",a.id).put("action","test"))}},onCredit={open(ownerCreditPages[it.id])},onRemove={removing=it},onBudget={budget=true},direct=direct,onOfficial=::open,onSpend={amount->spend(amount,data?.ask!=false)})
+                    onConnect=::connect,onOwnKey={if(direct==null)keyFor=it},onTest={a->run(a.id){post(JSONObject().put("account",a.id).put("action","test"))}},onCredit={open(ownerCreditPages[it.id])},onRemove={removing=it},onBudget={budget=true},direct=direct,onOfficial=::open,onSpend={amount->spend(amount,data?.ask!=false)},onReconnect={if(direct==null){if(it.oauth)consent(it) else keyFor=it}})
             }
         }
     }
@@ -154,7 +156,7 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
     removing?.let{a->AlertDialog(onDismissRequest={removing=null},title={Text("${a.title} kaldırılsın mı?")},text={Text("APEX bu hesabı kullanmayı bırakır ve sakladığı kopyayı siler. Hesabın ve kredin yerinde kalır.")},confirmButton={TextButton(onClick={removing=null;run(a.id){post(JSONObject().put("account",a.id).put("action","disconnect"))}}){Text("Kaldır",color=Bad655)}},dismissButton={TextButton(onClick={removing=null}){Text("Vazgeç")}})}
 }
 
-@Composable internal fun OwnerConnectionsBody(data:OwnerConnections?,busy:Boolean,working:String?,note:String?,failed:Boolean,onAll:()->Unit,onConnect:(OwnerAccount)->Unit,onOwnKey:(OwnerAccount)->Unit,onTest:(OwnerAccount)->Unit,onCredit:(OwnerAccount)->Unit,onRemove:(OwnerAccount)->Unit,onBudget:()->Unit,direct:List<DirectSpecialist679>?=null,onOfficial:(String)->Unit={},onSpend:(Double)->Unit={}){
+@Composable internal fun OwnerConnectionsBody(data:OwnerConnections?,busy:Boolean,working:String?,note:String?,failed:Boolean,onAll:()->Unit,onConnect:(OwnerAccount)->Unit,onOwnKey:(OwnerAccount)->Unit,onTest:(OwnerAccount)->Unit,onCredit:(OwnerAccount)->Unit,onRemove:(OwnerAccount)->Unit,onBudget:()->Unit,direct:List<DirectSpecialist679>?=null,onOfficial:(String)->Unit={},onSpend:(Double)->Unit={},onReconnect:(OwnerAccount)->Unit={}){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         note?.let{Panel(accent=!failed){Text(it,color=if(failed)Warn655 else Good655,fontSize=15.sp,lineHeight=21.sp)}}
         if(data!=null)OwnerSharedBudget701(data,busy,onSpend,onBudget)
@@ -186,10 +188,15 @@ internal fun stateColor655(state:String)=when(state){"ready"->Good655;"no_credit
                 if(!a.connected){
                     Main655(if(a.id=="openai")"Bağla (gerekli değil)" else "Bağla",!busy,Modifier.fillMaxWidth().semantics{contentDescription="${a.title} bağla"}){onConnect(a)}
                     if(a.serverAvailable||a.oauth)TextButton(onClick={onOwnKey(a)},enabled=!busy){Text("Kendi anahtarımla bağla",color=TextMuted,fontSize=13.sp)}
-                }else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    if(a.state=="no_credit")Main655("Kredi yükle",!busy){onCredit(a)}
-                    if(a.state!="ready")Quiet655("Yeniden dene",!busy){onTest(a)}
-                    Quiet655("Kaldır",!busy,color=TextMuted){onRemove(a)}
+                }else{
+                    if(a.source=="server")Text("Eski sunucundaki anahtarla bağlı.",color=TextMuted,fontSize=13.sp)
+                    // Two buttons a row at most: with a large font a third one left the screen ("Kaldır", 2026-12-31).
+                    if(a.state!="ready")Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Quiet655("Yeniden dene",!busy,Modifier.weight(1f)){onTest(a)}
+                        if(a.state=="no_credit")Main655("Kredi yükle",!busy,Modifier.weight(1f)){onCredit(a)}
+                    }
+                    if(a.state!="ready"||a.source=="server")Quiet655(if(a.oauth)"Hesabıma girip yeniden bağla" else "Başka anahtarla bağla",!busy,Modifier.fillMaxWidth()){onReconnect(a)}
+                    Quiet655("Kaldır",!busy,Modifier.fillMaxWidth(),color=TextMuted){onRemove(a)}
                 }
             }
         }

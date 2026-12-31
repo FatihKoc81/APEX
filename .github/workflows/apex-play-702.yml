@@ -1,21 +1,21 @@
-name: APEX Play701 latest compatible client and configured production presence verification
+name: APEX Play702 latest compatible client and configured production presence verification
 on:
   push:
-    branches: ['claude/apex-play-701']
-    paths: ['.github/workflows/apex-play-701.yml']
+    branches: ['claude/apex-play-702']
+    paths: ['.github/workflows/apex-play-702.yml']
 permissions:
   contents: read
 concurrency:
-  group: apex-play-701
+  group: apex-play-702
   cancel-in-progress: true
 jobs:
   play:
-    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/claude/apex-play-701'
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/claude/apex-play-702'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       APEX_PLAY_BUILD: 'true'
-      APEX_OWNER_TEST_VERSION_CODE: '701'
+      APEX_OWNER_TEST_VERSION_CODE: '702'
       APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
       APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
     steps:
@@ -73,10 +73,10 @@ jobs:
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
           test -n "$AAB" && test -n "$APK"
           mkdir -p "$RUNNER_TEMP/play-verification"
-          cp "$AAB" "$RUNNER_TEMP/play-verification/APEX-Play-701-unsigned.aab"
+          cp "$AAB" "$RUNNER_TEMP/play-verification/APEX-Play-702-unsigned.aab"
           SDK="$ANDROID_HOME/build-tools/36.0.0"
           "$SDK/aapt" dump badging "$APK" > "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
-          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='701' versionName='0.2.1'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='702' versionName='0.2.1'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
           grep -F "application-label:'APEX'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
           "$SDK/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/play-verification/MANIFEST.txt"
           if grep -E 'REQUEST_INSTALL_PACKAGES|ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/play-verification/MANIFEST.txt"; then echo 'Unexpected sensitive permission'; exit 1; fi
@@ -89,12 +89,12 @@ jobs:
           unzip -l "$AAB" | grep -F 'base/lib/arm64-v8a/libsherpa-onnx-jni.so'
           unzip -l "$AAB" | grep -F 'base/lib/armeabi-v7a/libsherpa-onnx-jni.so'
           size=$(stat -c %s "$AAB"); test "$size" -le 200000000
-          (cd "$RUNNER_TEMP/play-verification" && sha256sum APEX-Play-701-unsigned.aab | tee SHA256SUMS)
+          (cd "$RUNNER_TEMP/play-verification" && sha256sum APEX-Play-702-unsigned.aab | tee SHA256SUMS)
           echo "UNSIGNED_AAB_BYTES=$size"
           printf 'source_commit=%s\nunsigned=true\nplay_package=com.fatihkoc.apexassistant\n' "$GITHUB_SHA" > "$RUNNER_TEMP/play-verification/SOURCE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: apex-play-701-configured-unsigned
+          name: apex-play-702-configured-unsigned
           path: |
             ${{ runner.temp }}/play-verification/
             android-owner/app/build/test-results/testReleaseUnitTest/TEST-*.xml
@@ -173,9 +173,9 @@ jobs:
           adb shell am force-stop com.fatihkoc.apexassistant
           adb shell am instrument -w -e class com.apex.app.FkPlayPresenceGateTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
-          adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=701'
+          adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=702'
           NAV
-      - name: Verify corrected automatic-model label and split Compose Play701 public-member UI and privacy-safe upgrade screenshots
+      - name: Verify corrected automatic-model label and split Compose Play702 public-member UI and privacy-safe upgrade screenshots
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 30
@@ -188,7 +188,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: apex-play-701-visual-evidence
+          name: apex-play-702-visual-evidence
           path: ${{ runner.temp }}/play664-screens/
           if-no-files-found: warn
           retention-days: 7

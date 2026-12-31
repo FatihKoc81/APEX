@@ -102,7 +102,7 @@ class PlayWelcome664InstrumentedTest {
     }
     @Test fun actualPublicWorkspaceMirrorsModernMenusAndShowsSentMessageBeforeReply() {
         assertEquals("com.fatihkoc.apexassistant",context.packageName)
-        assertEquals(701,BuildConfig.VERSION_CODE)
+        assertEquals(702,BuildConfig.VERSION_CODE)
         assertEquals("https://apex-play-api.onrender.com",BuildConfig.PLAY_ACCOUNT_API_ORIGIN)
         assertEquals("",OwnerTestBuild.ORIGIN)
         assertEquals("",OwnerTestBuild.HOST)
@@ -161,7 +161,7 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Ayarlar"))
             assertNotNull(find("Fatih KOÇ"))
             screenshot("04-modern-settings")
-            text("Güncellemeleri denetle"); assertNotNull(find("701"))
+            text("Güncellemeleri denetle"); assertNotNull(find("702"))
             text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
             text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
             text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))
@@ -207,7 +207,7 @@ class PlayWelcome664InstrumentedTest {
         assertEquals("Persisted pin mutation was not committed",expected,PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}?.pinned)
     }
     @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
-        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(701,BuildConfig.VERSION_CODE)
+        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(702,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(context)
         val session=PlaySession("apxplay1."+"B".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Örnek Kişi")
         val first=MemberChat(turns=listOf(MemberTurn("user","Birinci sohbet"),MemberTurn("assistant","Birinci yanıt")))

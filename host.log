@@ -1,0 +1,232 @@
+11:46:08 READY
+11:46:40 WORKER old
+11:46:40 200 POST /owner-test/pair/begin
+11:46:40 200 POST /owner-test/pair/finish
+11:46:40 200 POST /owner-test/pair/challenge
+11:46:40 200 POST /owner-test/pair/login
+11:46:40 200 GET /owner-test/models
+11:46:41 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+11:46:41 200 GET /owner-test/tasks
+11:46:41 200 GET /owner-test/manager-pipeline/status
+11:46:46 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+11:46:56 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+11:46:56 200 POST /owner-test/ingress
+11:47:15 200 POST /owner-test/ingress
+11:47:16 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+11:47:24 WORKER new
+11:47:37 FREE @cf/google/gemma-4-26b-a4b-it
+11:47:37 200 POST /owner-test/ingress
+11:47:41 200 GET /owner-test/tasks
+11:47:48 200 GET /owner-test/models
+11:47:48 200 GET /owner-test/manager-pipeline/status
+11:47:48 200 GET /owner-test/tasks
+11:47:48 200 GET /owner-test/antigravity/status
+11:47:49 200 GET /owner-test/antigravity/jobs
+11:48:15 FREE @cf/google/gemma-4-26b-a4b-it
+11:48:15 200 POST /owner-test/ingress
+11:48:27 200 POST /owner-test/ingress
+11:48:40 200 POST /owner-test/ingress
+11:48:48 200 GET /owner-test/tasks
+11:48:51 200 POST /owner-test/ingress
+11:49:07 200 GET /owner-test/manager-pipeline/status
+11:49:07 200 GET /owner-test/connections
+11:49:23 MODEL kimi-k3.1-pro chat
+11:49:23 200 POST /owner-test/connections
+11:49:24 MODEL amazon/ergo-1.0 chat
+11:49:24 MODEL meta/muse-ember-1.1 chat
+11:49:24 MODEL anthropic/claude-opus-5.6 chat
+11:49:25 200 POST /owner-test/connections
+11:49:25 MODEL deepseek-flash chat
+11:49:26 200 POST /owner-test/connections
+11:49:26 200 GET /owner-test/models
+11:49:46 200 PUT /owner-test/connections/budget
+11:49:46 200 GET /owner-test/models
+11:49:48 200 GET /owner-test/tasks
+11:50:09 200 GET /owner-test/manager-pipeline/status
+11:50:09 200 GET /owner-test/connections
+11:50:17 200 PUT /owner-test/connections/budget
+11:50:17 200 GET /owner-test/models
+11:50:22 200 PUT /owner-test/connections/budget
+11:50:22 200 GET /owner-test/models
+11:50:29 200 PUT /owner-test/connections/budget
+11:50:29 200 GET /owner-test/models
+11:50:35 200 PUT /owner-test/connections/budget
+11:50:35 200 GET /owner-test/models
+11:50:48 200 GET /owner-test/tasks
+11:50:54 200 GET /owner-test/team
+11:51:18 200 GET /owner-test/extensions
+11:51:19 SVC GET https://mcp.notion.com/.well-known/oauth-protected-resource/mcp
+11:51:19 SVC GET https://ai.todoist.net/.well-known/oauth-protected-resource/mcp
+11:51:19 SVC GET https://mcp.linear.app/.well-known/oauth-protected-resource/mcp
+11:51:19 SVC GET https://mcp.airtable.com/.well-known/oauth-protected-resource/mcp
+11:51:19 SVC GET https://mcp.monday.com/.well-known/oauth-protected-resource/mcp
+11:51:19 SVC GET https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp
+11:51:19 SVC GET https://ai.todoist.net/.well-known/oauth-protected-resource
+11:51:19 SVC GET https://mcp.notion.com/.well-known/oauth-authorization-server
+11:51:19 SVC GET https://mcp.linear.app/.well-known/oauth-authorization-server
+11:51:19 SVC GET https://mcp.airtable.com/.well-known/oauth-authorization-server
+11:51:19 SVC GET https://mcp.monday.com/.well-known/oauth-authorization-server
+11:51:19 SVC GET https://mcp.atlassian.com/.well-known/oauth-authorization-server
+11:51:19 SVC GET https://ai.todoist.net/.well-known/oauth-authorization-server
+11:51:19 SVC POST https://mcp.notion.com/register
+11:51:19 SVC POST https://mcp.linear.app/register
+11:51:19 SVC POST https://mcp.airtable.com/register
+11:51:19 SVC POST https://mcp.monday.com/register
+11:51:19 SVC POST https://mcp.atlassian.com/register
+11:51:19 SVC POST https://ai.todoist.net/register
+11:51:19 SVC GET https://mcp.notion.com/authorize
+11:51:19 SVC GET https://mcp.linear.app/authorize
+11:51:19 SVC GET https://mcp.airtable.com/authorize
+11:51:19 SVC GET https://mcp.monday.com/authorize
+11:51:19 SVC GET https://mcp.atlassian.com/authorize
+[owner-test/connector] {"service":"notion","ok":true}
+[owner-test/connector] {"service":"linear","ok":true}
+[owner-test/connector] {"service":"airtable","ok":true}
+[owner-test/connector] {"service":"monday","ok":true}
+[owner-test/connector] {"service":"atlassian","ok":true}
+11:51:19 SVC GET https://ai.todoist.net/authorize
+[owner-test/connector] {"service":"todoist","ok":true}
+11:51:19 200 GET /owner-test/connectors
+11:51:21 SVC GET https://mcp.asana.com/.well-known/oauth-protected-resource/v2/mcp
+11:51:21 SVC GET https://mcp.calendly.com/.well-known/oauth-protected-resource
+11:51:21 SVC GET https://mcp.canva.com/.well-known/oauth-protected-resource/mcp
+11:51:21 SVC GET https://mcp.miro.com/.well-known/oauth-protected-resource
+11:51:21 SVC GET https://mcp.gamma.app/.well-known/oauth-protected-resource/mcp
+11:51:21 SVC GET https://mcp.dropbox.com/.well-known/oauth-protected-resource/mcp
+11:51:21 SVC GET https://mcp.asana.com/.well-known/oauth-authorization-server
+11:51:21 SVC GET https://mcp.calendly.com/.well-known/oauth-authorization-server
+11:51:21 SVC GET https://mcp.canva.com/.well-known/oauth-authorization-server
+11:51:21 SVC GET https://mcp.miro.com/.well-known/oauth-authorization-server
+11:51:21 SVC GET https://mcp.gamma.app/.well-known/oauth-authorization-server
+11:51:21 SVC GET https://mcp.dropbox.com/.well-known/oauth-authorization-server
+11:51:21 SVC POST https://mcp.asana.com/register
+11:51:21 SVC POST https://mcp.calendly.com/register
+11:51:21 SVC POST https://mcp.miro.com/register
+11:51:21 SVC POST https://mcp.gamma.app/register
+11:51:21 SVC POST https://mcp.dropbox.com/register
+[owner-test/connector] {"service":"canva","ok":false,"reason":"connector_refused_app"}
+[owner-test/connector] {"service":"asana","ok":false,"reason":"connector_refused_app"}
+11:51:21 SVC GET https://mcp.calendly.com/authorize
+11:51:21 SVC GET https://mcp.miro.com/authorize
+11:51:21 SVC GET https://mcp.gamma.app/authorize
+11:51:21 SVC GET https://mcp.dropbox.com/authorize
+[owner-test/connector] {"service":"calendly","ok":true}
+[owner-test/connector] {"service":"miro","ok":true}
+[owner-test/connector] {"service":"gamma","ok":true}
+[owner-test/connector] {"service":"dropbox","ok":true}
+11:51:21 200 GET /owner-test/connectors
+11:51:24 SVC GET https://mcp.sentry.dev/.well-known/oauth-protected-resource/mcp
+11:51:24 SVC GET https://mcp.vercel.com/.well-known/oauth-protected-resource
+11:51:24 SVC GET https://netlify-mcp.netlify.app/.well-known/oauth-protected-resource/mcp
+11:51:24 SVC GET https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp
+11:51:24 SVC GET https://huggingface.co/.well-known/oauth-protected-resource/mcp
+11:51:24 SVC GET https://mcp.turkishtechlab.com/.well-known/oauth-protected-resource/mcp
+11:51:24 SVC GET https://mcp.sentry.dev/.well-known/oauth-authorization-server
+11:51:24 SVC GET https://mcp.vercel.com/.well-known/oauth-authorization-server
+11:51:24 SVC GET https://netlify-mcp.netlify.app/.well-known/oauth-authorization-server
+11:51:24 SVC GET https://mcp.supabase.com/.well-known/oauth-authorization-server
+11:51:24 SVC GET https://huggingface.co/.well-known/oauth-authorization-server
+11:51:24 SVC GET https://mcp.turkishtechlab.com/.well-known/oauth-authorization-server
+11:51:24 SVC POST https://mcp.sentry.dev/register
+11:51:24 SVC POST https://mcp.vercel.com/register
+11:51:24 SVC POST https://netlify-mcp.netlify.app/register
+11:51:24 SVC POST https://mcp.supabase.com/register
+11:51:24 SVC POST https://huggingface.co/register
+11:51:24 SVC POST https://mcp.turkishtechlab.com/register
+11:51:24 SVC GET https://mcp.sentry.dev/authorize
+11:51:24 SVC GET https://mcp.vercel.com/authorize
+11:51:24 SVC GET https://netlify-mcp.netlify.app/authorize
+11:51:24 SVC GET https://mcp.supabase.com/authorize
+11:51:24 SVC GET https://huggingface.co/authorize
+11:51:24 SVC GET https://mcp.turkishtechlab.com/authorize
+[owner-test/connector] {"service":"sentry","ok":true}
+[owner-test/connector] {"service":"vercel","ok":false,"reason":"connector_refused_app"}
+[owner-test/connector] {"service":"netlify","ok":true}
+[owner-test/connector] {"service":"supabase","ok":true}
+[owner-test/connector] {"service":"huggingface","ok":true}
+[owner-test/connector] {"service":"thy","ok":true}
+11:51:24 200 GET /owner-test/connectors
+11:51:31 200 POST /owner-test/extensions/github/connect
+11:51:31 200 GET /owner-test/github/device/status
+11:51:32 200 POST /owner-test/github/oauth/catalog/begin
+11:51:32 PAGE github.com
+11:51:35 200 GET /owner-test/github/device/status
+11:51:39 200 GET /owner-test/github/device/status
+11:51:40 GITHUB https://github.com/login/oauth/access_token
+11:51:40 GITHUB https://api.github.com/user
+11:51:40 GITHUB https://api.github.com/user/installations
+11:51:40 GITHUB https://api.github.com/user/installations/67890/repositories
+11:51:40 200 GET /owner-test/github/oauth/callback
+11:51:41 PAGE github.com
+11:51:43 200 GET /owner-test/github/device/status
+11:51:48 200 GET /owner-test/tasks
+11:51:49 200 GET /owner-test/extensions
+11:51:49 200 GET /owner-test/connectors
+11:51:59 GRANT 200 {"ok":true,"revision":1,"receipt":"Wn6vgiaNfhSMt23agIPnUw"}
+11:52:15 202 POST /owner-test/ingress
+11:52:15 200 GET /owner-test/tasks
+11:52:16 MODEL kimi-k3.1-pro manager
+11:52:18 200 GET /owner-test/tasks
+11:52:21 200 GET /owner-test/tasks
+11:52:22 MODEL amazon/ergo-1.0 writer
+11:52:22 MODEL deepseek-flash test_writer
+11:52:24 200 GET /owner-test/tasks
+11:52:27 200 GET /owner-test/team
+11:52:27 200 GET /owner-test/tasks
+11:52:30 200 GET /owner-test/tasks
+11:52:31 200 GET /owner-test/team
+11:52:33 200 GET /owner-test/tasks
+11:52:35 200 GET /owner-test/team
+11:52:35 MODEL meta/muse-ember-1.1 review
+11:52:36 200 GET /owner-test/tasks
+11:52:39 200 GET /owner-test/team
+11:52:39 200 GET /owner-test/tasks
+11:52:42 200 GET /owner-test/tasks
+11:52:43 200 GET /owner-test/team
+11:52:45 200 GET /owner-test/tasks
+11:52:47 200 GET /owner-test/team
+11:52:48 200 GET /owner-test/tasks
+11:52:51 MODEL kimi-k3.1-pro final
+11:52:51 200 GET /owner-test/team
+11:52:51 200 GET /owner-test/tasks
+11:52:54 200 GET /owner-test/tasks
+11:52:55 200 GET /owner-test/team
+11:52:57 200 GET /owner-test/tasks
+11:52:59 200 GET /owner-test/team
+11:53:46 GITHUB https://api.github.com/user
+11:53:46 GITHUB https://api.github.com/user/installations
+11:53:46 GITHUB https://api.github.com/user/installations/67890/repositories
+11:53:46 200 GET /owner-test/github/device/status
+11:53:46 200 GET /owner-test/repositories
+11:53:57 200 GET /owner-test/tasks
+11:54:15 200 GET /owner-test/extensions
+11:54:15 200 GET /owner-test/connectors
+11:54:53 200 GET /owner-test/manager-pipeline/status
+11:54:53 200 GET /owner-test/tasks
+11:55:01 200 GET /owner-test/tasks
+11:55:21 200 GET /owner-test/models
+11:55:36 200 GET /owner-test/models
+11:55:41 200 GET /owner-test/antigravity/status
+11:55:41 200 GET /owner-test/antigravity/jobs
+11:55:51 200 GET /owner-test/antigravity/jobs
+11:56:01 200 GET /owner-test/tasks
+11:56:16 GITHUB https://api.github.com/user
+11:56:16 GITHUB https://api.github.com/user/installations
+11:56:16 GITHUB https://api.github.com/user/installations/67890/repositories
+11:56:16 200 GET /owner-test/github/device/status
+11:56:16 200 GET /owner-test/repositories
+11:56:34 200 GET /owner-test/realtime/status
+11:56:34 200 GET /owner-test/whisper/status
+11:56:47 200 GET /owner-test/models
+11:56:53 200 GET /owner-test/antigravity/status
+11:56:53 200 GET /owner-test/antigravity/jobs
+11:57:01 200 GET /owner-test/tasks
+11:57:11 ANTIGRAVITY start
+11:57:11 201 POST /owner-test/antigravity/jobs
+11:57:23 200 GET /owner-test/antigravity/status
+11:57:24 200 GET /owner-test/antigravity/jobs
+11:57:24 200 GET /owner-test/antigravity/jobs/ag_d80d4c75d24f39bd8b8aef56a453a4e0
+11:57:34 200 GET /owner-test/antigravity/status
+11:57:34 200 GET /owner-test/antigravity/jobs
+11:57:35 ANTIGRAVITY file
+11:57:35 200 GET /owner-test/antigravity/jobs/ag_d80d4c75d24f39bd8b8aef56a453a4e0/file

@@ -17,4 +17,4 @@ adb shell 'echo "_ --disable-fre --no-first-run --no-default-browser-check" > /d
 adb reverse tcp:18443 tcp:18443; adb shell settings put global http_proxy 127.0.0.1:18443; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
 node qa/671/host.mjs cloudflare/owner-test "$RUNNER_TEMP/olddir/cloudflare/owner-test" "$F/leaf.crt" "$F/leaf.key" > "$RUNNER_TEMP/shots/host.log" 2>&1 &
 P=$!; trap 'kill $P 2>/dev/null || true' EXIT; sleep 4; kill -0 $P
-python3 qa/671/drive.py "$RUNNER_TEMP/apk/692.apk" "$RUNNER_TEMP/apk/701.apk" "$RUNNER_TEMP/shots" "${1:-sonra}"
+python3 qa/671/drive.py "$RUNNER_TEMP/apk/692.apk" "$RUNNER_TEMP/apk/702.apk" "$RUNNER_TEMP/shots" "${1:-sonra}"

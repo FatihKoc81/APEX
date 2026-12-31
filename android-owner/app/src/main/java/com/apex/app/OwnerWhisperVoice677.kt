@@ -50,7 +50,7 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
     var heard by remember{mutableStateOf("")};var answer by remember{mutableStateOf("")};var capture by remember{mutableStateOf<VoiceCapture623?>(null)}
     var job by remember{mutableStateOf<Job?>(null)};var tts by remember{mutableStateOf<TextToSpeech?>(null)};var ttsReady by remember{mutableStateOf(false)}
     var ttsInitialized by remember{mutableStateOf(false)};var playbackId by remember{mutableStateOf<String?>(null)}
-    var overlap by remember{mutableStateOf<VoiceCapture623?>(null)};var overlapJob by remember{mutableStateOf<Job?>(null)};var overlapTried by remember{mutableStateOf(false)};var effect by remember{mutableStateOf("")}
+    var overlap by remember{mutableStateOf<BargeInCapture702?>(null)};var overlapJob by remember{mutableStateOf<Job?>(null)};var overlapTried by remember{mutableStateOf(false)};var effect by remember{mutableStateOf("")}
     var closed by remember{mutableStateOf(false)};var active by remember{mutableStateOf(false)};var autoNext by remember{mutableStateOf(false)}
     var pendingPermission by remember{mutableStateOf(false)};var pendingCloud by remember{mutableStateOf(false)};var needsSettings by remember{mutableStateOf(false)}
     var hasStarted by remember{mutableStateOf(false)};var turnCloud by remember{mutableStateOf(false)};var sessionCloudAllowed by remember{mutableStateOf(false)}
@@ -149,13 +149,14 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
             ttsInitialized=true
         }}}.onFailure{ttsInitialized=true}
     }
-    // Barge-in remains enrolled + hardware echo cancellation only.
+    // The answer stops when the owner starts to talk, with or without an enrolled voice (2026-12-31). An enrolled voice is still
+    // verified before anything is sent; the echo of the answer itself is told apart in BargeInDetector702.
     LaunchedEffect(phase,job){
-        if(speakerProtected&&active&&phase==Voice627Phase.SPEAKING&&job==null&&overlapJob==null&&!overlapTried&&!closed){
+        if(active&&phase==Voice627Phase.SPEAKING&&job==null&&overlapJob==null&&!overlapTried&&!closed){
             overlapTried=true
             var interrupted=false
-            val rec=VoiceCapture623(activity,communication=true,requireEchoCancellation=true,onVoiceActivity={main.post{
-                if(!closed&&active&&phase==Voice627Phase.SPEAKING){interrupted=true;playbackId=null;phase=Voice627Phase.LISTENING;detail="Yanıt kesildi; kayıtlı ses dinleniyor…";runCatching{tts?.stop()}}
+            val rec=BargeInCapture702(activity,brief=!speakerProtected,onBarge={main.post{
+                if(!closed&&active&&phase==Voice627Phase.SPEAKING){interrupted=true;playbackId=null;phase=Voice627Phase.LISTENING;detail="Seni dinliyorum…";runCatching{tts?.stop()}}
             }})
             overlap=rec
             overlapJob=scope.launch{
@@ -163,8 +164,8 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
                 try{pcm=withContext(Dispatchers.IO){rec.capture()}
                     if(interrupted&&active&&!closed&&pcm!=null&&pcm!!.isNotEmpty()){
                         val raw=pcm!!;pcm=null;start(raw,sessionCloudAllowed)
-                    }else if(interrupted&&!closed)stop("Konuşma doğrulanmadı. Yeniden konuş.")
-                }catch(e:CancellationException){throw e}catch(_:Exception){if(!closed)effect="Eko önleme kullanılamıyor; yanıtı kes düğmesiyle konuş."}
+                    }else if(interrupted&&!closed){stop("Seni dinliyorum…");autoNext=true}
+                }catch(e:CancellationException){throw e}catch(_:Exception){if(!closed)effect="Mikrofon yanıt sırasında açılamadı; yanıtı kes düğmesiyle konuş."}
                 finally{pcm?.fill(0);rec.close();if(overlap===rec){overlap=null;overlapJob=null}}
             }
         }
@@ -177,7 +178,7 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
     val displayCloud=if(active)turnCloud else checked&&whisperReady
     Dialog(onDismissRequest={close()},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         Voice627Shell(mode=if(displayCloud)"Whisper · Ücretsiz · Türkçe" else "Cihazda Türkçe · Ücretsiz",phase=phase,status=detail,active=active,onClose={close()},onStart={ask()},startLabel=if(needsSettings)"Mikrofon ayarları"else if(speakerProtected)"Sesli sohbeti başlat"else"Konuş",canStart=job==null&&!pendingPermission,onMute=if(active){{stop("Mikrofon durduruldu.")}}else null,onInterrupt=if(active&&phase==Voice627Phase.SPEAKING){{stop("Yanıt kesildi.");autoNext=true}}else null,heard=heard,answer=answer,effect=effect,level=level,
-            consentSummary=if(displayCloud){if(speakerProtected)"Kayıtlı ses cihazda doğrulanır. Yalnız doğrulanmış ses ücretsiz Whisper'a gider."else"Konuş düğmesiyle en fazla 10 saniye ses ücretsiz Whisper'a gönderilir."}else if(speakerProtected)"Ses cihazda doğrulanır ve Türkçe çözümlenir. Ham ses gönderilmez."else"Konuşman bu modda cihazda Türkçe çözümlenir. Yalnız metin, ücretsiz yanıt için APEX'e iletilir.",
-            disclosure="Mikrofon yalnız açık oturumda ve açık izinde kullanılır. Whisper hazırken ve açık konuşma düğmesi seçildiğinde ses Cloudflare Workers AI'a aktarılabilir. Yerel mod sırasında ham ses aktarılmaz; sonradan gelen hazır durumu aktif konuşmanın yolunu değiştirmez. APEX ham ses veya ses profilini sunucuda saklamaz. Kayıtlı ses profili varsa cihazda doğrulanır. Hata veya ücretsiz güvenlik sınırında ses cihazda çözümlenir; ücretli model yok. Türkçe çevrimdışı cihaz sesi kullanılır. Kayıtlı ses oturumunda donanım eko engellemesi çalışıyorsa konuşma algılanınca yanıt sesi kesilir. Kusursuz ses ayrımı garanti değildir. Bu Gemini Live veya tam çift yönlü ses değildir.")
+            consentSummary=if(displayCloud){if(speakerProtected)"Kayıtlı ses cihazda doğrulanır. Yalnız doğrulanmış ses ücretsiz Whisper'a gider."else"Konuş düğmesiyle ve yanıtı bölerek konuştuğunda en fazla 10 saniye ses ücretsiz Whisper'a gönderilir."}else if(speakerProtected)"Ses cihazda doğrulanır ve Türkçe çözümlenir. Ham ses gönderilmez."else"Konuşman bu modda cihazda Türkçe çözümlenir. Yalnız metin, ücretsiz yanıt için APEX'e iletilir.",
+            disclosure="Mikrofon yalnız açık oturumda ve açık izinde kullanılır. Whisper hazırken ve açık konuşma düğmesi seçildiğinde ses Cloudflare Workers AI'a aktarılabilir. Yerel mod sırasında ham ses aktarılmaz; sonradan gelen hazır durumu aktif konuşmanın yolunu değiştirmez. APEX ham ses veya ses profilini sunucuda saklamaz. Kayıtlı ses profili varsa cihazda doğrulanır. Hata veya ücretsiz güvenlik sınırında ses cihazda çözümlenir; ücretli model yok. Türkçe çevrimdışı cihaz sesi kullanılır. Yanıt okunurken mikrofon açık kalır; konuşmaya başladığında yanıt susar. Sen konuşana kadar duyulan ses telefondan çıkmaz ve saklanmaz. Kusursuz ses ayrımı garanti değildir. Bu Gemini Live veya tam çift yönlü ses değildir.")
     }
 }

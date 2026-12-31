@@ -1,0 +1,129 @@
+10:12:58 READY
+10:13:32 WORKER old
+10:13:32 200 POST /owner-test/pair/begin
+10:13:32 200 POST /owner-test/pair/finish
+10:13:32 200 POST /owner-test/pair/challenge
+10:13:32 200 POST /owner-test/pair/login
+10:13:32 200 GET /owner-test/models
+10:13:33 200 GET /owner-test/manager-pipeline/status
+10:13:33 200 GET /owner-test/tasks
+10:13:33 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:13:38 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:13:48 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:13:49 200 POST /owner-test/ingress
+10:14:08 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:14:11 200 GET /owner-test/extensions
+10:14:11 OUT https://mcp.notion.com/.well-known/oauth-protected-resource/mcp
+10:14:11 OUT https://ai.todoist.net/.well-known/oauth-protected-resource/mcp
+10:14:11 OUT https://mcp.linear.app/.well-known/oauth-protected-resource/mcp
+10:14:11 OUT https://mcp.airtable.com/.well-known/oauth-protected-resource/mcp
+10:14:11 OUT https://mcp.monday.com/.well-known/oauth-protected-resource/mcp
+10:14:11 OUT https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp
+10:14:11 OUT https://mcp.notion.com/.well-known/oauth-protected-resource
+10:14:11 OUT https://ai.todoist.net/.well-known/oauth-protected-resource
+10:14:11 OUT https://mcp.linear.app/.well-known/oauth-protected-resource
+10:14:11 OUT https://mcp.airtable.com/.well-known/oauth-protected-resource
+10:14:11 OUT https://mcp.monday.com/.well-known/oauth-protected-resource
+10:14:11 OUT https://mcp.atlassian.com/.well-known/oauth-protected-resource
+10:14:11 200 GET /owner-test/connectors
+10:14:11 OUT https://mcp.notion.com/.well-known/oauth-authorization-server
+10:14:11 OUT https://ai.todoist.net/.well-known/oauth-authorization-server
+10:14:11 OUT https://mcp.linear.app/.well-known/oauth-authorization-server
+10:14:11 OUT https://mcp.airtable.com/.well-known/oauth-authorization-server
+10:14:11 OUT https://mcp.monday.com/.well-known/oauth-authorization-server
+10:14:11 OUT https://mcp.atlassian.com/.well-known/oauth-authorization-server
+10:14:11 OUT https://mcp.notion.com/.well-known/openid-configuration
+10:14:11 OUT https://ai.todoist.net/.well-known/openid-configuration
+10:14:11 OUT https://mcp.linear.app/.well-known/openid-configuration
+10:14:11 OUT https://mcp.airtable.com/.well-known/openid-configuration
+10:14:11 OUT https://mcp.monday.com/.well-known/openid-configuration
+10:14:11 OUT https://mcp.atlassian.com/.well-known/openid-configuration
+[owner-test/connector] {"service":"notion","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"todoist","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"linear","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"airtable","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"monday","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"atlassian","ok":false,"reason":"connector_not_offered"}
+10:14:14 OUT https://mcp.asana.com/.well-known/oauth-protected-resource/v2/mcp
+10:14:14 OUT https://mcp.calendly.com/.well-known/oauth-protected-resource
+10:14:14 OUT https://mcp.canva.com/.well-known/oauth-protected-resource/mcp
+10:14:14 OUT https://mcp.miro.com/.well-known/oauth-protected-resource
+10:14:14 OUT https://mcp.gamma.app/.well-known/oauth-protected-resource/mcp
+10:14:14 OUT https://mcp.dropbox.com/.well-known/oauth-protected-resource/mcp
+10:14:14 OUT https://mcp.asana.com/.well-known/oauth-protected-resource
+10:14:14 OUT https://mcp.calendly.com/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.canva.com/.well-known/oauth-protected-resource
+10:14:14 OUT https://mcp.miro.com/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.gamma.app/.well-known/oauth-protected-resource
+10:14:14 OUT https://mcp.dropbox.com/.well-known/oauth-protected-resource
+10:14:14 200 GET /owner-test/connectors
+10:14:14 OUT https://mcp.asana.com/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.calendly.com/.well-known/openid-configuration
+10:14:14 OUT https://mcp.canva.com/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.miro.com/.well-known/openid-configuration
+10:14:14 OUT https://mcp.gamma.app/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.dropbox.com/.well-known/oauth-authorization-server
+10:14:14 OUT https://mcp.asana.com/.well-known/openid-configuration
+10:14:14 OUT https://mcp.canva.com/.well-known/openid-configuration
+10:14:14 OUT https://mcp.gamma.app/.well-known/openid-configuration
+10:14:14 OUT https://mcp.dropbox.com/.well-known/openid-configuration
+[owner-test/connector] {"service":"calendly","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"miro","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"asana","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"canva","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"gamma","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"dropbox","ok":false,"reason":"connector_not_offered"}
+10:14:16 OUT https://mcp.sentry.dev/.well-known/oauth-protected-resource/mcp
+10:14:16 OUT https://mcp.vercel.com/.well-known/oauth-protected-resource
+10:14:16 OUT https://netlify-mcp.netlify.app/.well-known/oauth-protected-resource/mcp
+10:14:16 OUT https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp
+10:14:16 OUT https://huggingface.co/.well-known/oauth-protected-resource/mcp
+10:14:16 OUT https://mcp.turkishtechlab.com/.well-known/oauth-protected-resource/mcp
+10:14:16 OUT https://mcp.sentry.dev/.well-known/oauth-protected-resource
+10:14:16 OUT https://mcp.vercel.com/.well-known/oauth-authorization-server
+10:14:16 OUT https://netlify-mcp.netlify.app/.well-known/oauth-protected-resource
+10:14:16 OUT https://mcp.supabase.com/.well-known/oauth-protected-resource
+10:14:16 OUT https://huggingface.co/.well-known/oauth-protected-resource
+10:14:16 OUT https://mcp.turkishtechlab.com/.well-known/oauth-protected-resource
+10:14:16 200 GET /owner-test/connectors
+10:14:16 OUT https://mcp.sentry.dev/.well-known/oauth-authorization-server
+10:14:16 OUT https://mcp.vercel.com/.well-known/openid-configuration
+10:14:16 OUT https://netlify-mcp.netlify.app/.well-known/oauth-authorization-server
+10:14:16 OUT https://mcp.supabase.com/.well-known/oauth-authorization-server
+10:14:16 OUT https://huggingface.co/.well-known/oauth-authorization-server
+10:14:16 OUT https://mcp.turkishtechlab.com/.well-known/oauth-authorization-server
+10:14:16 OUT https://mcp.sentry.dev/.well-known/openid-configuration
+10:14:16 OUT https://netlify-mcp.netlify.app/.well-known/openid-configuration
+10:14:16 OUT https://mcp.supabase.com/.well-known/openid-configuration
+10:14:16 OUT https://huggingface.co/.well-known/openid-configuration
+10:14:16 OUT https://mcp.turkishtechlab.com/.well-known/openid-configuration
+[owner-test/connector] {"service":"vercel","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"sentry","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"netlify","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"supabase","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"huggingface","ok":false,"reason":"connector_not_offered"}
+[owner-test/connector] {"service":"thy","ok":false,"reason":"connector_not_offered"}
+10:14:19 200 GET /owner-test/connectors
+10:14:33 200 GET /owner-test/tasks
+10:14:37 200 GET /owner-test/manager-pipeline/status
+10:14:38 200 GET /owner-test/connections
+10:14:49 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:15:09 200 GET /owner-test/extensions
+10:15:09 200 GET /owner-test/connectors
+10:15:33 200 GET /owner-test/tasks
+10:15:48 200 GET /owner-test/tasks
+10:15:48 200 GET /owner-test/manager-pipeline/status
+10:15:49 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:15:56 200 GET /owner-test/tasks
+10:16:16 200 GET /owner-test/models
+10:16:30 200 GET /owner-test/models
+10:16:35 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:16:40 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:16:45 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:16:50 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:16:56 200 GET /owner-test/tasks
+10:17:00 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:17:11 200 GET /owner-test/github/device/status
+10:17:20 503 GET /owner-test/antigravity/status {"error":"antigravity_unavailable"}
+10:17:28 200 GET /owner-test/realtime/status
+10:17:29 200 GET /owner-test/whisper/status

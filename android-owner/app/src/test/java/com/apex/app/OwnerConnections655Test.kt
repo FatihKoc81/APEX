@@ -75,4 +75,10 @@ class OwnerConnections655Test {
         json.getJSONObject("automaticText").put("admission","exhausted").put("paidFallbackEligible",true)
         assertTrue(parseOwnerConnections(json).autoPaidEligible)
     }
+    @Test fun sharedBudgetStepsStopAndResume(){
+        assertEquals(25.0,ownerBudgetStep(20.0,true,100.0),.0001);assertEquals(15.0,ownerBudgetStep(20.0,false,100.0),.0001);assertEquals(10.0,ownerBudgetStep(7.5,true,100.0),.0001)
+        assertEquals(5.0,ownerBudgetStep(5.0,false,100.0),.0001);assertEquals(20.0,ownerBudgetStep(20.0,true,20.0),.0001)
+        assertEquals(20.0,parseOwnerConnections(JSONObject(view)).lastUsd,.0001)
+        assertEquals(35.0,parseOwnerConnections(JSONObject(view.replace("\"maxUsd\":10","\"maxUsd\":100,\"lastUsd\":35"))).lastUsd,.0001)
+    }
 }

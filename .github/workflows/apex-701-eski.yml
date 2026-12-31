@@ -1,11 +1,11 @@
-name: APEX 700 öbür çalışmanın ekran denemeleri
+name: APEX 701 öbür çalışmanın ekran denemeleri
 # 663'ün kendi ekran denemeleri (hoş geldin, sohbet menüsü, silme, GitHub izni) birleşik uygulamada, internetsiz.
 on:
   push:
-    branches: [claude/apex-son-hal]
-    paths: ['.github/workflows/apex-700-eski.yml', 'android-owner/**']
+    branches: [claude/apex-701]
+    paths: ['.github/workflows/apex-701-eski.yml', 'android-owner/**']
 permissions: {contents: read}
-concurrency: {group: 'apex-700-eski-${{ github.sha }}'}
+concurrency: {group: 'apex-701-eski-${{ github.sha }}'}
 jobs:
   welcome-test:
     runs-on: ubuntu-24.04
@@ -42,7 +42,7 @@ jobs:
       - name: Compile native welcome/deletion regression fixtures
         working-directory: android-owner
         env:
-          APEX_OWNER_TEST_VERSION_CODE: '700'
+          APEX_OWNER_TEST_VERSION_CODE: '701'
           APEX_OWNER_PAIRED_TEST: "true"
         run: |
           set -euo pipefail
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eski-denemeler-700
+          name: eski-denemeler-701
           path: media-662/**
           if-no-files-found: warn
           retention-days: 7
@@ -143,10 +143,10 @@ jobs:
           printf 'APEX_SPEAKER_AAR=%s\nAPEX_SPEAKER_MODEL=%s\nAPEX_TURKISH_ASR_MODEL=%s\nAPEX_WAKE_MODEL_ARCHIVE=%s\n' "$p/sherpa.aar" "$p/speaker.onnx" "$p/tr.zip" "$p/wake.zip" >> "$GITHUB_ENV"
       - name: Preserve old native assertions against the new candidate version
         run: |
-          find android-owner/app/src/androidTest -name '*.kt' -type f -print0 | xargs -0 sed -i 's/assertEquals(68[345],BuildConfig.VERSION_CODE)/assertEquals(700,BuildConfig.VERSION_CODE)/g'
+          find android-owner/app/src/androidTest -name '*.kt' -type f -print0 | xargs -0 sed -i 's/assertEquals(68[345],BuildConfig.VERSION_CODE)/assertEquals(701,BuildConfig.VERSION_CODE)/g'
       - name: Build native selector test APK
         working-directory: android-owner
-        env: {APEX_OWNER_TEST_VERSION_CODE: '700', APEX_OWNER_PAIRED_TEST: 'true'}
+        env: {APEX_OWNER_TEST_VERSION_CODE: '701', APEX_OWNER_PAIRED_TEST: 'true'}
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator KVM and prepare offline test
         run: |

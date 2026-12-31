@@ -23,14 +23,17 @@ test('gece işi sorusu modelsiz cevaplanır, durdurulur ve açılır',async()=>{
  r=await x.say('gece işini durdur');assert.match(r.body.text,/kapalı/);assert.equal(kv.get('acik'),'hayir');r=await x.say('gece işini başlat');assert.equal(kv.get('acik'),'evet');
  assert.doesNotMatch((await x.say('gece bakımı için krem önerir misin?')).body.text,/F TV/);
 });
-test('Kimi anahtarla bağlanır: anahtar hiçbir cevapta ve kayıtta açık görünmez, sınır 0 iken harcama olmaz',async()=>{
+test('Kimi anahtarla bağlanır: anahtar hiçbir cevapta ve kayıtta açık görünmez, harcama onaysız başlamaz',async()=>{
  const seen=[],x=await open({ai:gemma(),vaultFetch:providers({seen}),storage:memory()});const p='/owner-test/connections';
  assert.equal((await x.req(p)).status,401);assert.equal((await x.req(p,'POST',{account:'kimi',action:'connect',key:KIMI,approved:true})).status,401);
  for(const bad of [{key:KIMI},{key:'abc',approved:true},{approved:true}])assert.equal((await x.req(p,'POST',{account:'kimi',action:'connect',...bad},x.token)).status,409);assert.equal(seen.length,0);
- const r=await x.req(p,'POST',{account:'kimi',action:'connect',key:' '+KIMI+' ',approved:true},x.token);assert.equal(r.status,200);const k=r.body.accounts.find(a=>a.id==='kimi');assert.equal(k.state,'ready');assert.deepEqual(k.balance,{amount:'1.50',currency:'USD'});assert.equal(r.body.budget.monthlyUsd,0);
+ const r=await x.req(p,'POST',{account:'kimi',action:'connect',key:' '+KIMI+' ',approved:true},x.token);assert.equal(r.status,200);const k=r.body.accounts.find(a=>a.id==='kimi');assert.equal(k.state,'ready');assert.deepEqual(k.balance,{amount:'1.50',currency:'USD'});assert.equal(r.body.budget.monthlyUsd,20);assert.equal(r.body.budget.ask,true);
  const call=seen.find(s=>s.u.endsWith('/chat/completions')).body;assert.equal(call.model,'kimi-k3.1-pro');assert.equal(call.reasoning_effort,'low');assert(call.max_completion_tokens>=4096);
  assert(!JSON.stringify(r.body).includes('kkkk'));assert(!JSON.stringify([...x.state.storage.rows]).includes('kkkk'));
- // Connected but no limit chosen: Kimi is not used, the free model answers and says why.
+ // Connected with the shared default limit: a paid chat still asks first and calls nobody.
+ const paid=()=>seen.filter(s=>s.u.endsWith('/chat/completions')).length,before=paid(),ask=await x.say('Kısa bir fıkra anlatır mısın?',{provider:'kimi'});assert.equal(ask.body.kind,'approval');assert.equal(paid(),before);
+ // Stopped by the owner: Kimi is not used, the free model answers and says why.
+ await x.req(p+'/budget','PUT',{monthlyUsd:0,ask:true,approved:true},x.token);
  const c=await x.say('Kısa bir fıkra anlatır mısın?',{provider:'kimi'});assert.match(c.body.text,/Kimi K3\.1 Pro bağlı değil|Kimi K3\.1 Pro/);assert.equal(c.body.provider,'cf_gemma');
  x.restart();assert.equal((await x.req(p,'GET',undefined,x.token)).body.accounts.find(a=>a.id==='kimi').state,'ready');
  assert.equal((await x.req(p,'POST',{account:'kimi',action:'disconnect',approved:true},x.token)).body.accounts.find(a=>a.id==='kimi').state,'disconnected');
@@ -48,9 +51,15 @@ test('OpenRouter tek izinle Ergo, Muse, Opus ve Nano Banana’yı bağlar; dön�
  const opus=seen.filter(s=>s.body?.model==='anthropic/claude-opus-5.6')[0].body;assert.deepEqual(opus.reasoning,{effort:'low'});assert(!seen.some(s=>s.u.endsWith('/images')),'no trial picture is bought');
  }finally{globalThis.fetch=realFetch;}
 });
-test('aylık sınırı yalnız sahibi koyar, 20 doları geçemez ve eski sınırlar ona uyar',async()=>{
- const x=await open({}),p='/owner-test/connections/budget';for(const b of [{monthlyUsd:5,ask:false},{monthlyUsd:21,ask:false,approved:true},{monthlyUsd:'5',ask:false,approved:true}])assert.equal((await x.req(p,'PUT',b,x.token)).status,409);
+test('aylık sınırı yalnız sahibi koyar, 100 doları geçemez ve eski sınırlar ona uyar',async()=>{
+ const x=await open({}),p='/owner-test/connections/budget';for(const b of [{monthlyUsd:5,ask:false},{monthlyUsd:101,ask:false,approved:true},{monthlyUsd:'5',ask:false,approved:true}])assert.equal((await x.req(p,'PUT',b,x.token)).status,409);
  const r=await x.req(p,'PUT',{monthlyUsd:20,ask:false,approved:true},x.token);assert.equal(r.body.budget.monthlyUsd,20);const s=(await x.req('/owner-test/task-settings','GET',undefined,x.token)).body;assert.equal(s.monthlyBudgetUsd,20);assert.equal(s.dailyBudgetUsd,20);
+});
+test('ortak sınır 20 dolarla gelir, durdurulunca durur, tutar hatırlanır',async()=>{
+ const x=await open({}),c='/owner-test/connections',put=b=>x.req(c+'/budget','PUT',{approved:true,...b},x.token),get=async()=>(await x.req(c,'GET',undefined,x.token)).body.budget,s=async()=>(await x.req('/owner-test/task-settings','GET',undefined,x.token)).body;
+ assert.deepEqual(await get(),{monthlyUsd:20,ask:true,maxUsd:100,lastUsd:20});let v=await s();assert.deepEqual([v.monthlyBudgetUsd,v.dailyBudgetUsd,v.taskBudgetUsd],[20,20,20]);
+ await put({monthlyUsd:35,ask:true});await put({monthlyUsd:0,ask:true});assert.deepEqual(await get(),{monthlyUsd:0,ask:true,maxUsd:100,lastUsd:35});v=await s();assert.deepEqual([v.monthlyBudgetUsd,v.dailyBudgetUsd],[0,0]);
+ await put({monthlyUsd:0,ask:true});assert.equal((await get()).lastUsd,35);
 });
 // --- older server bridge ---
 test('köprü imzası: yanlış anahtar, eski zaman, değişmiş gövde ve tekrar reddedilir',async()=>{

@@ -1119,3 +1119,8 @@ Kullanıcı özellikle istemediği sürece başka açıklama yapma.
   ve düzeltildi: mesaj isteği uyuyan eski bağlantıyı kullanıp "Görev bağlantısı doğrulanamadı" diyordu (`OwnerTestApi.ownPool`); GitHub'ın resmî izni yalnız depo
   adlarını gösterdiği için ekip hiçbir depoya kod yazamıyordu, artık izin verilen depolarda yazmayı eski sunucu yapar (`github-source.mjs`, izin yoksa hiç sorulmaz);
   "Calendly'deki randevularım" telefon takvimine gidiyordu.
+- **2026-12-31, ortak sınır ve ad** (sahip: "Toplam 20 dolar olsun harcama sınırı. Ayrı ayrı değil. Hepsi aynı Kotayı ortak kullansın. Aç kapa artır, durdur
+  ayarlarda olsun. Apk adı sadece APEX olsun."): APEX 701, dal `claude/apex-701` (700'ün `claude/apex-son-hal` ucundan). Harcama zaten tek defterdeydi; artık sınır 20 dolarla gelir
+  (sahip kendi seçtiyse o kalır), ücretli iş yine önce sorar. Durdurunca sınır 0 olur, tutar `lastUsd` ile hatırlanır; tavan 20'den 100 dolara çıktı ki "artır" çalışsın.
+  Ayarlar > Harcama sınırı: aç/durdur, −5, +5, elle tutar (`OwnerSharedBudget701`). Bu Worker canlıya alınmadan canlıda tavan 20, ilk değer 0 kalır; düğmeler eski Worker ile de çalışır.
+  Uygulamanın görünen adı ve yayın dosyası APEX; güncelleyici eski sürümler için `APEX-Test.apk` adını da ister.

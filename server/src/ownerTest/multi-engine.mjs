@@ -171,8 +171,8 @@ function view(t){
 }
 export function createOwnerMultiEngine({storage,adapter,repoAdapter,legacyClassify,hierarchy,receiptSecret,receiptAllowed,monthlyBudgetUsd=0,autoSchedule=true,managerName=null,modelRegistry=null,strictKimiPipeline=false,specialistPipeline=false,strictPipelineReady=()=>true,freeChat=['openrouter_free','muse_ember'],automaticChat=()=>'openai',automaticTextPolicy=null,paidConsent=()=>false,now=Date.now}){
  const selectedProfile=specialistPipeline?SPECIALIST:strictKimiPipeline?'kimi-subscription-v1':null;
- // A function lets the owner's own stored cap apply at once; the absolute ceiling stays 10 USD a month either way.
- const monthlyCap=()=>{const v=typeof monthlyBudgetUsd==='function'?monthlyBudgetUsd():monthlyBudgetUsd;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=20?units(v):0;};
+ // A function lets the owner's own stored cap apply at once; the absolute ceiling stays 100 USD a month either way.
+ const monthlyCap=()=>{const v=typeof monthlyBudgetUsd==='function'?monthlyBudgetUsd():monthlyBudgetUsd;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?units(v):0;};
  const manager=id=>hierarchy?.MANAGERS?.find(m=>m.id===id)?.providers??[];
  const routes={...LANES,manager:hierarchy?.CEO?.providers??LANES.manager,final:hierarchy?.CEO?.providers??LANES.final,writer:[...manager('yazilim'),...LANES.writer],test:[...manager('kalite'),...LANES.test],test_writer:[...manager('sistem'),...LANES.test_writer],research:[...manager('gemini'),...LANES.research],security:[...manager('guvenlik'),...LANES.security],analysis:[...manager('gpt'),...LANES.analysis]};
  // Registry entries come from the authenticated host configuration, never a model's text.

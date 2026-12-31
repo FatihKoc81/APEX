@@ -2,11 +2,12 @@
 // Until 653 the app never accepted a key; the owner asked for an easy "Bağla" (2026-12-26), so a key now travels once, over
 // TLS, from the masked field to this Worker. It is kept only in the owner's AES-GCM encrypted store, never returned by any
 // route, never written to a log, a task or the phone. OpenRouter needs no key at all: its official consent page is used.
-// Two more doors stay closed until the owner opens them: a monthly limit he picks himself (0 until then) and "Bağla" itself.
+// Two more doors stay closed until the owner opens them: one shared monthly limit (20 $ unless he changes it, 2026-12-31) and "Bağla" itself.
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {providerCredit} from '../../server/src/ownerTest/provider-credit.mjs';
 export const CONNECT_CALLBACK='https://apex-owner-test-isolated.fatihkoc7.workers.dev/owner-test/connections/openrouter/callback';
-export const MONTHLY_MAX_USD=20;
+export const MONTHLY_DEFAULT_USD=20;
+export const MONTHLY_MAX_USD=100;
 export const ACCOUNTS=Object.freeze({
  kimi:{title:'Kimi',providers:['kimi'],key:/^sk-[A-Za-z0-9_-]{20,200}$/,baseUrl:'https://api.moonshot.ai/v1'},
  openrouter:{title:'OpenRouter',providers:['amazon_ergo','muse_ember','claude_opus','nano_banana'],key:/^sk-or-v1-[A-Za-z0-9_-]{32,130}$/,baseUrl:'https://openrouter.ai/api/v1',oauth:true},
@@ -30,8 +31,9 @@ const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&t
 const err=code=>Object.assign(Error(code),{code,cost:0});
 const STATE={provider_budget_unverified:'budget_unverified',provider_auth:'invalid_key',provider_balance:'no_credit',provider_rate_limit:'busy',provider_model_unavailable:'model_unavailable',provider_not_configured:'invalid_key'};
 export function createProviderVault({storage,env={},bridge=null,now=Date.now,fetchImpl=fetch}){
- let mem={accounts:{},budget:{monthlyUsd:0,ask:true}},attempts=[];
- const shape=s=>{s.vault??={};s.vault.accounts??={};s.vault.budget??={monthlyUsd:0,ask:true};return s.vault;};
+ let mem={accounts:{},budget:{monthlyUsd:MONTHLY_DEFAULT_USD,ask:true}},attempts=[];
+ const shape=s=>{s.vault??={};s.vault.accounts??={};// setAt is written only by the owner's own choice; a stopped limit (0) with setAt therefore stays stopped.
+ if(!s.vault.budget?.setAt)s.vault.budget={monthlyUsd:MONTHLY_DEFAULT_USD,ask:true};return s.vault;};
  async function initialize(){mem=structuredClone(shape(await storage.read()));}
  const save=async fn=>{const v=await storage.tx(s=>{const x=shape(s);fn(x);return x;});mem=v;return v;};
  const row=a=>Object.hasOwn(mem.accounts,a)?mem.accounts[a]:null;
@@ -84,7 +86,7 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
  }
  async function budget({approved,monthlyUsd:m,ask}={}){
   if(approved!==true||typeof m!=='number'||!Number.isFinite(m)||m<0||m>MONTHLY_MAX_USD||typeof ask!=='boolean')throw err('budget_invalid');
-  await save(v=>{v.budget={monthlyUsd:Math.round(m*100)/100,ask,setAt:now()};});return mem.budget;
+  await save(v=>{const x=Math.round(m*100)/100;v.budget={monthlyUsd:x,ask,lastUsd:x>0?x:v.budget.monthlyUsd||v.budget.lastUsd||MONTHLY_DEFAULT_USD,setAt:now()};});return mem.budget;
  }
  /** Balances only, from the providers' free account pages; no model is called. */
  async function refreshCredit(){
@@ -92,11 +94,11 @@ export function createProviderVault({storage,env={},bridge=null,now=Date.now,fet
    if(c.state!=='unknown')await save(v=>{const x=v.accounts[id];if(!x)return;if(c.balance)x.balance=c.balance;if(c.state!=='ok'){x.state=c.state;x.models=Object.fromEntries(def.providers.map(p=>[p,c.state]));}else if(['no_credit','invalid_key'].includes(x.state)){x.state=id==='tripo'?'ready':'unreachable';x.models=Object.fromEntries(def.providers.map(p=>[p,x.state]));}x.checkedAt=now();});}
   return Object.entries(mem.accounts).map(([id,a])=>({id,title:ACCOUNTS[id].title,state:a.state,balance:a.balance??null}));
  }
- return {initialize,refreshCredit,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,
+ return {initialize,chosen:()=>!!mem.budget.setAt,refreshCredit,keyOf,viaServer,connect,test,disconnect,oauthBegin,oauthFinish,budget,monthlyUsd,
   /** True only after the owner chose a limit above 0 and turned "her seferinde sor" off. */
   consent:()=>mem.budget.monthlyUsd>0&&mem.budget.ask===false,
   connected:p=>!!row(accountOf(p))&&(keyOf(p)!==''||viaServer(p)),
   mark(p,code){const a=accountOf(p),s=STATE[code];if(!row(a)||!['invalid_key','no_credit'].includes(s)||row(a).models?.[p]===s)return null;return save(v=>{const x=v.accounts[a];if(x){x.models={...x.models,[p]:s};x.state=Object.values(x.models).some(y=>y==='ready')?'ready':s;x.checkedAt=now();}});},
   ok(p){const a=accountOf(p);if(!row(a)||row(a).models?.[p]==='ready')return null;return save(v=>{const x=v.accounts[a];if(x){x.models={...x.models,[p]:'ready'};x.state='ready';x.checkedAt=now();}});},
-  view:()=>({budget:{monthlyUsd:mem.budget.monthlyUsd,ask:mem.budget.ask!==false,maxUsd:MONTHLY_MAX_USD},accounts:Object.entries(ACCOUNTS).map(([id,d])=>{const a=row(id);return {id,title:d.title,oauth:d.oauth===true,state:a?.state??'disconnected',source:a?.source??null,checkedAt:a?.checkedAt??null,balance:a?.balance??null,serverAvailable:!a&&id!=='tripo'&&d.providers.some(p=>bridge?.has(p)===true),models:d.providers.map(p=>({id:p,title:MODELS[p].title,job:MODELS[p].job,model:MODELS[p].model,state:a?a.models?.[p]??a.state:'disconnected'}))};})})};
+  view:()=>({budget:{monthlyUsd:mem.budget.monthlyUsd,ask:mem.budget.ask!==false,maxUsd:MONTHLY_MAX_USD,lastUsd:mem.budget.lastUsd??(mem.budget.monthlyUsd||MONTHLY_DEFAULT_USD)},accounts:Object.entries(ACCOUNTS).map(([id,d])=>{const a=row(id);return {id,title:d.title,oauth:d.oauth===true,state:a?.state??'disconnected',source:a?.source??null,checkedAt:a?.checkedAt??null,balance:a?.balance??null,serverAvailable:!a&&id!=='tripo'&&d.providers.some(p=>bridge?.has(p)===true),models:d.providers.map(p=>({id:p,title:MODELS[p].title,job:MODELS[p].job,model:MODELS[p].model,state:a?a.models?.[p]??a.state:'disconnected'}))};})})};
 }

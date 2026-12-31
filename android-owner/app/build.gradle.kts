@@ -148,7 +148,7 @@ android {
         // It has no owner gateway (OwnerTestBuild stays blank) and is delivered unsigned; the upload key is not here.
         val playBuild = System.getenv("APEX_PLAY_BUILD") == "true"
         applicationId = if (playBuild) "com.fatihkoc.apexassistant" else "com.fatihkoc.apexassistant.test"
-        manifestPlaceholders["appLabel"] = if (playBuild) "APEX" else "APEX Test"
+        manifestPlaceholders["appLabel"] = "APEX" // Owner decision 2026-12-31: both apps are simply called APEX.
         manifestPlaceholders["appIcon"] = if (playBuild) "@mipmap/ic_launcher_play" else "@mipmap/ic_launcher"
         minSdk = 26
         targetSdk = 36

@@ -1,0 +1,21 @@
+name: APEX 681 bundle for comparison
+on:
+  push:
+    branches: [claude/apex-taban-681]
+permissions: {contents: write}
+jobs:
+  paket:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 874b861a38717ae41e5451b0a5efb40f38bc970b, path: k}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Bundle only, no account and no deploy
+        run: |
+          mkdir w && cd w && npm init -y >/dev/null && npm i --silent wrangler@latest >/dev/null 2>&1; cd ..
+          (cd k/cloudflare/owner-test && WRANGLER_SEND_METRICS=false "$GITHUB_WORKSPACE/w/node_modules/.bin/wrangler" deploy --dry-run --outdir /tmp/bundle | tail -3)
+          mkdir p && cp /tmp/bundle/worker.js p/ && cd p && sha256sum worker.js | tee SHA256SUMS
+          git init -q -b claude/apex-681-paket . && git config user.name apex && git config user.email apex@users.noreply.github.com && git add -A && git commit -qm "681 paketi, karsilastirma icin"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" claude/apex-681-paket

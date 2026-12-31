@@ -1,0 +1,49 @@
+# Publishes the already signed and upgrade-tested APEX Test 700 as its own prerelease. Builds, signs and deploys nothing.
+name: APEX Test 700 release
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/release-apex-test-700.yml']
+permissions: {actions: read, contents: write}
+concurrency: {group: apex-test-release-700, cancel-in-progress: false}
+env:
+  RUN: '52868621404'
+  SRC: '45e57014c04ae6f9091b58fd24125ad734b1044b'
+  APK: 'cb3297c667dd04ef4a5a1d8cdfdfa81dbe636d67e919840683710da224f9998a'
+  CERT: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  publish:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Only the green signing and upgrade run, and no existing release
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$RUN --jq .conclusion)" = success
+          for k in releases/tags/apex-test-700 git/ref/tags/apex-test-700; do if gh api repos/$GITHUB_REPOSITORY/$k >/dev/null 2>&1; then echo "$k exists"; exit 1; fi; done
+      - uses: actions/download-artifact@v4
+        with: {run-id: '${{ env.RUN }}', github-token: '${{ github.token }}', name: apex-test-700-signed, path: s}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;36.0.0'}
+      - name: Same bytes, same signer, same app
+        run: |
+          set -euo pipefail
+          echo "$APK  s/APEX-Test.apk" | sha256sum -c --strict; SDK="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$SDK/apksigner" verify --print-certs s/APEX-Test.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')" = "$CERT"
+          "$SDK/aapt" dump badging s/APEX-Test.apk > b.txt; grep -F "package: name='com.fatihkoc.apexassistant.test' versionCode='700'" b.txt
+          cp s/APEX-Test.apk s/APEX-Test-700.apk
+      - name: Prerelease with the updater's file and the same file under its own name
+        run: |
+          set -euo pipefail
+          printf '%s\n' "Kimi yönetir ve denetler, Ergo yazar, DeepSeek dener, Muse araştırır; Ergo iki kez takılırsa Opus alır. Nano Banana görsel, Tripo 3D model üretir. Canlı şema, kolay Bağla düğmeleri ve 692'nin ses düzeltmesi içinde." "" "Aylık harcama sınırı 0 gelir, uygulamada sen seçersin. Sanal telefonda denendi, gerçek telefonda denenmedi." "" "SHA-256: $APK" > n.md
+          gh release create apex-test-700 s/APEX-Test.apk s/APEX-Test-700.apk --repo "$GITHUB_REPOSITORY" --target "$SRC" --title 'APEX Test 700' --prerelease --latest=false --notes-file n.md
+      - name: Public download without any account, under its own name
+        run: |
+          set -euo pipefail; unset GH_TOKEN
+          for f in APEX-Test-700.apk APEX-Test.apk; do
+            code=$(curl -fsSL --proto '=https' --retry 3 --max-time 240 -D h.txt -o "$RUNNER_TEMP/$f" -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/download/apex-test-700/$f"); test "$code" = 200
+            grep -i '^content-disposition\|^content-type' h.txt | tail -2; grep -i "^content-disposition:.*filename=$f" h.txt
+            echo "$APK  $RUNNER_TEMP/$f" | sha256sum -c --strict
+          done

@@ -1,0 +1,89 @@
+# Signs the exact, tested APEX 701 build with the existing Test identity, installs it over the published 700 and only then publishes it.
+name: APEX 701 sign, upgrade and release
+on:
+  push:
+    branches: [test/apex-android]
+    paths: ['.github/workflows/sign-apex-test-701.yml']
+permissions: {actions: read, contents: read}
+concurrency: {group: apex-test-release-701, cancel-in-progress: false}
+env:
+  RUN: '52945345047'
+  SHA: '98695c3830e091aaa26fd0165042c6dfc4061990'
+  CERT: 99c7198653692072ef9f0c3a0c3fb917bed66dc41978b2f6ceb588b19cfd6634
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  sign:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/test/apex-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: apex-test-signing
+    steps:
+      - name: Only the all-green build of the exact source
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$RUN --jq '.head_sha+" "+.conclusion')" = "$SHA success"
+          if gh api repos/$GITHUB_REPOSITORY/git/ref/tags/apex-test-701 >/dev/null 2>&1; then echo 'apex-test-701 already exists'; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with: {run-id: '${{ env.RUN }}', github-token: '${{ github.token }}', name: apk-telefon, path: unsigned}
+      - uses: android-actions/setup-android@v3
+        with: {packages: 'platform-tools build-tools;36.0.0'}
+      - name: Sign with the established Test key
+        env:
+          APEX_TEST_KEYSTORE_B64: ${{ secrets.APEX_TEST_KEYSTORE_B64 }}
+          APEX_TEST_STORE_PASSWORD: ${{ secrets.APEX_TEST_STORE_PASSWORD }}
+        run: |
+          set +x; set -euo pipefail; umask 077
+          A=unsigned/APEX-Test-701-unsigned.apk; SDK="$ANDROID_HOME/build-tools/36.0.0"; test -f "$A"; "$SDK/zipalign" -c -P 16 4 "$A"
+          "$SDK/aapt" dump badging "$A" > b.txt; grep -m1 -F "package: name='com.fatihkoc.apexassistant.test' versionCode='701'" b.txt; grep -Fx "application-label:'APEX'" b.txt
+          key="$RUNNER_TEMP/k"; trap 'rm -f "$key"' EXIT; printf '%s' "$APEX_TEST_KEYSTORE_B64" | base64 -d > "$key"; unset APEX_TEST_KEYSTORE_B64
+          "$SDK/apksigner" sign --ks "$key" --ks-key-alias apex-test --ks-pass env:APEX_TEST_STORE_PASSWORD --key-pass env:APEX_TEST_STORE_PASSWORD --out APEX.apk "$A"
+          unset APEX_TEST_STORE_PASSWORD
+          test "$("$SDK/apksigner" verify --print-certs APEX.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')" = "$CERT"
+          sha256sum APEX.apk | tee SHA256
+      - uses: actions/upload-artifact@v4
+        with: {name: apex-test-701-signed, path: "APEX.apk\nSHA256", if-no-files-found: error, retention-days: 14, compression-level: 0}
+  upgrade:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: apex-test-701-signed, path: new}
+      - run: |
+          set -euo pipefail
+          (cd new && sha256sum -c SHA256)
+          curl -fsSL --retry 2 --max-time 180 https://github.com/FatihKoc81/APEX/releases/download/apex-test-700/APEX-Test.apk -o old.apk
+          echo 'cb3297c667dd04ef4a5a1d8cdfdfa81dbe636d67e919840683710da224f9998a  old.apk' | sha256sum --check --strict
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          cat > up.sh <<'S'
+          set -euo pipefail
+          P=com.fatihkoc.apexassistant.test; g(){ adb shell dumpsys package $P | grep -m1 -oE "$1=[^ ]+( [0-9:]+)?" | tr -d '\r'; }
+          adb install old.apk; t=$(g firstInstallTime); g versionCode | grep -Fx versionCode=700
+          adb install -r new/APEX.apk; g versionCode | grep -Fx versionCode=701; test "$t" = "$(g firstInstallTime)"
+          adb shell am start -W -n $P/com.apex.app.MainActivity | grep -F 'Status: ok'; sleep 4; adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -F "$P"
+          ! adb logcat -d -s AndroidRuntime:E | grep FATAL
+          S
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot-save -no-audio
+          script: bash up.sh
+  release:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: apex-test-701-signed, path: s}
+      - name: Prerelease; APEX-Test.apk is the same file for the updater of installed versions
+        run: |
+          set -euo pipefail
+          (cd s && sha256sum -c SHA256); cp s/APEX.apk s/APEX-Test.apk; H=$(cut -c1-64 s/SHA256)
+          printf '%s\n' "Bütün ücretli modeller tek ortak aylık sınırdan harcar. Ayarlar > Harcama sınırı: aç, durdur, azalt, artır. Uygulamanın adı artık yalnız APEX." "" "Sanal telefonda denendi, gerçek telefonda denenmedi." "" "SHA-256: $H" > n.md
+          gh release create apex-test-701 s/APEX.apk s/APEX-Test.apk --repo "$GITHUB_REPOSITORY" --target "$SHA" --title 'APEX 701' --prerelease --latest=false --notes-file n.md
+          unset GH_TOKEN; curl -fsSL --retry 3 --max-time 240 -o d.apk https://github.com/FatihKoc81/APEX/releases/download/apex-test-701/APEX.apk; echo "$H  d.apk" | sha256sum -c --strict

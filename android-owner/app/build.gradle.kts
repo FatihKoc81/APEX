@@ -176,7 +176,7 @@ android {
         // CI only: the same R8 rules on the debug app, so the emulator tests run against shrunk code.
         getByName("debug") {
             isMinifyEnabled = System.getenv("APEX_PLAY_BUILD") == "true" && System.getenv("APEX_R8_DEBUG") == "true"
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"), "proguard-ci-tests.pro")
         }
     }
     compileOptions {

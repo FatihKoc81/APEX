@@ -3,7 +3,7 @@ name: APEX Play 703 R8 full emulator suite
 on:
   push:
     branches: ['claude/apex-play-r8']
-    paths: ['.github/workflows/apex-play-r8-full.yml']
+    paths: ['.github/workflows/apex-play-r8-full.yml', 'android-owner/app/build.gradle.kts', 'android-owner/app/proguard-*.pro']
 permissions:
   contents: read
 concurrency:

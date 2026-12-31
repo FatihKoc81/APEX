@@ -167,6 +167,13 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"${(project.findProperty("APEX_API_BASE_URL") ?: project.findProperty("NEXORA_API_BASE_URL")) ?: "https://apex-oknl.onrender.com/"}\"")
     }
     // No release signing configuration: use protected external signer for owner Test only.
+    // Play only (owner 2026-12-31, Play "DEX optimization" warning): R8 shrinks and optimizes the Play bundle; owner Test stays unminified.
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = System.getenv("APEX_PLAY_BUILD") == "true"
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

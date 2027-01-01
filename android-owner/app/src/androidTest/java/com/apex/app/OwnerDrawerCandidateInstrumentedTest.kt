@@ -41,10 +41,14 @@ class OwnerDrawerCandidateInstrumentedTest {
             assertNull(find("Veri kontrolleri",true,700));assertNull(find("Güncellemeleri denetle",true,700))
             screenshot("apex-owner-drawer-reference")
             click("Ayarlar")
-            val field=checkNotNull(nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable})
+            val until=SystemClock.elapsedRealtime()+12000
+            var editable:AccessibilityNodeInfo?=null
+            do{editable=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable};if(editable!=null)break;SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
+            val field=checkNotNull(editable){"Ayar arama alanı açılmadı"}
             assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"APEX Play hesabını eşleştir")}))
             assertNotNull(find("APEX Play hesabını eşleştir",true))
-            click("APEX Play hesabını eşleştir")
+            var row=checkNotNull(nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{!it.isEditable&&it.text?.toString()=="APEX Play hesabını eşleştir"}){"Eşleştirme ayar satırı yok"}
+            var clicked=false;repeat(8){if(!clicked){if(row.performAction(AccessibilityNodeInfo.ACTION_CLICK))clicked=true else row=row.parent?:error("Pairing row not clickable")}};assertTrue(clicked)
             assertNotNull(find("Sadece kendi Play ekranındaki kodu"))
             screenshot("apex-owner-pairing-entry")
         }finally{inst.runOnMainSync{activity.finish()};OwnerDeviceProof.clear(key.alias)}

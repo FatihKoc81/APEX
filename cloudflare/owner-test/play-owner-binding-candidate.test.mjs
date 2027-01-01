@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {generateKeyPairSync,sign,randomBytes} from 'node:crypto';
 import {createPlayOwnerBindingCandidate,playPairingProof,playRequestProof,ownerApprovalProof} from './play-owner-binding-candidate.mjs';
+import {createOwnerStore} from '../../server/src/ownerTest/store.mjs';
 const audience='123456789-fakeclient.apps.googleusercontent.com';
 const ownerSubject='verified-private-fixture';
 const ownerToken='apxownertest1.'+'A'.repeat(43),otherToken='apxownertest1.'+'B'.repeat(43);
@@ -94,4 +95,19 @@ test('challenge expiry and replacement plus binding expiry are enforced',async()
  const attempt=n=>f.api.authorizeRead({bindingId,nonce:n,scope,idToken:f.token(n),deviceSignature:f.sig(playRequestProof(bindingId,n,scope))});
  assert.equal(await attempt(a.nonce),null);f.advance(30001);assert.equal(await attempt(b.nonce),null);
  f.advance(86400001);assert.equal(await f.api.requestChallenge({bindingId,scope}),null);
+});
+
+test('real owner store resolver rejects non-device, expired and revoked Test sessions inside a transaction',async()=>{
+ let now=now0;const map=new Map();let queue=Promise.resolve();
+ const db={get:async k=>structuredClone(map.get(k)),transaction(fn){const out=queue.then(()=>fn({get:async k=>structuredClone(map.get(k)),set:(k,v)=>map.set(k,structuredClone(v)),remove:k=>map.delete(k)}));queue=out.catch(()=>{});return out;}};
+ const store=createOwnerStore({db,secretKey:randomBytes(32),ownerSub:ownerSubject,now:()=>now});
+ const kp=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),key=kp.publicKey.export({format:'der',type:'spki'}).toString('base64url');
+ const resolve=token=>db.transaction(tx=>store.resolveOwnerDeviceInTransaction(token,tx));
+ const legacy=await store.consume(await store.issue('legacy-fixture'),true);
+ assert.equal(await resolve(legacy),null);
+ const paired=await store.consume(await store.issue('paired-fixture'),true,key);
+ assert.deepEqual(await resolve(paired.token),{subject:ownerSubject,publicKey:key});
+ await store.logout(paired.token);assert.equal(await resolve(paired.token),null);
+ const renewed=await store.consume(await store.issue('expired-fixture'),true,key);
+ now+=1800001;assert.equal(await resolve(renewed.token),null);
 });

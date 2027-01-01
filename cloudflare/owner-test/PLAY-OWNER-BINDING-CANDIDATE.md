@@ -42,10 +42,11 @@ email address, display name, package name alone, or an unverified flag.
 3. In the private paired Test app, show an explicit request UI for the user to
    compare the Play-generated one-time code, verified Google subject and new key
    fingerprint; display available read scopes and expiry. Authenticate and verify
-   its registered device key. Implement resolveOwnerDevice(token, tx) by reading
-   the existing owner store through the SAME durable transaction, checking live
-   Test session and device-family revocation and retrieving the server-side
-   registered P-256 public key; do not trust any subject/key from client JSON.
+   its registered device key. The candidate includes a server-internal store.resolveOwnerDeviceInTransaction(token, tx)
+   helper. Wire it as the resolver to read the existing owner store through the SAME
+   durable transaction, checking live Test session and device-family revocation and
+   retrieving the server-side registered P-256 public key; never expose the helper
+   directly or trust any subject/key from client JSON.
    The candidate verifies a signed approval over exact subject/key/nonce with that
    key. Test authorizes each pairing, never a generic permanent grant.
 4. Rate limit and cap outstanding challenges at route admission, reject untrusted
@@ -74,4 +75,4 @@ email address, display name, package name alone, or an unverified flag.
 Offline test: node --test cloudflare/owner-test/play-owner-binding-candidate.test.mjs
 The fixture uses real RSA JWT signatures and EC key proofs with synthetic keys
 generated at runtime; it mocks Google's JWKS fetch and models serial transactions.
-This verifies the protocol core, not real Google login or a deployed route.
+The sixth test also exercises the actual owner store with a synthetic device, rejecting non-device, expired, and revoked sessions. This verifies the protocol core, not real Google login or a deployed route.

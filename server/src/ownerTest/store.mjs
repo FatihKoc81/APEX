@@ -29,6 +29,15 @@ export function createOwnerStore({db,secretKey,ownerSub,now=Date.now,dailyLimit=
   async bindPublicNonce(reservation,nonce){const t=now();if(!/^[A-Za-z0-9_-]{43}$/.test(nonce))return false;return db.transaction(async tx=>{const s=await state(tx,t),old=s.challenges[hash(reservation)];if(!old||old.exp<=t||s.challenges[hash(nonce)])return false;delete s.challenges[hash(reservation)];s.challenges[hash(nonce)]={exp:old.exp};tx.set(STATE,s);return true;});},
   async consume(nonce,verified,deviceKey=null){const t=now(),token='apxownertest1.'+randomId(),deviceId='dev_'+randomId();if(deviceKey!==null&&!ownerDeviceKey(deviceKey))return null;return db.transaction(async tx=>{const s=await state(tx,t),n=hash(nonce),c=s.challenges[n];if(!c)return null;delete s.challenges[n];if(!verified||c.exp<=t){tx.set(STATE,s);return null;}if(Object.keys(s.sessions).length>=40||deviceKey&&Object.keys(s.devices).length>=10){tx.set(STATE,s);return null;}const family=deviceKey?familyId(deviceId):null;if(family)s.devices[family]={owner:ownerHash,key:deviceKey,exp:t+DEVICE_MS};s.sessions[hash(token)]={owner:ownerHash,exp:t+ACCESS_MS,...(family?{family}:{})};tx.set(STATE,s);return family?{token,deviceId,deviceExpiresIn:DEVICE_MS/1000}:token;});},
   async auth(token){return valid(cleanState(await db.get(STATE),now()),token,now());},
+  // Offline Play-owner candidate: server-internal only. Caller passes the existing durable
+  // transaction; never expose this method over HTTP or return its result to a client.
+  async resolveOwnerDeviceInTransaction(token,tx){
+   if(typeof token!=='string'||!/^apxownertest1\.[A-Za-z0-9_-]{43}$/.test(token)||typeof tx?.get!=='function')return null;
+   const t=now(),s=await state(tx,t);
+   if(!valid(s,token,t))return null;
+   const family=s.sessions[hash(token)]?.family,d=family?s.devices[family]:null;
+   return d&&d.owner===ownerHash&&d.exp>t&&ownerDeviceKey(d.key)?{subject:ownerSub,publicKey:d.key}:null;
+  },
   async familyReceiptAllowed(identity){if(typeof identity!=='string'||!identity.startsWith('devf_'))return true;const t=now(),s=cleanState(await db.get(STATE),t);return s.devices[identity]?.owner===ownerHash&&s.devices[identity].exp>t;},
   async sessionIdentity(token){const t=now(),s=cleanState(await db.get(STATE),t);return valid(s,token,t)?identity(s,token):null;},
   async deviceChallenge(id){if(!devicePattern.test(id??''))return null;const t=now(),nonce=randomId();return db.transaction(async tx=>{const s=await state(tx,t),d=s.devices[familyId(id)];if(!d||d.owner!==ownerHash)return null;if(d.nonce&&d.nonceExp>t)return d.nonce;d.nonce=nonce;d.nonceExp=t+NONCE_MS;tx.set(STATE,s);return nonce;});},

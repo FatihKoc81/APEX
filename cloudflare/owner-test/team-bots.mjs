@@ -54,5 +54,18 @@ export function createTeamBots({bridge,vault,engine,wake,adapter,gece,storage,no
   if(!/^(?:(?:hey )?apex )?bot(?:lar|larim|larin)?(?: (?:ne yapti|ne yapiyor|ne durumda|ne buldu|durumu|sonucu|raporu|goster))$/.test(s))return null;
   const v=await view();return v.bots.map(b=>b.title+' ('+(b.on?'açık':'kapalı')+'): '+(b.last?.text??'Henüz çalışmadı.')).join('\n\n');
  }
- return {bots,view,control,sohbet,use:o=>{orders=o;}};
+ // Candidate snapshot: never call view() (it seeds orders), read(), control(), or wake().
+ function candidateReadOnlyStatus(){
+  const roles={manager:'Yönetici',writer:'Kodlama',test_writer:'Test',review:'İnceleme',research:'Araştırma',image:'Görsel',model3d:'3B'};
+  const members=Object.entries(roles).map(([id,role])=>{
+   const provider=(teamOrder[id]??[]).find(p=>{try{return adapter.configured(p)===true;}catch{return false;}});
+   return {name:provider??'Bağlı değil',role,available:Boolean(provider)};
+  });
+  for(const [id,d] of Object.entries(TEAM)){
+   let available=false;try{available=bots[id].ready()===true;}catch{}
+   members.push({name:d.title,role:'Otomatik görev',available});
+  }
+  return {members};
+ }
+ return {bots,view,control,sohbet,candidateReadOnlyStatus,use:o=>{orders=o;}};
 }

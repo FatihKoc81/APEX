@@ -1,0 +1,22 @@
+name: Private Play owner binding protocol and genuine read-only adapter candidate
+on:
+  push:
+    branches: ['chatgpt/apex-play-owner-binding-candidate']
+    paths: ['.github/workflows/play-owner-binding-candidate.yml','cloudflare/owner-test/play-owner-*.mjs','cloudflare/owner-test/team-bots.mjs']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/chatgpt/apex-play-owner-binding-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify cryptographic binding, scoped routes, genuine status adapter with zero network or writes
+        run: node --test cloudflare/owner-test/play-owner-binding-candidate.test.mjs cloudflare/owner-test/play-owner-private-read-views.test.mjs cloudflare/owner-test/team-655.test.mjs

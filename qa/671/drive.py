@@ -99,7 +99,7 @@ if MODE=='eski':
         wait('^> Turkiyenin baskenti neresi\\?',10);shot('704-yanitla-taslak')
         # Empty the draft again, so the voice button is back for the later steps.
         x=wait('^> Turkiyenin',10,False);a1,b1,c1,d1=map(int,re.findall(r'\d+',x.attrib['bounds']));adb('shell','input','tap',str((a1+c1)//2),str((b1+d1)//2));time.sleep(.6)
-        adb('shell','input','keyevent','KEYCODE_MOVE_END');adb('shell','input','keyevent',*(['67']*45));time.sleep(.7)
+        adb('shell','input','keyevent','KEYCODE_MOVE_END');adb('shell','input','keyevent',*(['67']*45+['112']*5));time.sleep(.7)
         if 'mInputShown=true' in adb('shell','dumpsys','input_method'):back()
         assert find('^> Turkiyenin',False) is None,'taslak temizlenmedi'
         wait('^Yanıtı kopyala$',10,False);wait('^Yanıtı paylaş$',10,False)

@@ -1,5 +1,6 @@
 # Full Play emulator suite against R8-shrunk code (debug app shrunk with the release rules), then checks the log for missing-class or native-link crashes.
 # The speaker model test is owner-only (needs the owner marker and audio fixtures) and is not part of Play.
+# 2027-01-01: also carries Kopyala/Paylaş on messages (owner request).
 name: APEX Play 703 R8 full emulator suite
 on:
   push:

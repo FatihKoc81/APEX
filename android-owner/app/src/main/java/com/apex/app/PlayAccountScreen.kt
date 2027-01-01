@@ -1365,7 +1365,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                     } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
                         items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
-                                Surface(color = CardColor, shape = RoundedCornerShape(20.dp)) { Text(t.text, color = TextMain, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) }
+                                UserMessageBubble703(t.text)
                                 t.deliveryNote?.let{Text(it,color=TextMuted,fontSize=12.sp)}
                                 ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->
                                     Text(when(entry.status){"queued"->"Gönderim sırasında";"sending"->"Gönderiliyor…";"approval"->"Açık onay bekliyor";else->entry.error.ifBlank{"Gönderim doğrulanamadı"}},color=TextMuted,fontSize=12.sp)
@@ -1375,6 +1375,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                             } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                                 t.responseProvider?.let{Text(ownerReplyProviderLabel(it),color=TextMuted,fontSize=11.sp)}
                                 ApexAnswer(t.text)
+                                if(t.text.isNotBlank())AnswerActions703(t.text)
                                 if (t.reportId != null) {
                                     if (t.reportId in transientPanels.reported) Text("Bildirildi", color = TextMuted, fontSize = 12.sp)
                                     else TextButton(enabled = !busy, onClick = { transientPanels.reportTarget = t }) { Text("Yanıtı bildir", color = TextMuted) }

@@ -22,7 +22,7 @@ function fixture(){
  const ownerDevice=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),otherOwnerDevice=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const pub=k=>k.publicKey.export({type:'spki',format:'der'}).toString('base64url');
  const cred=(action,n,subject='',fingerprint='',wrong=false)=>({token:wrong?otherToken:ownerToken,deviceSignature:sign('sha256',Buffer.from(ownerApprovalProof(action,n,subject,fingerprint)),wrong?otherOwnerDevice.privateKey:ownerDevice.privateKey).toString('base64url')});
- const api=createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience:audience,resolveOwnerDevice:async token=>token===ownerToken?{subject:ownerSubject,publicKey:pub(ownerDevice)}:token===otherToken?{subject:'other-owner',publicKey:pub(otherOwnerDevice)}:null,now:()=>now,fetchImpl:async()=>new Response(JSON.stringify({keys:[jwk]}))});
+ const api=createPlayOwnerBindingCandidate({db,ownerSubject,allowedGoogleSubject:'google-sub-A',googleAudience:audience,resolveOwnerDevice:async token=>token===ownerToken?{subject:ownerSubject,publicKey:pub(ownerDevice)}:token===otherToken?{subject:'other-owner',publicKey:pub(otherOwnerDevice)}:null,now:()=>now,fetchImpl:async()=>new Response(JSON.stringify({keys:[jwk]}))});
  const device=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),other=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const key=device.publicKey.export({type:'spki',format:'der'}).toString('base64url');
  const sig=(value,k=device.privateKey)=>sign('sha256',Buffer.from(value),k).toString('base64url');
@@ -50,6 +50,7 @@ test('Google JWT verifies signature, issuer, audience, nonce, immutable subject 
   assert.equal(await api.claim({nonce:n,idToken:token(n,changes),deviceSignature}),null);
  }
  assert.equal(await api.claim({nonce:n,idToken:token(n,{},fake.privateKey),deviceSignature}),null);
+ assert.equal(await api.claim({nonce:n,idToken:token(n,{sub:"other-verified-google"}),deviceSignature:sig(playPairingProof("claim",n,"other-verified-google",key))}),null);
  assert.equal(await api.claim({nonce:n,idToken:token(n),deviceSignature:sig(playPairingProof('claim',n,'google-sub-A',key),f.other.privateKey)}),null);
  assert.ok(await api.claim({nonce:n,idToken:token(n),deviceSignature}));
  assert.equal(await api.claim({nonce:n,idToken:token(n),deviceSignature}),null);

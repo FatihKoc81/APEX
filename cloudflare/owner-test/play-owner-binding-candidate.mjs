@@ -25,8 +25,8 @@ export const playPairingProof=(phase,n,sub,key)=>['apex-play-owner-pair-v1',phas
 export const ownerApprovalProof=(action,id,subject="",fingerprint="")=>["apex-play-owner-approval-v1",action,id,subject,fingerprint].join("\n");
 export const playRequestProof=(id,n,scope)=>['apex-play-owner-access-v1',id,n,scope].join('\n');
 
-export function createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience,resolveOwnerDevice,now=Date.now,fetchImpl=fetch}){
-  if(!db||typeof db.transaction!=='function'||typeof resolveOwnerDevice!=='function'||typeof ownerSubject!=='string'||!ownerSubject||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(googleAudience??''))throw Error('play_owner_config_invalid');
+export function createPlayOwnerBindingCandidate({db,ownerSubject,allowedGoogleSubject,googleAudience,resolveOwnerDevice,now=Date.now,fetchImpl=fetch}){
+  if(!db||typeof db.transaction!=='function'||typeof resolveOwnerDevice!=='function'||typeof ownerSubject!=='string'||!ownerSubject||!validSub(allowedGoogleSubject)||!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(googleAudience??''))throw Error('play_owner_config_invalid');
   const verifyGoogle=createGoogleVerifier({now,fetchImpl});
   // The injected resolver must authenticate the existing Test session and obtain the registered
   // device public key from its server-side store, never from request JSON. The private device
@@ -44,7 +44,7 @@ export function createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience,
   async function claim({nonce:n,idToken,deviceSignature}){
     if(!validNonce(n))return null;
     let c;try{c=await verifyGoogle(idToken,googleAudience);}catch{return null;}
-    if(!validSub(c.sub)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
+    if(!validSub(c.sub)||!eq(c.sub,allowedGoogleSubject)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
     return db.transaction(async tx=>{
       const path=challengePath(n),r=await tx.get(path),t=now();
       if(r?.phase!=='new'||r.exp<=t||c.exp*1000<=t||!signature(r.key,playPairingProof('claim',n,c.sub,r.key),deviceSignature))return null;
@@ -68,7 +68,7 @@ export function createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience,
   async function consume({nonce:n,idToken,deviceSignature}){
     if(!validNonce(n))return null;
     let c;try{c=await verifyGoogle(idToken,googleAudience);}catch{return null;}
-    if(!validSub(c.sub)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
+    if(!validSub(c.sub)||!eq(c.sub,allowedGoogleSubject)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
     return db.transaction(async tx=>{
       const path=challengePath(n),r=await tx.get(path),t=now();
       if(r?.phase!=='approved'||r.exp<=t||c.exp*1000<=t||!eq(r.approvedBy,ownerSubject)||!eq(r.sub,c.sub)||!signature(r.key,playPairingProof('consume',n,c.sub,r.key),deviceSignature))return null;
@@ -92,7 +92,7 @@ export function createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience,
   async function authorizeRead({bindingId:id,nonce:n,scope,idToken,deviceSignature}){
     if(!validNonce(id)||!validNonce(n)||!allowedScope(scope))return null;
     let c;try{c=await verifyGoogle(idToken,googleAudience);}catch{return null;}
-    if(!validSub(c.sub)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
+    if(!validSub(c.sub)||!eq(c.sub,allowedGoogleSubject)||c.email_verified!==true||!eq(c.nonce,n)||!Number.isFinite(c.iat)||c.iat*1000<now()-ttl||c.iat*1000>now()+60_000)return null;
     return db.transaction(async tx=>{
       const path=bindingPath(id),r=await tx.get(path),t=now(),p=r?.pending;
       if(!r||r.revoked||r.exp<=t||c.exp*1000<=t||!eq(c.sub,r.sub)||!r.scopes.includes(scope)||!p||p.exp<=t||!eq(p.hash,digest(n))||p.scope!==scope||!signature(r.key,playRequestProof(id,n,scope),deviceSignature))return null;

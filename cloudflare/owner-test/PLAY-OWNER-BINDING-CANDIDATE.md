@@ -16,7 +16,8 @@ play-owner-route-candidate.mjs wrapper implements a fixed POST-only HTTPS route 
 projection with a final revocation check. It is not imported or mounted by worker.mjs.
 It independently verifies a fresh Google ID token against Google's signed RSA JWKS,
 requires the correct issuer, dedicated configured OAuth audience, nonce, immutable
-subject, verified email claim (never email-as-authority), issuance/expiration, plus
+subject matching an independently approved verified Play owner-subject allowlist, verified
+email claim (never email-as-authority), issuance/expiration, plus
 an ECDSA P-256 device proof. The actual verified Test owner must approve the exact
 subject and key fingerprint with a signed action. Binding challenge is one-time and
 expires after five minutes; each read requires a new challenge and current Google
@@ -45,10 +46,10 @@ email address, display name, package name alone, or an unverified flag.
 3. In the private paired Test app, show an explicit request UI for the user to
    compare the Play-generated one-time code, verified Google subject and new key
    fingerprint; display available read scopes and expiry. Authenticate and verify
-   its registered device key. The candidate includes a server-internal store.resolveOwnerDeviceInTransaction(token, tx)
-   helper. Wire it as the resolver to read the existing owner store through the SAME
+   its registered device key. The candidate includes server-internal store.resolveOwnerDeviceInTransaction(token, tx)
+   helper. Wire it as resolver to read the existing owner store through the SAME
    durable transaction, checking live Test session and device-family revocation and
-   retrieving the server-side registered P-256 public key; never expose the helper
+   retrieving server-side registered P-256 public key; never expose the helper
    directly or trust any subject/key from client JSON.
    The candidate verifies a signed approval over exact subject/key/nonce with that
    key. Test authorizes each pairing, never a generic permanent grant.
@@ -79,7 +80,8 @@ email address, display name, package name alone, or an unverified flag.
 Offline test: node --test cloudflare/owner-test/play-owner-binding-candidate.test.mjs
 The fixture uses real RSA JWT signatures and EC key proofs with synthetic keys
 generated at runtime; it mocks Google's JWKS fetch and models serial transactions.
-Sixth test exercises actual owner store with synthetic device and rejects non-device,
-expired and revoked sessions; seventh and eighth exercise HTTP wrapper scope/size/admission,
-DTO filtering, replay rejection, and a real revocation race during a scoped read. This
-verifies the protocol and unmounted wrapper, not real Google login or a deployed route.
+The tests additionally exercise actual owner store and unmounted HTTP wrapper, wrong
+Google subject even with valid signed JWT and device proof, DTO filtering and revocation
+race. This verifies protocol/wrapper, not real Google login or deployed route.
+
+Exact live Play API source discovered: 4ce7f1fcb3953fe27fb2616aa3093d430aa5098c in separate apex-play-api Render service. It already uses exact verified Google subject for FTV owner-only maintenance. The separate live-source candidate adds owner-only admission/profile; configure allowedGoogleSubject only from authorized verified owner mapping after review, never from email or user-supplied claim. Play tokens remain at Play origin. The private Worker independently enforces approved subject plus verified Test-device consent and proof. No live credentials or deployment.

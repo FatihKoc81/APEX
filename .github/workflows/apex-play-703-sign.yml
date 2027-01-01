@@ -1,4 +1,4 @@
-name: APEX Play 703 R8 scoped upload signing
+name: APEX Play 703 R8 scoped upload signing (Kopyala/Paylaş)
 on:
   push:
     branches: ['candidate/apex-play-636-20261225']
@@ -22,15 +22,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/FatihKoc81/APEX/actions/runs/52980476155 > "$RUNNER_TEMP/run.json"
-          jq -e '.head_sha == "4e052d07d70b7dfa4dcfff67831fa5f637c76328" and .conclusion == "success"' "$RUNNER_TEMP/run.json" >/dev/null
-          gh api repos/FatihKoc81/APEX/actions/artifacts/18336626243 > "$RUNNER_TEMP/artifact.json"
-          jq -e '.expired == false and .digest == "sha256:6eb6741453f6e498d679cb099bb4ffa842b163cee9ea4bb8cc97aff60e903217" and .name == "apex-play-703-r8-configured-unsigned" and .workflow_run.id == 52980476155' "$RUNNER_TEMP/artifact.json" >/dev/null
+          gh api repos/FatihKoc81/APEX/actions/runs/53144386518 > "$RUNNER_TEMP/run.json"
+          jq -e '.head_sha == "200c988b40876ad78ff4c472bf812f5b6a968e4d" and .conclusion == "success"' "$RUNNER_TEMP/run.json" >/dev/null
+          gh api repos/FatihKoc81/APEX/actions/artifacts/18402619954 > "$RUNNER_TEMP/artifact.json"
+          jq -e '.expired == false and .digest == "sha256:87a7de88466518436962a45df0e4dc42ca552e05bf5791b999e8d8487d1d204b" and .name == "apex-play-703-r8-configured-unsigned" and .workflow_run.id == 53144386518' "$RUNNER_TEMP/artifact.json" >/dev/null
       - name: Download only the previously verified immutable AAB
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52980476155
+          run-id: 53144386518
           name: apex-play-703-r8-configured-unsigned
           path: input
       - name: Pin exact source artifact SHA-256 and package evidence
@@ -39,8 +39,8 @@ jobs:
           set -euo pipefail
           a="$(find input -type f -name APEX-Play-703-unsigned.aab)"
           test "$(find input -type f -name APEX-Play-703-unsigned.aab | wc -l)" -eq 1
-          printf '%s  %s\n' 69f79def9a41624c3534c1c5d587718c0ee6871662f51beb9c24e2cb52f14b46 "$a" | sha256sum -c -
-          grep -F 'source_commit=4e052d07d70b7dfa4dcfff67831fa5f637c76328' "$(find input -name SOURCE.txt)"
+          printf '%s  %s\n' 7199aa878ea206b3019f395c32cb12fb72262edf12900dc2c92282fb318c17b0 "$a" | sha256sum -c -
+          grep -F 'source_commit=200c988b40876ad78ff4c472bf812f5b6a968e4d' "$(find input -name SOURCE.txt)"
           grep -F "package: name='com.fatihkoc.apexassistant' versionCode='703' versionName='0.2.1'" "$(find input -name APK-BADGING.txt)"
           grep -F "application-label:'APEX'" "$(find input -name APK-BADGING.txt)"
           grep -F "targetSdkVersion:'36'" "$(find input -name APK-BADGING.txt)"
@@ -88,7 +88,7 @@ jobs:
           aliases=[v for k,v in entries.items() if "ALIAS" in k.upper()]
           if aliases and any(v!=alias for v in aliases): raise SystemExit("Unexpected signing alias")
           src=next(pathlib.Path('input').rglob("APEX-Play-703-unsigned.aab"))
-          assert hashlib.sha256(src.read_bytes()).hexdigest()=="69f79def9a41624c3534c1c5d587718c0ee6871662f51beb9c24e2cb52f14b46"
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=="7199aa878ea206b3019f395c32cb12fb72262edf12900dc2c92282fb318c17b0"
           expected="208465a33554f800cc3ec4c22427f6c33deb6687c11094ecc5c26303ea6c5907"
           with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as d:
               key=pathlib.Path(d)/"upload.p12"
@@ -113,7 +113,7 @@ jobs:
           fingerprints=re.findall(r"SHA256:\s*([A-F0-9:]+)",certpost.stdout)
           if certpost.returncode!=0 or [v.replace(':','').lower() for v in fingerprints]!=[expected]: raise SystemExit("Signed archive certificate verification failed")
           pathlib.Path("output/SHA256SUMS").write_text(hashlib.sha256(out.read_bytes()).hexdigest()+"  "+out.name+"\n")
-          pathlib.Path("output/VERIFIED.txt").write_text("versionCode=703\nversionName=0.2.1\npackage=com.fatihkoc.apexassistant\nunsigned_sha256=69f79def9a41624c3534c1c5d587718c0ee6871662f51beb9c24e2cb52f14b46\nupload_cert_sha256="+expected+"\n")
+          pathlib.Path("output/VERIFIED.txt").write_text("versionCode=703\nversionName=0.2.1\npackage=com.fatihkoc.apexassistant\nunsigned_sha256=7199aa878ea206b3019f395c32cb12fb72262edf12900dc2c92282fb318c17b0\nupload_cert_sha256="+expected+"\n")
           print("Original Play certificate, exact signed payload, and bundle SHA verified.")
           PY
       - name: Validate final signed bundle with pinned bundletool

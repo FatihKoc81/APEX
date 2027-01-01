@@ -36,7 +36,7 @@ internal fun playAccess(role: String, legacyOwner: Boolean, memberChat: Boolean)
     else -> PlayAccess.DENIED
 }
 
-internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false) {
+internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false, val verifiedGoogleSubject:String?=null) {
     fun active(now: Long = System.currentTimeMillis()): Boolean = expiresAt > now
     fun scopedVoice(now: Long = System.currentTimeMillis()): Boolean =
         access == PlayAccess.MEMBER && reviewVision && active(now) &&
@@ -185,10 +185,11 @@ internal object PlayAccountApi {
         return parseSession(data, expectReview = true)
     }
 
+    private fun verifiedSubject(response:JSONObject):String? = response.getJSONObject("account").optString("googleSubject").takeIf{playPairSubject.matches(it)}
     private fun parseSession(data: JSONObject, expectReview: Boolean): PlaySession {
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
-        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"))
+        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"), if(expectReview)null else verifiedSubject(data))
         require(!session.reviewVision || session.scopedVoice())
         require(session.token.isNotBlank() && session.access == PlayAccess.MEMBER)
         require(session.review == expectReview && (!session.review || session.access == PlayAccess.MEMBER))
@@ -197,7 +198,7 @@ internal object PlayAccountApi {
 
     suspend fun resume(session: PlaySession): PlaySession {
         val data = call("GET", "/play/auth/me", session.token)
-        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"))
+        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"), verifiedGoogleSubject = if(session.review)null else verifiedSubject(data))
         require(!validated.reviewVision || validated.scopedVoice())
         require(validated.active() && validated.access == PlayAccess.MEMBER)
         require(!validated.review || validated.access == PlayAccess.MEMBER)

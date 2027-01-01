@@ -40,6 +40,13 @@ internal object OwnerDeviceProof {
         signer.update(ownerPairingPayload(action,nonce,publicKey(alias),sessionKey))
         return encode(signer.sign())
     }
+    /** Explicit Test-device approval, domain-separated from device login and renewal. */
+    fun signPlayOwnerApproval(alias:String,payload:String):String{
+        require(validAlias(alias)&&payload.startsWith("apex-play-owner-approval-v1\n")&&payload.length<512)
+        val signer=Signature.getInstance("SHA256withECDSA")
+        signer.initSign(store().getKey(alias,null) as? java.security.PrivateKey?:error("Device credential unavailable"))
+        signer.update(payload.toByteArray(Charsets.UTF_8));return encode(signer.sign())
+    }
     fun clear(alias:String){if(validAlias(alias))runCatching{store().deleteEntry(alias)}}
 }
 

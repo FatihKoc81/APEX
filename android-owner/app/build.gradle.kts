@@ -14,6 +14,9 @@ plugins {
 // The Test-only measurement source (com.fk.presence) is not part of this Play tree; the build refuses if it ever comes back.
 require(System.getenv("APEX_PLAY_BUILD") != "true" || !file("src/main/java/com/fk/presence").exists()) { "FK Presence candidate is test-source only; Play build refused." }
 val pairedOwnerTest = System.getenv("APEX_OWNER_PAIRED_TEST") == "true"
+val playOwnerCandidateOrigin = System.getenv("APEX_PLAY_OWNER_BINDING_CANDIDATE_ORIGIN").orEmpty()
+val playOwnerCandidateHost = System.getenv("APEX_PLAY_OWNER_BINDING_CANDIDATE_HOST").orEmpty()
+require((playOwnerCandidateOrigin.isBlank() && playOwnerCandidateHost.isBlank()) || (Regex("^[a-z0-9.-]+$").matches(playOwnerCandidateHost) && playOwnerCandidateOrigin == "https://"+playOwnerCandidateHost)) { "Explicit verified Play owner binding origin required." }
 val ownerVersionCode = System.getenv("APEX_OWNER_TEST_VERSION_CODE")?.toIntOrNull()
 require(ownerVersionCode == null || ownerVersionCode > 0) { "Set a positive owner Test version code." }
 val playAccountOrigin = (project.findProperty("APEX_PLAY_ACCOUNT_API_ORIGIN") as? String
@@ -159,6 +162,8 @@ android {
         versionName = "0.2.1"
         // yt-dlp's Python/QuickJS binaries (dubbing downloads YouTube links on the phone): phones only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        buildConfigField("String", "PLAY_OWNER_BINDING_CANDIDATE_ORIGIN", "\"$playOwnerCandidateOrigin\"")
+        buildConfigField("String", "PLAY_OWNER_BINDING_CANDIDATE_HOST", "\"$playOwnerCandidateHost\"")
         buildConfigField("Boolean", "PAIRED_OWNER_TEST", pairedOwnerTest.toString())
         buildConfigField("String", "PLAY_ACCOUNT_API_ORIGIN", "\"$playAccountOrigin\"")
         buildConfigField("String", "PLAY_GOOGLE_CLIENT_ID", "\"$playGoogleClientId\"")

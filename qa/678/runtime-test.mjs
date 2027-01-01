@@ -17,7 +17,7 @@ async function start(){child=spawn(workerd,['serve',config,'--socket-addr','http
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode===null){p.kill('SIGTERM');await new Promise(r=>p.once('exit',r));}}
 async function req(path,method='GET',body,expected=200){const r=await fetch(url+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});const j=await r.json();assert.equal(r.status,expected,path+' '+JSON.stringify(j).slice(0,120));return j;}
 try{
- await start();const n=(await req('/owner-test/pair/begin','POST',{setupCode:setup,publicKey:a.key})).nonce;await req('/owner-test/pair/finish','POST',{nonce:n,signature:a.proof('enroll',n)});const n2=(await req('/owner-test/pair/challenge','POST',{})).nonce;token=(await req('/owner-test/pair/login','POST',{nonce:n2,signature:a.proof('login',n2,b.key),sessionKey:b.key})).token;assert.match(token,/^apxownertest1\./);
+ await start();await req('/play-owner-candidate/v1/begin','POST',{publicKey:b.key},404);const n=(await req('/owner-test/pair/begin','POST',{setupCode:setup,publicKey:a.key})).nonce;await req('/owner-test/pair/finish','POST',{nonce:n,signature:a.proof('enroll',n)});const n2=(await req('/owner-test/pair/challenge','POST',{})).nonce;token=(await req('/owner-test/pair/login','POST',{nonce:n2,signature:a.proof('login',n2,b.key),sessionKey:b.key})).token;assert.match(token,/^apxownertest1\./);
  assert.equal((await req('/health')).ownerServicesReady,true);
  // Exact authenticated web control must complete on a legal synthetic SSE response before EOF, with no provider call.
  assert.equal((await req('/owner-test/connectors')).web.connected,false);

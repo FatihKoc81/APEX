@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createBoundedPlayOwnerCandidateDb} from './play-owner-bounded-db.mjs';
+import {createHash} from 'node:crypto';
+const h=v=>createHash('sha256').update(v).digest('hex');
+test('bounded aggregate admits limited requests, prunes expiry, and can never write old owner paths',async()=>{
+ let now=1_800_000_000_000;const map=new Map([['apexOwnerTest/state-v1',{old:true}]]);let queue=Promise.resolve();
+ const base={transaction(fn){const out=queue.then(()=>fn({get:async k=>structuredClone(map.get(k)),set:(k,v)=>map.set(k,structuredClone(v))}));queue=out.catch(()=>{});return out;}};
+ const db=createBoundedPlayOwnerCandidateDb(base,()=>now);
+ for(let i=0;i<32;i++)assert.equal(await db.admit('fixture-ip','begin'),true);assert.equal(await db.admit('fixture-ip','begin'),false);
+ const p=i=>'apexPlayOwnerCandidate/v1/pair/'+h(String(i));
+ for(let i=0;i<32;i++)await db.transaction(tx=>tx.set(p(i),{exp:now+1000,value:i}));
+ await assert.rejects(db.transaction(tx=>tx.set(p(32),{exp:now+1000})));
+ assert.deepEqual(await db.transaction(tx=>tx.get('apexOwnerTest/state-v1')),{old:true});
+ await assert.rejects(db.transaction(tx=>tx.set('apexOwnerTest/state-v1',{old:false})));
+ assert.deepEqual(map.get('apexOwnerTest/state-v1'),{old:true});
+ now+=300001;assert.equal(await db.admit('fixture-ip','begin'),true);
+ assert.equal(await db.transaction(tx=>tx.get(p(0))),null);await db.transaction(tx=>tx.set(p(32),{exp:now+1000}));
+ assert.equal(Object.keys(map.get('apexPlayOwnerCandidate/v1/state-v1').rows).length,1);
+});

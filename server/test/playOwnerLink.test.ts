@@ -13,8 +13,8 @@ test("exact Play owner link admission/read uses verified subject only; no legacy
  const dir=mkdtempSync(join(tmpdir(),"apex-owner-link-fixture-")),dbPath=join(dir,"play.db"),code="Q".repeat(43);
  const ownerSub="fixture-owner",claims=new Map<string,any>();
  const guard=createPlayAccess({dbPath,googleClientId:"123-fixture.apps.googleusercontent.com",ownerSub,publicOnly:true,
-   publicGroq:{model:"fixture-public-model",providerKey:"gsk_fixture_public_not_a_real_credential"},
-   review:{model:"fixture-public-model",providerKey:"gsk_fixture_review_not_a_real_credential",codeDigest:createHash("sha256").update(code).digest()}},
+   publicGroq:{model:"fixture-public-model",visionModel:"qwen/qwen3.8-27b",providerKey:"gsk_fixture_public_not_a_real_credential"},
+   review:{model:"fixture-public-model",visionModel:"qwen/qwen3.8-27b",providerKey:"gsk_fixture_review_not_a_real_credential",codeDigest:createHash("sha256").update(code).digest()}},
   {verify:async token=>claims.get(token),modelFetch:async()=>{throw Error("no provider request in auth fixture");}});
  const app=express();app.use(guard.router);
  const server=app.listen(0,"127.0.0.1");await new Promise<void>(r=>server.once("listening",r));

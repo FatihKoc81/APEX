@@ -109,6 +109,8 @@ jobs:
           ! grep -F 'name="consent" value="false"' "$out/prefs-safe.xml"
           echo "SON_DURUM=$st" | tee "$out/SONUC.txt"
           test -n "$st"
+          # Proje numarası eksikse App Check "NumberFormatException: null" verir; bu artık görülmemeli
+          ! grep -F "NumberFormatException" "$out/prefs-safe.xml"
           # Sanal telefon Play Integrity geçemez; üretim veritabanına yazılmamış olmalı
           test "$st" != "ok"
           NAV

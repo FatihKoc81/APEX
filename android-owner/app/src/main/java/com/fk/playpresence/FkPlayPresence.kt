@@ -21,6 +21,8 @@ import org.json.JSONObject
 import kotlin.coroutines.resume
 
 private const val PROJECT="fk-play-production-metrics"
+// Play Integrity App Check reads the Cloud project number from gcmSenderId; without it the token request fails on every device.
+private const val NUMBER="233685157996"
 private const val APP="FkPlayPresence"
 private const val CFG="fk-play-presence.json"
 // Each app has its own true Play package binding in its compiled source/config; never QA package names.
@@ -80,7 +82,7 @@ private class PlayTransport(private val ctx:Context,private val cfg:Config,priva
   stage="start";detail=""
   if(!allowed())return false
   if(app==null){
-   val options=FirebaseOptions.Builder().setApplicationId(cfg.id).setApiKey(cfg.key).setProjectId(PROJECT).setDatabaseUrl(cfg.url).build()
+   val options=FirebaseOptions.Builder().setApplicationId(cfg.id).setApiKey(cfg.key).setProjectId(PROJECT).setGcmSenderId(NUMBER).setDatabaseUrl(cfg.url).build()
    val named=FirebaseApp.getApps(ctx).firstOrNull{it.name==APP}?:FirebaseApp.initializeApp(ctx,options,APP)
    if(named.options.projectId!=PROJECT||named.options.databaseUrl!=cfg.url||named.options.applicationId!=cfg.id||named.options.apiKey!=cfg.key)return false
    named.setDataCollectionDefaultEnabled(false)

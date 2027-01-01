@@ -1,0 +1,28 @@
+name: Exact Play owner-link candidate (no deploy)
+on:
+  push:
+    branches: ['chatgpt/apex-play-live-owner-link-candidate']
+    paths: ['.github/workflows/play-live-owner-link-candidate.yml','server/src/playAccess.ts','server/test/playOwnerLink.test.ts','server/test/playPublicScope.test.ts']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/chatgpt/apex-play-live-owner-link-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Locked dependencies and TypeScript typecheck
+        working-directory: server
+        run: |
+          npm ci
+          npm run typecheck
+      - name: Verify owner link, public scope, FTV existing authorization and review isolation
+        working-directory: server
+        run: NODE_ENV=test APEX_ACTIVE_MODELS=all node --import tsx --test --test-concurrency=1 test/playOwnerLink.test.ts test/playAccess.test.ts test/playPublicScope.test.ts test/playGece.test.ts test/playReviewAccess.test.ts test/playReviewVision.test.ts

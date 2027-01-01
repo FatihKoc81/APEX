@@ -37,7 +37,8 @@ test("public Play and reviewer have equal real request capabilities, without any
         const review=await (await req("/play/auth/review","POST",{code})).json();
         const owner=await signIn("fixture-owner","fatihkoc7@gmail.com");
         const member=await signIn("fixture-member","member@example.test");
-        assert.deepEqual(review.capabilities,member.capabilities); assert.deepEqual(owner.capabilities,member.capabilities);
+        assert.deepEqual(review.capabilities,member.capabilities); assert.deepEqual(owner.capabilities,{...member.capabilities,ownerLinkEligible:true});
+        assert.equal(owner.account.googleSubject,"fixture-owner");assert.equal(review.account.googleSubject,undefined);assert.equal(member.account.googleSubject,undefined);
         assert.deepEqual(member.capabilities,{legacyOwner:false,byokText:false,groqText:true,reviewVision:true});
         for (const a of [review,owner,member]) {
             assert.equal(a.account.role,"member");

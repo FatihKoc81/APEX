@@ -58,8 +58,8 @@ const digest = (str: string) => createHash("sha256").update(str).digest("hex");
 const randomValue = () => randomBytes(32).toString("base64url");
 const bearer = /^[Bb][Ee][Aa][Rr][Ee][Rr] ((?:apxplay1|apxreview1)\.[A-Za-z0-9_-]{43})$/;
 function err(res: Response, status: number, code: string) { return res.status(status).json({ error: code, code }); }
-function presentation(p: Principal, reviewVision = false) {
-  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: p.owner, groqText: true, ...(!p.owner && reviewVision ? {reviewVision:true} : {}) } };
+function presentation(p: Principal, reviewVision = false, ownerLinkEligible = false) {
+  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(ownerLinkEligible ? { googleSubject: p.sub } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: p.owner, groqText: true, ...(ownerLinkEligible ? {ownerLinkEligible:true} : {}), ...(!p.owner && reviewVision ? {reviewVision:true} : {}) } };
 }
 
 // Nothing unlocked by an unverified email. Include owner subject in current configuration
@@ -82,7 +82,11 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   const groqFor = (principal: Principal) => isReviewSubject(principal.sub) ? review : publicGroq;
   const visionFor = (principal: Principal) => !principal.owner && (config.publicOnly || isReviewSubject(principal.sub))
     ? groqFor(principal)?.visionModel : undefined;
-  const present = (p: Principal) => presentation(p, Boolean(visionFor(p)));
+  // Same immutable-subject authorization already used for owner-only F TV maintenance.
+  // The new admission flag does not change MEMBER/owner role or legacy bridge rights.
+  const verifiedPlayOwner = (p: Principal) => Boolean(config.ownerSub && !isReviewSubject(p.sub) && p.sub === config.ownerSub);
+  const ownerLinkEligible = (p: Principal) => !p.owner && verifiedPlayOwner(p);
+  const present = (p: Principal) => presentation(p, Boolean(visionFor(p)),ownerLinkEligible(p));
   const isProvider = (value:string): value is Provider => Object.hasOwn(ownKeys,value);
   function aad(sub: string, provider: Provider) { return Buffer.from(JSON.stringify(["apex-play-byok-v1", ISSUER, sub, provider])); }
   function seal(value: string, sub: string, provider: Provider) {
@@ -223,6 +227,25 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
     const a=await find(req);
     return a ? res.json(present(a)) : err(res, 401, "play_auth_required");
   }));
+  // Current account admission to a *separate* explicitly authorized Test pairing flow.
+  // No Test token, workspace secret, provider credential, or owner relay is accepted here.
+  r.get("/play/owner-link/eligibility", rateLimit({name:"play-owner-link-eligibility",windowMs:60_000,max:30}), route(async (req,res)=>{
+    const a=await find(req);
+    if(!a)return err(res,401,"play_auth_required");
+    if(!ownerLinkEligible(a))return err(res,404,"owner_link_unavailable");
+    res.set("Cache-Control","no-store");
+    return res.json({eligible:true,googleSubject:a.sub,privatePairingRequiresTestConsent:true});
+  }));
+  // Only a genuinely existing Play-side owner view. Test workspace views are not
+  // present in this service; never proxy arbitrary routes to the private Worker.
+  r.post("/play/owner-link/read",rateLimit({name:"play-owner-link-read",windowMs:60_000,max:20}),json,route(async(req,res)=>{
+    const a=await find(req);
+    if(!a)return err(res,401,"play_auth_required");
+    if(!ownerLinkEligible(a))return err(res,404,"owner_link_unavailable");
+    if(req.body?.scope!=="profile.read")return err(res,403,"owner_link_scope_unavailable");
+    res.set("Cache-Control","no-store");
+    return res.json({scope:"profile.read",displayName:a.displayName??null,playOwnerVerified:true,ftvNightOwner:verifiedPlayOwner(a),privateWorkspaceConnected:false});
+  }));
   r.post("/play/auth/logout", route(async (req, res) => {
     const a=await find(req);
     if(!a)return err(res,401,"play_auth_required");
@@ -299,7 +322,7 @@ export function createPlayAccess(config: { dbPath?: string; store?: PlayStore; k
   const callers = new WeakMap<Request, Caller>();
   // F TV gece bakımı: yalnız sahibin Google hesabı. publicOnly kipinde owner bayrağı hep kapalıdır; bu yüzden doğrudan kimlik numarasına bakılır.
   const gece = use.gece ?? createPlayGece();
-  const geceSahibi = (req: Request) => { const a = callers.get(req); return Boolean(a && config.ownerSub && !isReviewSubject(a.sub) && a.sub === config.ownerSub); };
+  const geceSahibi = (req: Request) => { const a = callers.get(req); return Boolean(a && verifiedPlayOwner(a)); };
   r.post("/play/ftv-gece/dogrula", rateLimit({name:"play-gece-dogrula",windowMs:60_000,max:60,key:()=>"gece"}), json, gece.dogrula);
   gece.yollar(r, route(async (req,res,next)=>{
     const caller = await find(req);

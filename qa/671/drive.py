@@ -88,6 +88,13 @@ def walk(tag):
 if MODE=='eski':
     # The new app with the server that is live today: nothing may crash, and what the server cannot do is said plainly.
     adb('install','-r','-g',NEW,t=180);step('702 eski sunucuyla eşleştirme ve ana ekran',pair);step('702 eski sunucuyla sohbet',ask_old)
+    def hold_copy():
+        # 703: holding a sent message offers Kopyala and Paylaş (owner request 2027-01-01).
+        x=wait('^Turkiyenin baskenti neresi\\?$',20,False);a1,b1,c1,d1=map(int,re.findall(r'\d+',x.attrib['bounds']))
+        adb('shell','input','swipe',str((a1+c1)//2),str((b1+d1)//2),str((a1+c1)//2),str((b1+d1)//2),'900');time.sleep(1.5)
+        wait('^Kopyala$',10);wait('^Paylaş$',10);shot('703-mesaj-menusu');tap('^Kopyala$');time.sleep(1)
+        wait('^Yanıtı kopyala$',10,False);wait('^Yanıtı paylaş$',10,False);shot('703-yanit-dugmeleri')
+    step('703 gönderilen mesaja basılı tutunca Kopyala ve Paylaş',hold_copy)
     def ext_old():
         home();menu('^Eklentiler$');wait('Takvim ayrıntıları',40,False);shot('702-eski-eklentiler-ust');[swipe() for _ in range(3)];scroll_to('^Notion ayrıntıları$|^Paylaş ayrıntıları$',18);shot('702-eski-eklentiler')
     step('702 eski sunucuyla Eklentiler telefonda çalışanları gösterir',ext_old)

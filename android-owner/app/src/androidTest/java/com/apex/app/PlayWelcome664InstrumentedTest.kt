@@ -84,6 +84,12 @@ class PlayWelcome664InstrumentedTest {
         if(findExact("Sil",2500)==null){assertTrue("No actual long-press callback",n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))}
         assertNotNull("Anchored long-press menu not shown",findExact("Sil"))
     }
+    private fun holdText(label:String){
+        // 704: a real long press on the message text, as the owner does it.
+        val n=checkNotNull(all().filter{it.text?.toString()==label}.maxByOrNull{top(it)}){"Missing message "+label}
+        val r=android.graphics.Rect();n.getBoundsInScreen(r)
+        shell("input swipe "+r.centerX()+" "+r.centerY()+" "+r.centerX()+" "+r.centerY()+" 950")
+    }
     private fun top(n:AccessibilityNodeInfo)=android.graphics.Rect().also{n.getBoundsInScreen(it)}.top
     private fun text(value: String) {
         val end = SystemClock.elapsedRealtime() + 10000
@@ -102,7 +108,7 @@ class PlayWelcome664InstrumentedTest {
     }
     @Test fun actualPublicWorkspaceMirrorsModernMenusAndShowsSentMessageBeforeReply() {
         assertEquals("com.fatihkoc.apexassistant",context.packageName)
-        assertEquals(703,BuildConfig.VERSION_CODE)
+        assertEquals(704,BuildConfig.VERSION_CODE)
         assertEquals("https://apex-play-api.onrender.com",BuildConfig.PLAY_ACCOUNT_API_ORIGIN)
         assertEquals("",OwnerTestBuild.ORIGIN)
         assertEquals("",OwnerTestBuild.HOST)
@@ -161,7 +167,7 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Ayarlar"))
             assertNotNull(find("Fatih KOÇ"))
             screenshot("04-modern-settings")
-            text("Güncellemeleri denetle"); assertNotNull(find("703"))
+            text("Güncellemeleri denetle"); assertNotNull(find("704"))
             text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
             text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
             text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))
@@ -176,6 +182,13 @@ class PlayWelcome664InstrumentedTest {
             release.complete(Unit)
             assertNotNull(find("Merhaba! Bu yerel test yanıtıdır."))
             screenshot("06-response")
+            holdText("Merhaba! Bu yerel test yanıtıdır.")
+            assertNotNull(findExact("Mesajı kopyala"));assertNotNull(findExact("Kopyala"));assertNotNull(findExact("Paylaş"));assertNotNull(findExact("Yanıtla"))
+            screenshot("06b-message-menu")
+            clickExact("Yanıtla")
+            assertNotNull(find("> Merhaba! Bu yerel test yanıtıdır."))
+            text("")
+            holdText("Merhaba APEX");assertNotNull(findExact("Mesajı kopyala"));clickExact("Mesajı kopyala")
             assertNull(find("Nasıl yardımcı olabilirim?",700))
             click("Menüyü aç")
             assertNotNull(find("Merhaba APEX"))
@@ -207,7 +220,7 @@ class PlayWelcome664InstrumentedTest {
         assertEquals("Persisted pin mutation was not committed",expected,PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}?.pinned)
     }
     @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
-        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(703,BuildConfig.VERSION_CODE)
+        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(704,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(context)
         val session=PlaySession("apxplay1."+"B".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Örnek Kişi")
         val first=MemberChat(turns=listOf(MemberTurn("user","Birinci sohbet"),MemberTurn("assistant","Birinci yanıt")))

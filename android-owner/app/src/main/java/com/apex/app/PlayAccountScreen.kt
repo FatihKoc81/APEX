@@ -649,6 +649,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     }
     var ownerDrafts by remember(sessionKey){mutableStateOf(publicSnapshot?.drafts?:owner?.snapshot?.drafts.orEmpty())}
     var input by remember(sessionKey) { mutableStateOf(ownerDrafts[chatId].orEmpty()) }
+    val messageMenu=remember{MessageMenuHost704()}
     // Show the welcome only on the current ordinary new/empty conversation, not when opening a saved draft.
     var welcomeChatId by remember(sessionKey){mutableStateOf(chatId.takeIf{id->chats.firstOrNull{it.id==id}?.turns?.isEmpty()==true&&ownerDrafts[id].isNullOrBlank()})}
     fun stashDraft(){if(!temporary)ownerDrafts=ownerDraftsWith(ownerDrafts,chatId,input)}
@@ -1365,7 +1366,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                     } else LazyColumn(Modifier.fillMaxSize(), state=messagesScroll, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Top)) {
                         items(chat.turns) { t ->
                             if (t.role == "user") Column(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End) {
-                                UserMessageBubble703(t.text)
+                                UserMessageBubble704(messageMenu,t.text,onReply={q->input=(q+input).take(4000)})
                                 t.deliveryNote?.let{Text(it,color=TextMuted,fontSize=12.sp)}
                                 ownerDispatches.firstOrNull{it.id==t.requestId}?.let{entry->
                                     Text(when(entry.status){"queued"->"Gönderim sırasında";"sending"->"Gönderiliyor…";"approval"->"Açık onay bekliyor";else->entry.error.ifBlank{"Gönderim doğrulanamadı"}},color=TextMuted,fontSize=12.sp)
@@ -1374,7 +1375,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                                 }
                             } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                                 t.responseProvider?.let{Text(ownerReplyProviderLabel(it),color=TextMuted,fontSize=11.sp)}
-                                ApexAnswer(t.text)
+                                MessageSelection704(messageMenu,t.text,onReply={q->input=(q+input).take(4000)}){ApexAnswer(t.text)}
                                 if(t.text.isNotBlank())AnswerActions703(t.text)
                                 if (t.reportId != null) {
                                     if (t.reportId in transientPanels.reported) Text("Bildirildi", color = TextMuted, fontSize = 12.sp)
@@ -1383,6 +1384,8 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                             }
                         }
                     }
+                    MessageMenuLayer704(messageMenu)
+                    LaunchedEffect(messagesScroll.isScrollInProgress){if(messagesScroll.isScrollInProgress)messageMenu.close()}
                 }
                 if(owner!=null&&!temporary&&ownerTaskError==null&&ownerActiveTaskCount(ownerTaskRows)>0)Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
                     val activeCount=ownerActiveTaskCount(ownerTaskRows)

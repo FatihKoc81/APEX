@@ -99,9 +99,14 @@ export function createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience,
       tx.set(path,{...r,pending:null});return {ownerSubject:r.owner,playSubject:r.sub,scope};
     });
   }
+  // Server-internal final check before returning a scoped read. No client field grants authority.
+  async function stillAuthorized({bindingId:id,principal}){
+    if(!validNonce(id)||!allowedScope(principal?.scope))return false;
+    return db.transaction(async tx=>{const r=await tx.get(bindingPath(id));return !!r&&!r.revoked&&r.exp>now()&&eq(r.owner,principal.ownerSubject)&&eq(r.sub,principal.playSubject)&&r.scopes.includes(principal.scope);});
+  }
   async function revoke({ownerCredential,bindingId:id}){
     if(!validNonce(id))return false;
     return db.transaction(async tx=>{if(!await trustedOwner(ownerCredential,ownerApprovalProof("revoke",id),tx))return false;const path=bindingPath(id),r=await tx.get(path);if(!r||!eq(r.owner,ownerSubject))return false;tx.set(path,{...r,revoked:true,pending:null});return true;});
   }
-  return {begin,claim,inspect,approve,consume,requestChallenge,authorizeRead,revoke};
+  return {begin,claim,inspect,approve,consume,requestChallenge,authorizeRead,stillAuthorized,revoke};
 }

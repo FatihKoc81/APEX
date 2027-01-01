@@ -10,7 +10,10 @@ first-device setup mode; it must not be reused or reset to enroll Play.
 
 ## Offline candidate and scope
 
-play-owner-binding-candidate.mjs is an intentionally unmounted authentication core.
+play-owner-binding-candidate.mjs is an intentionally unmounted authentication core. The
+play-owner-route-candidate.mjs wrapper implements a fixed POST-only HTTPS route namespace,
+16 KB bounded JSON, mandatory trusted rate-limit admission callback, and hard-coded read DTO
+projection with a final revocation check. It is not imported or mounted by worker.mjs.
 It independently verifies a fresh Google ID token against Google's signed RSA JWKS,
 requires the correct issuer, dedicated configured OAuth audience, nonce, immutable
 subject, verified email claim (never email-as-authority), issuance/expiration, plus
@@ -54,7 +57,8 @@ email address, display name, package name alone, or an unverified flag.
    protect against replay from multiple processes with durable transactions, and
    garbage-collect expired challenges and grants. Add Android Play Integrity
    attestation only after verifying existing project configuration and consent.
-   This candidate does not implement HTTP admission, rate limiting, or cleanup.
+   The wrapper requires trusted admission and limits HTTP bodies; the actual rate limiter,
+   Cloudflare deployment configuration and storage cleanup are still required.
 5. Implement only fixed read handlers for the three scoped views after
    authorizeRead; never forward arbitrary paths or payloads to the existing
    privileged owner Test API. A revocation must prevent subsequent reads;
@@ -75,4 +79,7 @@ email address, display name, package name alone, or an unverified flag.
 Offline test: node --test cloudflare/owner-test/play-owner-binding-candidate.test.mjs
 The fixture uses real RSA JWT signatures and EC key proofs with synthetic keys
 generated at runtime; it mocks Google's JWKS fetch and models serial transactions.
-The sixth test also exercises the actual owner store with a synthetic device, rejecting non-device, expired, and revoked sessions. This verifies the protocol core, not real Google login or a deployed route.
+Sixth test exercises actual owner store with synthetic device and rejects non-device,
+expired and revoked sessions; seventh and eighth exercise HTTP wrapper scope/size/admission,
+DTO filtering, replay rejection, and a real revocation race during a scoped read. This
+verifies the protocol and unmounted wrapper, not real Google login or a deployed route.

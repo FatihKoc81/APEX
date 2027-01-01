@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,randomBytes} from 'node:crypto';
 import {createPlayOwnerBindingCandidate,playPairingProof,playRequestProof,ownerApprovalProof} from './play-owner-binding-candidate.mjs';
 import {createOwnerStore} from '../../server/src/ownerTest/store.mjs';
+import {createPlayOwnerRouteCandidate} from './play-owner-route-candidate.mjs';
 const audience='123456789-fakeclient.apps.googleusercontent.com';
 const ownerSubject='verified-private-fixture';
 const ownerToken='apxownertest1.'+'A'.repeat(43),otherToken='apxownertest1.'+'B'.repeat(43);
@@ -110,4 +111,35 @@ test('real owner store resolver rejects non-device, expired and revoked Test ses
  await store.logout(paired.token);assert.equal(await resolve(paired.token),null);
  const renewed=await store.consume(await store.issue('expired-fixture'),true,key);
  now+=1800001;assert.equal(await resolve(renewed.token),null);
+});
+
+test('unmounted route gates admission, rejects arbitrary methods/scopes and returns only scoped DTO after fresh proofs',async()=>{
+ const f=fixture(),{bindingId}=await consumed(f),scope='team.read';
+ let reads=0;
+ const router=createPlayOwnerRouteCandidate({api:f.api,admit:async req=>req.headers.get('x-fixture-admit')==='true',readViews:{
+  'team.read':async()=>{reads++;return {members:[{name:'Negan fixture',role:'manager',available:true,secret:'never-return'}],rawToken:'never-return'};},
+  'profile.read':async()=>({displayName:'Fixture',workspaceReady:true}),
+  'connections.status.read':async()=>({connections:[]})
+ }});
+ const req=(path,payload,admit=true,method='POST')=>new Request('https://fixture.example/play-owner-candidate/v1/'+path,{method,headers:{'content-type':'application/json','x-fixture-admit':String(admit)},...(method==='POST'?{body:JSON.stringify(payload)}:{})});
+ assert.equal((await router(req('begin',{publicKey:f.key},false))).status,429);
+ assert.equal((await router(req('github/write',{}))).status,404);
+ assert.equal((await router(req('begin',{},true,'GET'))).status,404);
+ assert.equal((await router(req('challenge',{bindingId,scope:'github.write'}))).status,403);
+ assert.equal((await router(req('begin',{publicKey:'x'.repeat(20000)}))).status,400);
+ const c=await router(req('challenge',{bindingId,scope})),{result:{nonce:n}}=await c.json();
+ const payload={bindingId,nonce:n,scope,idToken:f.token(n),deviceSignature:f.sig(playRequestProof(bindingId,n,scope))};
+ const a=await router(req('read',payload));assert.equal(a.status,200);
+ assert.deepEqual(await a.json(),{ok:true,result:{members:[{name:'Negan fixture',role:'manager',available:true}]}});
+ assert.equal(reads,1);assert.equal((await router(req('read',payload))).status,403);assert.equal(reads,1);
+});
+test('router rechecks revocation after scoped read callback and fails closed',async()=>{
+ const f=fixture(),{bindingId}=await consumed(f),scope='team.read';
+ const router=createPlayOwnerRouteCandidate({api:f.api,admit:async()=>true,readViews:{
+  'team.read':async()=>{await f.api.revoke({bindingId,ownerCredential:f.cred('revoke',bindingId)});return {members:[{name:'private'}]};},
+  'profile.read':async()=>({}),'connections.status.read':async()=>({})
+ }});
+ const {nonce:n}=await f.api.requestChallenge({bindingId,scope});
+ const req=new Request('https://fixture.example/play-owner-candidate/v1/read',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({bindingId,nonce:n,scope,idToken:f.token(n),deviceSignature:f.sig(playRequestProof(bindingId,n,scope))})});
+ const r=await router(req);assert.equal(r.status,403);assert.equal(JSON.stringify(await r.json()).includes('private'),false);
 });

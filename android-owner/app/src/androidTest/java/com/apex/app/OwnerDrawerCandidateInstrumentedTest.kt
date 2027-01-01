@@ -40,14 +40,24 @@ class OwnerDrawerCandidateInstrumentedTest {
             assertTrue("Expected exact owner row order: "+positions,positions.zipWithNext().all{(a,b)->a<b})
             assertNull(find("Veri kontrolleri",true,700));assertNull(find("Güncellemeleri denetle",true,700))
             screenshot("apex-owner-drawer-reference")
-            click("Ayarlar")
+            click("Hesap ve güvenlik")
+            assertNotNull("Owner settings did not open",find("Ayarlar hakkında",true))
             val until=SystemClock.elapsedRealtime()+12000
-            var editable:AccessibilityNodeInfo?=null
-            do{editable=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable};if(editable!=null)break;SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<until)
-            val field=checkNotNull(editable){"Ayar arama alanı açılmadı"}
-            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"APEX Play hesabını eşleştir")}))
-            assertNotNull(find("APEX Play hesabını eşleştir",true))
-            var row=checkNotNull(nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{!it.isEditable&&it.text?.toString()=="APEX Play hesabını eşleştir"}){"Eşleştirme ayar satırı yok"}
+            var filled=false
+            do{
+                val field=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable&&it.isVisibleToUser&&it.isEnabled}
+                if(field!=null){
+                    field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    filled=field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply{putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"APEX Play")})
+                    if(filled)break
+                }
+                SystemClock.sleep(200)
+            }while(SystemClock.elapsedRealtime()<until)
+            assertTrue("Could not fill actual settings search field",filled)
+            val foundUntil=SystemClock.elapsedRealtime()+12000
+            var result:AccessibilityNodeInfo?=null
+            do{result=nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{!it.isEditable&&it.text?.toString()=="APEX Play hesabını eşleştir"};if(result!=null)break;SystemClock.sleep(150)}while(SystemClock.elapsedRealtime()<foundUntil)
+            var row=checkNotNull(result){"Eşleştirme ayar satırı yok"}
             var clicked=false;repeat(8){if(!clicked){if(row.performAction(AccessibilityNodeInfo.ACTION_CLICK))clicked=true else row=row.parent?:error("Pairing row not clickable")}};assertTrue(clicked)
             assertNotNull(find("Sadece kendi Play ekranındaki kodu"))
             screenshot("apex-owner-pairing-entry")

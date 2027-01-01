@@ -1,10 +1,10 @@
-name: APEX 703 app build and emulator run (Kopyala/Paylaş)
+name: APEX 704 app build and emulator run (seçip kopyalama)
 on:
   push:
-    branches: [claude/apex-703-kopyala]
-    paths: ['android-owner/**', 'cloudflare/owner-test/**', 'server/src/ownerTest/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-703-app.yml']
+    branches: [claude/apex-704-secim]
+    paths: ['android-owner/**', 'cloudflare/owner-test/**', 'server/src/ownerTest/**', 'qa/671/drive.py', 'qa/671/emulator.sh', 'qa/671/host.mjs', '.github/workflows/apex-704-app.yml']
 permissions: {contents: read}
-concurrency: {group: 'apex-703-app-${{ github.sha }}'}
+concurrency: {group: 'apex-704-app-${{ github.sha }}'}
 jobs:
   apk:
     strategy:
@@ -13,8 +13,8 @@ jobs:
         include:
           # Published 692 and this branch; both get x86_64 and one throwaway signature here, only for the emulator.
           - {name: '692', ref: 868a1990259fbbb8aaea7b623fcc88f5fcba35c4, code: '692'}
-          - {name: '702', ref: '', code: '703'}
-          - {name: 'telefon', ref: '', code: '703'}
+          - {name: '702', ref: '', code: '704'}
+          - {name: 'telefon', ref: '', code: '704'}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -57,7 +57,7 @@ jobs:
           if [ '${{ matrix.name }}' = telefon ]; then
             "$SDK/aapt" dump xmltree "$RUNNER_TEMP/a.apk" AndroidManifest.xml > "$RUNNER_TEMP/m.txt"
             ! grep -E 'ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/m.txt"; grep -qF 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/m.txt"
-            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-703-unsigned.apk"
+            cp "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/out/APEX-Test-704-unsigned.apk"
           fi
       - name: Throwaway signature for the emulator
         if: matrix.name != 'telefon' && steps.eski.outputs.cache-hit != 'true'
@@ -106,4 +106,4 @@ jobs:
         with: {name: 'ekranlar-${{ matrix.bolum }}', path: '${{ runner.temp }}/shots', retention-days: 7}
       - name: Screens to this work's own branch (synthetic data only)
         if: always()
-        run: bash qa/671/branch.sh claude/apex-703-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"
+        run: bash qa/671/branch.sh claude/apex-704-ekran-${{ matrix.bolum }} "$RUNNER_TEMP/shots"

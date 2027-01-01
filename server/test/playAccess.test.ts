@@ -58,9 +58,13 @@ test("Public Play sees only free Groq; verified owner BYOK and private routes st
     const spoof=await login("wrong-google-sub","fatihkoc7@gmail.com");
     const owner=await login(ownerSub,"fatihkoc7@gmail.com");
     const A=a.body.token,B=b.body.token,O=owner.body.token;
-    assert.deepEqual(a.body.account,{role:"member",displayName:"Verified User"});
+    assert.deepEqual(a.body.account,{role:"member",googleSubject:"tenant-first",displayName:"Verified User"});
     assert.deepEqual((await (await request("/play/auth/me","GET",A)).json()).account,a.body.account);
     assert.equal(spoof.body.account.role,"member");
+    assert.equal(spoof.body.account.googleSubject,"wrong-google-sub");
+    assert.equal(b.body.account.googleSubject,"tenant-second");
+    assert.equal((await (await request("/play/auth/me","GET",B)).json()).account.googleSubject,"tenant-second");
+    assert.equal(owner.body.account.googleSubject,undefined);
     assert.equal(owner.body.account.role,"owner");
     assert.equal((await request("/play/auth/google","POST",undefined,{idToken:a.idToken})).status,401);
     const privatePaths=[["/providers","GET"],["/providers/test","POST"],["/chat","POST"],["/transcribe","POST"],["/voice/tts","POST"],["/voice/clone/train","POST"],["/livedub/segment","POST"],["/dub/voice/key/speak","POST"],["/video","POST"],["/video/autopilot","POST"],["/tasks","POST"],["/tasks/some","GET"],["/tasks/some/merge","POST"],["/actions","GET"],["/connectors","GET"],["/auth/github/callback","GET"],["/auth/enroll","POST"],["/apk/key","GET"],["/phone/latest","GET"],["/admin/providers/test","POST"],["/%63hat","POST"]];

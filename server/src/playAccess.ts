@@ -56,7 +56,7 @@ const randomValue = () => randomBytes(32).toString("base64url");
 const bearer = /^Bearer (apxplay1\.[A-Za-z0-9_-]{43})$/i;
 function err(res: Response, status: number, code: string) { return res.status(status).json({ error: code, code }); }
 function presentation(p: Principal) {
-  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: p.owner, groqText: true } };
+  return { account: { role: p.owner ? "owner" : "member", ...(isReviewSubject(p.sub) ? { review: true } : {}), ...(!p.owner && !isReviewSubject(p.sub) && /^[A-Za-z0-9_-]{6,255}$/.test(p.sub) ? { googleSubject: p.sub } : {}), ...(p.displayName ? { displayName: p.displayName } : {}) }, capabilities: { legacyOwner: p.owner, byokText: p.owner, groqText: true } };
 }
 
 // Nothing unlocked by an unverified email. Include owner subject in current configuration

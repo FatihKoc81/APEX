@@ -43,6 +43,7 @@ test("public and isolated review get identical free Groq, independent credential
     assert.equal((await google("review:google-play","user@example.test")).status,401);
     const review=await (await req("/play/auth/review","POST",{code,role:"owner",sub:ownerSub})).json();
     assert.deepEqual(review.account,{role:"member",review:true,displayName:"Play Review"});
+    assert.equal(review.account.googleSubject,undefined);
     assert.deepEqual(review.capabilities,{legacyOwner:false,byokText:false,groqText:true});
     assert.equal(review.expiresIn,3600);
     const rider=review.token;

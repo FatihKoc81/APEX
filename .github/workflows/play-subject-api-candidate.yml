@@ -1,0 +1,28 @@
+name: Historical Play subject API candidate (no deployment)
+on:
+  push:
+    branches: ['chatgpt/apex-play-subject-api-candidate']
+    paths: ['.github/workflows/play-subject-api-candidate.yml','server/src/playAccess.ts','server/test/playAccess.test.ts','server/test/playReviewAccess.test.ts']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/chatgpt/apex-play-subject-api-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies and compile
+        working-directory: server
+        run: |
+          npm ci
+          npm run typecheck
+      - name: Verify isolated member subjects and review privacy
+        working-directory: server
+        run: NODE_ENV=test APEX_ACTIVE_MODELS=all node --import tsx --test --test-concurrency=1 test/playAccess.test.ts test/playReviewAccess.test.ts

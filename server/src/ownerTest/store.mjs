@@ -36,7 +36,11 @@ export function createOwnerStore({db,secretKey,ownerSub,now=Date.now,dailyLimit=
    const t=now(),s=await state(tx,t);
    if(!valid(s,token,t))return null;
    const family=s.sessions[hash(token)]?.family,d=family?s.devices[family]:null;
-   return d&&d.owner===ownerHash&&d.exp>t&&ownerDeviceKey(d.key)?{subject:ownerSub,publicKey:d.key}:null;
+   return d&&d.owner===ownerHash&&d.exp>t&&ownerDeviceKey(d.key)?{subject:ownerSub,publicKey:d.key,family}:null;
+  },
+  async isOwnerDeviceFamilyActiveInTransaction(family,tx){
+   if(typeof family!=="string"||!/^devf_[a-f0-9]{64}$/.test(family)||typeof tx?.get!=="function")return false;
+   const t=now(),s=await state(tx,t),d=s.devices[family];return Boolean(d&&d.owner===ownerHash&&d.exp>t&&ownerDeviceKey(d.key));
   },
   async familyReceiptAllowed(identity){if(typeof identity!=='string'||!identity.startsWith('devf_'))return true;const t=now(),s=cleanState(await db.get(STATE),t);return s.devices[identity]?.owner===ownerHash&&s.devices[identity].exp>t;},
   async sessionIdentity(token){const t=now(),s=cleanState(await db.get(STATE),t);return valid(s,token,t)?identity(s,token):null;},

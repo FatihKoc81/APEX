@@ -624,9 +624,9 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     var memberWakeInfo by remember(sessionKey) { mutableStateOf(false) }
     var ownerPlayApproval by remember(sessionKey) { mutableStateOf(false) }
     val playOwnerTransport=remember{PlayOwnerCandidateHttp.configured()}
-    val playOwnerClient=remember(sessionKey,session?.verifiedGoogleSubject){
-        if(playOwnerTransport!=null&&session!=null&&!session.review&&session.verifiedGoogleSubject!=null)
-            PlayOwnerCandidateClient(session,playOwnerTransport,{nonce->PlayAccountApi.googleTokenForNonce(activity,nonce)},{AndroidPlayOwnerProof()})
+    val playOwnerClient=remember(sessionKey,session?.verifiedGoogleSubject,session?.ownerLinkEligible){
+        if(playOwnerTransport!=null&&session!=null&&!session.review&&session.ownerLinkEligible&&session.verifiedGoogleSubject!=null)
+            PlayOwnerCandidateClient(session,playOwnerTransport,{nonce->PlayAccountApi.googleTokenForNonce(activity,nonce)},{AndroidPlayOwnerProof()},{PlayAccountApi.ownerBindingAdmission(session)})
         else null
     }
     DisposableEffect(playOwnerClient){onDispose{playOwnerClient?.disconnect()}}
@@ -1661,7 +1661,7 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     if(ownerPlayApproval&&owner!=null&&!temporary&&testApprovalClient!=null)TestPlayOwnerApprovalCandidateDialog(testApprovalClient){ownerPlayApproval=false}
     if(memberTeamInfo&&owner==null&&playOwnerClient!=null)PlayOwnerConnectCandidateDialog(playOwnerClient){memberTeamInfo=false}
     if(memberTeamInfo&&owner==null&&playOwnerClient==null) AlertDialog(onDismissRequest={memberTeamInfo=false},title={Text("Ekibim")},
-        text={Text("Özel ekip ve görev çalışma alanı, güvenli biçimde eşleştirilmiş APEX Test hesabında kullanılabilir. Play hesabının sohbetleri ve ayarları ayrıdır. Bu sürümde Play bağlantısı etkin değil.")},
+        text={Text(if(session?.ownerLinkEligible==true)"Bu Play oturumu uygulamanın doğrulanmış sahibine ait. Özel Test çalışma alanı bağlantısı henüz etkin değil." else "Özel ekip ve görev çalışma alanı, güvenli biçimde eşleştirilmiş APEX Test hesabında kullanılabilir. Play hesabının sohbetleri ve ayarları ayrıdır. Bu sürümde Play bağlantısı etkin değil.")},
         confirmButton={TextButton(onClick={memberTeamInfo=false}){Text("Kapat")}})
     if(memberWakeInfo&&owner==null) AlertDialog(onDismissRequest={memberWakeInfo=false},title={Text("Hey APEX")},
         text={Text("Bu oturumda arka planda sesle uyandırma yetkisi yok. APEX içindeki sesli sohbeti kullanabilirsin.")},

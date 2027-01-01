@@ -19,15 +19,16 @@ function fixture(){
  let now=now0;
  const map=new Map();let queue=Promise.resolve();
  const db={transaction(fn){const out=queue.then(()=>fn({get:async k=>structuredClone(map.get(k)),set:(k,v)=>map.set(k,structuredClone(v))}));queue=out.catch(()=>{});return out;}};
+ let ownerFamilyLive=true;const family='devf_'+'a'.repeat(64);
  const ownerDevice=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),otherOwnerDevice=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const pub=k=>k.publicKey.export({type:'spki',format:'der'}).toString('base64url');
  const cred=(action,n,subject='',fingerprint='',wrong=false)=>({token:wrong?otherToken:ownerToken,deviceSignature:sign('sha256',Buffer.from(ownerApprovalProof(action,n,subject,fingerprint)),wrong?otherOwnerDevice.privateKey:ownerDevice.privateKey).toString('base64url')});
- const api=createPlayOwnerBindingCandidate({db,ownerSubject,googleAudience:audience,resolveOwnerDevice:async token=>token===ownerToken?{subject:ownerSubject,publicKey:pub(ownerDevice)}:token===otherToken?{subject:'other-owner',publicKey:pub(otherOwnerDevice)}:null,now:()=>now,fetchImpl:async()=>new Response(JSON.stringify({keys:[jwk]}))});
+ const api=createPlayOwnerBindingCandidate({db,ownerSubject,allowedGoogleSubject:'google-sub-A',googleAudience:audience,resolveOwnerDevice:async token=>token===ownerToken&&ownerFamilyLive?{subject:ownerSubject,publicKey:pub(ownerDevice),family}:token===otherToken?{subject:'other-owner',publicKey:pub(otherOwnerDevice),family:'devf_'+'b'.repeat(64)}:null,ownerDeviceActive:async f=>ownerFamilyLive&&f===family,now:()=>now,fetchImpl:async()=>new Response(JSON.stringify({keys:[jwk]}))});
  const device=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),other=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const key=device.publicKey.export({type:'spki',format:'der'}).toString('base64url');
  const sig=(value,k=device.privateKey)=>sign('sha256',Buffer.from(value),k).toString('base64url');
  const token=(n,claims={},k)=>jwt(n,now,claims,k);
- return {api,key,sig,token,other,cred,advance:t=>now+=t};
+ return {api,key,sig,token,other,cred,revokeFamily:()=>{ownerFamilyLive=false;},advance:t=>now+=t};
 }
 async function claimed(f){
  const {api,key,sig,token}=f;const {nonce:n}=await api.begin(key);
@@ -50,6 +51,7 @@ test('Google JWT verifies signature, issuer, audience, nonce, immutable subject 
   assert.equal(await api.claim({nonce:n,idToken:token(n,changes),deviceSignature}),null);
  }
  assert.equal(await api.claim({nonce:n,idToken:token(n,{},fake.privateKey),deviceSignature}),null);
+ assert.equal(await api.claim({nonce:n,idToken:token(n,{sub:"other-verified-google"}),deviceSignature:sig(playPairingProof("claim",n,"other-verified-google",key))}),null);
  assert.equal(await api.claim({nonce:n,idToken:token(n),deviceSignature:sig(playPairingProof('claim',n,'google-sub-A',key),f.other.privateKey)}),null);
  assert.ok(await api.claim({nonce:n,idToken:token(n),deviceSignature}));
  assert.equal(await api.claim({nonce:n,idToken:token(n),deviceSignature}),null);
@@ -107,8 +109,9 @@ test('real owner store resolver rejects non-device, expired and revoked Test ses
  const legacy=await store.consume(await store.issue('legacy-fixture'),true);
  assert.equal(await resolve(legacy),null);
  const paired=await store.consume(await store.issue('paired-fixture'),true,key);
- assert.deepEqual(await resolve(paired.token),{subject:ownerSubject,publicKey:key});
- await store.logout(paired.token);assert.equal(await resolve(paired.token),null);
+ const resolved=await resolve(paired.token);assert.equal(resolved.subject,ownerSubject);assert.equal(resolved.publicKey,key);assert.match(resolved.family,/^devf_[a-f0-9]{64}$/);
+ assert.equal(await db.transaction(tx=>store.isOwnerDeviceFamilyActiveInTransaction(resolved.family,tx)),true);
+ await store.logout(paired.token);assert.equal(await resolve(paired.token),null);assert.equal(await db.transaction(tx=>store.isOwnerDeviceFamilyActiveInTransaction(resolved.family,tx)),false);
  const renewed=await store.consume(await store.issue('expired-fixture'),true,key);
  now+=1800001;assert.equal(await resolve(renewed.token),null);
 });
@@ -142,4 +145,13 @@ test('router rechecks revocation after scoped read callback and fails closed',as
  const {nonce:n}=await f.api.requestChallenge({bindingId,scope});
  const req=new Request('https://fixture.example/play-owner-candidate/v1/read',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({bindingId,nonce:n,scope,idToken:f.token(n),deviceSignature:f.sig(playRequestProof(bindingId,n,scope))})});
  const r=await router(req);assert.equal(r.status,403);assert.equal(JSON.stringify(await r.json()).includes('private'),false);
+});
+
+test('revoking the approving Test device family invalidates its derived Play grant',async()=>{
+ const f=fixture(),{bindingId}=await consumed(f);const scope='team.read',n=(await f.api.requestChallenge({bindingId,scope})).nonce;
+ f.revokeFamily();
+ assert.equal(await f.api.authorizeRead({bindingId,nonce:n,scope,idToken:f.token(n),deviceSignature:f.sig(playRequestProof(bindingId,n,scope))}),null);
+ assert.equal(await f.api.requestChallenge({bindingId,scope}),null);
+ const g=fixture(),r=await approved(g);g.revokeFamily();
+ assert.equal(await g.api.consume({nonce:r.n,idToken:g.token(r.n),deviceSignature:g.sig(playPairingProof('consume',r.n,r.subject,g.key))}),null);
 });

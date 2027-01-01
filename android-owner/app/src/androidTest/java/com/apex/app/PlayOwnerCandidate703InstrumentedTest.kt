@@ -52,12 +52,12 @@ class PlayOwnerCandidate703InstrumentedTest {
         }.also{if(route=="begin")stateExpiry=it.getLong("expiresAt")}
     }
     private var stateExpiry=0L
-    private fun member(sub:String=subject)=PlaySession(token,System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Fixture",verifiedGoogleSubject=sub)
+    private fun member(sub:String=subject)=PlaySession(token,System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Fixture",verifiedGoogleSubject=sub,ownerLinkEligible=true)
     private fun owner(alias:String)=OwnerTestSession(ownerToken,System.currentTimeMillis()+1800000,"Synthetic owner","dev_"+"D".repeat(43),System.currentTimeMillis()+7200000,alias)
     @Test fun isolatedClientPairApprovesReadsAndRevokes()=runBlocking{
         assertEquals("",BuildConfig.PLAY_OWNER_BINDING_CANDIDATE_ORIGIN);assertNull(PlayOwnerCandidateHttp.configured())
         val state=State();val testKey=OwnerDeviceProof.create();val transport=fixture(state,testKey.publicKey)
-        val play=PlayOwnerCandidateClient(member(),transport,{jwt(subject)},{AndroidPlayOwnerProof()})
+        val play=PlayOwnerCandidateClient(member(),transport,{jwt(subject)},{AndroidPlayOwnerProof()},{subject})
         val test=TestPlayOwnerApprovalClient(owner(testKey.alias),transport,{OwnerDeviceProof.signPlayOwnerApproval(testKey.alias,it)})
         try{
             val pending=play.begin();assertEquals(code,pending.nonce);assertFalse(play.ready())
@@ -73,7 +73,7 @@ class PlayOwnerCandidate703InstrumentedTest {
         }finally{play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
     }
     @Test fun wrongSelectedGoogleAccountCannotClaimOrUseMemberBinding()=runBlocking{
-        val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt("other-account")},{AndroidPlayOwnerProof()})
+        val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt("other-account")},{AndroidPlayOwnerProof()},{subject})
         try{try{play.begin();fail("cross-account claim")}catch(_:IllegalArgumentException){};assertEquals(0,state.claims);assertFalse(play.ready());assertNull(play.pending)}finally{play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
     }
     @Test fun logoutWhileReadInFlightCannotRestoreOldAccountBinding()=runBlocking{
@@ -84,7 +84,7 @@ class PlayOwnerCandidate703InstrumentedTest {
             if(route=="read"){started.complete(Unit);release.await()}
             response
         }
-        val play=PlayOwnerCandidateClient(member(),delayed,{jwt(subject)},{AndroidPlayOwnerProof()})
+        val play=PlayOwnerCandidateClient(member(),delayed,{jwt(subject)},{AndroidPlayOwnerProof()},{subject})
         val test=TestPlayOwnerApprovalClient(owner(testKey.alias),delayed,{OwnerDeviceProof.signPlayOwnerApproval(testKey.alias,it)})
         try{
             val p=play.begin();test.approve(p.nonce,test.inspect(p.nonce));play.finish()
@@ -92,6 +92,19 @@ class PlayOwnerCandidate703InstrumentedTest {
             started.await();play.disconnect();release.complete(Unit)
             assertTrue(reading.await().isFailure);assertFalse(play.ready());assertNull(play.binding)
         }finally{release.complete(Unit);play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
+    }
+    @Test fun currentPlayOwnerAdmissionIsRecheckedBeforeReadAndNonEligibleMembersNeverBegin()=runBlocking{
+        val st=State();val key=OwnerDeviceProof.create();val io=fixture(st,key.publicKey)
+        var allowed=true
+        val play=PlayOwnerCandidateClient(member(),io,{jwt(subject)},{AndroidPlayOwnerProof()},{if(allowed)subject else throw PlayOwnerCandidateDenied()})
+        val nonOwner=PlayOwnerCandidateClient(member().copy(ownerLinkEligible=false),io,{jwt(subject)},{AndroidPlayOwnerProof()},{subject})
+        val test=TestPlayOwnerApprovalClient(owner(key.alias),io,{OwnerDeviceProof.signPlayOwnerApproval(key.alias,it)})
+        try{
+            assertTrue(runCatching{nonOwner.begin()}.isFailure);assertEquals(0,st.begin)
+            val p=play.begin();test.approve(p.nonce,test.inspect(p.nonce));play.finish()
+            allowed=false
+            assertTrue(runCatching{play.read("team.read")}.isFailure);assertEquals(0,st.reads);assertFalse(play.ready())
+        }finally{play.disconnect();nonOwner.disconnect();OwnerDeviceProof.clear(key.alias)}
     }
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun find(label:String,timeout:Long=12000):AccessibilityNodeInfo?{
@@ -102,7 +115,7 @@ class PlayOwnerCandidate703InstrumentedTest {
     private fun click(label:String){var n=checkNotNull(find(label));repeat(8){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable")};error("not clickable")}
     @Test fun visibleTestApprovalShowsExactFingerprintAndRequiresExplicitTap(){
         val st=State();val key=OwnerDeviceProof.create();val io=fixture(st,key.publicKey)
-        val play=PlayOwnerCandidateClient(member(),io,{jwt(subject)},{AndroidPlayOwnerProof()})
+        val play=PlayOwnerCandidateClient(member(),io,{jwt(subject)},{AndroidPlayOwnerProof()},{subject})
         val test=TestPlayOwnerApprovalClient(owner(key.alias),io,{OwnerDeviceProof.signPlayOwnerApproval(key.alias,it)})
         val pending=runBlocking{play.begin()}
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
@@ -123,7 +136,7 @@ class PlayOwnerCandidate703InstrumentedTest {
         }finally{inst.runOnMainSync{activity.finish()};play.disconnect();OwnerDeviceProof.clear(key.alias)}
     }
     @Test fun visiblePlayCandidateShowsConsentAndPairingCodeWithNoLiveEndpoint(){
-        val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt(subject)},{AndroidPlayOwnerProof()})
+        val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt(subject)},{AndroidPlayOwnerProof()},{subject})
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try {
             inst.runOnMainSync{activity.setContent{ApexTheme{PlayOwnerConnectCandidateDialog(play){activity.finish()}}}}

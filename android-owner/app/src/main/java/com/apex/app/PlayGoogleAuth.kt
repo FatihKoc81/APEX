@@ -36,7 +36,7 @@ internal fun playAccess(role: String, legacyOwner: Boolean, memberChat: Boolean)
     else -> PlayAccess.DENIED
 }
 
-internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false, val verifiedGoogleSubject:String?=null) {
+internal data class PlaySession(val token: String, val expiresAt: Long, val access: PlayAccess, val displayName: String? = null, val review: Boolean = false, val reviewVision: Boolean = false, val verifiedGoogleSubject:String?=null, val ownerLinkEligible:Boolean=false) {
     fun active(now: Long = System.currentTimeMillis()): Boolean = expiresAt > now
     fun scopedVoice(now: Long = System.currentTimeMillis()): Boolean =
         access == PlayAccess.MEMBER && reviewVision && active(now) &&
@@ -185,11 +185,11 @@ internal object PlayAccountApi {
         return parseSession(data, expectReview = true)
     }
 
-    private fun verifiedSubject(response:JSONObject):String? = response.getJSONObject("account").optString("googleSubject").takeIf{playPairSubject.matches(it)}
+    private fun verifiedSubject(response:JSONObject):String? = response.getJSONObject("account").optString("googleSubject").takeIf{response.getJSONObject("capabilities").optBoolean("ownerLinkEligible")&&playPairSubject.matches(it)}
     private fun parseSession(data: JSONObject, expectReview: Boolean): PlaySession {
         val expires = data.getLong("expiresIn")
         require(expires in 1..2_592_000)
-        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"), if(expectReview)null else verifiedSubject(data))
+        val session = PlaySession(data.getString("token"), System.currentTimeMillis() + expires * 1_000L, access(data), displayName(data), data.getJSONObject("account").optBoolean("review"), data.getJSONObject("capabilities").optBoolean("reviewVision"), if(expectReview)null else verifiedSubject(data),!expectReview&&verifiedSubject(data)!=null)
         require(!session.reviewVision || session.scopedVoice())
         require(session.token.isNotBlank() && session.access == PlayAccess.MEMBER)
         require(session.review == expectReview && (!session.review || session.access == PlayAccess.MEMBER))
@@ -198,11 +198,20 @@ internal object PlayAccountApi {
 
     suspend fun resume(session: PlaySession): PlaySession {
         val data = call("GET", "/play/auth/me", session.token)
-        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"), verifiedGoogleSubject = if(session.review)null else verifiedSubject(data))
+        val validated = session.copy(access = access(data), displayName = displayName(data), review = data.getJSONObject("account").optBoolean("review"), reviewVision = data.getJSONObject("capabilities").optBoolean("reviewVision"), verifiedGoogleSubject = if(session.review)null else verifiedSubject(data), ownerLinkEligible = !session.review&&verifiedSubject(data)!=null)
         require(!validated.reviewVision || validated.scopedVoice())
         require(validated.active() && validated.access == PlayAccess.MEMBER)
         require(!validated.review || validated.access == PlayAccess.MEMBER)
         return validated
+    }
+    /** Recheck current verified owner MEMBER admission only at the existing Play origin.
+     * The Play access token never leaves this host for the private binding candidate. */
+    suspend fun ownerBindingAdmission(session:PlaySession):String {
+        require(session.active()&&session.access==PlayAccess.MEMBER&&!session.review&&session.ownerLinkEligible)
+        val data=call("GET","/play/owner-link/eligibility",session.token)
+        val subject=data.optString("googleSubject")
+        if(!data.optBoolean("eligible")||!data.optBoolean("privatePairingRequiresTestConsent")||!playPairSubject.matches(subject)||subject!=session.verifiedGoogleSubject)throw PlayOwnerCandidateDenied()
+        return subject
     }
     suspend fun revoke(session: PlaySession) {
         call("POST", "/play/auth/logout", session.token, JSONObject())

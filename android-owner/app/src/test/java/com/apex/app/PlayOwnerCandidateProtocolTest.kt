@@ -22,6 +22,7 @@ class PlayOwnerCandidateProtocolTest {
         assertTrue(runCatching{playOwnerReadPayload(id,n,"github.write")}.isFailure)
         val member=PlaySession("apxplay1."+"A".repeat(43),Long.MAX_VALUE,PlayAccess.MEMBER,"owner@example.com")
         assertNull(member.verifiedGoogleSubject)
+        assertFalse(member.ownerLinkEligible)
         assertEquals(PlayAccess.MEMBER,member.access)
     }
 }

@@ -173,9 +173,11 @@ jobs:
           adb shell am force-stop com.fatihkoc.apexassistant
           adb shell am start -W -a android.settings.SETTINGS
           adb shell am instrument -w -e class com.apex.app.PlayOwnerCandidate703InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play664-screens/PAIRING-RESULT.txt"
-          grep -F 'OK (3 tests)' "$RUNNER_TEMP/play664-screens/PAIRING-RESULT.txt"
+          grep -F 'OK (5 tests)' "$RUNNER_TEMP/play664-screens/PAIRING-RESULT.txt"
           adb exec-out run-as com.fatihkoc.apexassistant cat files/play-owner-candidate-pairing.png > "$RUNNER_TEMP/play664-screens/play-owner-candidate-pairing.png"
           test -s "$RUNNER_TEMP/play664-screens/play-owner-candidate-pairing.png"
+          adb exec-out run-as com.fatihkoc.apexassistant cat files/play-owner-candidate-test-approval.png > "$RUNNER_TEMP/play664-screens/play-owner-candidate-test-approval.png"
+          test -s "$RUNNER_TEMP/play664-screens/play-owner-candidate-test-approval.png"
           adb shell am force-stop com.fatihkoc.apexassistant
           adb shell am instrument -w -e class com.apex.app.FkPlayPresenceGateTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"

@@ -111,43 +111,49 @@ internal class PlayOwnerCandidateClient(
     private val now:()->Long=System::currentTimeMillis
 ) {
     private var proof:PlayOwnerProof?=null
+    private var epoch=0L
     var pending:PlayOwnerPending?=null; private set
     var binding:PlayOwnerBinding?=null; private set
     private val subject=checkNotNull(member.verifiedGoogleSubject).also{require(playPairSubject.matches(it))}
     private fun active(){require(member.access==PlayAccess.MEMBER&&!member.review&&member.active(now()))}
     private fun nonce(v:String)=v.also{require(playPairNonce.matches(it))}
     private suspend fun token(n:String):String=tokens(n).also{require(playOwnerJwtSubject(it)==subject){"Seçilen Google hesabı bu Play oturumundan farklı."}}
-    fun disconnect(){pending=null;binding=null;proof?.destroy();proof=null}
-    fun ready()=binding?.expiresAt?.let{it>now()}==true&&member.active(now())&&proof!=null
+    fun disconnect(){epoch++;pending=null;binding=null;proof?.destroy();proof=null}
+    fun expire(){if(!member.active(now())||binding?.expiresAt?.let{it<=now()}==true||pending?.expiresAt?.let{it<=now()}==true)disconnect()}
+    private fun current(generation:Long){require(epoch==generation&&member.active(now())){"Oturum değişti."}}
+    fun ready():Boolean{expire();return binding!=null&&proof!=null}
     suspend fun begin():PlayOwnerPending{
-        active();disconnect();val key=proofFactory();proof=key
+        active();disconnect();val generation=epoch;val key=proofFactory();proof=key
         try{
             val challenge=transport.post("begin",JSONObject().put("publicKey",key.publicKey),null)
             val n=nonce(challenge.getString("nonce"));val exp=challenge.getLong("expiresAt")
             require(exp>now()&&exp<=now()+300_000)
             val result=transport.post("claim",JSONObject().put("nonce",n).put("idToken",token(n))
                 .put("deviceSignature",key.sign(playOwnerPairPayload("claim",n,subject,key.publicKey))),null)
+            current(generation)
             require(result.getString("subject")==subject&&result.getString("keyFingerprint")==playPairHash(key.publicKey)&&result.getLong("expiresAt")==exp)
             return PlayOwnerPending(n,subject,result.getString("keyFingerprint"),exp).also{pending=it}
-        }catch(e:Throwable){disconnect();throw e}
+        }catch(e:Throwable){if(epoch==generation)disconnect();throw e}
     }
     suspend fun finish():PlayOwnerBinding{
-        active();val p=checkNotNull(pending);val key=checkNotNull(proof);require(p.expiresAt>now())
+        active();expire();val generation=epoch;val p=checkNotNull(pending);val key=checkNotNull(proof);require(p.expiresAt>now())
         val result=transport.post("consume",JSONObject().put("nonce",p.nonce).put("idToken",token(p.nonce))
             .put("deviceSignature",key.sign(playOwnerPairPayload("consume",p.nonce,subject,key.publicKey))),null)
+        current(generation)
         val id=nonce(result.getString("bindingId"));val exp=result.getLong("expiresAt")
         require(exp>now()&&exp<=now()+86_400_000)
         val scopes=result.getJSONArray("scopes");require((0 until scopes.length()).map{scopes.getString(it)}.toSet()==playOwnerReadScopes)
         pending=null;return PlayOwnerBinding(id,exp).also{binding=it}
     }
     suspend fun read(scope:String):JSONObject{
-        active();require(scope in playOwnerReadScopes&&ready());val b=checkNotNull(binding);val key=checkNotNull(proof)
+        active();require(scope in playOwnerReadScopes&&ready());val generation=epoch;val b=checkNotNull(binding);val key=checkNotNull(proof)
         try {
             val j=transport.post("challenge",JSONObject().put("bindingId",b.id).put("scope",scope),null)
             val n=nonce(j.getString("nonce"));require(j.getLong("expiresAt") in (now()+1)..(now()+30_000))
-            return transport.post("read",JSONObject().put("bindingId",b.id).put("nonce",n).put("scope",scope).put("idToken",token(n))
+            val result=transport.post("read",JSONObject().put("bindingId",b.id).put("nonce",n).put("scope",scope).put("idToken",token(n))
                 .put("deviceSignature",key.sign(playOwnerReadPayload(b.id,n,scope))),null)
-        }catch(e:Throwable){disconnect();throw e}
+            current(generation);require(ready());return result
+        }catch(e:Throwable){if(epoch==generation)disconnect();throw e}
     }
 }
 /** Private Test signed approval. Token transmitted only to the explicitly approved candidate origin. */

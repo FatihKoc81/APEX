@@ -20,10 +20,11 @@ can be initiated in existing Play or Test installs.
   and active Test session; no APK signing key changes. Test token is accepted only on
   inspect/approve/revoke routes and never sent to the Play package.
 - Play user clicks Test onayı verildi · bağlan; server consumes once using current
-  Google subject and Play device proof. Read-only team view can then be fetched using
+  Google subject and Play device proof. Read-only team, connection status and profile views can then be fetched using
   another fresh challenge/Google assertion and device signature. Any denied/failed
   read clears binding and locally held proof key. Account switch or composable teardown
-  also clears candidate key and binding. A process restart requires re-pairing in this
+  also clears candidate key and binding. A generation guard rejects in-flight results after
+  account teardown; the UI clears expired grants and cached views. A process restart requires re-pairing in this
   candidate; durable secure storage and renewal are a separate production design task.
 - Test user may revoke using the binding reference copied explicitly from Play.
   Local disconnect clears the local proof key and does not claim server-side revocation.
@@ -33,7 +34,8 @@ Candidate client protocol and real Android Keystore proofs use synthetic fixture
 Fixture transport substitutes ephemeral test identities and never calls external services.
 Backend tests use real RSA and EC cryptographic assertions; no live deploy. Android
 instrumentation verifies blocked approval bypass, wrong account, Test approval,
-successful scoped read, revocation, and visible Play pairing dialog. Release build is
+successful reads in all three scopes, revocation, stale in-flight read after logout,
+visible Play pairing dialog and explicit Test approval dialog. Release build is
 unsigned and NOT FOR PLAY.
 
 Before live use: confirm precise OAuth audience and registered app hashes; add

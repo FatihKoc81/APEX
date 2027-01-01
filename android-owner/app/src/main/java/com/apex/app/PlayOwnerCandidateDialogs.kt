@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 private fun copyReference(context:Context,label:String,value:String){
@@ -20,12 +21,15 @@ private fun copyReference(context:Context,label:String,value:String){
 }
 @Composable internal fun PlayOwnerConnectCandidateDialog(client:PlayOwnerCandidateClient,onClose:()->Unit){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
-    var pending by remember(client){mutableStateOf(client.pending)}
+    var pending by remember(client){client.expire();mutableStateOf(client.pending)}
     var binding by remember(client){mutableStateOf(client.binding)}
     var team by remember(client){mutableStateOf<JSONObject?>(null)}
+    var connections by remember(client){mutableStateOf<JSONObject?>(null)}
+    var profile by remember(client){mutableStateOf<JSONObject?>(null)}
     var busy by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
-    fun run(action:suspend ()->Unit){if(busy)return;scope.launch{busy=true;status="";try{action()}catch(e:CancellationException){throw e}catch(_:Exception){status="İşlem tamamlanmadı. Hesabı, süreyi ve Test onayını kontrol edin."}finally{pending=client.pending;binding=client.binding;if(!client.ready())team=null;busy=false}}}
+    LaunchedEffect(client){while(true){delay(1000);client.expire();pending=client.pending;binding=client.binding;if(!client.ready()){team=null;connections=null;profile=null}}}
+    fun run(action:suspend ()->Unit){if(busy)return;scope.launch{busy=true;status="";try{action()}catch(e:CancellationException){throw e}catch(_:Exception){status="İşlem tamamlanmadı. Hesabı, süreyi ve Test onayını kontrol edin."}finally{pending=client.pending;binding=client.binding;if(!client.ready()){team=null;connections=null;profile=null};busy=false}}}
     AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Ekibim · güvenli eşleştirme")},text={
         Column(Modifier.heightIn(max=500.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Text("Kişisel çalışma alanı yalnız mevcut APEX Test cihazınızın açık onayıyla bağlanır. Bu işlem normal Play hesabınızı değiştirmez.")
@@ -33,8 +37,12 @@ private fun copyReference(context:Context,label:String,value:String){
                 Text("Bağlı · yalnız doğrulanmış okuma erişimi")
                 TextButton(enabled=!busy,onClick={run{team=null;team=client.read("team.read");status="Ekip bilgisi doğrulandı."}}){Text("Ekibi getir")}
                 team?.optJSONArray("members")?.let{rows->for(i in 0 until rows.length()){rows.optJSONObject(i)?.let{Text(it.optString("name")+" · "+it.optString("role")+if(it.optBoolean("available"))" · Hazır" else " · Beklemede")}}}
+                TextButton(enabled=!busy,onClick={run{connections=null;connections=client.read("connections.status.read");status="Bağlantı durumu doğrulandı."}}){Text("Yapay zekâ bağlantı durumunu getir")}
+                connections?.optJSONArray("connections")?.let{rows->for(i in 0 until rows.length()){rows.optJSONObject(i)?.let{Text(it.optString("label")+if(it.optBoolean("connected"))" · Bağlı" else " · Bağlı değil")}}}
+                TextButton(enabled=!busy,onClick={run{profile=null;profile=client.read("profile.read");status="Profil doğrulandı."}}){Text("Kişisel profili getir")}
+                profile?.let{Text(it.optString("displayName")+if(it.optBoolean("workspaceReady"))" · Çalışma alanı hazır" else "")}
                 TextButton(enabled=!busy,onClick={copyReference(context,"Eşleştirme referansı",checkNotNull(binding).id);status="İptal referansı kopyalandı."}){Text("İptal referansını kopyala")}
-                TextButton(enabled=!busy,onClick={client.disconnect();pending=null;binding=null;team=null;status="Bu cihazdaki bağlantı kaldırıldı. Test cihazından da iptal edebilirsin."}){Text("Bu cihazdaki bağlantıyı kaldır")}
+                TextButton(enabled=!busy,onClick={client.disconnect();pending=null;binding=null;team=null;connections=null;profile=null;status="Bu cihazdaki bağlantı kaldırıldı. Test cihazından da iptal edebilirsin."}){Text("Bu cihazdaki bağlantıyı kaldır")}
             }else if(pending!=null){
                 val p=checkNotNull(pending)
                 Text("1. APEX Test’te Ayarlar > APEX Play hesabını eşleştir bölümünü aç.")

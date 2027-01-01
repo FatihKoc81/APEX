@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -43,8 +45,8 @@ class PlayOwnerCandidate703InstrumentedTest {
             "inspect"->{assertEquals(ownerToken,auth);assertTrue(verify(ownerPub,playOwnerApprovalPayload("inspect",code),b.getString("ownerSignature")));JSONObject().put("subject",subject).put("keyFingerprint",playPairHash(state.key)).put("expiresAt",stateExpiry)}
             "approve"->{assertEquals(ownerToken,auth);assertEquals(subject,b.getString("subject"));assertTrue(b.getBoolean("approved"));assertTrue(verify(ownerPub,playOwnerApprovalPayload("approve",code,subject,playPairHash(state.key)),b.getString("ownerSignature")));state.approved=true;JSONObject().put("approved",true)}
             "consume"->{assertNull(auth);if(!state.approved||state.consumed)throw PlayOwnerCandidateDenied();assertTrue(verify(state.key,playOwnerPairPayload("consume",code,subject,state.key),b.getString("deviceSignature")));state.consumed=true;JSONObject().put("bindingId",bind).put("expiresAt",System.currentTimeMillis()+86000000).put("scopes",JSONArray(playOwnerReadScopes.toList()))}
-            "challenge"->{assertNull(auth);if(state.revoked)throw PlayOwnerCandidateDenied();assertEquals(bind,b.getString("bindingId"));assertEquals("team.read",b.getString("scope"));JSONObject().put("nonce",request).put("expiresAt",System.currentTimeMillis()+29000)}
-            "read"->{assertNull(auth);if(state.revoked)throw PlayOwnerCandidateDenied();assertTrue(verify(state.key,playOwnerReadPayload(bind,request,"team.read"),b.getString("deviceSignature")));assertEquals(subject,playOwnerJwtSubject(b.getString("idToken")));state.reads++;JSONObject().put("members",JSONArray().put(JSONObject().put("name","Negan fixture").put("role","Yönetici")))}
+            "challenge"->{assertNull(auth);if(state.revoked)throw PlayOwnerCandidateDenied();assertEquals(bind,b.getString("bindingId"));assertTrue(b.getString("scope") in playOwnerReadScopes);JSONObject().put("nonce",request).put("expiresAt",System.currentTimeMillis()+29000)}
+            "read"->{assertNull(auth);if(state.revoked)throw PlayOwnerCandidateDenied();val scope=b.getString("scope");assertTrue(verify(state.key,playOwnerReadPayload(bind,request,scope),b.getString("deviceSignature")));assertEquals(subject,playOwnerJwtSubject(b.getString("idToken")));state.reads++;when(scope){"team.read"->JSONObject().put("members",JSONArray().put(JSONObject().put("name","Negan fixture").put("role","Yönetici")));"connections.status.read"->JSONObject().put("connections",JSONArray().put(JSONObject().put("label","Fixture provider").put("connected",true)));else->JSONObject().put("displayName","Fixture").put("workspaceReady",true)}}
             "revoke"->{assertEquals(ownerToken,auth);assertTrue(verify(ownerPub,playOwnerApprovalPayload("revoke",bind),b.getString("ownerSignature")));state.revoked=true;JSONObject().put("approved",true)}
             else->error("unexpected route")
         }.also{if(route=="begin")stateExpiry=it.getLong("expiresAt")}
@@ -63,14 +65,33 @@ class PlayOwnerCandidate703InstrumentedTest {
             val inspected=test.inspect(code);assertEquals(pending.fingerprint,inspected.fingerprint);test.approve(code,inspected)
             val binding=play.finish();assertEquals(bind,binding.id);assertTrue(play.ready())
             assertEquals("Negan fixture",play.read("team.read").getJSONArray("members").getJSONObject(0).getString("name"))
+            assertTrue(play.read("connections.status.read").getJSONArray("connections").getJSONObject(0).getBoolean("connected"))
+            assertTrue(play.read("profile.read").getBoolean("workspaceReady"))
             test.revoke(binding.id)
             try{play.read("team.read");fail("revoked read")}catch(_:PlayOwnerCandidateDenied){}
-            assertFalse(play.ready());assertEquals(1,state.reads)
+            assertFalse(play.ready());assertEquals(3,state.reads)
         }finally{play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
     }
     @Test fun wrongSelectedGoogleAccountCannotClaimOrUseMemberBinding()=runBlocking{
         val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt("other-account")},{AndroidPlayOwnerProof()})
         try{try{play.begin();fail("cross-account claim")}catch(_:IllegalArgumentException){};assertEquals(0,state.claims);assertFalse(play.ready());assertNull(play.pending)}finally{play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
+    }
+    @Test fun logoutWhileReadInFlightCannotRestoreOldAccountBinding()=runBlocking{
+        val st=State();val testKey=OwnerDeviceProof.create();val actual=fixture(st,testKey.publicKey)
+        val started=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
+        val delayed=PlayOwnerCandidateTransport{route,b,token->
+            val response=actual.post(route,b,token)
+            if(route=="read"){started.complete(Unit);release.await()}
+            response
+        }
+        val play=PlayOwnerCandidateClient(member(),delayed,{jwt(subject)},{AndroidPlayOwnerProof()})
+        val test=TestPlayOwnerApprovalClient(owner(testKey.alias),delayed,{OwnerDeviceProof.signPlayOwnerApproval(testKey.alias,it)})
+        try{
+            val p=play.begin();test.approve(p.nonce,test.inspect(p.nonce));play.finish()
+            val reading=async{runCatching{play.read("team.read")}}
+            started.await();play.disconnect();release.complete(Unit)
+            assertTrue(reading.await().isFailure);assertFalse(play.ready());assertNull(play.binding)
+        }finally{release.complete(Unit);play.disconnect();OwnerDeviceProof.clear(testKey.alias)}
     }
     private fun nodes(n:AccessibilityNodeInfo?):List<AccessibilityNodeInfo> = if(n==null)emptyList() else listOf(n)+(0 until n.childCount).flatMap{nodes(n.getChild(it))}
     private fun find(label:String,timeout:Long=12000):AccessibilityNodeInfo?{
@@ -79,6 +100,28 @@ class PlayOwnerCandidate703InstrumentedTest {
         return null
     }
     private fun click(label:String){var n=checkNotNull(find(label));repeat(8){if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;n=n.parent?:error("not clickable")};error("not clickable")}
+    @Test fun visibleTestApprovalShowsExactFingerprintAndRequiresExplicitTap(){
+        val st=State();val key=OwnerDeviceProof.create();val io=fixture(st,key.publicKey)
+        val play=PlayOwnerCandidateClient(member(),io,{jwt(subject)},{AndroidPlayOwnerProof()})
+        val test=TestPlayOwnerApprovalClient(owner(key.alias),io,{OwnerDeviceProof.signPlayOwnerApproval(key.alias,it)})
+        val pending=runBlocking{play.begin()}
+        val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try{
+            inst.runOnMainSync{activity.setContent{ApexTheme{TestPlayOwnerApprovalCandidateDialog(test){activity.finish()}}}}
+            assertNotNull(find("Sadece kendi Play ekranındaki kodu"))
+            val field=checkNotNull(nodes(inst.uiAutomation.rootInActiveWindow).firstOrNull{it.isEditable})
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,pending.nonce)
+            }))
+            click("İsteği incele")
+            assertNotNull(find(pending.fingerprint))
+            assertFalse(st.approved)
+            val shot=checkNotNull(inst.uiAutomation.takeScreenshot())
+            java.io.File(context.filesDir,"play-owner-candidate-test-approval.png").outputStream().use{shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};shot.recycle()
+            click("Bu hesabı açıkça onayla");assertNotNull(find("Onay verildi"))
+            assertTrue(st.approved);runBlocking{play.finish()};assertTrue(play.ready())
+        }finally{inst.runOnMainSync{activity.finish()};play.disconnect();OwnerDeviceProof.clear(key.alias)}
+    }
     @Test fun visiblePlayCandidateShowsConsentAndPairingCodeWithNoLiveEndpoint(){
         val state=State();val testKey=OwnerDeviceProof.create();val play=PlayOwnerCandidateClient(member(),fixture(state,testKey.publicKey),{jwt(subject)},{AndroidPlayOwnerProof()})
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity

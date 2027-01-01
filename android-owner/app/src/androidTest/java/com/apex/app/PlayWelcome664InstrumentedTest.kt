@@ -102,7 +102,7 @@ class PlayWelcome664InstrumentedTest {
     }
     @Test fun actualPublicWorkspaceMirrorsModernMenusAndShowsSentMessageBeforeReply() {
         assertEquals("com.fatihkoc.apexassistant",context.packageName)
-        assertEquals(702,BuildConfig.VERSION_CODE)
+        assertEquals(703,BuildConfig.VERSION_CODE)
         assertEquals("https://apex-play-api.onrender.com",BuildConfig.PLAY_ACCOUNT_API_ORIGIN)
         assertEquals("",OwnerTestBuild.ORIGIN)
         assertEquals("",OwnerTestBuild.HOST)
@@ -150,9 +150,16 @@ class PlayWelcome664InstrumentedTest {
             screenshot("02-model-picker")
             click("Kapat")
             click("Menüyü aç")
-            assertNotNull(find("Özelleştir"))
-            assertNotNull(find("Yapay zekâ sağlayıcıları"))
-            assertNotNull(find("Hesap ve güvenlik"))
+            val menu=listOf("Ekibim","Özelleştir","Eklentiler","Hey APEX","Yapay zekâ bağlantıları","Hesap ve güvenlik")
+            val positions=menu.map{label->top(checkNotNull(findExact(label)){"Menu missing: "+label})}
+            assertTrue("Drawer must follow the six-row reference order: "+positions,positions.zipWithNext().all{(a,b)->a<b})
+            assertNull(findExact("Veri kontrolleri",700))
+            assertNull(findExact("Güncellemeleri denetle",700))
+            assertNull(findExact("Yapay zekâ sağlayıcıları",700))
+            clickExact("Ekibim")
+            assertNotNull(find("güvenli biçimde eşleştirilmiş APEX Test hesabında"))
+            clickExact("Kapat")
+            click("Menüyü aç")
             assertNull(find("GitHub çalışma alanı",700))
             assertNull(find("Kimi yönetici",700))
             assertNull(find("Google Antigravity",700))
@@ -161,7 +168,7 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Ayarlar"))
             assertNotNull(find("Fatih KOÇ"))
             screenshot("04-modern-settings")
-            text("Güncellemeleri denetle"); assertNotNull(find("702"))
+            text("Güncellemeleri denetle"); assertNotNull(find("703"))
             text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
             text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
             text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))
@@ -207,7 +214,7 @@ class PlayWelcome664InstrumentedTest {
         assertEquals("Persisted pin mutation was not committed",expected,PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}?.pinned)
     }
     @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
-        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(702,BuildConfig.VERSION_CODE)
+        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(703,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(context)
         val session=PlaySession("apxplay1."+"B".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Örnek Kişi")
         val first=MemberChat(turns=listOf(MemberTurn("user","Birinci sohbet"),MemberTurn("assistant","Birinci yanıt")))

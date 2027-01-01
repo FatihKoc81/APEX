@@ -620,6 +620,8 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
 
     var providers by remember { mutableStateOf(emptyList<PlayProvider>()) }
     var configure by remember { mutableStateOf(false) }
+    var memberTeamInfo by remember(sessionKey) { mutableStateOf(false) }
+    var memberWakeInfo by remember(sessionKey) { mutableStateOf(false) }
 
     val testModels = owner!=null // Only independently verified scoped owner session
 
@@ -1276,15 +1278,25 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                         item("menu-group"){
                             Surface(Modifier.fillMaxWidth().padding(horizontal=10.dp*unit,vertical=7.dp*unit),color=Color.Transparent,shape=RoundedCornerShape(22.dp*unit),border=BorderStroke(.85.dp,Color(0xFF202431))){
                                 Column(Modifier.fillMaxWidth().apex646GroupBackground().padding(vertical=3.dp*unit)){
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.TEAM,"Ekibim"){closeDrawer();transientPanels.ownerTeam=true};Apex642MenuDivider()}
-                                    if(owner!=null){Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
-                                    if(owner!=null&&!temporary){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();sessionPanels.ownerExtensions=true};Apex642MenuDivider()}
+                                    // Same visual order in Play and paired Test; authority comes from the verified session, not the menu.
+                                    if(!temporary || owner==null){
+                                        Apex642DrawerRow(Apex646Glyph.TEAM,"Ekibim"){
+                                            closeDrawer()
+                                            if(owner!=null&&!temporary) transientPanels.ownerTeam=true else memberTeamInfo=true
+                                        };Apex642MenuDivider()
+                                    }
+                                    Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()
+                                    if(!temporary || owner==null){
+                                        Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){
+                                            closeDrawer()
+                                            if(owner!=null&&!temporary) sessionPanels.ownerExtensions=true else if(owner==null) playExtensions=true
+                                        };Apex642MenuDivider()
+                                    }
                                     if(session!=null&&session.scopedVoice()){ReviewVoiceControls(activity,session);Apex642MenuDivider()}
                                     else if(owner!=null){OwnerWakeRow(activity);Apex642MenuDivider()}
-                                    Apex642DrawerRow(Apex646Glyph.TUNE,if(owner!=null)"Yapay zekâ bağlantıları" else "Yapay zekâ sağlayıcıları"){closeDrawer();configure=true};Apex642MenuDivider()
-                                    if(owner==null){Apex642DrawerRow(Apex646Glyph.PUZZLE,"Eklentiler"){closeDrawer();playExtensions=true};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.PERSON,"Özelleştir"){closeDrawer();nicknameInput=nickname;managerInput=ownerManagerName;customize=true};Apex642MenuDivider()}
+                                    else {HeyApexRow(HeyApexLook.OFF,0){closeDrawer();memberWakeInfo=true};Apex642MenuDivider()}
+                                    Apex642DrawerRow(Apex646Glyph.TUNE,"Yapay zekâ bağlantıları"){closeDrawer();configure=true};Apex642MenuDivider()
                                     Apex642DrawerRow(Apex646Glyph.SHIELD,"Hesap ve güvenlik"){openSettings()}
-                                    if(owner==null){Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.LOCK,"Veri kontrolleri"){openSettings(true)};Apex642MenuDivider();Apex642DrawerRow(Apex646Glyph.UPDATE,"Güncellemeleri denetle"){startUpdate()}}
                                 }
                             }
                         }
@@ -1632,7 +1644,13 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
         onConnections={transientPanels.chooseModel=false;configure=true})
     if(configure&&owner!=null)OwnerConnectionsScreen(owner.api,owner.session,{scope.launch{runCatching{refresh()}}},{configure=false})
     if(transientPanels.ownerTeam&&owner!=null&&!temporary)OwnerTeamScreen(owner.api,owner.session,{transientPanels.ownerTeam=false;configure=true},{transientPanels.ownerTeam=false;ownerTaskScreen=true;ownerTaskRefresh++},{transientPanels.ownerTeam=false})
-    if (configure&&owner==null) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ sağlayıcıları") },
+    if(memberTeamInfo&&owner==null) AlertDialog(onDismissRequest={memberTeamInfo=false},title={Text("Ekibim")},
+        text={Text("Özel ekip ve görev çalışma alanı, güvenli biçimde eşleştirilmiş APEX Test hesabında kullanılabilir. Play hesabının sohbetleri ve ayarları ayrıdır.")},
+        confirmButton={TextButton(onClick={memberTeamInfo=false}){Text("Kapat")}})
+    if(memberWakeInfo&&owner==null) AlertDialog(onDismissRequest={memberWakeInfo=false},title={Text("Hey APEX")},
+        text={Text("Bu oturumda arka planda sesle uyandırma yetkisi yok. APEX içindeki sesli sohbeti kullanabilirsin.")},
+        confirmButton={TextButton(onClick={memberWakeInfo=false;openVoice()}){Text("Sesli sohbet")}},dismissButton={TextButton(onClick={memberWakeInfo=false}){Text("Kapat")}})
+    if (configure&&owner==null) AlertDialog(onDismissRequest = { configure = false }, title = { Text("Yapay zekâ bağlantıları") },
         text = { Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState())) {
             Text(if(owner!=null)"Kişisel hesabına bağlı modeller. Hazır olmayan sağlayıcıya istek gönderilmez." else "Groq ile ücretsiz sohbet edebilirsin. Abonelik veya API anahtarı gerekmez. Kullanım sınırlıdır.")
             if(owner!=null)Text("Ücretli istekler yalnız açık onayla gönderilir.",color=TextMuted,modifier=Modifier.padding(vertical=8.dp))

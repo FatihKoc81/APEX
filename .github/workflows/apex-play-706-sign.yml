@@ -1,0 +1,136 @@
+name: APEX Play 706 R8 scoped upload signing (yazı satırı ilk dokunuş, görüşmede mikrofon uyarısı)
+on:
+  push:
+    branches: ['candidate/apex-play-636-20261225']
+    paths: ['.github/workflows/apex-play-706-sign.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signer:
+    if: github.repository == 'FatihKoc81/APEX' && github.ref == 'refs/heads/candidate/apex-play-636-20261225' && github.event.head_commit.message == 'Sign approved APEX Play 706 pinned AAB'
+    runs-on: ubuntu-24.04
+    environment: apex-play-signing-636
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify exact successful native-gated build and immutable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/FatihKoc81/APEX/actions/runs/53321406901 > "$RUNNER_TEMP/run.json"
+          jq -e '.head_sha == "86ce8332b7cadaebbe7af738c2bc0f0061e9b4bc" and .conclusion == "success"' "$RUNNER_TEMP/run.json" >/dev/null
+          gh api repos/FatihKoc81/APEX/actions/artifacts/18475711800 > "$RUNNER_TEMP/artifact.json"
+          jq -e '.expired == false and .digest == "sha256:46bfde9022ebf622d71ec03939a4ffe27c2eca758877e414fa78eeb4cb70a7f2" and .name == "apex-play-706-r8-configured-unsigned" and .workflow_run.id == 53321406901' "$RUNNER_TEMP/artifact.json" >/dev/null
+      - name: Download only the previously verified immutable AAB
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53321406901
+          name: apex-play-706-r8-configured-unsigned
+          path: input
+      - name: Pin exact source artifact SHA-256 and package evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          a="$(find input -type f -name APEX-Play-706-unsigned.aab)"
+          test "$(find input -type f -name APEX-Play-706-unsigned.aab | wc -l)" -eq 1
+          printf '%s  %s\n' 5d68190230b1fab0214b9deeca07d17b487898d3d288ebe62fd13d7857bfcc40 "$a" | sha256sum -c -
+          grep -F 'source_commit=86ce8332b7cadaebbe7af738c2bc0f0061e9b4bc' "$(find input -name SOURCE.txt)"
+          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='706' versionName='0.2.1'" "$(find input -name APK-BADGING.txt)"
+          grep -F "application-label:'APEX'" "$(find input -name APK-BADGING.txt)"
+          grep -F "targetSdkVersion:'36'" "$(find input -name APK-BADGING.txt)"
+          python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert "base/assets/fk-play-presence.json" in z.namelist()' "$a"
+          ! grep -E 'REQUEST_INSTALL_PACKAGES|ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$(find input -name MANIFEST.txt)"
+      - name: Sign with enrolled original upload identity (no source execution)
+        env:
+          APEX_SIGNING_FILE: ${{ secrets.APEX_PLAY_SIGNING_ENV }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          mkdir -p output
+          python3 - <<'PY'
+          import os, re, pathlib, base64, subprocess, tempfile, hashlib, shlex, zipfile
+          secret=os.environ.pop("APEX_SIGNING_FILE","")
+          if not secret.strip(): raise SystemExit("Missing protected upload signing secret")
+          entries={}
+          for line in secret.splitlines():
+              line=line.strip()
+              if not line or line.startswith("#"): continue
+              mt=re.fullmatch(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)",line)
+              if not mt: raise SystemExit("Unsupported private signing file format")
+              name,value=mt.groups()
+              if value.startswith(("'",'"')):
+                  try:
+                      ss=shlex.split(value)
+                      if len(ss)!=1: raise ValueError()
+                      value=ss[0]
+                  except Exception: raise SystemExit("Unsupported private signing value format")
+              if name in entries: raise SystemExit("Duplicate private signing key field")
+              entries[name]=value
+          candidates=[v for k,v in entries.items() if ("B64" in k.upper() or "BASE64" in k.upper()) and ("KEYSTORE" in k.upper() or "P12" in k.upper() or "PKCS12" in k.upper())]
+          if len(candidates)!=1: raise SystemExit("Signing file does not contain exactly one P12")
+          passwords=[v for k,v in entries.items() if "PASSWORD" in k.upper() and "KEY_PASSWORD" not in k.upper() and "KEYPASS" not in k.upper()]
+          if len(set(passwords))!=1: raise SystemExit("Signing file store password missing or ambiguous")
+          keyp=[v for k,v in entries.items() if "KEY_PASSWORD" in k.upper() or "KEYPASS" in k.upper()]
+          if len(set(keyp))>1: raise SystemExit("Signing file key password ambiguous")
+          env=os.environ.copy()
+          env["APEX_SIGN_PW"]=passwords[0]
+          env["APEX_SIGN_KEY_PW"]=keyp[0] if keyp else passwords[0]
+          if not env["APEX_SIGN_PW"]: raise SystemExit("Empty store password")
+          alias="apex-play-upload"
+          aliases=[v for k,v in entries.items() if "ALIAS" in k.upper()]
+          if aliases and any(v!=alias for v in aliases): raise SystemExit("Unexpected signing alias")
+          src=next(pathlib.Path('input').rglob("APEX-Play-706-unsigned.aab"))
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=="5d68190230b1fab0214b9deeca07d17b487898d3d288ebe62fd13d7857bfcc40"
+          expected="208465a33554f800cc3ec4c22427f6c33deb6687c11094ecc5c26303ea6c5907"
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as d:
+              key=pathlib.Path(d)/"upload.p12"
+              try: decoded=base64.b64decode(candidates[0],validate=True)
+              except Exception: raise SystemExit("Invalid protected key encoding")
+              key.write_bytes(decoded); key.chmod(0o600)
+              cert=subprocess.run(["keytool","-exportcert","-storetype","PKCS12","-keystore",str(key),"-storepass:env","APEX_SIGN_PW","-alias",alias],env=env,capture_output=True)
+              if cert.returncode!=0 or hashlib.sha256(cert.stdout).hexdigest()!=expected: raise SystemExit("Enrolled Play upload certificate mismatch; no signing performed")
+              out=pathlib.Path("output/APEX-Play-706-signed.aab")
+              signed=subprocess.run(["jarsigner","-keystore",str(key),"-storetype","PKCS12","-storepass:env","APEX_SIGN_PW","-keypass:env","APEX_SIGN_KEY_PW","-signedjar",str(out),str(src),alias],env=env,capture_output=True)
+              if signed.returncode!=0: raise SystemExit("Signing failed without output; key remains private")
+              if not out.is_file(): raise SystemExit("No signed bundle")
+          # Verify exact original payload and only new JAR signature metadata.
+          with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
+              original={n:hashlib.sha256(a.read(n)).digest() for n in a.namelist() if not n.endswith('/')}
+              after={n:hashlib.sha256(b.read(n)).digest() for n in b.namelist() if not n.endswith('/')}
+              assert all(after.get(k)==v for k,v in original.items() if not re.fullmatch(r'META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))',k))
+              assert all(re.fullmatch(r'META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))',k) for k in (after.keys()-original.keys()))
+          check=subprocess.run(["jarsigner","-verify",str(out)],capture_output=True)
+          if check.returncode!=0: raise SystemExit("JAR signature verification failed")
+          certpost=subprocess.run(["keytool","-printcert","-jarfile",str(out)],capture_output=True,text=True)
+          fingerprints=re.findall(r"SHA256:\s*([A-F0-9:]+)",certpost.stdout)
+          if certpost.returncode!=0 or [v.replace(':','').lower() for v in fingerprints]!=[expected]: raise SystemExit("Signed archive certificate verification failed")
+          pathlib.Path("output/SHA256SUMS").write_text(hashlib.sha256(out.read_bytes()).hexdigest()+"  "+out.name+"\n")
+          pathlib.Path("output/VERIFIED.txt").write_text("versionCode=706\nversionName=0.2.1\npackage=com.fatihkoc.apexassistant\nunsigned_sha256=5d68190230b1fab0214b9deeca07d17b487898d3d288ebe62fd13d7857bfcc40\nupload_cert_sha256="+expected+"\n")
+          print("Original Play certificate, exact signed payload, and bundle SHA verified.")
+          PY
+      - name: Validate final signed bundle with pinned bundletool
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar -o "$RUNNER_TEMP/bundletool.jar"
+          printf '%s  %s\n' 2d4ad908faea64047c1cc9cb747e6aa667c6ab192e09607bd16b67246a8cd6ae "$RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=output/APEX-Play-706-signed.aab
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle=output/APEX-Play-706-signed.aab > output/FINAL-MANIFEST.xml
+          grep -F 'package="com.fatihkoc.apexassistant"' output/FINAL-MANIFEST.xml
+          grep -F 'android:versionCode="706"' output/FINAL-MANIFEST.xml
+          grep -F 'android:targetSdkVersion="36"' output/FINAL-MANIFEST.xml
+      - name: Retain only signed AAB and public verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-play-706-signed
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
+

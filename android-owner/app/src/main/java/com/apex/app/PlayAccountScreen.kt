@@ -1,5 +1,7 @@
 package com.apex.app
 
+import androidx.compose.ui.focus.focusRequester
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
@@ -615,6 +617,9 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
     val drawerWidth = minOf(LocalConfiguration.current.screenWidthDp * .815f, 346f).dp
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    // 706: the whole message pill focuses the field (owner report 2027-01-02: first taps did nothing).
+    val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val composerTap = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     var settings by remember { mutableStateOf(false) }
 
 
@@ -1216,7 +1221,8 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
         if(owner!=null&&mediaHere!=null){beginMedia650();return}
         if(draftAttachments.isNotEmpty()){notice="Bu hesapta dosya gönderimi desteklenmiyor. Ekleri kaldır.";return}
         if(owner!=null){sendOwner();return}
-        val provider = active ?: return
+        // 706: typing is never blocked while the model list is still loading; only sending waits for it.
+        val provider = active ?: run { if(input.isNotBlank()){notice="Model hazırlanıyor. Birkaç saniye sonra tekrar gönder.";scope.launch{runCatching{refresh()}}};return }
         val submitted = input.trim(); if (submitted.isBlank() || busy || !sessionActive()) return
         val currentId = chat.id
         val turns = (chat.turns + MemberTurn("user", submitted)).takeLast(20)
@@ -1443,16 +1449,16 @@ internal fun PlayMemberHome(activity: ComponentActivity, session: PlaySession?, 
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { keyboard?.hide();focus.clearFocus(force=true);additions = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Ekle", tint = TextMain) }
                         Spacer(Modifier.width(4.dp))
-                        Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(interactionSource = composerTap, indication = null) { runCatching { composerFocus.requestFocus() }; keyboard?.show() }.padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                             if (input.isEmpty()) Text(if (busy&&owner==null) "APEX yanıtlıyor…" else "Emret...", color = TextMuted, fontSize = 16.sp)
-                            BasicTextField(input, { input = it.take(4_000) }, enabled = (acceptsInput||mediaHere!=null) && (owner!=null||!busy) && mediaHere?.route==null && !sessionPanels.mediaBusy,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).semantics { contentDescription = "Mesaj" },
+                            BasicTextField(input, { input = it.take(4_000) }, enabled = (owner!=null||!busy) && mediaHere?.route==null && !sessionPanels.mediaBusy,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).focusRequester(composerFocus).semantics { contentDescription = "Mesaj" },
                                 textStyle = TextStyle(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(TextMain), maxLines = 6)
                         }
                         if (input.isBlank() && !busy && mediaHere==null) IconButton(onClick = { if(owner!=null&&OwnerVoiceConsent648.dictationAllowed(activity,owner.session))sessionPanels.autoDictation=true else dictationConsent=true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Dikte et", tint = TextMain, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(4.dp))
                         Box(Modifier.size(38.dp).clip(CircleShape).background(if (input.isNotBlank() || busy || mediaHere!=null) Color.White else AccentBlue)
-                            .clickable(enabled = !sessionPanels.mediaBusy && (owner!=null||!busy) && (input.isBlank() || acceptsInput || mediaHere!=null)) { if(input.isBlank()&&mediaHere==null)openVoice()else send() }, contentAlignment = Alignment.Center) {
+                            .clickable(enabled = !sessionPanels.mediaBusy && (owner!=null||!busy) && (input.isBlank() || acceptsInput || mediaHere!=null || owner==null)) { if(input.isBlank()&&mediaHere==null)openVoice()else send() }, contentAlignment = Alignment.Center) {
                             when { sessionPanels.mediaBusy || busy&&owner==null -> CircularProgressIndicator(Modifier.size(19.dp), color = Color.Black, strokeWidth = 2.dp)
                                 input.isNotBlank() || mediaHere!=null -> Icon(Icons.Default.ArrowUpward, "Gönder", tint = Color.Black, modifier = Modifier.size(21.dp))
                                 else -> Icon(Icons.Default.GraphicEq, "Sesli sohbet", tint = Color.White, modifier = Modifier.size(21.dp)) }

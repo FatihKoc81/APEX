@@ -108,7 +108,7 @@ class PlayWelcome664InstrumentedTest {
     }
     @Test fun actualPublicWorkspaceMirrorsModernMenusAndShowsSentMessageBeforeReply() {
         assertEquals("com.fatihkoc.apexassistant",context.packageName)
-        assertEquals(705,BuildConfig.VERSION_CODE)
+        assertEquals(706,BuildConfig.VERSION_CODE)
         assertEquals("https://apex-play-api.onrender.com",BuildConfig.PLAY_ACCOUNT_API_ORIGIN)
         assertEquals("",OwnerTestBuild.ORIGIN)
         assertEquals("",OwnerTestBuild.HOST)
@@ -118,6 +118,7 @@ class PlayWelcome664InstrumentedTest {
         val session=PlaySession("apxplay1."+"A".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Fatih Koç")
         val activity=inst.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val release=CompletableDeferred<Unit>()
+        val providersGate=CompletableDeferred<Unit>()
         try {
             // Existing encrypted Play member session format remains readable; no real account data.
             assertTrue(PlaySessionStore.save(context,session))
@@ -130,6 +131,7 @@ class PlayWelcome664InstrumentedTest {
                     ApexTheme {
                         PlayMemberHome(activity,restored,{ error("Unexpected logout") },{ error("Unexpected deletion") },
                             memberProviders={
+                                providersGate.await() // 706: model list still loading (cold server)
                                 // The exact production list filters out non-public provider ids.
                                 JSONArray().put(JSONObject().put("id","groq").put("label","Groq").put("configured",true).put("defaultModel","openai/gpt-oss-20b"))
                                     .put(JSONObject().put("id","owner-only-fixture").put("label","OWNER_ONLY_FIXTURE").put("configured",true).put("defaultModel","private"))
@@ -147,6 +149,23 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Otomatik"))
             assertNotNull(find("Gizli sohbet"))
             assertWelcome()
+            // 706: one real tap on the pill (above the thin text line) opens the keyboard while the model list is still loading.
+            run {
+                val pill=checkNotNull(findExact("Sohbet yazma alanı")){"Missing message pill"}
+                val r=android.graphics.Rect();pill.getBoundsInScreen(r)
+                shell("input tap "+(r.left+r.width()/2)+" "+(r.top+r.height()/5))
+                val end=SystemClock.elapsedRealtime()+5000
+                var focused=false
+                while(SystemClock.elapsedRealtime()<end&&!focused){focused=all().any{it.isEditable&&it.isFocused&&it.isEnabled};if(!focused)SystemClock.sleep(150)}
+                assertTrue("First tap did not focus the message field",focused)
+                var shown=false
+                while(SystemClock.elapsedRealtime()<end+3000&&!shown){shown=shell("dumpsys input_method").contains("mInputShown=true");if(!shown)SystemClock.sleep(200)}
+                assertTrue("Keyboard did not open on first tap",shown)
+                screenshot("00-first-tap-keyboard")
+                inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                SystemClock.sleep(400)
+            }
+            providersGate.complete(Unit)
             screenshot("01-modern-chat")
             click("Model seç")
             assertNotNull(find("Model seç"))
@@ -174,7 +193,7 @@ class PlayWelcome664InstrumentedTest {
             assertNotNull(find("Ayarlar"))
             assertNotNull(find("Fatih KOÇ"))
             screenshot("04-modern-settings")
-            text("Güncellemeleri denetle"); assertNotNull(find("705"))
+            text("Güncellemeleri denetle"); assertNotNull(find("706"))
             text("Veri kontrolleri"); assertNotNull(find("Gizlilik ve hesap verileri"))
             text("APEX Test cihazını eşleştir"); assertNotNull(find("Eşleşen ayar bulunamadı"))
             text("GitHub çalışma alanı"); assertNotNull(find("Eşleşen ayar bulunamadı"))
@@ -227,7 +246,7 @@ class PlayWelcome664InstrumentedTest {
         assertEquals("Persisted pin mutation was not committed",expected,PlayMemberCache.load(context,session)?.chats?.firstOrNull{it.id==id}?.pinned)
     }
     @Test fun actualAnchoredMenuPinRenameDeleteAndEncryptedReload(){
-        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(705,BuildConfig.VERSION_CODE)
+        assertEquals("com.fatihkoc.apexassistant",context.packageName);assertEquals(706,BuildConfig.VERSION_CODE)
         PlaySessionStore.clear(context)
         val session=PlaySession("apxplay1."+"B".repeat(43),System.currentTimeMillis()+1800000,PlayAccess.MEMBER,"Örnek Kişi")
         val first=MemberChat(turns=listOf(MemberTurn("user","Birinci sohbet"),MemberTurn("assistant","Birinci yanıt")))

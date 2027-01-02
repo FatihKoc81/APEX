@@ -1,8 +1,9 @@
 # Full Play emulator suite against R8-shrunk code (debug app shrunk with the release rules), then checks the log for missing-class or native-link crashes.
 # The speaker model test is owner-only (needs the owner marker and audio fixtures) and is not part of Play.
 # 2027-01-01: also carries Kopyala/Paylaş on messages (owner request); 704 adds the Claude-style hold menu (select, Yanıtla, Kopyala, Mesajı kopyala, Paylaş).
+# 2027-01-02: 706 first tap on the message pill opens the keyboard, also while the model list loads.
 # 2027-01-02: 705 drawer in the personal app's order (Ekibim, Özelleştir, Eklentiler, Hey APEX, Yapay zekâ bağlantıları, Hesap ve güvenlik).
-name: APEX Play 705 R8 full emulator suite
+name: APEX Play 706 R8 full emulator suite
 on:
   push:
     branches: ['claude/apex-play-r8']
@@ -19,7 +20,7 @@ jobs:
     timeout-minutes: 75
     env:
       APEX_PLAY_BUILD: 'true'
-      APEX_OWNER_TEST_VERSION_CODE: '705'
+      APEX_OWNER_TEST_VERSION_CODE: '706'
       APEX_R8_DEBUG: 'true'
       APEX_PLAY_ACCOUNT_API_ORIGIN: https://apex-play-api.onrender.com
       APEX_PLAY_GOOGLE_CLIENT_ID: 265748255738-9mj15l6bcdtn1ua4ashbci1e7o1cinrp.apps.googleusercontent.com
@@ -78,10 +79,10 @@ jobs:
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
           test -n "$AAB" && test -n "$APK"
           mkdir -p "$RUNNER_TEMP/play-verification"
-          cp "$AAB" "$RUNNER_TEMP/play-verification/APEX-Play-705-unsigned.aab"
+          cp "$AAB" "$RUNNER_TEMP/play-verification/APEX-Play-706-unsigned.aab"
           SDK="$ANDROID_HOME/build-tools/36.0.0"
           "$SDK/aapt" dump badging "$APK" > "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
-          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='705' versionName='0.2.1'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
+          grep -F "package: name='com.fatihkoc.apexassistant' versionCode='706' versionName='0.2.1'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
           grep -F "application-label:'APEX'" "$RUNNER_TEMP/play-verification/APK-BADGING.txt"
           "$SDK/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/play-verification/MANIFEST.txt"
           if grep -E 'REQUEST_INSTALL_PACKAGES|ScreenEyeService|BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE' "$RUNNER_TEMP/play-verification/MANIFEST.txt"; then echo 'Unexpected sensitive permission'; exit 1; fi
@@ -94,12 +95,12 @@ jobs:
           unzip -l "$AAB" | grep -F 'base/lib/arm64-v8a/libsherpa-onnx-jni.so'
           unzip -l "$AAB" | grep -F 'base/lib/armeabi-v7a/libsherpa-onnx-jni.so'
           size=$(stat -c %s "$AAB"); test "$size" -le 200000000
-          (cd "$RUNNER_TEMP/play-verification" && sha256sum APEX-Play-705-unsigned.aab | tee SHA256SUMS)
+          (cd "$RUNNER_TEMP/play-verification" && sha256sum APEX-Play-706-unsigned.aab | tee SHA256SUMS)
           echo "UNSIGNED_AAB_BYTES=$size"
           printf 'source_commit=%s\nunsigned=true\nplay_package=com.fatihkoc.apexassistant\n' "$GITHUB_SHA" > "$RUNNER_TEMP/play-verification/SOURCE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: apex-play-705-r8-configured-unsigned
+          name: apex-play-706-r8-configured-unsigned
           path: |
             ${{ runner.temp }}/play-verification/
             android-owner/app/build/test-results/testReleaseUnitTest/TEST-*.xml
@@ -174,13 +175,13 @@ jobs:
           adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | tee "$RUNNER_TEMP/play664-screens/foreground-preflight.txt"
           grep -F 'com.android.settings' "$RUNNER_TEMP/play664-screens/foreground-preflight.txt"
           adb shell am instrument -w -e class com.apex.app.PlayWelcome664InstrumentedTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play664-screens/RESULT.txt"
-          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do adb exec-out run-as com.fatihkoc.apexassistant cat "files/play660-screens/$s.png" > "$RUNNER_TEMP/play664-screens/$s.png"; done
+          for s in 00-first-tap-keyboard 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do adb exec-out run-as com.fatihkoc.apexassistant cat "files/play660-screens/$s.png" > "$RUNNER_TEMP/play664-screens/$s.png"; done
           grep -F 'OK (2 tests)' "$RUNNER_TEMP/play664-screens/RESULT.txt"
-          for s in 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do test -s "$RUNNER_TEMP/play664-screens/$s.png"; done
+          for s in 00-first-tap-keyboard 01-modern-chat 02-model-picker 03-drawer-profile 04-modern-settings 05-message-visible-before-response 06-response 07-new-chat-welcome 08-new-chat-again 09-menu 10-pin 11-rename 12-delete-confirm 13-deleted 14-restart; do test -s "$RUNNER_TEMP/play664-screens/$s.png"; done
           adb shell am force-stop com.fatihkoc.apexassistant
           adb shell am instrument -w -e class com.apex.app.FkPlayPresenceGateTest com.fatihkoc.apexassistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/play664-screens/PRESENCE-GATE.txt"
-          adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=705'
+          adb shell dumpsys package com.fatihkoc.apexassistant | grep -F 'versionCode=706'
           ! adb logcat -d | grep -E 'FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError'
           NAV
       - name: Verify corrected automatic-model label and split Compose Play702 public-member UI and privacy-safe upgrade screenshots
@@ -196,7 +197,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: apex-play-705-r8-visual-evidence
+          name: apex-play-706-r8-visual-evidence
           path: ${{ runner.temp }}/play664-screens/
           if-no-files-found: warn
           retention-days: 7

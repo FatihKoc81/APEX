@@ -1,7 +1,7 @@
 # Full Play emulator suite against R8-shrunk code (debug app shrunk with the release rules), then checks the log for missing-class or native-link crashes.
 # The speaker model test is owner-only (needs the owner marker and audio fixtures) and is not part of Play.
 # 2027-01-01: also carries Kopyala/Paylaş on messages (owner request); 704 adds the Claude-style hold menu (select, Yanıtla, Kopyala, Mesajı kopyala, Paylaş).
-# 2027-01-02: 706 first tap on the message pill opens the keyboard, also while the model list loads.
+# 2027-01-02: 706 first tap on the message pill opens the keyboard, also while the model list loads; voice says so when a call holds the microphone.
 # 2027-01-02: 705 drawer in the personal app's order (Ekibim, Özelleştir, Eklentiler, Hey APEX, Yapay zekâ bağlantıları, Hesap ve güvenlik).
 name: APEX Play 706 R8 full emulator suite
 on:

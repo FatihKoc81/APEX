@@ -50,6 +50,12 @@ internal class UtteranceCollector623(private val maxSamples:Int=SPEAKER_623_MAX_
     }
     fun clear(){buf.fill(0);pos=0;lastActive=0;activeFrames=0;silentMs=0;started=false;overlong=false;waiting=true;floor=8.0}
 }
+/** 706: true when a phone or voice call holds the microphone; Android then gives other apps only silence. */
+internal fun micHeldByCall706(context:Context):Boolean=runCatching{
+    val am=context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    am.mode==android.media.AudioManager.MODE_IN_CALL||am.mode==android.media.AudioManager.MODE_IN_COMMUNICATION
+}.getOrDefault(false)
+internal const val MIC_BUSY_706="Mikrofonu şu an bir telefon veya sesli görüşme kullanıyor, APEX'e yalnız sessizlik geliyor. Görüşmeyi kapatıp yeniden dene."
 /** [brief] also hands over a single short word such as "çek"; the caller decides what it may be used for. */
 internal class VoiceCapture623(private val context:Context,private val brief:Boolean=false,private val maxSamples:Int=SPEAKER_623_MAX_SAMPLES,private val maxDurationMs:Long=22000,private val communication:Boolean=false,private val requireEchoCancellation:Boolean=false,private val onVoiceActivity:(()->Unit)?=null,private val onLevel:((Float)->Unit)?=null):AutoCloseable{
     init { require(maxSamples in SPEAKER_623_MAX_SAMPLES..960000 && maxDurationMs in 22000..68000) }
@@ -57,6 +63,8 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
     private val finishRequested=AtomicBoolean(false)
     fun finish(){finishRequested.set(true)}
     @Volatile private var record:AudioRecord?=null
+    /** 706: set when capture ended without speech because the system silenced this app (call) or every sample was zero. */
+    @Volatile var silencedByOther=false;private set
     @SuppressLint("MissingPermission")
     fun capture():ByteArray? {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
@@ -72,9 +80,10 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
             fx{if(NoiseSuppressor.isAvailable())NoiseSuppressor.create(r.audioSessionId)else null}
             hardwareGain=fx{if(AutomaticGainControl.isAvailable())AutomaticGainControl.create(r.audioSessionId)else null}
             r.startRecording();check(r.recordingState==AudioRecord.RECORDSTATE_RECORDING)
-            val began=android.os.SystemClock.elapsedRealtime();var lastLevel=began
+            val began=android.os.SystemClock.elapsedRealtime();var lastLevel=began;var anySound=false
             while(!stopped.get()&&android.os.SystemClock.elapsedRealtime()-began<maxDurationMs){
                 val n=r.read(samples,0,samples.size,AudioRecord.READ_BLOCKING);if(n<=0){if(stopped.get())return null;error("mic")}
+                if(!anySound){for(i in 0 until n)if(samples[i].toInt()!=0){anySound=true;break}}
                 if(!hardwareGain)gain.process(samples,n)
                 val now=android.os.SystemClock.elapsedRealtime()
                 if(onLevel!=null&&now-lastLevel>=80){lastLevel=now;var q=0.0;repeat(n){q+=samples[it].toDouble()*samples[it]};val rms=sqrt(q/n);runCatching{onLevel?.invoke((ln(1.0+rms)/9.0).toFloat().coerceIn(0f,1f))}}
@@ -83,7 +92,11 @@ internal class VoiceCapture623(private val context:Context,private val brief:Boo
                 if(wasWaiting&&!collector.waiting)runCatching{onVoiceActivity?.invoke()}
                 if(out!=null)return if(stopped.get()){out.fill(0);null}else out
                 if(finishRequested.get()){val done=collector.finish();return if(stopped.get()){done.fill(0);null}else done}
-                if(collector.waiting&&android.os.SystemClock.elapsedRealtime()-began>=8000)return null
+                if(collector.waiting&&android.os.SystemClock.elapsedRealtime()-began>=8000){
+                    val silenced=android.os.Build.VERSION.SDK_INT>=29&&runCatching{r.activeRecordingConfiguration?.isClientSilenced==true}.getOrDefault(false)
+                    silencedByOther=silenced||!anySound||micHeldByCall706(context)
+                    return null
+                }
             }
             return null
         }finally{samples.fill(0);collector.clear();runCatching{r.stop()};effects.forEach{runCatching{it.release()}};runCatching{r.release()};record=null}

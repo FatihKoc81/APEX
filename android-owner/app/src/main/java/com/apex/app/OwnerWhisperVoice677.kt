@@ -62,6 +62,7 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
         if(closed||job!=null||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){preCaptured?.fill(0);return}
         if(!session.usable()){preCaptured?.fill(0);stop("Kişisel oturum sona erdi. Google ile yeniden giriş yap.");return}
         if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){preCaptured?.fill(0);stop("Mikrofon izni kapalı; yeniden izin ver.");return}
+        if(preCaptured==null&&micHeldByCall706(activity)){stop(MIC_BUSY_706);return}
         // Freeze transport choice at explicit start. A slow status result must not turn a local-only utterance into an upload.
         val useWhisper=voiceCloudAllowed691(cloudConsent,checked,whisperReady)
         sessionCloudAllowed=cloudConsent;turnCloud=useWhisper;hasStarted=true;needsSettings=false
@@ -74,7 +75,7 @@ internal fun voiceCloudAllowed691(explicitConsent:Boolean,statusChecked:Boolean,
             try{
                 val raw=preCaptured?:if(BuildConfig.DEBUG&&fixtureCapture!=null)fixtureCapture.invoke()else withContext(Dispatchers.IO){rec.capture()}
                 pcm=raw;level=0f
-                if(raw==null||raw.isEmpty()){stop("Konuşma algılanmadı. Yeniden konuş.");return@launch}
+                if(raw==null||raw.isEmpty()){stop(if(rec.silencedByOther)MIC_BUSY_706 else "Konuşma algılanmadı. Yeniden konuş.");return@launch}
                 if(speakerProtected){
                     stage="speaker"
                     val profile=OwnerVoiceProfileStore623.load(activity,session)

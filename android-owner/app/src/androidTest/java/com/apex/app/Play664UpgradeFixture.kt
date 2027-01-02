@@ -21,7 +21,7 @@ class Play664UpgradeFixture {
     }
     @Test fun verify664() {
         assertEquals("com.fatihkoc.apexassistant",ctx.packageName)
-        assertEquals(704,BuildConfig.VERSION_CODE)
+        assertEquals(705,BuildConfig.VERSION_CODE)
         assertEquals("same-app-data",ctx.getSharedPreferences("play664_upgrade_fixture",0).getString("previous",null))
         val original=checkNotNull(PlaySessionStore.load(ctx))
         assertEquals(session.token,original.token)
